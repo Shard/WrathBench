@@ -98,9 +98,10 @@ echo "WRATHBENCH_MODULE_SECRET=$(openssl rand -hex 32)" >> .env
 docker compose --env-file .env -f infra/compose.yml up -d --build
 ```
 
-The first start compiles AzerothCore with the module and imports the databases. Once the worldserver is up, check the control surface end to end, then run an episode:
+The first start compiles AzerothCore with the module and imports the databases. Once the worldserver is up, install the workspace's dependencies into the checkout once (compose mounts the checkout over the runner image's own install, and this runs inside the runner, so the host still needs no Bun), check the control surface end to end, then run an episode:
 
 ```sh
+docker compose -f infra/compose.yml exec runner bun install --frozen-lockfile
 docker compose -f infra/compose.yml exec runner bun infra/smoke/module-slice.ts
 ./infra/run-episode.sh --model <provider/model-id> --driver openai \
   --api-base <openai-compatible base url> --api-key-env <ENV_KEY_NAME>
