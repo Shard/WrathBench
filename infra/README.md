@@ -37,7 +37,16 @@ mkdir -p data/{client,wiki,runs,etc,logs,collector,codex}
 echo "WRATHBENCH_MODULE_SECRET=$(openssl rand -hex 32)" >> .env
 # add the model key your run will use, e.g. OPENROUTER_KEY=...
 docker compose --env-file .env -f infra/compose.yml up -d --build
+docker compose --env-file .env -f infra/compose.yml exec runner bun install --frozen-lockfile
 ```
+
+The `bun install` is not optional. The runner image installs the
+workspace at build time, but compose bind-mounts the checkout over
+`/wrathbench`, so the checkout needs its own `node_modules`. It runs inside the
+runner, so the host still needs no Bun, and it is needed once per checkout and
+again after a lockfile change. Without it no snippet can start (each fails
+resolving `@wrathbench/mcp/sandbox-child`), and a stub run still ends
+`stub-complete`.
 
 `.env.example` lists every name `.env` may carry. Copy only the lines you set:
 Bun reads an empty `NAME=` line as an empty value, not as unset, and an empty
