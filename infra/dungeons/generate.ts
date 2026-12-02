@@ -33,6 +33,15 @@
  * move enters, standing them on the floor under the door when the way out's
  * landing is not joined to it, so a generated entry that still fails is the
  * door's own (its run says so); a smoke after a release is the proof.
+ *
+ * The hostile check (`hostiles.ts`, the world's spawns read by `spawns.ts`)
+ * holds every registry entry's spots against the creatures that would attack
+ * a member of the party's level standing there while it is staged: each
+ * creature's aggro range by the core's rule, its wander or its patrol path,
+ * and 5 yards' margin. The generator places spots only where they are clear,
+ * searching up to 30 yards further out than it otherwise would; an entry
+ * whose spots are still within reach fails `--check` unless its override
+ * accepts its door's hostiles (`hostiles`). Every run prints it.
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -40,8 +49,9 @@ import { dirname, join } from "node:path";
 import { campaignDefinitionSchema } from "../../runner/src/campaign-def";
 import { DUNGEONS, dungeonByStaged, dungeonSchema, type Dungeon } from "../../runner/src/dungeons";
 import { SCENARIOS, validateScenario, type Scenario } from "../fixtures/scenarios";
-import { DeriveError, derive, type Derived } from "./derive";
+import { DeriveError, STAGED_RACES, derive, type Derived } from "./derive";
 import { judgeSpot } from "./entry-check";
+import { describeThreat } from "./hostiles";
 import type { Point, TriggerVolume } from "./geometry";
 import { HOMEBINDS, OVERRIDES } from "./overrides";
 import { loadSources, type Sources } from "./sources";
@@ -138,6 +148,41 @@ export function checkEntries(sources: Sources, entries: readonly { dungeon: Dung
   });
 }
 
+export type HostileReport = { id: string; staged: string; level: number; flagged: string[]; accepted?: string };
+
+/**
+ * The hostile check over registry entries: each of the scenario's spots against the creatures that would attack a
+ * member of the party's level standing there (`hostiles.ts`). An entry whose override accepts its door's hostiles
+ * (`hostiles`) is listed, never failed.
+ */
+export function checkHostiles(sources: Sources, entries: readonly { dungeon: Dungeon; scenario: Scenario }[], accepted: (id: string) => string | undefined = () => undefined): HostileReport[] {
+  if (!sources.threats) throw new Error("the hostile check needs the world's spawns (loadSources)");
+  return entries.map(({ dungeon: d, scenario }) => {
+    const spots = scenario.partySpots ?? [scenario.position];
+    const flagged = spots.flatMap((p, i) => {
+      const t = sources.threats!(p.map, d.level, STAGED_RACES, p);
+      return t.length ? [`spot ${i} (${p.x}, ${p.y}, ${p.z}): ${t.map(describeThreat).join("; ")}`] : [];
+    });
+    const why = accepted(d.id);
+    return { id: d.id, staged: d.staged, level: d.level, flagged, ...(why ? { accepted: why } : {}) };
+  });
+}
+
+/** Prints the hostile check, an entry a line and each flagged spot under it; true when an entry not accepted is flagged. */
+function printHostiles(reports: readonly HostileReport[], skipped: number): boolean {
+  for (const r of reports) {
+    if (!r.flagged.length) continue;
+    console.log(`hostile ${r.accepted ? "accepted" : "FAIL"} ${r.id} (${r.staged}, level ${r.level}): ${r.flagged.length} spot(s) within reach of a creature that would attack a staged member${r.accepted ? ` (the overrides accept it: ${r.accepted})` : ""}`);
+    for (const l of r.flagged) console.log(`    ${l}`);
+  }
+  const failed = reports.filter((r) => r.flagged.length && !r.accepted);
+  const accepted = reports.filter((r) => r.flagged.length && r.accepted);
+  console.log(
+    `hostile check: ${reports.length - failed.length - accepted.length} of ${reports.length} clear, ${accepted.length} accepted${accepted.length ? ` (${accepted.map((r) => r.id).join(", ")})` : ""}, ${failed.length} fail${failed.length ? ` (${failed.map((r) => r.id).join(", ")})` : ""}${skipped ? `; ${skipped} spawn-table update(s) the reader passed over` : ""}`,
+  );
+  return failed.length > 0;
+}
+
 function scenarioOf(name: string): Scenario {
   const sc = (SCENARIOS as Record<string, Scenario>)[name];
   if (!sc) throw new Error(`no fixture scenario '${name}'`);
@@ -229,14 +274,17 @@ function main(argv: readonly string[]): number {
     console.log(`${d.dungeon.id}: ${d.dungeon.name}, map ${d.dungeon.map}, ${d.dungeon.kind} of ${d.dungeon.size}, door ${d.dungeon.entrance.trigger}, way out ${d.dungeon.exit.trigger}, ${d.dungeon.bosses.length} bosses, end ${d.dungeon.end}, staged on ${d.dungeon.staged} at ${d.dungeon.level}`);
     for (const f of d.flags) console.log(`  - ${f}`);
     if (d.unvouched) console.log(`  ! no floor holds spots one plain move of the door's centre enters from: ${d.unvouched}`);
+    if (d.hostile) console.log(`  ! ${d.hostile}`);
   }
-  // The entry check over what is now the registry: the derived entries as derived, every other as on disk.
+  // The entry and hostile checks over what is now the registry: the derived entries as derived, every other as on disk.
   const fresh = new Map(derived.map((d) => [d.dungeon.id, { dungeon: d.dungeon, scenario: d.scenario }]));
-  printEntries(checkEntries(sources, DUNGEONS.filter((d) => args.ids.length === 0 || args.ids.includes(d.id)).map((d) => fresh.get(d.id) ?? { dungeon: d, scenario: scenarioOf(d.staged) })));
+  const now = DUNGEONS.filter((d) => args.ids.length === 0 || args.ids.includes(d.id)).map((d) => fresh.get(d.id) ?? { dungeon: d, scenario: scenarioOf(d.staged) });
+  printEntries(checkEntries(sources, now));
+  const hostileFails = printHostiles(checkHostiles(sources, now, (id) => OVERRIDES.find((o) => o.id === id)?.hostiles), sources.skippedSpawnUpdates?.() ?? 0);
   if (args.check) {
     for (const f of changed) console.log(`would change ${f.path}`);
     console.log(changed.length ? `${changed.length} file(s) would change` : "no change");
-    return changed.length ? 1 : 0;
+    return changed.length || hostileFails ? 1 : 0;
   }
   for (const f of changed) {
     mkdirSync(dirname(join(ROOT, f.path)), { recursive: true });

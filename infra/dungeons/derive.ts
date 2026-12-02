@@ -11,9 +11,10 @@ import type { Dungeon } from "../../runner/src/dungeons";
 import type { Position, Scenario } from "../fixtures/scenarios";
 import { doorFloor, judgeSpot } from "./entry-check";
 import { facing, insideTrigger, type Point, type TriggerVolume } from "./geometry";
-import { PARTY_LEVELS } from "../fixtures/loadouts";
+import { LOADOUTS, PARTY_LEVELS } from "../fixtures/loadouts";
 import { BRACKET_LEVELS, isBracketLevel } from "../fixtures/brackets";
-import { RAID_LEVEL } from "../fixtures/raid-loadouts";
+import { BRACKET_LOADOUTS } from "../fixtures/bracket-loadouts";
+import { RAID_LEVEL, RAID_LOADOUTS } from "../fixtures/raid-loadouts";
 import type { DungeonOverride, Homebind } from "./overrides";
 import type { Sources, TriggerRow } from "./sources";
 import { renderCampaign } from "./template";
@@ -38,8 +39,23 @@ export const SPOT_LIFT = 0.3;
 /** The highest minimum average item level the raid kit (226-232) is held to clear with room. */
 export const KIT_ITEM_LEVEL = 220;
 
-/** `unvouched`: why no floor holds spots from which a plain move of the door's centre enters, where none does (the entry check's to report, never the campaign's). */
-export type Derived = { dungeon: Dungeon; scenario: Scenario; campaign: CampaignDefinition; flags: string[]; unvouched?: string };
+/**
+ * How much further than the first try the floor search reaches for spots clear of hostile creatures
+ * (`hostiles.ts`): the staging still stands within a short walk of the door, as the objective says.
+ */
+export const HOSTILE_WIDEN: readonly number[] = [10, 20, 30];
+
+/** Every race a staged party is made of: the levelling, bracket and raid loadouts' (Human and Dwarf). */
+export const STAGED_RACES: readonly number[] = [
+  ...new Set([...Object.values(LOADOUTS), ...Object.values(BRACKET_LOADOUTS).flatMap((b) => Object.values(b)), ...Object.values(RAID_LOADOUTS)].map((l) => l.race)),
+].sort((a, b) => a - b);
+
+/**
+ * `unvouched`: why no floor holds spots from which a plain move of the door's centre enters, where none does (the
+ * entry check's to report, never the campaign's). `hostile`: why no floor within reach holds spots clear of the
+ * creatures that would attack a staged member (the hostile check's to report).
+ */
+export type Derived = { dungeon: Dungeon; scenario: Scenario; campaign: CampaignDefinition; flags: string[]; unvouched?: string; hostile?: string };
 
 export class DeriveError extends Error {}
 
@@ -76,8 +92,10 @@ function nearestWithin(hs: readonly number[], z: number, within: number): number
  * landing first and 3y or more apart. `blocked` names the trigger a point is
  * too near, or null; `enters`, when given, says whether a member standing at
  * a point enters with one plain move of the door's centre (`entry-check.ts`),
- * and a point it refuses is no spot. `radius` widens the search. Throws when
- * the floor holds fewer than `count`.
+ * and a point it refuses is no spot; `clear`, when given, says whether a member
+ * standing there is out of every hostile creature's reach (`hostiles.ts`), and
+ * `turnedAway` counts the points it refused. `radius` widens the search.
+ * Throws when the floor holds fewer than `count`.
  */
 export function placeSpots(
   o: DungeonOverride,
@@ -85,7 +103,7 @@ export function placeSpots(
   anchor: Point,
   count: number,
   blocked: (p: Point) => number | null,
-  opts: { enters?: (p: Point) => boolean; radius?: number; what?: string } = {},
+  opts: { enters?: (p: Point) => boolean; clear?: (p: Point) => boolean; radius?: number; what?: string; turnedAway?: { count: number } } = {},
 ): Point[] {
   const what = opts.what ?? "the way out's landing";
   const under = meshAt(anchor.x, anchor.y) ?? fail(o, `no navmesh tile under ${what} ${fmt(anchor)}`);
@@ -119,11 +137,16 @@ export function placeSpots(
     if (picked.length === count) break;
     if (!picked.every((p) => dist2(p, c) >= SPOT_SPACING)) continue;
     // Judged where the member will stand, as the scenario records it.
-    if (opts.enters && !opts.enters({ x: r1(c.x), y: r1(c.y), z: r1(c.z + SPOT_LIFT) })) continue;
+    const stand = { x: r1(c.x), y: r1(c.y), z: r1(c.z + SPOT_LIFT) };
+    if (opts.clear && !opts.clear(stand)) {
+      if (opts.turnedAway) opts.turnedAway.count++;
+      continue;
+    }
+    if (opts.enters && !opts.enters(stand)) continue;
     picked.push({ x: c.x, y: c.y, z: c.z });
   }
   if (picked.length < count)
-    fail(o, `the floor round ${what} ${fmt(anchor)} holds ${picked.length} spots ${SPOT_SPACING}y apart with mesh on every side and clear of the triggers${opts.enters ? ", from which one plain move of the door's centre enters" : ""}, for ${count} members`);
+    fail(o, `the floor round ${what} ${fmt(anchor)} holds ${picked.length} spots ${SPOT_SPACING}y apart with mesh on every side and clear of the triggers${opts.turnedAway?.count ? " and of hostile creatures" : ""}${opts.enters ? ", from which one plain move of the door's centre enters" : ""}, for ${count} members`);
   return picked.map((p) => ({ x: r1(p.x), y: r1(p.y), z: r1(p.z + SPOT_LIFT) }));
 }
 
@@ -314,29 +337,80 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
   const blocked = (p: Point) => near.find(({ v }) => insideTrigger(v, p, TRIGGER_MARGIN))?.t.id ?? null;
   const nav = s.navGraph?.(door.map) ?? null;
   const enters = nav ? (p: Point) => judgeSpot(nav, doorVolume, p).ok : undefined;
+  // Where the world's spawns are read (the generator), a spot must also stand clear of every creature that would
+  // attack a member there while the party is staged (hostiles.ts), unless the overrides accept the door as it is.
+  const threats = s.threats ? (p: Point) => s.threats!(door.map, level, STAGED_RACES, p) : undefined;
+  const clear = threats && !o.hostiles ? (p: Point) => threats(p).length === 0 : undefined;
+  const reach = ("radius" in doorVolume ? doorVolume.radius : Math.hypot(doorVolume.box.length, doorVolume.box.width) / 2) + TRIGGER_MARGIN + SEARCH_RADIUS;
+  const turnedAway = { count: 0 };
+  // The landing's floor, else the floor under the door, each searched `widen` yards further than the first try.
+  const attempt = (withClear: boolean, widen: number): { spots: Point[]; at: Point; moved: string | null } => {
+    const c = withClear ? clear : undefined;
+    try {
+      return { spots: placeSpots(o, meshAt, anchor, members, blocked, { enters, clear: c, turnedAway, ...(widen ? { radius: SEARCH_RADIUS + widen } : {}) }), at: anchor, moved: null };
+    } catch (caught) {
+      if (!enters || !(caught instanceof DeriveError)) throw caught;
+      // Why the landing's floor holds too few: the clearance's, only when the floor holds enough without it.
+      let e: DeriveError = caught;
+      if (c) {
+        try {
+          placeSpots(o, meshAt, anchor, members, blocked, { enters, ...(widen ? { radius: SEARCH_RADIUS + widen } : {}) });
+        } catch (plain) {
+          if (!(plain instanceof DeriveError)) throw plain;
+          e = plain;
+        }
+      }
+      const floor = doorFloor(nav!, doorVolume);
+      try {
+        if (!floor) throw new DeriveError(`a plain move of trigger ${door.id}'s centre reaches no polygon within 7y of it`);
+        const spots = placeSpots(o, meshAt, floor, members, blocked, { enters, clear: c, turnedAway, radius: reach + widen, what: `the floor under trigger ${door.id}` });
+        return { spots, at: floor, moved: e.message.replace(/^[^:]*: /, "") };
+      } catch (f) {
+        if (!(f instanceof DeriveError)) throw f;
+        throw new DeriveError(`${o.id} (map ${o.map}): ${e.message.replace(/^[^:]*: /, "")}; and ${f.message.replace(/^[^:]*: /, "")}`);
+      }
+    }
+  };
   let spots: Point[];
   let spotsAt = anchor;
   let moved: string | null = null;
   let unvouched: string | null = null;
-  try {
-    spots = placeSpots(o, meshAt, anchor, members, blocked, { enters });
-  } catch (e) {
-    if (!enters || !(e instanceof DeriveError)) throw e;
-    const floor = doorFloor(nav!, doorVolume);
-    const reach = ("radius" in doorVolume ? doorVolume.radius : Math.hypot(doorVolume.box.length, doorVolume.box.width) / 2) + TRIGGER_MARGIN + SEARCH_RADIUS;
+  let hostile: string | null = null;
+  let widened = 0;
+  let placed: { spots: Point[]; at: Point; moved: string | null } | null = null;
+  let why = "";
+  for (const widen of clear ? [0, ...HOSTILE_WIDEN] : [0]) {
     try {
-      if (!floor) throw new DeriveError(`a plain move of trigger ${door.id}'s centre reaches no polygon within 7y of it`);
-      spots = placeSpots(o, meshAt, floor, members, blocked, { enters, radius: reach, what: `the floor under trigger ${door.id}` });
-      spotsAt = floor;
-      moved = e.message.replace(/^[^:]*: /, "");
-    } catch (f) {
-      // No floor holds spots a plain move enters from: the door's own geometry, which no spot mends. The spots stand
-      // where they would without the check, and the generator's entry check names the entry.
-      if (!(f instanceof DeriveError)) throw f;
-      spots = placeSpots(o, meshAt, anchor, members, blocked);
-      unvouched = `${e.message.replace(/^[^:]*: /, "")}; and ${f.message.replace(/^[^:]*: /, "")}`;
+      placed = attempt(true, widen);
+      widened = widen;
+      break;
+    } catch (e) {
+      if (!(e instanceof DeriveError)) throw e;
+      why = e.message;
+      // Widen only past spots the hostile clearance turned away; a door no spot enters stays the entry check's.
+      if (!turnedAway.count) break;
     }
   }
+  if (placed) {
+    ({ spots, at: spotsAt, moved } = placed);
+  } else if (clear && turnedAway.count) {
+    // No floor within reach holds spots clear of the hostiles: stand them where they would stand without the
+    // clearance, and the generator's hostile check names the scenario.
+    try {
+      ({ spots, at: spotsAt, moved } = attempt(false, 0));
+      hostile = `no floor within ${SEARCH_RADIUS + HOSTILE_WIDEN.at(-1)!}y of the landing or the door holds ${members} spots clear of the creatures that would attack a member there (${why.replace(/^[^:]*: /, "")})`;
+    } catch (e) {
+      if (!(e instanceof DeriveError)) throw e;
+      spots = placeSpots(o, meshAt, anchor, members, blocked);
+      unvouched = e.message.replace(/^[^:]*: /, "");
+    }
+  } else if (enters) {
+    // No floor holds spots a plain move enters from: the door's own geometry, which no spot mends. The spots stand
+    // where they would without the check, and the generator's entry check names the entry.
+    spots = placeSpots(o, meshAt, anchor, members, blocked);
+    unvouched = why.replace(/^[^:]*: /, "");
+  } else throw new DeriveError(why);
+  const clearNote = widened ? ` The staging spots are searched up to ${widened}y further out than the first try, to stand clear of the creatures that would attack a member staged nearer (infra/dungeons/hostiles.ts).` : "";
   const area = s.areaAt(door.map, spotsAt.x, spotsAt.y) ?? fail(o, `no area in the terrain grid at ${fmt(spotsAt)} on map ${door.map}`);
   const zone = s.zoneOf(area);
   const positions: Position[] = spots.map((p) => ({ map: door.map, zone, ...p, o: facing(p, door) }));
@@ -384,7 +458,8 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     `Map ${o.map} is a ${kind} (Map.dbc instance type ${map.instanceType}); dungeon_access_template ${acc.id} is its ${size}-player normal mode, minimum level ${acc.minLevel}${acc.minAvgItemLevel ? `, minimum average item level ${acc.minAvgItemLevel}` : ""}, with no achievement, quest or item requirement (dungeon_access_requirements has none for it)${kind === "raid" ? ", and the core refuses a player outside a raid group at the door" : ""}. ` +
     bossText +
     spellNote +
-    (overrideNotes.length ? ` ${overrideNotes.join(" ")}` : "");
+    (overrideNotes.length ? ` ${overrideNotes.join(" ")}` : "") +
+    clearNote;
 
   const dungeon = {
     id: o.id,
@@ -436,7 +511,7 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     ...(o.version ? { version: o.version } : {}),
   });
 
-  return { dungeon, scenario, campaign, flags: [...flags, ...(o.notes ?? [])], ...(unvouched ? { unvouched } : {}) };
+  return { dungeon, scenario, campaign, flags: [...flags, ...(o.notes ?? [])], ...(unvouched ? { unvouched } : {}), ...(hostile ? { hostile } : {}) };
 }
 
 /** "a, b and c". */

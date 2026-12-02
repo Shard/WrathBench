@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { derive } from "./derive";
 import { judgeSpot, plainMove } from "./entry-check";
 import type { TriggerVolume } from "./geometry";
+import { threatsAt, type Spawn } from "./hostiles";
 import { NavGraph, closestOnPoly, type NavPoly, type P3 } from "./navgraph";
 import { HOMEBINDS, type DungeonOverride } from "./overrides";
 import type { Sources } from "./sources";
@@ -208,5 +209,37 @@ describe("the generator's spots", () => {
     const d = derive(OVERRIDE, sources([landing]), HOMEBINDS);
     expect(d.scenario.partySpots![0]).toMatchObject({ x: 125, y: 100 });
     expect(d.unvouched).toContain("reaches no polygon within 7y");
+  });
+});
+
+describe("the generator's spots and the creatures near them", () => {
+  // A level-82 brute (the synthetic instance stages at 80) standing by the landing: 20y detection, two levels over,
+  // no wander, so a spot keeps 20 + 2 + 5 = 27y from it.
+  const brute = (over: Partial<Spawn> = {}): Spawn => ({ guid: 1, entry: 9, name: "Test Brute", map: 571, at: { x: 130, y: 100, z: 100 }, path: [], wander: 0, level: 82, detection: 20, faction: 14, unitFlags: 0, flagsExtra: 0, ...over });
+  const near = (spawns: Spawn[]): Sources => ({ ...sources(joined), threats: (_map, level, _races, p) => threatsAt(spawns, p, level) });
+
+  test("stand clear of a hostile creature by the landing, on floor a plain move of the door's centre still enters from", () => {
+    const s = near([brute()]);
+    const d = derive(OVERRIDE, s, HOMEBINDS);
+    const nav = s.navGraph!(571);
+    for (const p of d.scenario.partySpots!) {
+      expect(threatsAt([brute()], p, 80)).toEqual([]);
+      expect(judgeSpot(nav, DOOR, p).ok).toBe(true);
+    }
+    expect(d.hostile).toBeUndefined();
+    expect(d.campaign).toEqual(derive(OVERRIDE, sources(joined), HOMEBINDS).campaign);
+  });
+
+  test("stand where they would without the clearance when the overrides accept the door's hostiles", () => {
+    const d = derive({ ...OVERRIDE, hostiles: "a test" }, near([brute()]), HOMEBINDS);
+    expect(d.scenario.partySpots).toEqual(derive(OVERRIDE, sources(joined), HOMEBINDS).scenario.partySpots);
+    expect(d.hostile).toBeUndefined();
+  });
+
+  test("stand where they would without the clearance, and say so, when no floor within reach is clear", () => {
+    const patrol = brute({ path: [85, 95, 105, 115, 125, 135].flatMap((x) => [80, 100, 120].map((y) => ({ x, y, z: 100 }))) });
+    const d = derive(OVERRIDE, near([patrol]), HOMEBINDS);
+    expect(d.scenario.partySpots).toEqual(derive(OVERRIDE, sources(joined), HOMEBINDS).scenario.partySpots);
+    expect(d.hostile).toStartWith("no floor within 45y of the landing or the door holds 5 spots clear of the creatures");
   });
 });

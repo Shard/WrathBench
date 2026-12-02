@@ -11,7 +11,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseWdbc, type Wdbc } from "../../minimap/src/dbc";
 import { mapFileName } from "../../minimap/src/mapfile";
+import type { Point } from "./geometry";
+import { hostileSpawns, threatsAt, type Spawn, type Threat } from "./hostiles";
 import { NavGraph } from "./navgraph";
+import { loadSpawns, type SpawnSource } from "./spawns";
 import { meshReader } from "./navmesh";
 import { num, readTable, str, type SqlRow } from "./sql";
 import { applyUpdates, type UsedColumns } from "./updates";
@@ -59,6 +62,13 @@ export interface Sources {
   meshAt(map: number, x: number, y: number): number[] | null;
   /** A map's navmesh as a graph (`navgraph.ts`), for the entry check; absent from synthetic sources, which then skip it. */
   navGraph?(map: number): NavGraph;
+  /**
+   * The creatures on a map that would attack a member of `level` and one of `races` standing at a point
+   * (`hostiles.ts`), nearest past its clearance first; absent from synthetic sources, which then skip the check.
+   */
+  threats?(map: number, level: number, races: readonly number[], p: Point): Threat[];
+  /** How many spawn-table updates the hostile check passed over (`spawns.ts`); absent until it has read them. */
+  skippedSpawnUpdates?(): number;
 }
 
 /** The columns the generator uses: an update that sets none of them is skipped. */
@@ -128,6 +138,14 @@ export function loadSources(core: string, client: string): Sources {
 
   const grids = new Map<string, Grid | null>();
   const graphs = new Map<number, NavGraph>();
+  let spawns: SpawnSource | null = null;
+  const hostile = new Map<string, Spawn[]>();
+  const hostilesOn = (map: number, races: readonly number[]): Spawn[] => {
+    spawns ??= loadSpawns(core, client);
+    const key = `${map}:${races.join(",")}`;
+    if (!hostile.has(key)) hostile.set(key, hostileSpawns(spawns.spawns(map), spawns.factions, races));
+    return hostile.get(key)!;
+  };
   const grid = (map: number, x: number, y: number) => {
     const { gx, gy, fx, fy } = gridPos(x, y);
     const file = join(client, "maps", mapFileName(map, gx, gy));
@@ -190,5 +208,7 @@ export function loadSources(core: string, client: string): Sources {
       if (!graphs.has(map)) graphs.set(map, new NavGraph(client, map));
       return graphs.get(map)!;
     },
+    threats: (map, level, races, p) => threatsAt(hostilesOn(map, races), p, level),
+    skippedSpawnUpdates: () => spawns?.skipped ?? 0,
   };
 }

@@ -213,7 +213,11 @@ instance becomes an eval only by the operator's decision and a new id. An
 entry is registered with its staging: its `staged` scenario exists with a
 spot for each member of the group staged there (five, or a raid's size), and
 its `level` is the one the party smokes and every checked-in definition staged
-there use (`infra/dungeons-registry.test.ts`). It also names the trigger
+there use (`infra/dungeons-registry.test.ts`). The generator stands those
+spots out of reach of any creature that would attack a member while the
+party is staged, which takes a few minutes with nobody driving it, and the
+stager refuses to hand a run a member that died meanwhile
+(`infra/dungeons/hostiles.ts`, `infra/fixtures/stage-party.ts`). It also names the trigger
 inside that leads back out (`exit`). The party smokes read their dungeons
 from the registry, so a registered instance is a `--scenario` they take. Ids, coordinates and short names only,
 read from the pinned core's world tables and the client's DBC files, with

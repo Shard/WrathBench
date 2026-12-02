@@ -754,6 +754,9 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
     for (const [, c] of online) await close(c, true);
     await each("logout", async (m) => {
       await waitForNewSave(sql!, befores.get(m.index)!, saveWaitMs);
+      // A member killed while it stood staged is refused, never handed to a run as a ghost.
+      const dead = await deathInDb(sql!, m.guid!);
+      if (dead) throw new StageFailure("logout", `${m.character} died while it was staged (${dead}): a creature near its spot, most likely; nothing is handed to a run`, m.character);
       // That save holds the health of the naked gear login, clamped; the run's login clamps this to the geared maximum.
       await applyStatements(sql!, buildRestedStatements(m.guid!));
     });
@@ -781,6 +784,31 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
     }
     if (ownSql && sql) await sql.close().catch(() => {});
   }
+}
+
+/** The core's `PLAYER_FLAGS_GHOST`: a released spirit. */
+const PLAYER_FLAGS_GHOST = 0x10;
+
+/**
+ * Why a staged member's saved row is dead, or null when it is alive: a ghost,
+ * a body at no health, or a corpse lying somewhere. A member stands online
+ * and undriven for minutes while it is staged, and one that a creature by
+ * its spot killed meanwhile would hand its run a ghost at a graveyard.
+ */
+export function deathOf(row: { playerFlags: number; health: number }, corpse: { posX: number; posY: number; posZ: number; mapId: number } | null): string | null {
+  const ghost = (row.playerFlags & PLAYER_FLAGS_GHOST) !== 0;
+  if (!ghost && row.health > 0 && !corpse) return null;
+  const how = ghost ? "a ghost" : row.health <= 0 ? "dead" : "alive with a corpse";
+  const at = corpse ? `, its corpse on map ${corpse.mapId} at (${corpse.posX.toFixed(1)}, ${corpse.posY.toFixed(1)}, ${corpse.posZ.toFixed(1)})` : "";
+  return `${how}${at}`;
+}
+
+/** `deathOf` for a member's saved row and corpse. */
+async function deathInDb(sql: SQL, guid: number): Promise<string | null> {
+  const rows = (await sql.unsafe(`SELECT playerFlags, health FROM characters WHERE guid = ?`, [guid])) as { playerFlags: number; health: number }[];
+  if (!rows[0]) throw new Error(`character ${guid} vanished`);
+  const corpses = (await sql.unsafe(`SELECT posX, posY, posZ, mapId FROM corpse WHERE guid = ?`, [guid])) as { posX: number; posY: number; posZ: number; mapId: number }[];
+  return deathOf({ playerFlags: Number(rows[0].playerFlags), health: Number(rows[0].health) }, corpses[0] ? { posX: Number(corpses[0].posX), posY: Number(corpses[0].posY), posZ: Number(corpses[0].posZ), mapId: Number(corpses[0].mapId) } : null);
 }
 
 // --------------------------------------------------------------------- CLI

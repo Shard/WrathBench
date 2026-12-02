@@ -8,7 +8,8 @@
  * dungeon").
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { campaignDefinitionSchema } from "../../runner/src/campaign-def";
 import { dungeonById, routeOf } from "../../runner/src/dungeons";
@@ -21,7 +22,7 @@ import { HOMEBINDS, OVERRIDES, type DungeonOverride } from "./overrides";
 import type { Sources } from "./sources";
 import { parseDump } from "./sql";
 import { PARTY80_MEMBERS, PARTY_MEMBERS, RAID10_MEMBERS, renderText } from "./template";
-import { applyStatement, statementsOf, whereOf } from "./updates";
+import { applyStatement, applyUpdates, statementsOf, whereOf } from "./updates";
 
 const ROOT = join(import.meta.dir, "..", "..");
 
@@ -49,6 +50,22 @@ describe("the SQL reader", () => {
 
 describe("the update applier", () => {
   const fresh = () => ({ t: { columns: ["id", "name", "x"], rows: [{ id: 1, name: "a", x: 1 }, { id: 2, name: "b", x: 2 }] } });
+
+  test("over a core's update files: a statement it cannot read fails it, or with a tally is counted and passed over", () => {
+    const core = mkdtempSync(join(tmpdir(), "wb-updates-"));
+    try {
+      mkdirSync(join(core, "data", "sql", "updates", "db_world"), { recursive: true });
+      writeFileSync(join(core, "data", "sql", "updates", "db_world", "2026_01_01_00.sql"), "DELETE FROM `t` WHERE `id` BETWEEN @G AND @G+1;\nUPDATE `t` SET `x` = 9 WHERE `id` = 2;\n");
+      expect(() => applyUpdates(core, fresh(), { t: "all" })).toThrow(/a WHERE of other than ANDed = and IN terms/);
+      const tables = fresh();
+      const skipped = { count: 0 };
+      expect(applyUpdates(core, tables, { t: "all" }, skipped)).toBe(1);
+      expect(skipped.count).toBe(1);
+      expect(tables.t.rows).toEqual([{ id: 1, name: "a", x: 1 }, { id: 2, name: "b", x: 9 }]);
+    } finally {
+      rmSync(core, { recursive: true, force: true });
+    }
+  });
 
   test("splits statements at top-level semicolons, past comments and quoted semicolons", () => {
     expect(statementsOf("-- c; c\nDELETE FROM `t` WHERE `id` = 1;\n/* x; */ UPDATE `t` SET `name` = 'a;b' WHERE `id` = 2;")).toEqual([

@@ -218,11 +218,25 @@ export function updateFiles(core: string): string[] {
   return out;
 }
 
-/** Apply every update to the tables, returning how many statements touched them. */
-export function applyUpdates(core: string, tables: Record<string, { columns: string[]; rows: SqlRow[] }>, used: UsedColumns): number {
+/**
+ * Apply every update to the tables, returning how many statements touched them.
+ * With `skipped`, a statement on one of the tables whose shape is not
+ * understood is counted there and passed over instead of failing: for the
+ * spawn tables the hostile-spawn check reads (`spawns.ts`), whose updates
+ * use session variables, ranges and bit arithmetic the generator's own
+ * tables never do.
+ */
+export function applyUpdates(core: string, tables: Record<string, { columns: string[]; rows: SqlRow[] }>, used: UsedColumns, skipped?: { count: number }): number {
   let n = 0;
   for (const file of updateFiles(core)) {
-    for (const stmt of statementsOf(readFileSync(file, "utf8"))) if (applyStatement(stmt, tables, used, file)) n++;
+    for (const stmt of statementsOf(readFileSync(file, "utf8"))) {
+      try {
+        if (applyStatement(stmt, tables, used, file)) n++;
+      } catch (e) {
+        if (!skipped) throw e;
+        skipped.count++;
+      }
+    }
   }
   return n;
 }
