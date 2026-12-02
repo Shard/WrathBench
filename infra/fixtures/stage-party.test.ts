@@ -31,6 +31,7 @@ import {
   defaultStageRequest,
   groupKind,
   maxMembers,
+  missingKeys,
   parseStageRequest,
   stageParty,
   type RaidLeader,
@@ -275,6 +276,19 @@ describe("the party scenarios' spots", () => {
     for (const d of Object.values(PARTY_DUNGEONS)) expect([d.scenario, checkStageRequest(defaultStageRequest({ party: "p", scenario: d.scenario, level: d.level }))]).toEqual([d.scenario, []]);
     expect(partyDungeon().scenario).toBe("moonbrook-mine");
     expect(() => partyDungeon("nowhere")).toThrow(/no party dungeon for scenario 'nowhere'/);
+  });
+
+  test("a scenario's keys are the leader's, read back off the saved inventory wherever they lie; the members' own scenarios carry none", () => {
+    const keyed = Object.entries(SCENARIOS).filter(([, s]) => ((s as Scenario).keys ?? []).length > 0);
+    expect(keyed.map(([n]) => n)).toContain("blackrock-mountain-depths");
+    for (const [name, s] of keyed) {
+      const keys = (s as Scenario).keys!;
+      expect({ name, missing: missingKeys(keys.map((entry) => ({ entry })), keys) }).toEqual({ name, missing: [] });
+      expect({ name, missing: missingKeys([{ entry: 1 }], keys) }).toEqual({ name, missing: keys });
+      // A member's scenario never carries them: only the leader is given them, by SOAP.
+      expect("keys" in partyScenario(LOADOUTS.tank, [], s as Scenario, 20, 0)).toBe(false);
+    }
+    expect((SCENARIOS["moonbrook-mine"] as Scenario).keys).toBeUndefined();
   });
 });
 

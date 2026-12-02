@@ -262,6 +262,16 @@ export function maxMembers(scenario: string): number {
 }
 
 /**
+ * A scenario's keys the leader's saved inventory does not hold, anywhere in
+ * it (a key lands on the keyring, bag 0 slots 86-117): what the staging read
+ * back after the logout refuses.
+ */
+export function missingKeys(inventory: readonly { entry: number }[], keys: readonly number[]): number[] {
+  const held = new Set(inventory.map((r) => r.entry));
+  return keys.filter((k) => !held.has(k));
+}
+
+/**
  * The group a request's members are formed into: a raid group outside a raid
  * (the core admits only one at a raid's door, `MapMgr::PlayerCannotEnter`),
  * a party everywhere else, whatever the level or the loadouts: a five-member
@@ -739,8 +749,7 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
       await waitForNewSave(sql!, befores.get(m.index)!, saveWaitMs);
     });
     if (keys.length) {
-      const held = new Set((await readInventory(sql, leader.guid!)).map((r) => r.entry));
-      const missing = keys.filter((k) => !held.has(k));
+      const missing = missingKeys(await readInventory(sql, leader.guid!), keys);
       if (missing.length) throw new StageFailure("supplies", `the saved inventory lacks key ${missing.join(", ")} after .additem`, leader.character);
       log(`  ${leader.character} carries ${keys.length === 1 ? "key" : "keys"} ${keys.join(", ")}`);
     }

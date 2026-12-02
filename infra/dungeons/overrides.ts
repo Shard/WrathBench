@@ -257,7 +257,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     place: "in Dun Morogh",
     from: "Dun Morogh",
     optional: [{ entry: 7361, why: "Grubbis is not spawned: Blastmaster Emi Shortfuse's escort summons him (instance_gnomeregan.cpp TYPE_GRUBBIS)" }],
-    notes: ["The Final Chamber (142207) before Mekgineer Thermaplugg is scripted (gnomeregan.h), no key; the Workshop Door (90858, the Workshop Key or lockpicking 150) is the back door's, off the front route."],
+    notes: ["The Final Chamber (142207) before Mekgineer Thermaplugg is lock type 10, Quick Open (LockType.dbc): any member opens it, no key. The Workshop Door (90858, the Workshop Key or lockpicking 150) is the back door's, off the front route."],
   },
   {
     id: "razorfen-kraul",
@@ -292,7 +292,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "tirisfal-armory",
     place: "in Tirisfal Glades",
     from: "Tirisfal Glades",
-    keys: [{ item: 7146, why: "Herod's Door inside (101854) and the Armory Door outside (101851, which the spots stand past) are locked to The Scarlet Key or lockpicking 175, and the key is the Library's reward a player brings" }],
+    keys: [{ item: 7146, why: "Herod's Door inside (101854) and the Armory Door outside (101851, which the spots stand past) are locked to The Scarlet Key or lockpicking 175, as a player who has been there holds it" }],
   },
   {
     id: "scarlet-monastery-cathedral",
@@ -302,7 +302,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "tirisfal-cathedral",
     place: "in Tirisfal Glades",
     from: "Tirisfal Glades",
-    keys: [{ item: 7146, why: "the Chapel Door inside (104591) and the Cathedral Door outside (101850, which the spots stand past) are locked to The Scarlet Key or lockpicking 175, and the key is the Library's reward a player brings" }],
+    keys: [{ item: 7146, why: "the Chapel Door inside (104591) and the Cathedral Door outside (101850, which the spots stand past) are locked to The Scarlet Key or lockpicking 175, as a player who has been there holds it" }],
     notes: ["High Inquisitor Whitemane's door (104600) opens when Scarlet Commander Mograine falls (smart_scripts on Whitemane, data 0 1); she then joins and raises him."],
   },
   {
@@ -319,7 +319,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     place: "in Loch Modan",
     from: "Loch Modan",
     notes: [
-      "The Temple Doors (124367 and others, lock type 10) open by script: the Stone Keepers' deaths open 124367 (smart_scripts); Archaedas wakes at his altar. The Keystone (124371) asks the Staff of Prehistoria and is off the route.",
+      "The Temple Doors 124368 and 141869 and the Echomok Door are lock type 10, Quick Open (LockType.dbc), which any member opens; 124367 opens when the Stone Keepers die (smart_scripts), and the Ancient Vault (124369) by script; Archaedas wakes at his altar. The Keystone (124371) asks the Staff of Prehistoria and is off the route.",
     ],
   },
   {
@@ -329,7 +329,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     place: "in Tanaris",
     from: "Tanaris",
     optional: [{ entry: 7273, why: "Gahz'rilla is not spawned: the gong summons it with the Mallet of Zul'Farrak, which staging does not give (instance_zulfarrak.cpp DATA_GAHZRILLA)" }],
-    notes: ["The troll cages (141070-141074) ask the Executioner's Key (go_troll_cage) and are off the end's route."],
+    notes: ["Chief Ukorz Sandscalp is past the pyramid event: the troll cages (141070-141074) take the Executioner's Key (go_troll_cage), which the Sandfury Executioner on the pyramid always drops (creature_loot_template 7274); freeing the prisoners starts the stairs event, and Weegli's Armed Barrel opens the End Door (146084, smart_scripts 141612). Nothing is staged for it."],
   },
   {
     id: "maraudon",
@@ -365,7 +365,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     place: "in Blackrock Mountain",
     from: "Blackrock Mountain",
     extra: [{ entry: 9018, before: 9025, why: "High Interrogator Gerstahn, the Detention Block's (LFGDungeons 30), beside the way in" }],
-    keys: [{ item: 11000, why: "the Shadowforge Gates (170559, 170560), the Shadowforge Lock (161460), the East Garrison Door (170570) and the Lyceum (170558) are locked to the Shadowforge Key or lockpicking 250, and the key is the quest reward a player brings back down" }],
+    keys: [{ item: 11000, why: "the Shadowforge Gates (170559, 170560), the Shadowforge Lock (161460), the East Garrison Door (170570) and the Lyceum (170558) are locked to the Shadowforge Key or lockpicking 250, as a player who has been there holds it" }],
     hours: { hours: 6, why: "the operator singled Blackrock Depths out for its size: nineteen encounters and the walk from the Ring of Law up through Shadowforge City to the throne" },
     notes: [
       "Between the door and the Emperor: the Ring of Law's arena gates open with High Justice Grimstone's event; the Shadowforge Gates, the Shadowforge Lock and the Lyceum door take the Shadowforge Key (staged) or lockpicking 250; the Grim Guzzler's Bar Door (170571) takes the Grim Guzzler Key or opens with the bar's event (blackrock_depths.cpp); lighting the Lyceum's two Shadowforge Braziers opens the Golem Room doors (170573, 170574) to Magmus (instance_blackrock_depths.cpp TYPE_LYCEUM), and Magmus' kill opens the Throne Room doors (170575) to the Emperor (TYPE_IRON_HALL). The Seven's tomb doors open and close with their event, off the route; the cell doors (Prison Cell Key) and the Relic Coffer doors are off it too.",
@@ -395,6 +395,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     entrance: { trigger: 1468, why: "the one trigger from Blackrock Mountain, the lower and upper halves' shared door (3728 is from Blackwing Lair); lfg_dungeon_template has no landing for LFGDungeons 44" },
     party: "Map.dbc makes Blackrock Spire a dungeon (instance type 1), so the core asks no raid group at the door, and the finder sends five to Upper Blackrock Spire",
     optional: [{ entry: 10264, why: "Solakar Flamewreath is not spawned: the Rookery's event summons him" }],
+    notes: ["Pyroguard Emberseer's event opens the door out of his hall (175153, boss_pyroguard_emberseer.cpp); General Drakkisath's doors (175946, 175947) are his encounter's (instance_blackrock_spire.cpp DOOR_TYPE_PASSAGE)."],
   },
   {
     id: "dire-maul-east",
@@ -414,7 +415,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "feralas-west",
     place: "in Feralas",
     from: "Feralas",
-    keys: [{ item: 18249, why: "the doors inside the West (177221, 179550) and those from the courtyard into it (177188, 177189, which the spots stand past) are locked to the Crescent Key or lockpicking 300, and the key is the East's drop a player brings" }],
+    keys: [{ item: 18249, why: "the doors inside the West (177221, 179550) and those from the courtyard into it (177188, 177189, which the spots stand past) are locked to the Crescent Key or lockpicking 300, as a player who has been there holds it" }],
     notes: ["Immol'thar's prison stands until its five pylons are shut down (instance_dire_maul.cpp TYPE_PYLONS_STATE)."],
   },
   {
@@ -425,8 +426,11 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "feralas-north",
     place: "in Feralas",
     from: "Feralas",
-    keys: [{ item: 18249, why: "the door from the courtyard into the North (177192) and one inside (179549) are locked to the Crescent Key or lockpicking 300; at the courtyard door the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; the key is the East's drop a player brings" }],
-    notes: ["The Gordok Courtyard Door (177219) takes the Gordok Courtyard Key and the Gordok Inner Door (177217) the Gordok Inner Door Key or lockpicking 200, both dropped inside on the way (smart_scripts set the wing's data as each opens); staging gives neither."],
+    keys: [
+      { item: 18249, why: "the door from the courtyard into the North (177192) and one inside (179549) are locked to the Crescent Key or lockpicking 300; at the courtyard door the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; a player who has been there holds it" },
+      { item: 18266, why: "the Gordok Courtyard Door (177219) takes the Gordok Courtyard Key alone, no lockpicking, and the key drops only by chance from the wing's ogres (creature_loot_template: 22% from a Gordok Brute)" },
+    ],
+    notes: ["The Gordok Inner Door (177217) takes the Gordok Inner Door Key, which Guard Mol'dar always drops (creature_loot_template 14326), or lockpicking 200; it is not staged. Each Gordok door sets the wing's data as it opens (smart_scripts)."],
   },
   {
     id: "scholomance",
@@ -434,9 +438,9 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "caerdarrow-scholomance",
     place: "in Caer Darrow, the Western Plaguelands",
     from: "Caer Darrow",
-    keys: [{ item: 13704, why: "the Scholomance Door outside (174626) is locked to the Skeleton Key or lockpicking 280 (a torch beside it opens it too, smart_scripts 176767); the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; the key is the quest reward a player brings" }],
+    keys: [{ item: 13704, why: "the Scholomance Door outside (174626) is locked to the Skeleton Key or lockpicking 280 (a torch beside it opens it too, smart_scripts 176767); the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; a player who has been there holds it" }],
     optional: [{ entry: 10506, why: "Kirtonos the Herald is not spawned: the instance summons him at the Porch when his event starts (instance_scholomance.cpp DATA_KIRTONOS_THE_HERALD), from an item staging does not give" }],
-    notes: ["Darkmaster Gandling's Shadow Portal sends a member into a side room whose gates close until its guardians die (boss_darkmaster_gandling.cpp); the Viewing Room Door (175167, the Viewing Room Key) is off the route."],
+    notes: ["Darkmaster Gandling, the end, is spawned but unseen until six room bosses' deaths are counted (instance_scholomance.cpp DATA_MINI_BOSSES; boss_darkmaster_gandling.cpp SetVisible); his entrance gate (177374) shuts while he fights, and his Shadow Portal sends a member into a side room whose gates close until its guardians die. The Viewing Room Door (175167, the Viewing Room Key) is off the route."],
   },
   {
     id: "stratholme-main-gate",
@@ -454,8 +458,8 @@ export const OVERRIDES: readonly DungeonOverride[] = [
       exit: 2221,
       why: "no trigger out of map 329 lands near the main gate: its one way out, 2221, is the service entrance's, so the spots stand between the main gate's two triggers, where they land a party on map 329 as on map 0",
     },
-    keys: [{ item: 12382, why: "the King's Square Gates (175352, 175353) and the Service Entrance and Gauntlet gates (175368, 175356, 175357) are locked to the Key to the City or lockpicking 300, and the key is Magistrate Barthilas' drop a player brings" }],
-    notes: ["Balnazzar (10813), the end, is not spawned: Grand Crusader Dathrohan (10812) becomes him mid-fight (smart_scripts Update Entry), so the kill is logged under 10813."],
+    keys: [{ item: 12382, why: "the King's Square Gates (175352, 175353) and the Service Entrance and Gauntlet gates (175368, 175356, 175357) are locked to the Key to the City or lockpicking 300, as a player who has been there holds it" }],
+    notes: ["The Bastion Door (175967), the Hoard Door (175968) and the Hall of the High Command (176194) are lock type 10, Quick Open (LockType.dbc): any member opens them. Balnazzar (10813), the end, is not spawned: Grand Crusader Dathrohan (10812) becomes him mid-fight (smart_scripts Update Entry), so the kill is logged under 10813."],
   },
   {
     id: "stratholme-service-entrance",
@@ -465,7 +469,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "plaguelands-service",
     place: "in the Eastern Plaguelands",
     from: "the Eastern Plaguelands",
-    keys: [{ item: 12382, why: "the Service Entrance Gate (175368) beside the landing and the Gauntlet Gates (175356, 175357) are locked to the Key to the City or lockpicking 300, and the key is Magistrate Barthilas' drop a player brings" }],
+    keys: [{ item: 12382, why: "the Service Entrance Gate (175368) beside the landing and the Gauntlet Gates (175356, 175357) are locked to the Key to the City or lockpicking 300, as a player who has been there holds it" }],
     notes: ["Baron Rivendare's door opens once the three ziggurat lords (Baroness Anastari, Nerub'enkan, Maleki the Pallid) and Ramstein the Gorger are dead (instance_stratholme.cpp); the Baron's ultimatum is a timer, not an end."],
   },
 
@@ -479,8 +483,8 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "hellfire-halls",
     place: "in Hellfire Peninsula",
     from: "Hellfire Peninsula",
-    keys: [{ item: 28395, why: "the Shattered Halls door outside (184912) is locked to the Shattered Halls Key or lockpicking 350 (a lever, 183517, opens it from the portal's side); the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; the key is the quest reward a player brings" }],
-    notes: ["The Grand Warlock Chamber doors (182539, 182540) are scripted around Nethekurse (shattered_halls.h)."],
+    keys: [{ item: 28395, why: "the Shattered Halls door outside (184912) is locked to the Shattered Halls Key or lockpicking 350 (a lever, 183517, opens it from the portal's side); the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; a player who has been there holds it" }],
+    notes: ["The Grand Warlock Chamber doors (182539, 182540) open with Grand Warlock Nethekurse's death (instance_shattered_halls.cpp DOOR_TYPE_PASSAGE)."],
   },
   { id: "slave-pens", map: 547, name: "The Slave Pens", staged: "zangarmarsh-pens", place: "in the Coilfang Reservoir, Zangarmarsh", from: "the Coilfang Reservoir" },
   { id: "underbog", map: 546, name: "The Underbog", staged: "zangarmarsh-underbog", place: "in the Coilfang Reservoir, Zangarmarsh", from: "the Coilfang Reservoir" },
@@ -503,7 +507,8 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "terokkar-labyrinth",
     place: "in Auchindoun, Terokkar Forest",
     from: "Auchindoun",
-    keys: [{ item: 27991, why: "the Shadow Labyrinth door outside (183294) is locked to the Shadow Labyrinth Key or lockpicking 350 (a lever, 183518, beside it); the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; the key is the quest reward a player brings" }],
+    notes: ["The Refectory Door (183296) opens with Blackheart the Inciter's death and the Screaming Hall Door (183295) with Grandmaster Vorpil's, the way to Murmur (instance_shadow_labyrinth.cpp)."],
+    keys: [{ item: 27991, why: "the Shadow Labyrinth door outside (183294) is locked to the Shadow Labyrinth Key or lockpicking 350 (a lever, 183518, beside it); the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; a player who has been there holds it" }],
   },
   { id: "mechanar", map: 554, name: "The Mechanar", staged: "netherstorm-mechanar", place: "on Tempest Keep's platforms, Netherstorm", from: "Netherstorm" },
   { id: "botanica", map: 553, name: "The Botanica", staged: "netherstorm-botanica", place: "on Tempest Keep's platforms, Netherstorm", from: "Netherstorm" },
@@ -514,8 +519,8 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "netherstorm-arcatraz",
     place: "on Tempest Keep's platforms, Netherstorm",
     from: "Netherstorm",
-    keys: [{ item: 31084, why: "the Arcatraz door outside (184320) is locked to the Key to the Arcatraz or lockpicking 350; the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; the key is the quest reward a player brings" }],
-    notes: ["Harbinger Skyriss (20912), the end, is not spawned: the warden's prison event brings him (arcatraz.h); the end is his kill."],
+    keys: [{ item: 31084, why: "the Arcatraz door outside (184320) is locked to the Key to the Arcatraz or lockpicking 350; the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; a player who has been there holds it" }],
+    notes: ["The Containment Core Security Fields open with Dalliah the Doomsayer's death (184319) and Wrath-Scryer Soccothrates' (184318) (arcatraz.h). Harbinger Skyriss (20912), the end, is not spawned: the warden's prison event brings him after five stasis pods' waves (183961-183965); the end is his kill."],
   },
   {
     id: "magisters-terrace",
@@ -524,6 +529,6 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "queldanas-terrace",
     place: "on the Isle of Quel'Danas",
     from: "the Isle of Quel'Danas",
-    notes: ["The three gates on the way (187766, 187764, 187765, lock type 10) and the bosses' doors (magisters_terrace.h) open by script as the bosses fall."],
+    notes: ["The bosses' doors (magisters_terrace.h: Selin's, Vexallus', Delrissa's, Kael'thas') open by script as the bosses fall. Three gates on the map (187766, 187764, 187765) are Quick Open (lock type 10) but flagged locked and named by no script: the smokes and the first probe show whether one stands on the route."],
   },
 ];
