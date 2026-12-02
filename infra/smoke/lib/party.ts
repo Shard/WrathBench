@@ -319,6 +319,24 @@ export async function walkTo(c: WrathClient, target: { x: number; y: number; z: 
   return last!;
 }
 
+/**
+ * Walk out through the exit trigger: a walk to its centre (`walkTo`), and
+ * when that ends `path_incomplete` one more move, of the `reachedPos` it
+ * names, as an agent answered so moves on. The centre can lie on a closed
+ * island of the mesh with the reachable floor past the module's 7y
+ * (PROTOCOL.md, `arrived`): by Razorfen Downs' way out 7.8y off and by the
+ * Sunken Temple's 9.5y, both inside the trigger, so the move onto that floor
+ * stands in it and is transferred. Still a walk out only when it ends
+ * `transferred`; the caller judges where to.
+ */
+export async function walkOut(c: WrathClient, exit: { x: number; y: number; z: number }, log: (s: string) => void): Promise<MoveResult> {
+  const r = await walkTo(c, exit, log);
+  if (r.ok || r.status !== "path_incomplete" || !r.reachedPos) return r;
+  const on = await c.moveTo(r.reachedPos, { timeout: 120_000 });
+  log(`    then to where the mesh got, ${fmt(r.reachedPos)}: ${on.status}${on.ok && on.status === "transferred" ? ` to map ${on.to.map}` : ""}`);
+  return on;
+}
+
 /** Delete the members' characters through the module, failures logged, never thrown (a `finally`). */
 export async function deleteMembers(base: string, secret: string | undefined, party: readonly PartyMember[], tag: string, log: (s: string) => void): Promise<void> {
   for (const m of party) {

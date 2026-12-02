@@ -28,7 +28,7 @@ import { stageParty } from "../fixtures/stage-party";
 import { MODULE_SECRET } from "./lib/auth";
 import { moduleBase } from "./lib/module";
 import { fmt } from "./lib/geo";
-import { deleteMembers, loginMember, membersOf, partySmokeArgs, smokeRequest, walkTo } from "./lib/party";
+import { deleteMembers, loginMember, membersOf, partySmokeArgs, smokeRequest, walkOut } from "./lib/party";
 import { stampedLog } from "./lib/report";
 
 const BASE = moduleBase();
@@ -92,10 +92,11 @@ try {
   if (missing().length) throw new Error(`not one instance: ${missing().join("; ")}`);
   log(`PASS same instance: every member sees the other ${party.length - 1} inside`);
 
-  // Out again, together, through the exit trigger.
+  // Out again, together, through the exit trigger: its centre, and where the
+  // mesh got when the centre is off the floor the landing reaches (walkOut).
   await Promise.all(
     party.map(async (m, i) => {
-      const r = await walkTo(clients[i]!, dungeon.exit, (s) => log(`  ${m.character}:${s}`));
+      const r = await walkOut(clients[i]!, dungeon.exit, (s) => log(`  ${m.character}:${s}`));
       if (!(r.ok && r.status === "transferred" && r.to.map === dungeon.entrance.map)) throw new Error(`${m.character}'s walk out ended ${r.status}`);
     }),
   );

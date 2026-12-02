@@ -14,8 +14,9 @@ import { RAID_LOADOUTS, type RaidLoadoutId } from "./fixtures/raid-loadouts";
 import { SCENARIOS, type Scenario } from "./fixtures/scenarios";
 import { openEventStream, waitForEvent } from "./smoke/lib/events";
 import { moduleAction, moduleRequest, moduleSession } from "./smoke/lib/module";
-import { PARTY_DUNGEONS, membersOf, notRested, partyDungeon, partySmokeArgs, ridingProblems, smokeRequest } from "./smoke/lib/party";
+import { PARTY_DUNGEONS, membersOf, notRested, partyDungeon, partySmokeArgs, ridingProblems, smokeRequest, walkOut } from "./smoke/lib/party";
 import { checks, stampedLog, taggedLog } from "./smoke/lib/report";
+import type { WrathClient } from "@wrathbench/sdk";
 
 let printed: string[] = [];
 let spy: ReturnType<typeof spyOn>;
@@ -218,5 +219,53 @@ describe("a staged member's riding at login", () => {
     expect(ridingProblems(BRACKET_LOADOUTS[70].paladin, skills(225), new Set([34090, 23238, 32235]))).toEqual([]);
     expect(ridingProblems(BRACKET_LOADOUTS[65].paladin, () => undefined, new Set())).toEqual([]);
     expect(ridingProblems(LOADOUTS.tank, () => undefined, new Set())).toEqual([]);
+  });
+});
+
+describe("the walk out of a party smoke's dungeon", () => {
+  type P = { x: number; y: number; z: number };
+  /** A client whose moves answer in turn from `answers`, standing at `at`, recording each point it is asked to move to. */
+  function client(at: P, answers: Record<string, unknown>[]) {
+    const asked: P[] = [];
+    const c = {
+      state: { self: { position: { value: at } } },
+      moveTo: async (p: P) => {
+        asked.push(p);
+        return answers.shift()!;
+      },
+    } as unknown as WrathClient;
+    return { c, asked };
+  }
+  const here = { x: 2592.6, y: 1107.5, z: 51.3 };
+  const exit = { id: 444, x: 2593.9, y: 1124.6, z: 56.2 };
+  const reached = { x: 2593.9, y: 1119.2, z: 50.3 };
+
+  test("a centre the mesh does not reach: one more move, of where it got, which the trigger transfers", async () => {
+    const { c, asked } = client(here, [
+      { ok: false, status: "path_incomplete", reachedPos: reached },
+      { ok: true, status: "transferred", to: { map: 1, x: -4658, y: -2526, z: 81 } },
+    ]);
+    const lines: string[] = [];
+    const r = await walkOut(c, exit, (l) => lines.push(l));
+    expect(asked).toEqual([exit, reached]);
+    expect(r).toMatchObject({ ok: true, status: "transferred", to: { map: 1 } });
+    expect(lines.at(-1)).toContain("then to where the mesh got, (2593.9, 1119.2, 50.3): transferred to map 1");
+  });
+
+  test("the follow-up's own verdict when it does not transfer, and no follow-up for any other verdict", async () => {
+    const short = client(here, [
+      { ok: false, status: "path_incomplete", reachedPos: reached },
+      { ok: true, status: "arrived" },
+    ]);
+    expect(await walkOut(short.c, exit, () => {})).toMatchObject({ status: "arrived" });
+    const off = client(here, [{ ok: false, status: "target_off_mesh", nearest: null }]);
+    expect(await walkOut(off.c, exit, () => {})).toMatchObject({ status: "target_off_mesh" });
+    expect(off.asked).toEqual([exit]);
+    const bare = client(here, [{ ok: false, status: "path_incomplete" }]);
+    expect(await walkOut(bare.c, exit, () => {})).toMatchObject({ status: "path_incomplete" });
+    expect(bare.asked).toHaveLength(1);
+    const through = client(here, [{ ok: true, status: "transferred", to: { map: 1 } }]);
+    expect(await walkOut(through.c, exit, () => {})).toMatchObject({ status: "transferred" });
+    expect(through.asked).toHaveLength(1);
   });
 });
