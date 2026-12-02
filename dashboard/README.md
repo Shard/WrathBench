@@ -593,11 +593,8 @@ graveyard and all of them over each other say nothing about the one being
 watched (a kill does not cut it: the way on is new ground). Live, the bar is
 the boss the characters on the map have targeted, and a boss among the units
 in view (by its guid's entry, against the registry) is a larger dot in the
-warning colour, named at any zoom the layer is drawn at. Pips that would draw
-over each other inside an instance are fanned out round the spot they share
-(`spreadStacked`), each tied to where it stands by a thin line and named
-outward, because a raid stacks ten characters on a yard and ten rings on one
-point read as none; a tap picks a pip where it was drawn. And a resize keeps
+warning colour, named at any zoom the layer is drawn at. How stacked pips are
+drawn is the reader's choice, below. And a resize keeps
 what was at the stage's centre there: a fit made before a phone's sidebar
 filled in used to leave the party behind the play strip. A replay has no
 units (the ring is live-only by the session format), so its boss pin is drawn
@@ -607,6 +604,31 @@ and the boss of the fight under way is drawn there as it is live, larger than
 any unit, named, with its health as an arc round it, hollow for a few seconds
 once killed (`bossPinAt`). A record from before `target.at` places none and
 draws as it did.
+
+**Settings** are the reader's own, behind the gear beside the status badge
+(`components/SettingsButton.tsx`, `lib/settings.ts`): kept in this browser's
+`localStorage` and nowhere else, applied as they are flipped, and the defaults
+wherever storage is blocked. Three, on both builds:
+
+- *spread overlapping pins*, off by default so every pip is drawn where the
+  character stands: inside an instance, pips that would draw over each other
+  are fanned out round the spot they share (`spreadStacked`), each tied to
+  where it stands by a thin line and named outward, because a raid stacks ten
+  characters on a yard; a tap picks a pip where it was drawn.
+- *shrink pins close together*, on by default: each pip is scaled by how near
+  its nearest neighbour is drawn (`proximityScale`), from full size where they
+  would just touch down to half where they stand on each other, puck, ring,
+  name and heading together, on every map. With both on, the fan is laid out
+  for pips at half size, so it stays tight round the spot.
+- *class colour health bars*, off by default: the selected character's health
+  bar in the sidebar and the health rings on the map in the client's class
+  colour (`--class-<id>`) instead of green, the ring on the bar's dark track
+  so a priest's white still reads on the light theme. The class is the
+  reading's own live, and in a replay a single run's detail or a party
+  member's listing row; a fan-out character carries none and keeps the green.
+
+The map zooms in to scale 16 (about 7.7 pixels to the yard), a double tap past
+where it used to stop; every tile is upscaled long before that.
 
 **A run of more than a day can be zoomed**: the wheel or a pinch over the bar,
 or the two buttons, about the time under the pointer, down to ten minutes

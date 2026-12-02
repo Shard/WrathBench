@@ -18,7 +18,12 @@ import { GRID, LOD_MAX, type LodLayer, TILED_MAPS, TILE_PX, TILE_SIZE, lodGrid, 
 import { effortLabel, modelDisplay } from "./format";
 
 export const MIN_SCALE = 0.01;
-export const MAX_SCALE = 8;
+/**
+ * The closest zoom: a double tap past the old 8, about 7.7 screen pixels to the
+ * yard. Every tile is upscaled long before this (a native tile is 1:1 at scale
+ * 1), so it buys room around a stacked party rather than ground detail.
+ */
+export const MAX_SCALE = 16;
 
 /** How stale a reading may be before its pip is drawn dimmed. */
 export const STALE_MS = 120_000;
@@ -570,6 +575,42 @@ function hueOf(runId: string): number {
 
 export function colorOf(runId: string): string {
   return `hsl(${hueOf(runId)} 70% 60%)`;
+}
+
+/** The smallest a pin is drawn when others crowd it: half its size, and never less. */
+export const PIN_SCALE_MIN = 0.5;
+
+/**
+ * A pin's scale from how far its nearest neighbour is on screen: 1 from `full`
+ * pixels apart, `PIN_SCALE_MIN` from half that and closer, and a smoothstep
+ * between, so a pin shrinks gradually as another walks up to it and never
+ * jumps. With `full` the distance at which the two would just touch at full
+ * size, two pins at the floor are still clear of each other: at half the
+ * distance each is half the size.
+ */
+export function proximityScale(d: number, full: number): number {
+  if (!(full > 0) || !(d < full)) return 1;
+  const lo = full * PIN_SCALE_MIN;
+  if (d <= lo) return PIN_SCALE_MIN;
+  const u = (d - lo) / (full - lo);
+  return PIN_SCALE_MIN + (1 - PIN_SCALE_MIN) * u * u * (3 - 2 * u);
+}
+
+/**
+ * Each pin's scale among the others (`proximityScale` against its nearest
+ * neighbour): `r` is how far the pin reaches from its centre at full size,
+ * ring included, and `margin` the clear pixels wanted between two reaches.
+ */
+export function proximityScales(points: readonly { sx: number; sy: number; r: number }[], margin: number): number[] {
+  return points.map((p, i) => {
+    let s = 1;
+    for (let j = 0; j < points.length; j++) {
+      if (j === i) continue;
+      const q = points[j]!;
+      s = Math.min(s, proximityScale(Math.hypot(p.sx - q.sx, p.sy - q.sy), p.r + q.r + margin));
+    }
+    return s;
+  });
 }
 
 /* --- the renderer's pip state, kept pure so Solid never has to own it --- */

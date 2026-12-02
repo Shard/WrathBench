@@ -37,7 +37,7 @@ page threw or a state was not reached.
 | `map-party-fight` | a party's replay inside an instance, mid-fight: the health rings, two members down, the boss bar |
 | `map-party-wipe` | the same party just after its wipe: every pip crossed, the result on the bar |
 | `map-party-second` | the pull after it: the route drawn from the wipe on, the bar's pull count |
-| `map-raid-fight`, `map-raid-wipe` | private only: a ten-character fan-out raid stacked on one spot, its pips fanned out |
+| `map-raid-fight`, `map-raid-wipe` | private only: a ten-character fan-out raid stacked on one spot, its pips shrunk where they stand (fanned out only with the reader's spread setting on) |
 
 `rig.party` and `rig.raid` carry those runs' ids and moments for a script.
 

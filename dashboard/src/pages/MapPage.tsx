@@ -61,7 +61,7 @@ import { createUrlSync, parseT, withT, type Origin } from "../lib/timeline";
 import { runMarks, startLevelOf, withEncounters } from "@viewer/timeline-marks";
 import { attemptStartAt, encountersOf, partyWipesOf } from "@viewer/encounters";
 import { bossName } from "@runner/dungeons";
-import { RING_LOW, spreadStacked, bossPinAt, bossBarAt, fightClock, healthRing, isBossGuid, isInstanceMap, liveBossBar, ringKey, sameBossBar, type BossBar, type HealthRing } from "../lib/encounters";
+import { RING_LOW, spreadStacked, bossPinAt, bossBarAt, fightClock, healthRing, isBossGuid, isInstanceMap, liveBossBar, ringKey, sameBossBar, type BossBar, type HealthRing, type SpreadPoint } from "../lib/encounters";
 import { UnitFrame } from "@wrathbench/inspector/views";
 import { InventoryPanel } from "@wrathbench/inspector/views";
 import { LiveList } from "../components/LiveList";
@@ -162,6 +162,8 @@ import {
   pipName,
   posesMoved,
   project,
+  proximityScales,
+  PIN_SCALE_MIN,
   MOVE_PX,
   stepPips,
   syncPips,
@@ -186,6 +188,7 @@ import {
 import { positionsAt, runParam } from "../lib/replay";
 import { displayError, logError } from "../lib/errors";
 import { MEMBER_SLOTS, fanoutTrack, groupTrack, loadParty, memberClass, memberToken, partyHref, partyParam, type PartyView } from "../lib/party";
+import { CLASS_IDS, classToken, settings } from "../lib/settings";
 
 const POLL_MS = 5000;
 
@@ -299,6 +302,15 @@ let FLIGHT = "#bfe6ff";
  * its puck, its route, its legend row.
  */
 let MEMBER_COLORS: string[] = ["#e69f00", "#56b4e9", "#cc79a7", "#f0e442", "#009e73", "#d55e00", "#b39ddb", "#e0e0e0", "#a6a63a", "#3f6fe0"];
+/**
+ * The client's class colours by class id, the stylesheet's `--class-<id>`
+ * (`classToken`), read with the rest of the theme: a health ring's fill when
+ * the reader asks for class colours (`lib/settings.ts`). Such a ring runs on
+ * the bar's own dark track (`--bar-track`), as the sidebar's bar does, because
+ * a priest's white on the light theme's pale track would be no ring at all.
+ */
+let CLASS_COLORS = new Map<number, string>();
+let BAR_TRACK = "#0e1013";
 /** Whether the viewer asked for less motion; the glyph is drawn either way. */
 let reduceMotion = false;
 
@@ -704,6 +716,11 @@ export default function MapPage() {
     REST_TINT = get("--xp", "#7b3fd6");
     FLIGHT = get("--flight", "#bfe6ff");
     MEMBER_COLORS = Array.from({ length: MEMBER_SLOTS }, (_, i) => get(memberToken(i), MEMBER_COLORS[i]!));
+    CLASS_COLORS = new Map(CLASS_IDS.flatMap((id) => {
+      const c = get(classToken(id)!, "");
+      return c === "" ? [] : [[id, c] as const];
+    }));
+    BAR_TRACK = get("--bar-track", BAR_TRACK);
     groundRev++;
     needsDraw = true;
   }
@@ -1538,9 +1555,11 @@ export default function MapPage() {
    * The ring round a puck of radius `r`: a full track, the health left drawn
    * over it clockwise from the top (the warning colour once it is low), and
    * for a character that is down the whole ring and a cross over the puck in
-   * the error colour, so a death reads without a number.
+   * the error colour, so a death reads without a number. With `fill` (a
+   * class colour, `classFillOf`) the health left is drawn in it, on the bar's
+   * dark track; low and down read as they do in green.
    */
-  function drawRing(ctx: CanvasRenderingContext2D, sx: number, sy: number, r: number, ring: HealthRing): void {
+  function drawRing(ctx: CanvasRenderingContext2D, sx: number, sy: number, r: number, ring: HealthRing, fill: string | null = null): void {
     const rr = r + RING_GAP;
     const top = -Math.PI / 2;
     ctx.save();
@@ -1551,12 +1570,12 @@ export default function MapPage() {
     ctx.strokeStyle = theme.bg;
     ctx.stroke();
     ctx.lineWidth = RING_W;
-    ctx.strokeStyle = ring.down ? theme.err : theme.line;
+    ctx.strokeStyle = ring.down ? theme.err : fill !== null ? BAR_TRACK : theme.line;
     ctx.stroke();
     if (!ring.down && ring.f !== null && ring.f > 0) {
       ctx.beginPath();
       ctx.arc(sx, sy, rr, top, top + ring.f * Math.PI * 2);
-      ctx.strokeStyle = ring.f < RING_LOW ? theme.warn : theme.hp;
+      ctx.strokeStyle = ring.f < RING_LOW ? theme.warn : (fill ?? theme.hp);
       ctx.stroke();
     }
     if (ring.down) {
@@ -1615,21 +1634,44 @@ export default function MapPage() {
     ctx.restore();
   }
 
-  /** Where each pip was last drawn, for the tap that picks one: a stacked pip is drawn beside where it stands. */
+  /** Where each pip was last drawn, for the tap that picks one: a spread pip is drawn beside where it stands. */
   const pipsDrawn = new Map<string, { sx: number; sy: number }>();
+
+  /** A pip's puck radius at full size: the logo's puck where its logo has decoded, the dot otherwise. */
+  const puckOf = (pip: Pip, on: boolean): number => (logoImageOf(pip.data.model) !== null ? (on ? PUCK_R_SEL : PUCK_R) : on ? DOT_R_SEL : DOT_R);
 
   function drawPips(ctx: CanvasRenderingContext2D, list: Pip[], sel: AgentPosition | null, cursorNow: number | null): void {
     const now = Date.now();
+    const opts = settings();
+    const isOn = (pip: Pip): boolean => sel !== null && pip.runId === sel.runId;
+    const rings = new Map(list.map((pip) => [pip.runId, ringOf(pip, cursorNow)]));
+    /** How far a pip reaches from its centre at full size: its puck, and its ring where it has one. */
+    const reachOf = (pip: Pip): number => puckOf(pip, isOn(pip)) + ((rings.get(pip.runId) ?? null) === null ? 0 : RING_GAP + RING_W);
+    const real = new Map(list.map((pip) => [pip.runId, project(view, pip.x, pip.y)]));
     /*
-     * Inside an instance, pips that would draw over each other are fanned out
-     * round the spot they share (`spreadStacked`), each tied to where it
-     * really stands by a thin line: a raid stacks ten characters on a yard,
-     * and ten rings and names on one point read as none.
+     * With the reader's spread setting on (`lib/settings.ts`), pips inside an
+     * instance that would draw over each other are fanned out round the spot
+     * they share (`spreadStacked`), each tied to where it really stands by a
+     * thin line: a raid stacks ten characters on a yard. With close pins
+     * shrunk too, the fan is laid out for pips at their smallest, so it stays
+     * tight round the spot rather than spreading full-size pucks.
      */
-    const ringed = list.filter((pip) => isInstanceMap(pip.map));
-    const reach = (logoImageOf(ringed[0]?.data.model ?? null) !== null ? PUCK_R : DOT_R_SEL) + RING_GAP + RING_W;
-    const spread = spreadStacked(ringed.map((pip) => project(view, pip.x, pip.y)), 2 * reach + 6);
-    const placed = new Map(ringed.map((pip, i) => [pip.runId, spread[i]!]));
+    const placed = new Map<string, SpreadPoint>();
+    if (opts.spreadPins) {
+      const ringed = list.filter((pip) => isInstanceMap(pip.map));
+      const reach = (logoImageOf(ringed[0]?.data.model ?? null) !== null ? PUCK_R : DOT_R_SEL) + RING_GAP + RING_W;
+      const gap = 2 * reach * (opts.shrinkClose ? PIN_SCALE_MIN : 1) + 6;
+      const spread = spreadStacked(ringed.map((pip) => real.get(pip.runId)!), gap);
+      ringed.forEach((pip, i) => placed.set(pip.runId, spread[i]!));
+    }
+    const drawnAt = (pip: Pip): { sx: number; sy: number } => placed.get(pip.runId) ?? real.get(pip.runId)!;
+    /*
+     * And with close pins shrunk, each pip is scaled by how near its nearest
+     * neighbour is drawn (`proximityScales`), never below half: puck, ring,
+     * name and heading together, round its own centre.
+     */
+    const scales = opts.shrinkClose ? proximityScales(list.map((pip) => ({ ...drawnAt(pip), r: reachOf(pip) })), 4) : list.map(() => 1);
+    const scaleOf = new Map(list.map((pip, i) => [pip.runId, scales[i]!]));
     pipsDrawn.clear();
     // Staleness is against the feed's own clock: the cursor in a replay, where
     // every sample is hours or months old on the wall and none of them is
@@ -1638,25 +1680,30 @@ export default function MapPage() {
     ctx.textBaseline = "middle";
     ctx.font = "12px ui-monospace, monospace";
     for (const pip of list) {
-      const real = project(view, pip.x, pip.y);
       const at = placed.get(pip.runId);
-      const p = at === undefined ? real : { sx: at.sx, sy: at.sy };
+      const from = real.get(pip.runId)!;
+      const p = drawnAt(pip);
       if (p.sx < -60 || p.sy < -30 || p.sx > W + 60 || p.sy > H + 30) continue;
       pipsDrawn.set(pip.runId, p);
       if (at !== undefined && at.moved) {
         ctx.beginPath();
-        ctx.moveTo(real.sx, real.sy);
+        ctx.moveTo(from.sx, from.sy);
         ctx.lineTo(p.sx, p.sy);
         ctx.lineWidth = 1;
         ctx.globalAlpha = 0.6;
         ctx.strokeStyle = theme.dim;
         ctx.stroke();
       }
+      ctx.save();
+      // Everything from here is drawn round (0, 0): the pip's own centre, at its scale.
+      ctx.translate(p.sx, p.sy);
+      const k = scaleOf.get(pip.runId) ?? 1;
+      if (k !== 1) ctx.scale(k, k);
       // A fanned pip on the left of its stack is named on its left, clear of the others.
       const left = at !== undefined && at.side < 0;
       const stale = positionAgeMs(pip.data.ts, ageRef, feedClock) > STALE_MS;
-      const on = sel !== null && pip.runId === sel.runId;
-      const ring = ringOf(pip, cursorNow);
+      const on = isOn(pip);
+      const ring = rings.get(pip.runId) ?? null;
       const out = ring === null ? 0 : RING_GAP + RING_W;
       // A character that is down is drawn faint under its cross; its ring is not.
       const alpha = stale ? 0.4 : 1;
@@ -1671,10 +1718,10 @@ export default function MapPage() {
        * sidebar's swatch are still the run's, not the model's.
        */
       const logo = logoImageOf(pip.data.model);
+      const puck = puckOf(pip, on);
       if (logo !== null) {
-        const r = on ? PUCK_R_SEL : PUCK_R;
         ctx.beginPath();
-        ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2);
+        ctx.arc(0, 0, puck, 0, Math.PI * 2);
         ctx.fillStyle = "#ffffff";
         ctx.fill();
         // A party member's puck is ringed in its own colour: the logo is the
@@ -1685,16 +1732,16 @@ export default function MapPage() {
         ctx.stroke();
         if (member && on) {
           ctx.beginPath();
-          ctx.arc(p.sx, p.sy, r + 3 + out, 0, Math.PI * 2);
+          ctx.arc(0, 0, puck + 3 + out, 0, Math.PI * 2);
           ctx.lineWidth = 1.5;
           ctx.strokeStyle = theme.fg;
           ctx.stroke();
         }
         const s = on ? LOGO_SEL : LOGO;
-        ctx.drawImage(logo, p.sx - s / 2, p.sy - s / 2, s, s);
+        ctx.drawImage(logo, -s / 2, -s / 2, s, s);
       } else {
         ctx.beginPath();
-        ctx.arc(p.sx, p.sy, on ? DOT_R_SEL : DOT_R, 0, Math.PI * 2);
+        ctx.arc(0, 0, puck, 0, Math.PI * 2);
         ctx.fillStyle = colorOf(pip.runId);
         ctx.fill();
         if (on) {
@@ -1703,33 +1750,33 @@ export default function MapPage() {
           ctx.stroke();
         }
       }
-      const puck = logo !== null ? (on ? PUCK_R_SEL : PUCK_R) : on ? DOT_R_SEL : DOT_R;
       ctx.globalAlpha = alpha;
-      if (ring !== null) drawRing(ctx, p.sx, p.sy, puck, ring);
+      if (ring !== null) drawRing(ctx, 0, 0, puck, ring, opts.classHealth ? classFillOf(pip.data) : null);
       const name = pipName(pip.data);
       // Clear of whatever was drawn: the puck is wider than the dot it replaces.
-      const edge = (logo !== null ? (on ? PUCK_R_SEL + 2 : PUCK_R + 2) : DOT_R + 4) + out;
+      const edge = (logo !== null ? puck + 2 : DOT_R + 4) + out;
       // The label chip takes the page's own background and foreground so it
       // stays legible when the viewer flips to the light scheme.
       ctx.fillStyle = theme.bg;
       ctx.globalAlpha = stale ? 0.3 : 0.75;
       const w = ctx.measureText(name).width;
-      const lx = left ? p.sx - edge - w - 6 : p.sx + edge;
-      ctx.fillRect(lx, p.sy - 8, w + 6, 16);
+      const lx = left ? -edge - w - 6 : edge;
+      ctx.fillRect(lx, -8, w + 6, 16);
       ctx.globalAlpha = stale ? 0.4 : 1;
       ctx.fillStyle = theme.fg;
-      ctx.fillText(name, lx + 3, p.sy + 1);
+      ctx.fillText(name, lx + 3, 1);
       // Over the label rather than under it: a character facing east would
       // otherwise lose its heading to its own name.
-      drawHeading(ctx, pip, p.sx, p.sy, puck + out);
+      drawHeading(ctx, pip, 0, 0, puck + out);
       ctx.globalAlpha = 1;
       if (pip.data.reflecting === true) {
         const ph = restPhase(now, reduceMotion);
-        drawRestGlyph(ctx, p.sx + edge - 2, p.sy - 14, {
+        drawRestGlyph(ctx, edge - 2, -14, {
           rise: ph.rise,
           alpha: stale ? ph.alpha * 0.4 : ph.alpha,
         });
       }
+      ctx.restore();
     }
   }
 
@@ -2336,6 +2383,33 @@ export default function MapPage() {
     () => (partyId() === undefined ? runId() : undefined),
     async (id) => await api.run(id).catch(() => null),
   );
+  /*
+   * A character's class, for the class-colour health setting: the live
+   * reading's own, and in a replay off what already rides with it — a single
+   * run's detail, a party member's listing row. A fan-out character carries
+   * none, and keeps the green.
+   */
+  const replayClasses = createMemo(() => {
+    const m = new Map<string, number>();
+    for (const mem of party()?.members ?? []) if (typeof mem.row?.class === "number") m.set(mem.runId, mem.row.class);
+    const d = replayDetail();
+    if (d !== null && d !== undefined && typeof d.run.class === "number") m.set(d.run.runId, d.run.class);
+    return m;
+  });
+  const classOf = (p: AgentPosition): number | null => (typeof p.class === "number" ? p.class : (replayClasses().get(p.runId) ?? null));
+  /** The sidebar health bar's class colour token, with the setting on and a class to colour by; null for the green. */
+  const classHpToken = (p: AgentPosition): string | null => (settings().classHealth ? classToken(classOf(p)) : null);
+  /** A health ring's class colour as the canvas reads it (`CLASS_COLORS`), or null for the green. */
+  function classFillOf(p: AgentPosition): string | null {
+    const c = classOf(p);
+    return c === null ? null : (CLASS_COLORS.get(c) ?? null);
+  }
+  // A settings flip, or a replay's classes landing, is a frame the overlay would not otherwise redraw.
+  createEffect(() => {
+    settings();
+    replayClasses();
+    needsDraw = true;
+  });
   const runOwnMarks = createMemo(() => {
     const t = single();
     const d = replayDetail();
@@ -2878,7 +2952,12 @@ export default function MapPage() {
               </div>
               <Show when={gauges()}>
                 {(g) => (
-                  <div class="v">
+                  /* The class-colour health setting: the character's own bar, not its target's (`styles.css`). */
+                  <div
+                    class="v"
+                    classList={{ "class-hp": classHpToken(p()) !== null }}
+                    style={{ "--class-hp": classHpToken(p()) === null ? undefined : `var(${classHpToken(p())})` }}
+                  >
                     <UnitFrame
                       level={g().level}
                       xp={g().xp}
