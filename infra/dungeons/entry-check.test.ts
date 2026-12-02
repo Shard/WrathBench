@@ -14,6 +14,7 @@ import { derive } from "./derive";
 import { judgeSpot, plainMove } from "./entry-check";
 import type { TriggerVolume } from "./geometry";
 import { threatsAt, type Spawn } from "./hostiles";
+import { corpseRun, ghostGraveyard, type GraveyardLink, type GraveyardRow } from "./corpse-run";
 import { NavGraph, closestOnPoly, type NavPoly, type P3 } from "./navgraph";
 import { HOMEBINDS, type DungeonOverride } from "./overrides";
 import type { Sources } from "./sources";
@@ -241,5 +242,59 @@ describe("the generator's spots and the creatures near them", () => {
     const d = derive(OVERRIDE, near([patrol]), HOMEBINDS);
     expect(d.scenario.partySpots).toEqual(derive(OVERRIDE, sources(joined), HOMEBINDS).scenario.partySpots);
     expect(d.hostile).toStartWith("no floor within 45y of the landing or the door holds 5 spots clear of the creatures");
+  });
+});
+
+describe("the walk back after a wipe", () => {
+  const graveyards = new Map<number, GraveyardRow>([
+    [1, { id: 1, map: 571, x: 135, y: 115, z: 100 }],
+    [2, { id: 2, map: 571, x: 900, y: 900, z: 100 }],
+    [3, { id: 3, map: 0, x: 0, y: 0, z: 0 }],
+    [4, { id: 4, map: 571, x: 130, y: 85, z: 100 }],
+  ]);
+
+  test("the graveyard is the core's: the area's link when friendly, else the zone's; of those on the corpse map, the nearest the corpse point", () => {
+    const corpse = { map: 571, x: 120, y: 100 };
+    const links: GraveyardLink[] = [
+      { id: 2, ghostZone: 65, faction: 0 },
+      { id: 1, ghostZone: 65, faction: 469 },
+      { id: 4, ghostZone: 65, faction: 67 },
+      { id: 3, ghostZone: 65, faction: 0 },
+    ];
+    expect(ghostGraveyard(links, graveyards, null, 65, corpse)?.id).toBe(1);
+    expect(ghostGraveyard(links, graveyards, null, 65, corpse, 67)?.id).toBe(4);
+    expect(ghostGraveyard([...links, { id: 2, ghostZone: 4000, faction: 0 }], graveyards, 4000, 65, corpse)?.id).toBe(2);
+    expect(ghostGraveyard([{ id: 4, ghostZone: 4000, faction: 67 }, ...links], graveyards, 4000, 65, corpse)?.id).toBe(1);
+    expect(ghostGraveyard(links, graveyards, null, 65, { map: -1, x: 0, y: 0 })?.id).toBe(3);
+    expect(ghostGraveyard(links, graveyards, null, 66, corpse)).toBeNull();
+  });
+
+  test("reachable over floors joined to the door's; short, with the door's piece of the mesh, over floors that are not; a climb no client makes when the only link rises too steeply", () => {
+    const from = { x: 135, y: 115, z: 100 };
+    expect(corpseRun(new NavGraph(client(joined), 571), from, DOOR)).toMatchObject({ verdict: "reachable", moves: 1, polys: 2 });
+    const apart_ = corpseRun(new NavGraph(client(apart), 571), from, DOOR);
+    expect(apart_).toMatchObject({ verdict: "short", capped: false, doorPiece: 1 });
+    const high = [
+      { ...doorFloor, z: 140, links: [0, 2, 0, 0] },
+      { ...landing, links: [0, 0, 0, 1] },
+    ];
+    expect(corpseRun(new NavGraph(client(high), 571), from, { ...DOOR, z: 141 })).toMatchObject({ verdict: "climb" });
+    expect(corpseRun(new NavGraph(client(joined), 571), from, { ...DOOR, z: 160 })).toMatchObject({ verdict: "flight" });
+  });
+
+  test("the derivation notes a walk back that does not path, and nothing when it does", () => {
+    const withGraves = (rects: readonly Rect[]): Sources => ({
+      ...sources(rects),
+      maps: new Map([[900, { id: 900, name: "The Test Vault", instanceType: 1, expansion: 2, areaTable: 65, corpse: { map: 571, x: 120, y: 100 } }]]),
+      graveyards,
+      graveyardLinks: [{ id: 1, ghostZone: 65, faction: 0 }],
+    });
+    const fine = derive(OVERRIDE, withGraves(joined), HOMEBINDS);
+    expect(fine.corpse).toMatchObject({ graveyard: { id: 1 }, run: { verdict: "reachable" } });
+    expect(fine.dungeon.note).toBe(derive(OVERRIDE, sources(joined), HOMEBINDS).dungeon.note);
+    const cut = derive(OVERRIDE, withGraves(apart), HOMEBINDS);
+    expect(cut.corpse).toMatchObject({ run: { verdict: "short" } });
+    expect(cut.dungeon.note).toContain("no walk on the navmesh reaches the door: the door stands on a piece of the mesh of 1 polygons");
+    expect(cut.campaign).toEqual(derive(OVERRIDE, sources(apart), HOMEBINDS).campaign);
   });
 });

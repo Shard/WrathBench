@@ -9,6 +9,7 @@
 import type { CampaignDefinition } from "../../runner/src/campaign-def";
 import type { Dungeon } from "../../runner/src/dungeons";
 import type { Position, Scenario } from "../fixtures/scenarios";
+import { corpseRun, describeCorpseRun, ghostGraveyard, type CorpseRun, type GraveyardRow } from "./corpse-run";
 import { doorFloor, judgeSpot } from "./entry-check";
 import { facing, insideTrigger, type Point, type TriggerVolume } from "./geometry";
 import { LOADOUTS, PARTY_LEVELS } from "../fixtures/loadouts";
@@ -55,7 +56,7 @@ export const STAGED_RACES: readonly number[] = [
  * entry check's to report, never the campaign's). `hostile`: why no floor within reach holds spots clear of the
  * creatures that would attack a staged member (the hostile check's to report).
  */
-export type Derived = { dungeon: Dungeon; scenario: Scenario; campaign: CampaignDefinition; flags: string[]; unvouched?: string; hostile?: string };
+export type Derived = { dungeon: Dungeon; scenario: Scenario; campaign: CampaignDefinition; flags: string[]; unvouched?: string; hostile?: string; corpse?: { graveyard: GraveyardRow; run: CorpseRun } | string };
 
 export class DeriveError extends Error {}
 
@@ -411,6 +412,22 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     unvouched = why.replace(/^[^:]*: /, "");
   } else throw new DeriveError(why);
   const clearNote = widened ? ` The staging spots are searched up to ${widened}y further out than the first try, to stand clear of the creatures that would attack a member staged nearer (infra/dungeons/hostiles.ts).` : "";
+  // The walk back after a wipe (corpse-run.ts): from the graveyard a ghost that died where the door lands a party is
+  // sent to, to the door. Noted on the registry entry only when it does not path; never a failure.
+  let corpse: Derived["corpse"];
+  let corpseNote = "";
+  if (nav && s.graveyards && s.graveyardLinks) {
+    const insideArea = s.areaAt(o.map, inside.x, inside.y);
+    const zone = insideArea !== null ? s.zoneOf(insideArea) : (map.areaTable ?? 0);
+    const g = ghostGraveyard(s.graveyardLinks, s.graveyards, insideArea, zone, map.corpse ?? { map: -1, x: 0, y: 0 });
+    if (!g) corpse = `graveyard_zone links no graveyard to zone ${zone}`;
+    else if (g.map !== door.map) corpse = `its graveyard, ${g.id}, is on map ${g.map}, the door on ${door.map}`;
+    else {
+      const run = corpseRun(nav, g, doorVolume);
+      corpse = { graveyard: g, run };
+      if (run.verdict !== "reachable") corpseNote = ` ${describeCorpseRun(g, door, run)}`;
+    }
+  }
   const area = s.areaAt(door.map, spotsAt.x, spotsAt.y) ?? fail(o, `no area in the terrain grid at ${fmt(spotsAt)} on map ${door.map}`);
   const zone = s.zoneOf(area);
   const positions: Position[] = spots.map((p) => ({ map: door.map, zone, ...p, o: facing(p, door) }));
@@ -459,7 +476,8 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     bossText +
     spellNote +
     (overrideNotes.length ? ` ${overrideNotes.join(" ")}` : "") +
-    clearNote;
+    clearNote +
+    corpseNote;
 
   const dungeon = {
     id: o.id,
@@ -511,7 +529,7 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     ...(o.version ? { version: o.version } : {}),
   });
 
-  return { dungeon, scenario, campaign, flags: [...flags, ...(o.notes ?? [])], ...(unvouched ? { unvouched } : {}), ...(hostile ? { hostile } : {}) };
+  return { dungeon, scenario, campaign, flags: [...flags, ...(o.notes ?? [])], ...(unvouched ? { unvouched } : {}), ...(hostile ? { hostile } : {}), ...(corpse ? { corpse } : {}) };
 }
 
 /** "a, b and c". */
