@@ -296,6 +296,39 @@ does the same thing to whichever model is given it, and the tuple says so.
   endpoint or the CLI says actually answered, beside what was asked for.
 - The termination or pause, a `wind-down` record when there was one, and the
   scaffold's stderr and unparseable lines, bounded.
+- On claude-code and codex, a `model_silence` record for every stretch of at
+  least two minutes (`MODEL_SILENCE_MS`, a constant) in which the model said
+  nothing while nothing of the harness's was outstanding (`src/model-silence.ts`):
+  the clock runs only while a turn is in flight and no tool call is, `yield`
+  included, so a sleep or the time between turns never counts; it starts at
+  the request or a tool result and restarts at every piece of the model's
+  output; it ends at the model's next output or tool call, the turn's end, or
+  the harness stopping the turn. The record carries `turn`, `start`, `end`,
+  `durationMs`, `after` (`request`, `output` or `tool_result:<tool>`),
+  `endedBy` (`{kind, name, call}`, `call` the `tool_call` record's number) and
+  `retries`, the CLI's retry notices inside it, which do not end it. It exists
+  because a request that never came back looks, after the fact, like a model
+  that thought for a long time: the codex CLI's stream idle timeout is 300 s,
+  its first websocket retry prints nothing, and a codex turn is one usage
+  tally. Two minutes catches every request that hit that timeout (the codex
+  gaps seen ran 310–403 s, none between 240 and 300) and, on purpose, the
+  long tail of ordinary ones too (claude-code's reach 210 s), which a dead
+  stream is told apart from. What counts as output is what each CLI streams:
+  claude-code streams every token, so its silence is a stream with no bytes
+  on it but the API's keep-alive; codex exec prints whole items only, so its
+  silence also covers reasoning it never prints and the CLI's own tools. On
+  codex the record adds `rollout`, what the thread's rollout holds of the gap,
+  read five seconds after it ended and off the turn's path
+  (`silenceOfRollout`): the `token_count` lines inside it (`counts`,
+  `firstCountMs`), how many re-sent the thread's total unchanged (`resent`, a
+  request that added nothing: the dropped stream's mark), the output and
+  reasoning the total grew by, and the CLI's own tool calls by name
+  (`cliTools`); or `rolloutUnread` and why. An operator record only: nothing
+  of it reaches the model, no timing, wake or hint follows from it
+  (`test/codex-driver.test.ts` and `test/claude-driver.test.ts` hold the
+  model-visible stream to the same bytes with and without one), and the public
+  projection carries its kind, time and turn and none of its fields. `bun wb inspect run`, `trajectory`
+  and `requests` read it.
 - Cost as the provider or the CLI reported it, and absent otherwise, never a
   zero. An estimate is the viewer's, marked as-if-metered (`docs/COSTS.md`).
 
@@ -903,7 +936,12 @@ and differs only where the CLI does:
   `{"type":"error","message":"Reconnecting... 2/5 (…)"}` is the CLI retrying
   (a retried 429 reads exactly like a rate limit), so it is recorded as
   `codex_retry` and never classified; retries that run out end in a
-  `turn.failed`, which is.
+  `turn.failed`, which is. Not every retry prints one: on the websocket
+  transport the CLI's first retry of a stream (it retries up to five times,
+  after its 300 s stream idle timeout among other causes) emits nothing, and
+  only the second to the fifth say `Reconnecting... n/5`. A stream retried
+  once leaves only a gap, which the `model_silence` record keeps ("The driver
+  contract", above).
 
 ### Billing: the credential's CODEX_HOME or nothing
 

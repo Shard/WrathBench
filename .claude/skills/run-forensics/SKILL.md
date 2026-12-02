@@ -15,7 +15,7 @@ which question, how to read the answer, and what never to do.
 
 ```
 bun wb inspect live                                   # every run with a heartbeat: live, or ownerless
-bun wb inspect run <run-id> [--since 2h] [--until 1h] # verdict, model, level/xp, quests across restarts, counts, errors by class, marks, cost, sizes, trace, nearby
+bun wb inspect run <run-id> [--since 2h] [--until 1h] # verdict, model, level/xp, quests across restarts, counts, errors by class, model silences, marks, cost, sizes, trace, nearby
 bun wb inspect trajectory <run-id> --last 20          # one capped line per snippet or tool call with its result
 bun wb inspect trajectory <run-id> --errors --last 10
 bun wb inspect trajectory <run-id> --grep 'moveTo|too_far' --since 30m
@@ -95,6 +95,19 @@ where it is known; `(+N?)` after stall minutes is time the record does not
 cover, which is never a stall. The price row is the model catalogue's at the
 run's start (`--price-at DAY` for another day's), and a run it cannot price
 says why: the viewer's figure is then the one.
+
+**Silences.** A long wait on the model is a `model_silence` record: two
+minutes or more with a turn in flight, no tool call in flight and nothing from
+the model, written on claude-code and codex. `run` counts them on its
+`silences` line, `requests` per window, and `trajectory` shows each (how
+long, after what, what ended it, the CLI's retry notices in it). Read a codex
+one by its `rollout` fields: a count `resent unchanged` inside the gap, about
+300 s in, is a stream the CLI dropped at its idle timeout and retried (its
+first retry prints no `codex_retry`); a large output and reasoning growth with
+no count inside is the model thinking; `CLI tools` is code mode's own `exec`
+or `wait`. A claude-code silence is a stream with no bytes on it. A run
+recorded before the record has none and no line, which says nothing about
+its waits.
 
 `stuck`'s verdict is the progress line alone; the other lines are evidence,
 and `asks` is a phrase heuristic. On a v1 run the progress line counts the
