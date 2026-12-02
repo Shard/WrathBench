@@ -14,9 +14,9 @@
  */
 
 import { parseWdbc, type Wdbc } from "../../minimap/src/dbc";
-import { BRACKET_BUILDS, BRACKET_LEVELS, frameOf, picksAt, talentOrder, type BracketLevel, type TalentRule, type TalentTree } from "./brackets";
+import { BRACKET_BUILDS, BRACKET_LEVELS, bracketMoney, frameOf, picksAt, talentOrder, type BracketLevel, type TalentRule, type TalentTree } from "./brackets";
 import type { LoadoutId, StockLine } from "./loadouts";
-import { EQUIP, PROFICIENCY, RAID_LOADOUTS, raidTrainerSpells, type TrainerRow } from "./raid-loadouts";
+import { EQUIP, PROFICIENCY, RAID_LOADOUTS, RAID_MONEY, raidTrainerSpells, type TrainerRow } from "./raid-loadouts";
 
 // ------------------------------------------------------------------ inputs
 
@@ -221,11 +221,15 @@ const ITEM_COLS = [
   "ScalingStatDistribution", "dmg_min1", "dmg_max1", "dmg_min2", "dmg_max2", "armor", "delay",
   ...Array.from({ length: 5 }, (_, k) => [`spellid_${k + 1}`, `spelltrigger_${k + 1}`]).flat(),
   "RandomProperty", "RandomSuffix", "block", "area", "Map", "duration", "ItemLimitCategory", "HolidayId", "socketColor_1", "BagFamily",
+  "MaxDurability",
 ];
 const items = await table("item_template", ITEM_COLS);
 const item = new Map(items.map((r) => [n(r, "entry"), r]));
 const quests = await table("quest_template", ["ID", "QuestLevel", "MinLevel", "AllowableRaces", "RewardSpell", "RewardDisplaySpell", "RewardItem1", "RewardItem2", "RewardItem3", "RewardItem4", ...[1, 2, 3, 4, 5, 6].map((k) => `RewardChoiceItemID${k}`)]);
-const questAddon = new Map((await table("quest_template_addon", ["ID", "AllowableClasses"])).map((r) => [n(r, "ID"), n(r, "AllowableClasses")]));
+const questAddonRows = await table("quest_template_addon", ["ID", "AllowableClasses", "RequiredSkillID", "RequiredMinRepFaction"]);
+const questAddon = new Map(questAddonRows.map((r) => [n(r, "ID"), n(r, "AllowableClasses")]));
+/** Quests that ask for a profession's skill or a faction's standing, as items that ask for one are left out: a staged character has neither. */
+const gatedQuests = new Set(questAddonRows.filter((r) => n(r, "RequiredSkillID") > 0 || n(r, "RequiredMinRepFaction") > 0).map((r) => n(r, "ID")));
 // FactionTemplate.dbc (DBCStructure.h FactionTemplateEntry): ourMask 3, hostileMask 5; masks player 1, Alliance 2, Horde 4.
 const factionDbc = await dbc("FactionTemplate");
 const factionMasks = new Map<number, { our: number; hostile: number }>();
@@ -306,7 +310,7 @@ function questRewards(race: number, cls: number, level: number): Map<number, num
   const out = new Map<number, number>();
   for (const q of quests) {
     const id = n(q, "ID");
-    if (!started.has(id) || disabledQuests.has(id) || n(q, "MinLevel") > level) continue;
+    if (!started.has(id) || disabledQuests.has(id) || gatedQuests.has(id) || n(q, "MinLevel") > level) continue;
     const races = n(q, "AllowableRaces");
     if (races !== 0 && (races & (1 << (race - 1))) === 0) continue;
     const classes = questAddon.get(id) ?? 0;
@@ -421,12 +425,19 @@ const typicalIlvl = new Map<number, number>();
   for (const [req, v] of by) typicalIlvl.set(req, v.sort((a, b) => a - b)[v.length >> 1]!);
 }
 /**
- * A bracket's item level window: what a player three to eight levels below
- * it wears, [typical(L-8), typical(L-3)]. Through the classic levels that is
- * the design's item level L-3 to L+2; across the Burning Crusade, where a
- * level-70 green is item level 115, the same five levels of gear.
+ * A bracket's item level window. Through the classic levels, what a player
+ * three to eight levels below it wears, [typical(L-8), typical(L-3)]: the
+ * design's item level L-3 to L+2, a few item levels under the blues of the
+ * classic dungeons staged there. From the Burning Crusade brackets
+ * (`LATE_WINDOW_FROM`) on, what a player zero to five levels below it wears,
+ * [typical(L-5), typical(L)]: there item levels climb three a level, so the
+ * classic lag left the level-70 party at item level 91-106 against its
+ * dungeons' normal blues of 112-115, a tier under them; this window ends at
+ * those blues (115 at 70, 100 at 65).
  */
-const windowOf = (level: number): [number, number] => [typicalIlvl.get(level - 8)!, typicalIlvl.get(level - 3)!];
+const LATE_WINDOW_FROM = 65;
+const windowOf = (level: number): [number, number] =>
+  level >= LATE_WINDOW_FROM ? [typicalIlvl.get(level - 5)!, typicalIlvl.get(level)!] : [typicalIlvl.get(level - 8)!, typicalIlvl.get(level - 3)!];
 
 const TEST_NAME = /\b(test|deprecated|unused|old|qa|monster|npc|debug)\b|\[ph\]|^zz/i;
 const ITEM_FLAG_DEPRECATED = 0x10;
@@ -641,32 +652,98 @@ const MANA_POT = (r: Row) => (n(r, "subclass") === 1 ? onlyEffect(r, (e) => e.ef
 const POISON = (prefix: string) => (r: Row) => (n(r, "class") === 0 && n(r, "subclass") === 8 && s(r, "name").startsWith(prefix) ? n(r, "ItemLevel") : undefined);
 const BAG = (r: Row) => (n(r, "class") === 1 && n(r, "subclass") === 0 && n(r, "BagFamily") === 0 ? n(r, "ContainerSlots") : undefined);
 
-const line = (r: Row, count: number): StockLine => ({ item: n(r, "entry"), name: s(r, "name"), count });
+const line = (r: Row, count: number): StockLine & { stack: number } => ({ item: n(r, "entry"), name: s(r, "name"), count, stack: Math.max(1, n(r, "stackable")) });
 const MANA_USERS: readonly LoadoutId[] = ["healer", "mage", "paladin"];
 
-function supplies(member: LoadoutId, level: BracketLevel, known: number[]): StockLine[] {
-  const out: StockLine[] = [];
+/**
+ * The stocks, the raid kit's (`raid-loadouts.ts`) where it has the line, so a
+ * four-hour run with wipes does not run dry: 40 food, 60 drink for every mana
+ * user, 40 healing and 40 mana potions, the rogue's poisons a stack each (an
+ * hour a weapon, kept through death), and each class reagent a hundred, at
+ * most five stacks: a group buff is cast again after every wipe (the raid
+ * kit carries 200 candles and powders for its two groups).
+ */
+const STOCK = { food: 40, drink: 60, healingPotion: 40, manaPotion: 40, poison: 20, reagent: 100, reagentStacks: 5 } as const;
+
+function supplies(member: LoadoutId, level: BracketLevel, known: { spells: number[]; rowLevel: Map<number, number> }): (StockLine & { stack: number })[] {
+  const out: (StockLine & { stack: number })[] = [];
   const need = (what: string, r: Row | undefined, count: number) => {
     if (!r) throw new Error(`${member} at ${level}: no ${what}`);
     out.push(line(r, count));
   };
   const vendor = (id: number) => vendorSold.has(id);
-  need("food", bestConsumable(level, FOOD, vendor), 20);
-  if (MANA_USERS.includes(member)) need("drink", bestConsumable(level, DRINK, vendor), member === "paladin" ? 20 : 40);
-  need("healing potion", bestConsumable(level, HEAL_POT), 5);
-  if (MANA_USERS.includes(member)) need("mana potion", bestConsumable(level, MANA_POT), 5);
+  need("food", bestConsumable(level, FOOD, vendor), STOCK.food);
+  if (MANA_USERS.includes(member)) need("drink", bestConsumable(level, DRINK, vendor), STOCK.drink);
+  need("healing potion", bestConsumable(level, HEAL_POT), STOCK.healingPotion);
+  if (MANA_USERS.includes(member)) need("mana potion", bestConsumable(level, MANA_POT), STOCK.manaPotion);
   if (member === "rogue") {
-    need("instant poison", bestConsumable(level, POISON("Instant Poison"), vendor), 20);
-    need("deadly poison", bestConsumable(level, POISON("Deadly Poison"), vendor), 20);
+    need("instant poison", bestConsumable(level, POISON("Instant Poison"), vendor), STOCK.poison);
+    need("deadly poison", bestConsumable(level, POISON("Deadly Poison"), vendor), STOCK.poison);
   }
-  // Class reagents: what the spells the member knows consume, sold by a vendor, a stack each.
-  const regs = [...new Set(known.flatMap(reagents))].filter((id) => vendorSold.has(id) && item.has(id) && !(n(item.get(id)!, "Flags") & ITEM_FLAG_DEPRECATED)).sort((a, b) => a - b);
+  // Class reagents: what the top rank of each spell the member knows consumes (a lower rank's,
+  // Prayer of Fortitude's Holy Candle beside its top rank's Sacred Candle, is never cast), sold by a vendor.
+  const regs = [...new Set(topRanks(known).flatMap(reagents))].filter((id) => vendorSold.has(id) && item.has(id) && !(n(item.get(id)!, "Flags") & ITEM_FLAG_DEPRECATED)).sort((a, b) => a - b);
   for (const id of regs) {
     const r = item.get(id)!;
-    out.push(line(r, Math.min(20, Math.max(1, n(r, "stackable")))));
+    const stack = Math.max(1, n(r, "stackable"));
+    out.push(line(r, Math.min(STOCK.reagent, STOCK.reagentStacks * stack)));
   }
   return out;
 }
+
+/** Each spell name's top rank among what a member knows: the latest trainer level, then the highest id. */
+function topRanks(known: { spells: number[]; rowLevel: Map<number, number> }): number[] {
+  const byName = new Map<string, number>();
+  for (const sp of known.spells) {
+    const name = spellName(sp);
+    const was = byName.get(name);
+    if (was === undefined || (known.rowLevel.get(sp) ?? 0) > (known.rowLevel.get(was) ?? 0) || ((known.rowLevel.get(sp) ?? 0) === (known.rowLevel.get(was) ?? 0) && sp > was)) byName.set(name, sp);
+  }
+  return [...byName.values()].sort((a, b) => a - b);
+}
+
+/** Slots in the backpack and four bags kept free of supplies, as the raid kit keeps them (`RAID_BAG_RESERVE`): what the equipment move swaps out, the hearthstone, room to loot. */
+const BAG_RESERVE = 16;
+/** The slots a set's supplies take, each line at its own stack. */
+const supplySlots = (lines: readonly { count: number; stack: number }[]) => lines.reduce((t, l) => t + Math.ceil(l.count / l.stack), 0);
+
+// ------------------------------------------------------------- the money
+
+// DurabilityCosts.dbc (id the item level, 29 multipliers: weapon subclass, then armour subclass + 21) and
+// DurabilityQuality.dbc (id (quality + 1) * 2, a float), as `Player::DurabilityRepair` prices a repair.
+const durabilityCosts = await dbc("DurabilityCosts");
+const durabilityCostRow = new Map<number, number>();
+for (let r = 0; r < durabilityCosts.recordCount; r++) durabilityCostRow.set(durabilityCosts.u32(r, 0), r);
+const durabilityQualityDbc = await dbc("DurabilityQuality");
+const qualityMod = new Map<number, number>();
+for (let r = 0; r < durabilityQualityDbc.recordCount; r++) {
+  const v = new DataView(new ArrayBuffer(4));
+  v.setUint32(0, durabilityQualityDbc.u32(r, 1), true);
+  qualityMod.set(durabilityQualityDbc.u32(r, 0), v.getFloat32(0, true));
+}
+/** Copper to repair one item from broken to whole, as the core prices it at a vendor without a discount. */
+function fullRepair(entry: number): number {
+  const r = item.get(entry);
+  if (!r || n(r, "MaxDurability") === 0) return 0;
+  const row = durabilityCostRow.get(n(r, "ItemLevel"));
+  const mod = qualityMod.get((n(r, "Quality") + 1) * 2);
+  if (row === undefined || mod === undefined) throw new Error(`item ${entry}: no repair cost row`);
+  const k = n(r, "class") === 2 ? n(r, "subclass") : n(r, "subclass") + 21;
+  return Math.floor(n(r, "MaxDurability") * durabilityCosts.u32(row, 1 + k) * mod);
+}
+const setRepair = (entries: readonly number[]) => entries.reduce((t, e) => t + fullRepair(e), 0);
+/**
+ * Full repairs the money buys: the raid kit's ratio. Its 1000 gold is about
+ * ten full repairs of its dearest set (the plate tanks'), checked below.
+ */
+const REPAIRS = 10;
+{
+  const dearest = Math.max(...Object.values(RAID_LOADOUTS).map((l) => setRepair(l.gear.map((g) => g.item))));
+  const ratio = RAID_MONEY / dearest;
+  if (ratio < REPAIRS || ratio > REPAIRS + 1) throw new Error(`the raid kit's money buys ${ratio.toFixed(1)} full repairs of its dearest set; REPAIRS says ${REPAIRS}`);
+}
+/** A bracket member's money: `REPAIRS` full repairs of its set in whole gold, and never under `bracketMoney`'s floor. */
+const moneyOf = (level: number, entries: readonly number[]) => Math.max(bracketMoney(level), Math.ceil((REPAIRS * setRepair(entries)) / 10_000) * 10_000);
 
 /** Four bags: the roomiest general bag of the brackets' cloth, tailored at the level (Mageweave to 45, Runecloth to 60, Netherweave above). */
 function bags(level: number): StockLine[] {
@@ -737,7 +814,7 @@ w(``);
 w(`/** Each bracket's item level window. */`);
 w(`export const BRACKET_WINDOWS: Readonly<Record<number, readonly [number, number]>> = { ${BRACKET_LEVELS.map((l) => `${l}: [${windowOf(l).join(", ")}]`).join(", ")} };`);
 w(``);
-w(`/** Each bracket's five sets: gear (with the item_template facts the checks read and where it comes from), key spells, bags, supplies, money and the estimate. */`);
+w(`/** Each bracket's five sets: gear (with the item_template facts the checks read and where it comes from), key spells, bags, supplies (each with its stack), money and the estimate. */`);
 w(`export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, BracketSet>>>> = {`);
 const report: string[] = [];
 for (const level of BRACKET_LEVELS) {
@@ -766,8 +843,15 @@ for (const level of BRACKET_LEVELS) {
     w(`      ],`);
     w(`      empty: [${empty.join(", ")}],`);
     w(`      keySpells: [${keySpells(member, known).join(", ")}],`);
-    w(`      bags: [${bags(level).map((b) => `{ item: ${b.item}, name: ${JSON.stringify(b.name)}, count: ${b.count} }`).join(", ")}],`);
-    w(`      supplies: [${supplies(member, level, known.spells).map((b) => `{ item: ${b.item}, name: ${JSON.stringify(b.name)}, count: ${b.count} }`).join(", ")}],`);
+    const bagLines = bags(level);
+    const stock = supplies(member, level, known);
+    const bagSlots = 16 + bagLines.reduce((t, b) => t + n(item.get(b.item)!, "ContainerSlots"), 0);
+    if (supplySlots(stock) + BAG_RESERVE > bagSlots) throw new Error(`${member} at ${level}: supplies take ${supplySlots(stock)} of ${bagSlots} bag slots, leaving under ${BAG_RESERVE}`);
+    const money = moneyOf(level, gear.map((g) => n(g.c.r, "entry")));
+    report[report.length - 1] += `, supplies ${supplySlots(stock)}/${bagSlots} slots, money ${money / 10_000}g (full repair ${(setRepair(gear.map((g) => n(g.c.r, "entry"))) / 10_000).toFixed(1)}g)`;
+    w(`      bags: [${bagLines.map((b) => `{ item: ${b.item}, name: ${JSON.stringify(b.name)}, count: ${b.count} }`).join(", ")}],`);
+    w(`      supplies: [${stock.map((b) => `{ item: ${b.item}, name: ${JSON.stringify(b.name)}, count: ${b.count}, stack: ${b.stack} }`).join(", ")}],`);
+    w(`      money: ${money},`);
     w(`      estimate: { health: ${est.health}, mana: ${est.mana}, armor: ${est.armor} },`);
     w(`    },`);
   }

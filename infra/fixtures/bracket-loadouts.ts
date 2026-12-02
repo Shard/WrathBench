@@ -36,13 +36,19 @@
  *
  * - uncommon or rare, without a random property or suffix, wearable at the
  *   level (`RequiredLevel` at most the bracket);
- * - in the bracket's item level window, what a player three to eight levels
- *   below it wears: [typical(L-8), typical(L-3)], typical(r) the median item
- *   level of a green or blue of required level r. Through the classic levels
- *   that is item level L-3 to L+2, the design's window; across the Burning
- *   Crusade, where a level-70 green is item level 115, an item level window
- *   would hand a level-70 party classic gear, so the window follows the
- *   required level instead (`BRACKET_WINDOWS`);
+ * - in the bracket's item level window, typical(r) the median item level of
+ *   a green or blue of required level r (`BRACKET_WINDOWS`). Through the
+ *   classic levels (30 to 60) what a player three to eight levels below it
+ *   wears, [typical(L-8), typical(L-3)]: item level L-3 to L+2, the design's
+ *   window, a few item levels under the blues of the classic dungeons staged
+ *   there (Zul'Farrak's 48 at 45, Blackrock Depths' 55 at 55). From 65, what
+ *   a player zero to five levels below it wears, [typical(L-5), typical(L)]:
+ *   across the Burning Crusade item levels climb three a level, so the
+ *   classic lag left the level-70 party at item level 91-106, a tier under
+ *   its dungeons' normal blues (112-115); the window now ends at them (115
+ *   at 70, 100 at 65, where the dungeons drop 88-100). The window follows
+ *   the required level rather than an item level offset, since a level-70
+ *   green is item level 115;
  * - its class and race's (`AllowableClass`, `AllowableRace`), never
  *   Horde-only, and its class's armour type: cloth, leather, mail, and plate
  *   for the warrior and paladin from 40 (mail where a slot has no plate);
@@ -52,8 +58,9 @@
  *   staff, the priest a staff or a mace with a held off-hand item;
  * - obtainable by an Alliance player of that race and class: a reward of a
  *   quest it can take by the bracket (race, class and minimum level, not
- *   disabled, offered by an object or by a spawned creature that is neither
- *   hostile to the Alliance nor of the Horde alone), or a drop of a
+ *   disabled, asking for no profession skill or faction standing, offered by
+ *   an object or by a spawned creature that is neither hostile to the
+ *   Alliance nor of the Horde alone), or a drop of a
  *   creature or a chest spawned outside a raid, battleground or arena, loot
  *   references followed; never one needing a profession, a spell, honor,
  *   reputation, a map, an area, a holiday, a duration or a limit category.
@@ -72,17 +79,25 @@
  * graveyard below. No Cold Weather Flying (the trainer's at 77), so a member
  * at 75 flies in Outland only, as a real one does.
  *
- * Money and supplies, scaled to the level: `bracketMoney` (enough for many
- * repairs), four bags of the level's tailored cloth, food and (for the mana
- * users) drink of the best level a vendor sells at the bracket, five healing
- * potions and (mana users) five mana potions of the level, the rogue's
- * Instant and Deadly Poison of the highest rank it may apply, and a stack of
- * each vendor reagent a spell it knows consumes.
+ * Money and supplies, at the raid kit's stocks (`raid-loadouts.ts`) so a
+ * four-hour run with wipes does not run dry: ten full repairs of the set at a
+ * vendor's price (`Player::DurabilityRepair` over DurabilityCosts.dbc and
+ * DurabilityQuality.dbc, the raid kit's 1000 gold being ten of its dearest
+ * set's), never under `bracketMoney`; four bags of the level's tailored
+ * cloth; 40 food and (for the mana users) 60 drink of the best level a
+ * vendor sells at the bracket; 40 healing potions and (mana users) 40 mana
+ * potions of the level; the rogue's Instant and Deadly Poison of the highest
+ * rank it may apply, a stack each (an hour a weapon, kept through death);
+ * and a hundred, at most five stacks, of each vendor reagent the top rank of
+ * a spell it knows consumes (a group buff is cast again after every wipe).
+ * Every line carries its stack, and the supplies leave sixteen slots of the
+ * bags free, as the raid kit's do. The stager clears what character
+ * creation left in the bags (`starterLeftovers`, `stage-party.ts`).
  */
 
 import type { Loadout, LoadoutId, PartyRoleWord, StockLine, TalentPick, WeaponSkill } from "./loadouts";
 import type { PartySpec } from "../../runner/src/party";
-import { BRACKET_BUILDS, BRACKET_LEVELS, isBracketLevel, picksAt, talentOrder, type BracketLevel } from "./brackets";
+import { BRACKET_BUILDS, BRACKET_LEVELS, bracketMoney, isBracketLevel, picksAt, talentOrder, type BracketLevel } from "./brackets";
 import { BRACKET_SETS, QUEST_SPELL_LEVELS, TALENT_TREES } from "./bracket-data";
 import { EQUIP, PROFICIENCY, RAID_LOADOUTS, type RaidGearLine } from "./raid-loadouts";
 import { ridingKit } from "./riding";
@@ -92,6 +107,9 @@ export type BracketGearLine = Pick<RaidGearLine, "item" | "name" | "slot" | "two
   source: { quest?: number; creature?: number; object?: number };
 };
 
+/** A supply line with its `item_template.stackable`, so a set's bag slots can be counted. */
+export type BracketStockLine = StockLine & { stack: number };
+
 /** One member's generated half at one bracket. */
 export type BracketSet = {
   gear: readonly BracketGearLine[];
@@ -99,7 +117,9 @@ export type BracketSet = {
   empty: readonly number[];
   keySpells: readonly number[];
   bags: readonly StockLine[];
-  supplies: readonly StockLine[];
+  supplies: readonly BracketStockLine[];
+  /** Copper: ten full repairs of the set, at least `bracketMoney`. */
+  money: number;
   /** Health, mana and armour from base stats, race and gear, talents and buffs aside: for a reader judging the set. */
   estimate: { health: number; mana: number; armor: number };
 };
@@ -108,16 +128,16 @@ export type BracketSet = {
 export type BracketLoadoutId = `${LoadoutId}-${BracketLevel}`;
 
 /** A bracket loadout: a loadout with its tree, its one level and its own money. */
-export type BracketLoadout = Omit<Loadout, "id" | "spec" | "level" | "gear" | "money"> & {
+export type BracketLoadout = Omit<Loadout, "id" | "spec" | "level" | "gear" | "supplies" | "money"> & {
   id: BracketLoadoutId;
   spec: PartySpec;
   level: BracketLevel;
   gear: readonly BracketGearLine[];
+  supplies: readonly BracketStockLine[];
   money: number;
 };
 
-/** Copper at a bracket: a hundred times the level squared (9 gold at 30, 30 at 55, 49 at 70), many full repairs of its gear. */
-export const bracketMoney = (level: number): number => 100 * level * level;
+export { bracketMoney };
 
 const LOADOUT_IDS = Object.keys(BRACKET_BUILDS) as LoadoutId[];
 
@@ -149,7 +169,7 @@ function build(member: LoadoutId, level: BracketLevel): BracketLoadout {
     gear: set.gear,
     bags: set.bags,
     supplies: set.supplies,
-    money: bracketMoney(level),
+    money: set.money,
     ...(weaponSkills.length ? { weaponSkills } : {}),
     ...(riding ? { riding } : {}),
   };
@@ -236,7 +256,11 @@ export function bracketGearProblems(l: BracketLoadout): string[] {
   return out;
 }
 
-/** Bag slots a set's supplies take, the backpack's 16 and the four bags' own aside: each line at its item's stack (20 for everything a bracket carries but reagents, which the generator caps at one stack). */
-export function bracketSupplyStacks(l: Pick<BracketLoadout, "supplies">, stack = 20): number {
-  return l.supplies.reduce((t, s) => t + Math.ceil(s.count / stack), 0);
+/** Bag slots a set's supplies take: each line at its item's own stack. */
+export function bracketSupplyStacks(l: Pick<BracketLoadout, "supplies">): number {
+  return l.supplies.reduce((t, s) => t + Math.ceil(s.count / s.stack), 0);
 }
+/** The fewest slots a bracket's backpack and four bags hold: four Mageweave Bags' 12 each, the lowest brackets' (`bags` in the generator). */
+export const BRACKET_MIN_BAG_SLOTS = 16 + 4 * 12;
+/** Slots kept free of supplies, as the raid kit keeps them (`RAID_BAG_RESERVE`). */
+export const BRACKET_BAG_RESERVE = 16;

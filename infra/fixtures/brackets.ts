@@ -30,6 +30,9 @@ export function isBracketLevel(level: number): level is BracketLevel {
   return (BRACKET_LEVELS as readonly number[]).includes(level);
 }
 
+/** A bracket member's least money, in copper: a hundred times the level squared (9 gold at 30, 30 at 55, 49 at 70). The generator raises it to ten full repairs of the set where that is more (`bracket-loadouts.ts`). */
+export const bracketMoney = (level: number): number => 100 * level * level;
+
 /**
  * The level-20 party's five (same race, class and role), each on the raid
  * build of its class and role: the tree, the talents, the trainer and the

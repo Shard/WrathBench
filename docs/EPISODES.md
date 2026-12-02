@@ -203,8 +203,16 @@ levelling bracket, 30 to 75 in steps of five
 (`infra/fixtures/bracket-loadouts.ts`), so such an entry's `level` is one of
 those (or 20 or 24, the level-20 party's own). A bracket member is keyed by class at that level: its class's raid
 build cut to `level - 9` points, the trainer's spells to the level, and
-generated greens and blues a player three to eight levels below would wear
-(`infra/fixtures/bracket-data.ts`). The level-20, level-24 and level-80
+generated greens and blues (`infra/fixtures/bracket-data.ts`): through 60
+what a player three to eight levels below would wear, a few item levels
+under the classic dungeons' blues; from 65 what a player zero to five levels
+below would wear, which ends at the Burning Crusade dungeons' normal blues
+(item level 115 at 70), because there item levels climb three a level and
+the classic lag left a level-70 party a tier under them. Its stocks are the
+raid kit's (40 food, 60 drink, 40 healing and mana potions, up to a
+hundred of each class reagent) and its money ten full repairs of its set, so a long run
+with wipes does not run dry, and the stager clears what character creation
+left in its bags, the Hearthstone kept. The level-20, level-24 and level-80
 loadouts do not move for it.
 
 A new instance is a probe target and nothing more. The scored machinery (the

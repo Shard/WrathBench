@@ -68,7 +68,10 @@
  *      column a client's enchanting and socketing leave, never a guid.
  *      A raid set (17 pieces and four bags) does not fit a fresh backpack,
  *      so its bags go through 3 and 4 alone first (`bagsFirst`).
- *   5. All members log in together: supplies go into the now-worn bags, the
+ *   5. All members log in together: a bracket member's leftovers from
+ *      character creation (the starter pieces step 4 swapped out, the starter
+ *      bread and water; never the Hearthstone) are cleared with SOAP's
+ *      subtract (`starterLeftovers`), supplies go into the now-worn bags, the
  *      worn gear is checked, the first member invites the others and each
  *      accepts through the SDK — the client path, so the group's guid comes
  *      from the server's generator — and everyone logs out. Outside a raid
@@ -103,6 +106,7 @@ import { MODULE_SECRET } from "../smoke/lib/auth";
 import { accountFixtureName, characterNames, type FixtureContext } from "../smoke/lib/fixture";
 import { moduleBase } from "../smoke/lib/module";
 import { BRACKET_LEVELS, isBracketLevel } from "./brackets";
+import { isBracketLoadout } from "./bracket-loadouts";
 import {
   OFFHAND_SLOT,
   applyStatements,
@@ -439,6 +443,35 @@ export function bagsFirst(l: Pick<Loadout, "gear" | "bags">): boolean {
   return l.gear.length + l.bags.length > BACKPACK_ROOM;
 }
 
+/** Equipment slots 0-18; the worn bags (19-22) and the backpack follow. */
+const EQUIPMENT_END = 19;
+/** The Hearthstone, which a member keeps: a party hearths to its city. */
+export const HEARTHSTONE = 6948;
+
+/**
+ * What character creation left in a bracket member's bags, to clear before
+ * its supplies land: every carried entry that is neither the loadout's
+ * (gear, bags, supplies), a scenario key nor the Hearthstone, so the starter
+ * pieces the equipment move swapped out (Recruit's, Neophyte's, a Worn
+ * weapon) and the starter bread and water. An entry also worn is skipped,
+ * since the core's subtract would reach the worn one too. Only a bracket's:
+ * the level-20 and level-24 party (the scored Deadmines groups) and the
+ * level-80 kit stage as they always have. Pure.
+ */
+export function starterLeftovers(
+  loadout: Pick<Loadout, "level" | "gear" | "bags" | "supplies">,
+  carried: ReadonlyMap<number, number>,
+  worn: ReadonlySet<number>,
+  keys: readonly number[] = [],
+): StockLine[] {
+  if (!isBracketLoadout(loadout)) return [];
+  const kit = new Set([HEARTHSTONE, ...keys, ...loadout.gear.map((g) => g.item), ...loadout.bags.map((b) => b.item), ...loadout.supplies.map((s) => s.item)]);
+  return [...carried]
+    .filter(([item, count]) => count > 0 && !kit.has(item) && !worn.has(item))
+    .sort((a, b) => a[0] - b[0])
+    .map(([item, count]) => ({ item, name: `item ${item}`, count }));
+}
+
 /**
  * The worn pieces a loadout enchants or sockets, with the enchantments text a
  * client's enchanting and socketing leave (`itemEnchantments`): a raid set's
@@ -591,6 +624,17 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
         await sleep(250);
       }
     };
+    /** Wait until the bag view holds none of `lines`' entries: the subtract landed. */
+    const waitForGone = async (c: WrathClient, lines: readonly StockLine[], what: string): Promise<void> => {
+      const deadline = Date.now() + 15_000;
+      for (;;) {
+        const have = countByItem(c.state.bag().items);
+        const left = lines.filter((l) => (have.get(l.item) ?? 0) > 0);
+        if (left.length === 0) return;
+        if (Date.now() > deadline) throw new Error(`${what}: still carried after the subtract: ${left.map((l) => `${l.item} x${have.get(l.item)}`).join(", ")}`);
+        await sleep(250);
+      }
+    };
     const sessionAtLeast = async (since: number) => {
       const left = 1500 - (Date.now() - since);
       if (left > 0) await sleep(left); // logout_time is in seconds; see waitForNewSave
@@ -692,6 +736,14 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
       online.set(m.index, c);
       await c.createSession({ account: m.account, character: m.character });
       await sleep(1000);
+      // A bracket member's starter leftovers go first, read back off the bag view until gone.
+      const worn = new Set((await readInventory(sql!, m.guid!)).filter((r) => r.bag === 0 && r.slot < EQUIPMENT_END).map((r) => r.entry));
+      const leftovers = starterLeftovers(m.loadout, countByItem(c.state.bag().items), worn, m.index === 0 ? keys : []);
+      if (leftovers.length) {
+        for (const l of leftovers) await soap.removeItem(m.character, l.item, l.count);
+        await waitForGone(c, leftovers, `${m.character} starter items`);
+        log(`  ${m.character}: cleared ${leftovers.map((l) => `${l.item} x${l.count}`).join(", ")} left by character creation`);
+      }
       const baseline = countByItem(c.state.bag().items);
       for (const l of m.loadout.supplies) await soap.addItem(m.character, l.item, l.count);
       await waitForItems(c, baseline, m.loadout.supplies, `${m.character} supplies`);
