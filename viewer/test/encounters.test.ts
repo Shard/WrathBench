@@ -20,7 +20,7 @@ import {
   type FightTrack,
   type FightTraceRow,
 } from "../encounters";
-import { projectFight, projectTrack } from "../public-projection";
+import { PUBLISH_FIGHT, projectFight, projectTrack } from "../public-projection";
 import { runMarks, withEncounters } from "../timeline-marks";
 import { BOSS_ENTRIES } from "../../runner/src/dungeons";
 
@@ -275,9 +275,11 @@ describe("the public projection of a fight track", () => {
     expect(projectFight({ sights: "x", flags: [["a", {}], 7], kills: null } as unknown as FightTrack)).toEqual({ sights: [], flags: [[0, 0]], kills: [] });
   });
 
-  test("a track carries it only where it has one", () => {
+  test("a published track carries none while the switch is off: withheld whole, the rest as it was", () => {
     const base = { runId: "r", characterName: "Fixture", model: "m", harnessVersion: "h", points: [] };
+    expect(PUBLISH_FIGHT).toBe(false);
     expect("fight" in projectTrack(base)).toBe(false);
-    expect(projectTrack({ ...base, fight }).fight).toEqual(projectFight(fight));
+    expect("fight" in projectTrack({ ...base, fight })).toBe(false);
+    expect(projectTrack({ ...base, fight })).toEqual(projectTrack(base));
   });
 });

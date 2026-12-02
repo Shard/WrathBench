@@ -1613,10 +1613,11 @@ function projectInventory(inv: TrackInventory, points: number): TrackInventory {
  */
 /**
  * Whether a published track carries its character's `fight` at all: the one
- * switch. False withholds the boss bar, the pulls and the wipes from the
- * public site and leaves every published track the bytes it was.
+ * switch. False, until the operator says it ships: the field is withheld
+ * whole, so the public site has no boss bar, pulls or wipes, and every
+ * published track is the bytes it was. The private viewer is not asked.
  */
-export const PUBLISH_FIGHT: boolean = true;
+export const PUBLISH_FIGHT: boolean = false;
 
 export function projectFight(f: FightTrack): FightTrack {
   const int = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : 0);
