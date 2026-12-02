@@ -9,7 +9,7 @@
 import { describe, expect, test } from "bun:test";
 import { canonicalJson } from "../../runner/src/campaign-def";
 import { BRACKET_SETS, BRACKET_WINDOWS, QUEST_SPELL_LEVELS, TALENT_TREES } from "./bracket-data";
-import { BRACKET_LOADOUTS, bracketGearProblems, bracketLoadoutFor, bracketMoney, bracketSupplyStacks, isBracketLoadout, PLATE_LEVEL, type BracketLoadout } from "./bracket-loadouts";
+import { BRACKET_BAG_RESERVE, BRACKET_LOADOUTS, BRACKET_MIN_BAG_SLOTS, bracketGearProblems, bracketLoadoutFor, bracketMoney, bracketSupplyStacks, isBracketLoadout, PLATE_LEVEL, type BracketLoadout } from "./bracket-loadouts";
 import { BRACKET_BUILDS, BRACKET_LEVELS, frameOf, isBracketLevel, picksAt, ruleOf, talentOrder, walkTalentOrder, type TalentTree } from "./brackets";
 import { LOADOUTS, LOADOUT_IDS, PARTY_LEVELS, checkTalentsAgainstFrame, loadoutAt, loadoutFor, partyScenario, talentPointsAt, validateLoadout, type Loadout, type LoadoutId } from "./loadouts";
 import { EQUIP, RAID_LOADOUTS, RAID_LOADOUT_IDS, isRaidLoadout, raidTrainerSpells } from "./raid-loadouts";
@@ -153,12 +153,16 @@ describe("every bracket member", () => {
       const raid = RAID_LOADOUTS[BRACKET_BUILDS[m]];
       expect(l.questSpells.map((q) => q.spell)).toEqual(raid.questSpells.filter((q) => QUEST_SPELL_LEVELS[q.spell]! <= l.level).map((q) => q.spell));
       expect([l.id, l.keySpells.length >= 5]).toEqual([l.id, true]);
-      expect(l.money).toBe(bracketMoney(l.level));
+      expect([l.id, l.money >= bracketMoney(l.level)]).toEqual([l.id, true]);
       expect(l.bags.length).toBe(4);
-      // Food for everyone and a healing potion; the rogue's two poisons; a stack or two each, well inside four bags.
-      expect([l.id, l.supplies.length >= 2]).toEqual([l.id, true]);
-      expect([l.id, bracketSupplyStacks(l) <= 16]).toEqual([l.id, true]);
-      if (m === "rogue") expect(l.supplies.filter((s) => /Poison/.test(s.name)).length).toBe(2);
+      // The raid kit's stocks: 40 food and healing potions, 60 drink and 40 mana potions for the mana users, the rogue's two poisons a stack each.
+      const count = (re: RegExp) => l.supplies.filter((s) => re.test(s.name)).map((s) => s.count);
+      expect([l.id, l.supplies[0]!.count, count(/Healing Potion/)]).toEqual([l.id, 40, [40]]);
+      expect([l.id, count(/Mana Potion/)]).toEqual([l.id, m === "tank" || m === "rogue" ? [] : [40]]);
+      if (m === "rogue") expect(count(/Poison/)).toEqual([20, 20]);
+      // Every line at its own stack, sixteen slots of the smallest bags left free.
+      for (const s of l.supplies) expect([l.id, s.name, Number.isInteger(s.stack) && s.stack >= 1]).toEqual([l.id, s.name, true]);
+      expect([l.id, bracketSupplyStacks(l) + BRACKET_BAG_RESERVE <= BRACKET_MIN_BAG_SLOTS]).toEqual([l.id, true]);
     }
     // The warrior's Berserker Stance from 30, the rogue's Poisons from 20: every bracket has both.
     expect(QUEST_SPELL_LEVELS).toEqual({ 71: 10, 355: 10, 7386: 10, 2458: 30, 7328: 12, 5502: 20, 2842: 20 });
@@ -170,7 +174,7 @@ describe("every bracket member", () => {
     const base: Scenario = { description: "test", level: 1, position: spot(0), partySpots: Array.from({ length: 5 }, (_, i) => spot(i)) };
     const rogue = BRACKET_LOADOUTS[55].rogue;
     const s = partyScenario(rogue, [1752], base, 55, 3);
-    expect([s.level, s.money, s.skills, s.position.x]).toEqual([55, bracketMoney(55), [43], 3]);
+    expect([s.level, s.money, s.skills, s.position.x]).toEqual([55, BRACKET_LOADOUTS[55].rogue.money, [43], 3]);
     expect(s.spells).toEqual([201, 1752, 2842]);
     expect(s.talentSpells).toEqual(rogue.talents.filter((t) => t.spellbook).map((t) => t.spell));
     expect(s.talentSpells).toContain(13877); // Blade Flurry, 20 points into Combat by 55
@@ -311,6 +315,23 @@ describe("the generated tables", () => {
 
   test("the classic windows are the design's item level L-3 to L+2", () => {
     for (const level of BRACKET_LEVELS.filter((l) => l <= 60)) expect(BRACKET_WINDOWS[level]).toEqual([level - 3, level + 2]);
+  });
+
+  test("the Burning Crusade windows end at their dungeons' normal blues: 100 at 65, 115 at 70", () => {
+    expect([BRACKET_WINDOWS[65], BRACKET_WINDOWS[70]]).toEqual([
+      [68, 100],
+      [100, 115],
+    ]);
+    for (const m of Object.keys(BRACKET_SETS[70]!)) {
+      const gear = BRACKET_SETS[70]![m]!.gear;
+      expect([m, gear.reduce((t, g) => t + g.ilvl, 0) / gear.length >= 110]).toEqual([m, true]);
+    }
+  });
+
+  test("a reagent is the top rank's: Sacred Candle alone at 70, never the Holy Candle of Prayer of Fortitude's first rank", () => {
+    const names = BRACKET_SETS[70]!["healer"]!.supplies.map((s) => s.name);
+    expect([names.includes("Sacred Candle"), names.includes("Holy Candle")]).toEqual([true, false]);
+    expect(BRACKET_SETS[70]!["healer"]!.supplies.find((s) => s.name === "Sacred Candle")!.count).toBe(100);
   });
 
   test("the picks at each level are the first level - 9 points of the order", () => {

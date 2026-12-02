@@ -78,6 +78,18 @@ describe("the request", () => {
     expect(f.seen).toHaveLength(2);
   });
 
+  test("removeItem sends the subtract, and refuses a bad name or count before sending", async () => {
+    const f = fake(() => ({ status: 200, body: ok("") }));
+    const soap = new SoapClient({ url: f.url, password: "pw" });
+    await soap.removeItem("Tankpartyb", 6125, 1);
+    await soap.removeItem("Healpartyc", 4540, 4);
+    expect(f.seen.map((s) => /<command>(.*)<\/command>/.exec(s.body)![1])).toEqual([".additem Tankpartyb 6125 -1", ".additem Healpartyc 4540 -4"]);
+    await expect(soap.removeItem("Tank partyb", 6125, 1)).rejects.toThrow(/not a character name/);
+    await expect(soap.removeItem("Tankpartyb", 6125, 0)).rejects.toThrow(/refusing to remove/);
+    await expect(soap.removeItem("Tankpartyb", 6125, -2)).rejects.toThrow(/refusing to remove/);
+    expect(f.seen).toHaveLength(2);
+  });
+
   test("never holds the password where it would print", () => {
     const soap = new SoapClient({ url: "http://127.0.0.1:1/", password: "hunter2pw" });
     expect(JSON.stringify(soap)).not.toMatch(/hunter2|HUNTER2/i);

@@ -165,6 +165,19 @@ export class SoapClient {
     if (/cannot create item/i.test(out)) throw new SoapError({ kind: "fault", status: 200, message: out }, command);
     return out;
   }
+
+  /**
+   * `.additem <character> <item> -<count>`: the same command's subtract,
+   * `Player::DestroyItemCount` on the world thread for an online target. A
+   * player-account target without that many is refused, a fault. The stager
+   * clears a bracket member's leftover starter items with it, and reads the
+   * bag view to see them go.
+   */
+  async removeItem(character: string, item: number, count: number): Promise<string> {
+    if (!/^[A-Za-z]{2,12}$/.test(character)) throw new Error(`refusing .additem for '${character}': not a character name`);
+    if (!Number.isInteger(item) || item <= 0 || !Number.isInteger(count) || count <= 0) throw new Error(`refusing to remove ${item} x${count}`);
+    return this.execute(`.additem ${character} ${item} -${count}`);
+  }
 }
 
 /** The client the stager uses: URL and password from the environment, never argv. */

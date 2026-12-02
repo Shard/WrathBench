@@ -34,11 +34,14 @@ import {
   maxMembers,
   missingKeys,
   parseStageRequest,
+  starterLeftovers,
+  HEARTHSTONE,
   stageParty,
   type RaidLeader,
   type StageRequest,
 } from "./stage-party";
-import { LOADOUTS, LOADOUT_IDS } from "./loadouts";
+import { LOADOUTS, LOADOUT_IDS, loadoutAt } from "./loadouts";
+import { BRACKET_LOADOUTS } from "./bracket-loadouts";
 
 const SCRIPT = join(import.meta.dir, "stage-party.ts");
 
@@ -504,6 +507,39 @@ describe("raid staging's own steps", () => {
   test("a module without the opcode on its allowlist ends the step with the reason; a convert the server ignores times out naming why", async () => {
     await expect(convertToRaid(fakeLeader("refused"), { timeoutMs: 100, pollMs: 5 })).rejects.toThrow(/the module refused CMSG_GROUP_RAID_CONVERT \(not on its raw allowlist\)/);
     await expect(convertToRaid(fakeLeader("ignored"), { timeoutMs: 50, pollMs: 5 })).rejects.toThrow(/still not a raid/);
+  });
+});
+
+describe("a bracket member's leftovers from character creation", () => {
+  // A level-70 tank's bags after the equipment move: its starter pants, boots and sword swapped out, the starter bread, the Hearthstone, its kit's bags and a key.
+  const tank = BRACKET_LOADOUTS[70].tank;
+  const carried = new Map<number, number>([
+    [HEARTHSTONE, 1],
+    [139, 1],
+    [140, 1],
+    [12282, 1],
+    [117, 4],
+    [tank.bags[0]!.item, 4],
+    [tank.supplies[0]!.item, 40],
+    [9999, 1],
+  ]);
+
+  test("are every carried entry outside the kit, the keys and the Hearthstone, and never one also worn", () => {
+    expect(starterLeftovers(tank, carried, new Set([38]), [9999]).map((l) => [l.item, l.count])).toEqual([
+      [117, 4],
+      [139, 1],
+      [140, 1],
+      [12282, 1],
+    ]);
+    expect(starterLeftovers(tank, carried, new Set([139, 140]), [9999]).map((l) => l.item)).toEqual([117, 12282]);
+  });
+
+  test("are nothing at 20 and 24 (the scored Deadmines party) and at 80: those stage as they always have", () => {
+    for (const id of LOADOUT_IDS) {
+      expect([id, starterLeftovers(LOADOUTS[id], carried, new Set())]).toEqual([id, []]);
+      expect([id, starterLeftovers(loadoutAt(LOADOUTS[id], 24), carried, new Set())]).toEqual([id, []]);
+    }
+    for (const l of Object.values(RAID_LOADOUTS)) expect([l.id, starterLeftovers(l, carried, new Set())]).toEqual([l.id, []]);
   });
 });
 
