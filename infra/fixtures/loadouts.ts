@@ -50,11 +50,14 @@
  *
  * A party staged above 20 wears the same loadout with its level's extension
  * (`LEVEL_EXTENSIONS`, `loadoutAt`): the extra talent points, the trainer's
- * spells up to that level, and nothing else.
+ * spells up to that level, and nothing else. At a levelling bracket (30 to
+ * 75) a member wears that bracket's own loadout instead (`bracket-loadouts.ts`).
  */
 
 import type { PartySpec } from "../../runner/src/party";
 import { accountFixtureName } from "../smoke/lib/fixture";
+import { bracketGearProblems, bracketLoadoutFor, isBracketLoadout, type BracketLoadout, type BracketLoadoutId } from "./bracket-loadouts";
+import { isBracketLevel } from "./brackets";
 import { GLYPH_SLOT_MAJOR, RAID_BAG_RESERVE, RAID_BAG_SLOTS, RAID_LEVEL, RAID_LOADOUTS, isRaidLoadout, raidGearProblems, raidLoadoutOf, supplySlots, type RaidLoadoutId } from "./raid-loadouts";
 import type { Scenario } from "./scenarios";
 
@@ -145,8 +148,8 @@ export type TalentPick = {
 };
 
 export type Loadout = {
-  /** A level-20 loadout's id, or a raid loadout's (`raid-loadouts.ts`). */
-  id: LoadoutId | RaidLoadoutId;
+  /** A level-20 loadout's id, a raid loadout's (`raid-loadouts.ts`) or a levelling bracket's (`bracket-loadouts.ts`). */
+  id: LoadoutId | RaidLoadoutId | BracketLoadoutId;
   /**
    * A raid loadout's talent tree: with the class, what a member's `spec`
    * picks it by. Absent on the five level-20 loadouts, which a member picks
@@ -499,6 +502,8 @@ export function loadoutAt(l: Loadout, level: number): Loadout {
  * when given, is the request's, which a raid loadout must be built for.
  */
 export function loadoutFor(member: { race: number; class: number; role: string; spec?: string }, level?: number): Loadout | string {
+  // A levelling bracket's (30 to 75) is its own loadout, keyed by class (`bracket-loadouts.ts`).
+  if (level !== undefined && isBracketLevel(level)) return bracketLoadoutFor(member, level);
   if (member.spec !== undefined) {
     const r = raidLoadoutOf(member.class, member.spec);
     if (!r) {
@@ -620,6 +625,7 @@ export function validateLoadout(l: Loadout, level = PARTY_LEVEL): string[] {
     errors.push(...raidGearProblems(l));
     if (supplySlots(l) + RAID_BAG_RESERVE > RAID_BAG_SLOTS) errors.push(`${where}: supplies take ${supplySlots(l)} bag slots; with ${RAID_BAG_RESERVE} kept free the bags hold ${RAID_BAG_SLOTS}`);
   }
+  if (isBracketLoadout(l)) errors.push(...bracketGearProblems(l as BracketLoadout));
   if (l.glyphs !== undefined) {
     if (l.glyphs.length !== GLYPH_SLOT_MAJOR.length) errors.push(`${where}: ${l.glyphs.length} glyphs; a spec has ${GLYPH_SLOT_MAJOR.length} slots`);
     l.glyphs.forEach((g, i) => {

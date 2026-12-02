@@ -3139,8 +3139,32 @@ cast. Each member stands on its own
 spot of the scenario (`partySpots`): `moonbrook-mine` for the Deadmines,
 `silverpine-keep` outside Shadowfang Keep and `stormwind-stockade` above the
 Stockade's door, five spots each. A member of any other race and class, a
-level other than 20 or 24, or a party larger than its scenario's spots is
-refused before anything is touched.
+level that is not 20, 24, a levelling bracket or 80, or a party larger than
+its scenario's spots is refused before anything is touched.
+
+The same five are also staged at the levelling brackets, 30, 35, 40, 45, 50,
+55, 60, 65, 70 and 75, for the classic and Burning Crusade dungeons
+(`infra/fixtures/bracket-loadouts.ts`). A bracket member is keyed by class at
+the request's level, so the level-20 party definition staged at 55 is the
+level-55 party; it may name its spec, which must be its build's. Each one is
+its class's raid build cut to the level (Protection warrior, Holy priest,
+Frost mage, Combat rogue, Retribution paladin, the first `level - 9` points in
+an order legal at every point), the trainer's spells to the level with ranks
+past an untaken talent dropped as a raid's are, the class quests' spells from
+their quest's level, and greens and blues a player a few levels below would
+wear, with food, drink, potions, poisons and reagents of the level and
+`100 × level²` copper. Bags go on in a round of their own as a raid's do. The
+gear, key spells and supplies are generated offline and committed
+(`infra/fixtures/bracket-data.ts`); regenerate them, after a core pin change
+for instance, from the repository root with the core and client data where
+they are:
+
+```sh
+bun infra/fixtures/gen-bracket-loadouts.ts --core deps/azerothcore --dbc data/client/dbc
+```
+
+A second run is a no-op diff. The party smokes check a bracket once a party
+dungeon at that level is listed (`infra/smoke/lib/party.ts`, `PARTY_DUNGEONS`).
 
 A raid is staged the same way at 80, with ten members. Each member names its
 talent tree (`spec` in the definition and the request), which picks its

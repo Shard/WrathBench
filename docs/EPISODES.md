@@ -221,6 +221,14 @@ keyed by class, spec and level (`infra/fixtures/raid-loadouts.ts`), and a
 member that names none wears its class's level-20 loadout as every party
 always has, so no existing definition or staging hash moves.
 
+An instance below 80 and above 24 stages the same five at a levelling
+bracket, 30 to 75 in steps of five (`infra/fixtures/bracket-loadouts.ts`), so
+such an entry's `level` is one of those. A bracket member is keyed by class at
+that level: its class's raid build cut to `level - 9` points, the trainer's
+spells to the level, and generated greens and blues a player three to eight
+levels below would wear (`infra/fixtures/bracket-data.ts`). The level-20,
+level-24 and level-80 loadouts do not move for it.
+
 ## `probing` — the probe-campaign episode
 
 A probe exists only as a cell of a published, versioned campaign definition
