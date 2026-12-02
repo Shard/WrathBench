@@ -131,6 +131,8 @@ export type CampaignFacts = TemplateFacts & {
   keys?: readonly string[];
   /** The episode clock where stockade@1's four hours is too short. */
   hours?: { hours: number; why: string };
+  /** The version written where 1 is spent or stale, and why, a sentence of the note. */
+  version?: { version: number; why: string };
 };
 
 /** The level the raid kit and the five-member party on it are staged at. */
@@ -138,7 +140,7 @@ const KIT_LEVEL = 80;
 
 /**
  * A generated probe definition: stockade@1's for a party of five, onyxia@2's
- * for a raid of ten, version 1, one cell and one arm of one agent, the kill of
+ * for a raid of ten, version 1 (or the facts' later one), one cell and one arm of one agent, the kill of
  * the end boss its end, the four-hour clock (or the facts' longer one), idle
  * 20 minutes, no-XP off, wiki on without coordinates, resume off and one
  * attempt a square. The tool-call guard is stockade@1's 8000 for five
@@ -174,12 +176,13 @@ export function renderCampaign(group: Group, f: CampaignFacts): CampaignDefiniti
     `staged on ${f.staged} (infra/fixtures/scenarios/${f.staged}.json) at level ${f.level} and formed into a ${group} at staging, ${group === "raid" ? "ten" : "five"}-player normal; the cell carrying the leader's start; ` +
     `the end on a kill of ${f.boss} (creature entry ${f.endEntry}) as kill-target, told nothing to the model; ${shape}'s budget (${clock}, idle 20 minutes, the no-XP watchdog off, the ${group === "raid" ? 16000 : 8000}-call guard); wiki on without coordinates, resume false, one attempt a square${group === "raid" ? " where onyxia@2 has three, since the sweep gathers one attempt of each (operator, 2026-12-02)" : ""}.${longer} ` +
     `Unscored: test data for ${sweep}. The objectives are ${shape}'s with only the members and roles, the place, the portal's coordinates (the entrance trigger's centre, rounded), the dungeon and the boss substituted. ` +
+    (f.version ? `Version ${f.version.version}: ${f.version.why}. ` : "") +
     `Not published: it reaches the fleet only when the operator publishes it and enables its store row, which names its accounts and assignments.${flags}`;
   const party: PartyMember[] = members.map((m, i) => ({ id: m.id, role: m.role, ...(m.spec ? { spec: m.spec } : {}), race: m.race, class: m.class, character: m.character, objective: text.members[i]! }));
   const leader = members[0]!;
   return {
     id: f.id,
-    version: 1,
+    version: f.version?.version ?? 1,
     question: text.question,
     note,
     cells: [{ id: "party", race: leader.race, class: leader.class, note: `The ${group}; its start is the leader's, the Human Warrior tank.` }],

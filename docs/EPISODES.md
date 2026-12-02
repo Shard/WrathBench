@@ -263,7 +263,10 @@ one template (`infra/dungeons/template.ts`): stockade@1's shape for a group
 of five at 80, which wears the raid loadouts of its five classes, and
 onyxia@2's for a raid of ten. Only the members, the place, the portal, the
 dungeon and the boss are substituted. A test renders stockade@1 and onyxia@2
-from it byte for byte. Each probe allows one attempt a square.
+from it byte for byte. Each probe allows one attempt a square. A written
+definition is never rewritten, so a probe runs again as a new version: its
+override names the version and why (`version`), the why becomes a sentence of
+the note, and the earlier file stays as it was written.
 
 The same generator covers the classic and Burning Crusade five-mans
 (operator, 2026-12-02: a probe for every dungeon), with the five-member party
