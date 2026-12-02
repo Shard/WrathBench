@@ -6,7 +6,9 @@
  * class (level 20, or a level `LEVEL_EXTENSIONS` covers; trainer spells to
  * that level, preset talents, skills, quest-level greens worn, bags,
  * supplies), or, for a member that names its spec, the level-80 raid loadout
- * of its class and spec (`raid-loadouts.ts`), standing on its own spot of the
+ * of its class and spec (`raid-loadouts.ts`), or at a levelling bracket (30 to
+ * 75) that bracket's loadout of its class (`bracket-loadouts.ts`), staged as a
+ * raid member's is, standing on its own spot of the
  * request's scenario, grouped with the first member leading (a raid group,
  * up to the raid's size, outside a raid), and logged out.
  *
@@ -91,6 +93,7 @@ import { PARTY_MAX } from "../../runner/src/party";
 import { MODULE_SECRET } from "../smoke/lib/auth";
 import { accountFixtureName, characterNames, type FixtureContext } from "../smoke/lib/fixture";
 import { moduleBase } from "../smoke/lib/module";
+import { BRACKET_LEVELS, isBracketLevel } from "./brackets";
 import {
   OFFHAND_SLOT,
   applyStatements,
@@ -281,8 +284,8 @@ export function checkStageRequest(req: StageRequest): string[] {
   // extension is written for, or the raid loadouts' one level, which every
   // member reaches by naming its spec (`loadoutFor`).
   const raid = req.level === RAID_LEVEL;
-  const levelOk = isPartyLevel(req.level) || raid;
-  if (!levelOk) errors.push(`level ${req.level}: the loadouts are built for levels ${PARTY_LEVELS.join(" and ")}, and ${RAID_LEVEL} for a member that names its spec`);
+  const levelOk = isPartyLevel(req.level) || raid || isBracketLevel(req.level);
+  if (!levelOk) errors.push(`level ${req.level}: the loadouts are built for levels ${PARTY_LEVELS.join(" and ")}, the brackets ${BRACKET_LEVELS.join(", ")}, and ${RAID_LEVEL} for a member that names its spec`);
   const dupes = (xs: string[]) => [...new Set(xs.filter((x, i) => xs.indexOf(x) !== i))];
   // Account names are case-blind in auth, and the eval pool's check is too.
   for (const a of dupes(ms.map((m) => m.account.toUpperCase()))) errors.push(`account ${a} is named twice`);
@@ -524,7 +527,8 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
       loadout: loadoutAt(loadoutFor(m, req.level) as Loadout, req.level),
     }));
     for (const m of members) {
-      if (isRaidLoadout(m.loadout)) m.trainerRows = await readTrainerRows(sql, m.loadout, req.level);
+      // A loadout built for its one level (a raid's, a bracket's) drops trainer rows past a talent it does not take.
+      if (m.loadout.level !== undefined) m.trainerRows = await readTrainerRows(sql, m.loadout, req.level);
       else m.spells = await readTrainerSpells(sql, m.loadout, req.level);
     }
     log(`party ${req.party} (${req.campaign}@${req.version}, scenario ${req.scenario}, level ${req.level}): ${members.map((m) => `${m.character} (${m.id}, ${m.loadout.label}) on ${m.account} for ${m.runId}`).join(", ")}`);

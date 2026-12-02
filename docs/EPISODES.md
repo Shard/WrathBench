@@ -193,6 +193,15 @@ needs no lookup: boss entries are creature entries, one creature each, so no
 entry is two instances' and a kill's entry alone says it was a boss, and in
 which instance.
 
+An instance below 80 and above 24 stages the level-20 party's five at a
+levelling bracket, 30 to 75 in steps of five
+(`infra/fixtures/bracket-loadouts.ts`), so such an entry's `level` is one of
+those. A bracket member is keyed by class at that level: its class's raid
+build cut to `level - 9` points, the trainer's spells to the level, and
+generated greens and blues a player three to eight levels below would wear
+(`infra/fixtures/bracket-data.ts`). The level-20, level-24 and level-80
+loadouts do not move for it.
+
 A new instance is a probe target and nothing more. The scored machinery (the
 episode ids, the ladder's board, the tiers) stays the Deadmines', and an
 instance becomes an eval only by the operator's decision and a new id. An

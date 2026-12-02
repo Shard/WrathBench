@@ -3188,6 +3188,32 @@ exit 1 for a staging that failed, 2 for a refused request. If a member does
 not wear its loadout at login, the loader refused an item and mailed it, and
 the stager says so.
 
+The same five are also staged at the levelling brackets, 30, 35, 40, 45, 50,
+55, 60, 65, 70 and 75, for the classic and Burning Crusade dungeons
+(`infra/fixtures/bracket-loadouts.ts`); a bracket level is taken as 20 and 24
+are, and a level between brackets is refused. A bracket member is keyed by
+class at the request's level, so the level-20 party definition staged at 55
+is the level-55 party; it may name its spec, which must be its build's. Each
+one is its class's raid build cut to the level (Protection warrior, Holy
+priest, Frost mage, Combat rogue, Retribution paladin, the first `level - 9`
+points in an order legal at every point), the trainer's spells to the level
+with ranks past an untaken talent dropped as a raid's are, the class quests'
+spells from their quest's level, and greens and blues a player a few levels
+below would wear, with food, drink, potions, poisons and reagents of the
+level and `100 × level²` copper. Bags go on in a round of their own as a
+raid's do. The gear, key spells and supplies are generated offline and
+committed (`infra/fixtures/bracket-data.ts`); regenerate them, after a core
+pin change for instance, from the repository root with the core and client
+data where they are:
+
+```sh
+bun infra/fixtures/gen-bracket-loadouts.ts --core deps/azerothcore --dbc data/client/dbc
+```
+
+A second run is a no-op diff. The party smokes stage and check a bracket's
+five as they do any party, once an instance staged at that level is there for
+them to point at.
+
 A fresh launch never takes a run id already on disk: its stem is numbered
 (`-a<n>`) past every run there, of any version, and it never resumes the day's
 roster file (`--resume-roster` is for a paused party only). A new version
