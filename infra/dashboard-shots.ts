@@ -443,6 +443,8 @@ export interface State {
   zoom?: number;
   /** The one site that has it; both when absent. */
   only?: Site;
+  /** A longer wait before the shot than the rig's, for a page with many feeds to load. */
+  settle?: number;
 }
 
 /** The named states, for the runs the rig picked: a state whose run is missing is left out. */
@@ -466,8 +468,9 @@ function defaultStates(live: string | null, ended: string | null, liveCharacter:
   if (raid !== null) {
     // Ten characters stacked on one spot, which a fan-out run's replay draws and the public site never has.
     const at = (ts: number): string => `/map?run=${encodeURIComponent(raid.id)}&t=${Math.floor(ts / 1000)}`;
-    states.push({ name: "map-raid-fight", path: at(raid.fight), wait: ".map-boss", zoom: 8, only: "private" });
-    states.push({ name: "map-raid-wipe", path: at(raid.wiped), wait: ".map-boss", zoom: 8, only: "private" });
+    // Ten characters' trace windows arrive a few at a time: the shot waits for the last of them.
+    states.push({ name: "map-raid-fight", path: at(raid.fight), wait: ".map-boss", zoom: 8, only: "private", settle: 8000 });
+    states.push({ name: "map-raid-wipe", path: at(raid.wiped), wait: ".map-boss", zoom: 8, only: "private", settle: 8000 });
   }
   return states;
 }
@@ -600,7 +603,7 @@ async function main(argv: readonly string[]): Promise<number> {
         if (st.only !== undefined && st.only !== site) continue;
         const name = `${site}-${st.name}`;
         const p = await rig.page(site, { ...c.viewport, scheme: c.scheme });
-        const found = await p.open(st.path, st.wait, c.settle);
+        const found = await p.open(st.path, st.wait, Math.max(c.settle, st.settle ?? 0));
         const seeked = st.seek === undefined ? undefined : await p.seek(st.seek);
         // Select before zooming: a pick from the live list frames the character, and the zoom is then on it.
         const selected = st.select === undefined ? undefined : await p.select(st.select);

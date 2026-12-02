@@ -1026,16 +1026,18 @@ function fightRows(i: number, startedAt: number, scene: FightScene = PARTY_SCENE
     const r = i === 0 ? 8 : 40;
     return { x: FIGHT_ROOM.x + r * Math.cos(a), y: FIGHT_ROOM.y + r * Math.sin(a) };
   };
+  /** Where the boss is: on the tank's spot, drifting a few yards as it is turned (the trace's `target.at`, whole yards). */
+  const bossAt = (s: number): [number, number] => [Math.round(FIGHT_ROOM.x + 14 + 6 * Math.sin(s / 50)), Math.round(FIGHT_ROOM.y + 10 + 4 * Math.cos(s / 70))];
   /** A pull: the boss's health from `hp0` to `hp1`, this member's own health, and its fall where it has one. */
   const pull = (from: number, to: number, hp0: number, hp1: number, falls: number | null): void => {
-    state(from + (i % 5), { combat: true, ...(heals ? {} : { target: { kind: "creature", entry: FIGHT_BOSS, hpPct: 100 } }) });
+    state(from + (i % 5), { combat: true, ...(heals ? {} : { target: { kind: "creature", entry: FIGHT_BOSS, hpPct: 100, at: bossAt(from) } }) });
     let seen = 100;
     const until = falls ?? to;
     for (let s = from + 2 + (i % 4); s < until; s += 4) {
       pos(s, FIGHT_MAP, stand(s));
       const boss = Math.round(hp0 + ((hp1 - hp0) * (s - from)) / (to - from));
       if (!heals && boss !== seen) {
-        state(s, { target: { kind: "creature", entry: FIGHT_BOSS, hpPct: boss } });
+        state(s, { target: { kind: "creature", entry: FIGHT_BOSS, hpPct: boss, at: bossAt(s) } });
         seen = boss;
       }
       // Its own health: the tank's swings, the others' sinks toward the fall.
