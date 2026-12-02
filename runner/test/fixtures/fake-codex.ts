@@ -54,6 +54,9 @@
  * a JSON array indexed by turn, each entry the `{name, arguments}` calls that
  * turn makes in order (none past the array's end). A fan-out run's script.
  *
+ * $WB_FAKE_STALL_MS makes the default turn go quiet before its first item, as
+ * a retried dead stream, and stamps that on the rollout (`stall`).
+ *
  * $WB_FAKE_ROLLOUT makes the default turn write the thread's rollout as well
  * (`writeRollout`), compactions, the turn's `turn_context` and the
  * subscription's `rate_limits` included.
@@ -526,6 +529,37 @@ function writeRollout(): void {
   lines.push(count(entry.total));
   appendFileSync(`${dir}/rollout-2026-10-14T00-00-00-${threadId}.jsonl`, `${lines.join("\n")}\n`);
 }
+
+/**
+ * $WB_FAKE_STALL_MS: the default turn goes quiet that long before its first
+ * item, as a stream the CLI gave up on and retried. Under $CODEX_HOME the
+ * thread's rollout gets what the CLI writes of it, each line stamped: the
+ * thread's total as the request before left it (stamped a minute back, since
+ * this process starts after the gap does), the same total again halfway through (the
+ * dropped request, which added nothing) with the CLI's second retry notice on
+ * stdout (its first prints none), and after the gap the total grown by the
+ * response that ended it.
+ */
+async function stall(ms: number): Promise<void> {
+  const home = Bun.env["CODEX_HOME"];
+  const total = (out: number, reasoning: number) => ({ input_tokens: 5_000, cached_input_tokens: 4_000, output_tokens: out, reasoning_output_tokens: reasoning, total_tokens: 5_000 + out });
+  const count = (t: ReturnType<typeof total>, at = Date.now()): string =>
+    JSON.stringify({ timestamp: new Date(at).toISOString(), type: "event_msg", payload: { type: "token_count", info: { total_token_usage: t, last_token_usage: t, model_context_window: 475_000 } } });
+  const write = (line: string): void => {
+    if (home === undefined) return;
+    const dir = `${home}/sessions/2026/10/14`;
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(`${dir}/rollout-2026-10-14T00-00-00-${threadId}.jsonl`, `${line}\n`);
+  };
+  // The thread's total as the request before this one left it, a minute ago.
+  write(count(total(300, 200), Date.now() - 60_000));
+  await new Promise((r) => setTimeout(r, ms / 2));
+  write(count(total(300, 200)));
+  fail("error", "Reconnecting... 2/5", "stream disconnected before completion: idle timeout waiting for websocket");
+  await new Promise((r) => setTimeout(r, ms / 2));
+  write(count(total(900, 650)));
+}
+if (Bun.env["WB_FAKE_STALL_MS"] !== undefined) await stall(Number(Bun.env["WB_FAKE_STALL_MS"]));
 
 // tools (and flaky after its first turn): text, one tool call, text, done
 emit({ type: "item.completed", item: { id: "item_0", type: "agent_message", text: `turn ${turn}: acting` } });

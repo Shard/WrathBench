@@ -201,6 +201,8 @@ const RECORDS: Readonly<Record<string, FeedKind>> = {
   codex_stderr: "record",
   codex_unparseable: "record",
   codex_retry: "record",
+  // A stretch the model said nothing (runner/src/model-silence.ts): the operator's, folded with the records.
+  model_silence: "record",
   codex_tool_error: "record",
   pi_stderr: "record",
   pi_unparseable: "record",

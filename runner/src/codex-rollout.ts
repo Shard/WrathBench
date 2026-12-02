@@ -680,6 +680,133 @@ export class CodexRolloutFollower {
   }
 }
 
+// ------------------------------------------------------------- silences
+
+/**
+ * What the rollout holds of one model silence (`model-silence.ts`): the
+ * figures that tell a stream the CLI gave up on and retried from a model that
+ * reasoned at length, or from the CLI running a tool of its own. Read off the
+ * lines' own `timestamp`s (ISO, the CLI's clock, which is this container's):
+ *
+ * - `counts`: `token_count` lines stamped inside the gap, and `firstCountMs`,
+ *   how far into it the first came. A request that completes writes one at its
+ *   end; one stamped mid-gap is a request that ended inside it.
+ * - `resent`: how many of them carry the thread's total unchanged from the
+ *   count before (`total_token_usage`, whole): a request that added nothing,
+ *   which is what a stream the CLI dropped at its idle timeout and retried
+ *   leaves behind.
+ * - `outputTokens`, `reasoningTokens`: what the thread's total grew by from
+ *   the last count at or before the gap's start to the last at or before its
+ *   end and `settleMs` (the count of the response that ended it lands just
+ *   after); null where either count is not in the tail read.
+ * - `cliTools`: the CLI's own tool calls stamped inside the gap, by name (code
+ *   mode's `exec` and `wait`; never ours, which the harness served).
+ *
+ * Untested against a live rollout's silence: the line shapes are the ones
+ * this file reads elsewhere, off live threads (0.159.3–0.169.1).
+ */
+export interface RolloutSilence {
+  counts: number;
+  firstCountMs: number | null;
+  resent: number;
+  outputTokens: number | null;
+  reasoningTokens: number | null;
+  cliTools: Record<string, number>;
+}
+
+/** One `token_count` line's stamp and thread total, or undefined. */
+function stampedCountOfLine(line: string): { at: number; total: Record<string, unknown> } | undefined {
+  if (!line.includes('"token_count"')) return undefined;
+  let rec: unknown;
+  try {
+    rec = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  const r = rec as { timestamp?: unknown; payload?: { type?: unknown; info?: { total_token_usage?: unknown } | null } } | null;
+  if (r === null || r.payload?.type !== "token_count" || typeof r.timestamp !== "string") return undefined;
+  const at = Date.parse(r.timestamp);
+  const total = r.payload.info?.total_token_usage;
+  if (!Number.isFinite(at) || total === null || typeof total !== "object") return undefined;
+  return { at, total: total as Record<string, unknown> };
+}
+
+/** A gap's figures off rollout lines in file order (`RolloutSilence`). Pure. */
+export function silenceOfRolloutLines(lines: readonly string[], span: { start: number; end: number }, settleMs = 0): RolloutSilence {
+  const out: RolloutSilence = { counts: 0, firstCountMs: null, resent: 0, outputTokens: null, reasoningTokens: null, cliTools: {} };
+  let before: Record<string, unknown> | undefined;
+  let prev: string | undefined;
+  let after: Record<string, unknown> | undefined;
+  const inGap = (at: number): boolean => at > span.start && at <= span.end;
+  for (const line of lines) {
+    const item = toolItemOfLine(line);
+    if (item !== undefined) {
+      const p = item.payload;
+      const name = str(p["name"]);
+      const ours = str(p["namespace"])?.startsWith("mcp__") === true || name?.startsWith("mcp__") === true;
+      const at = item.at === null ? NaN : Date.parse(item.at);
+      if ((item.type === "custom_tool_call" || item.type === "function_call") && !ours && inGap(at)) {
+        const key = name ?? "?";
+        out.cliTools[key] = (out.cliTools[key] ?? 0) + 1;
+      }
+      continue;
+    }
+    const count = stampedCountOfLine(line);
+    if (count === undefined) continue;
+    const key = JSON.stringify(count.total);
+    if (count.at <= span.start) before = count.total;
+    if (count.at <= span.end + settleMs) after = count.total;
+    if (inGap(count.at)) {
+      out.counts++;
+      out.firstCountMs ??= count.at - span.start;
+      if (prev === key) out.resent++;
+    }
+    prev = key;
+  }
+  const grew = (k: string): number | null => {
+    const a = finite(after?.[k]);
+    const b = finite(before?.[k]);
+    return a === undefined || b === undefined ? null : a - b;
+  };
+  if (before !== undefined && after !== undefined) {
+    out.outputTokens = grew("output_tokens");
+    out.reasoningTokens = grew("reasoning_output_tokens");
+  }
+  return out;
+}
+
+/**
+ * A gap's figures off the thread's rollout: a bounded tail read, widened once
+ * when the first holds no count from before the gap. Async, so the read never
+ * holds up a turn. Throws on an unreadable file; the caller says why.
+ */
+export async function silenceOfRollout(
+  path: string,
+  span: { start: number; end: number },
+  o: { settleMs?: number; tailBytes?: number; wideBytes?: number } = {},
+): Promise<RolloutSilence> {
+  const read = async (bytes: number): Promise<{ lines: string[]; partialHead: boolean }> => {
+    const file = Bun.file(path);
+    const size = file.size;
+    const from = Math.max(0, size - bytes);
+    const lines = (await file.slice(from, size).text()).split("\n");
+    if (from > 0) lines.shift();
+    return { lines, partialHead: from > 0 };
+  };
+  const first = await read(o.tailBytes ?? ROLLOUT_TAIL_WIDE_BYTES);
+  const found = silenceOfRolloutLines(first.lines, span, o.settleMs);
+  const baseline = first.lines.some((l) => {
+    const c = stampedCountOfLine(l);
+    return c !== undefined && c.at <= span.start;
+  });
+  if (baseline || !first.partialHead) return found;
+  const wide = await read(Math.max(o.tailBytes ?? ROLLOUT_TAIL_WIDE_BYTES, o.wideBytes ?? ROLLOUT_SILENCE_WIDE_BYTES));
+  return silenceOfRolloutLines(wide.lines, span, o.settleMs);
+}
+
+/** The one widening of a silence's tail read: a compacted line alone can pass 1.5 MB. */
+export const ROLLOUT_SILENCE_WIDE_BYTES = 16 * 1024 * 1024;
+
 // ------------------------------------------------------------- deletion
 
 /**

@@ -1452,3 +1452,43 @@ describe("codex driver: a model at capacity", () => {
     trajectory.close();
   }, 30_000);
 });
+
+describe("codex driver: a model silence is the operator's record only", () => {
+  const THREAD = "01a119da-ef89-7a63-ac51-314ac6a70a52";
+  /** One turn that goes quiet 600 ms before its first item, under the given threshold. */
+  async function stalled(silenceMs: number) {
+    const { runDir, recordPath, trajectory, options } = setupEpisode("tools", { maxTurns: 1 }, { WB_FAKE_STALL_MS: "600", WB_FAKE_THREAD_ID: THREAD });
+    const outcome = await runCodexEpisode({ ...options, silenceMs, silenceSettleMs: 50 });
+    const records = readTrajectory(runDir);
+    trajectory.close();
+    return { outcome, record: readRecord(recordPath), records, silences: records.filter((r) => r.t === "model_silence") };
+  }
+
+  test("past the threshold: one record, ended by the model's first item, with the retry notice and the rollout's reading of the gap", async () => {
+    const { outcome, silences } = await stalled(300);
+    expect(outcome).toEqual({ kind: "terminated", reason: "turn-limit", detail: "1 turns" });
+    expect(silences).toHaveLength(1);
+    const s = silences[0]!;
+    expect(s).toMatchObject({ turn: 1, after: "request", endedBy: { kind: "output", name: "agent_message" }, retries: 1 });
+    expect(s["durationMs"] as number).toBeGreaterThanOrEqual(300);
+    expect(s["end"] as number).toBe((s["start"] as number) + (s["durationMs"] as number));
+    // The count resent unchanged mid-gap, and what the response that ended it added.
+    expect(s["rollout"]).toMatchObject({ counts: 2, resent: 1, outputTokens: 600, reasoningTokens: 450, cliTools: {} });
+    expect((s["rollout"] as { firstCountMs: number }).firstCountMs).toBeGreaterThan(0);
+  }, 30_000);
+
+  test("what the model sees is the same bytes whether or not a silence was recorded", async () => {
+    const recorded = await stalled(300);
+    const unrecorded = await stalled(60_000);
+    expect(recorded.silences).toHaveLength(1);
+    expect(unrecorded.silences).toHaveLength(0);
+    // What the CLI was handed: every prompt on stdin, every tool result over MCP, its instructions and its tool list.
+    for (const key of ["userMessages", "toolResults", "instructions", "mcpToolsLists"]) expect(recorded.record[key]).toEqual(unrecorded.record[key]);
+    const seen = (records: typeof recorded.records) =>
+      records.filter((r) => r.t === "request" || r.t === "tool_result" || r.t === "snippet_result").map((r) => JSON.stringify(r["messages"] ?? r["text"]));
+    expect(seen(recorded.records)).toEqual(seen(unrecorded.records));
+    // And every other record the run wrote is of the same kinds, in the same order.
+    const kinds = (records: typeof recorded.records) => records.map((r) => r.t).filter((t) => t !== "model_silence");
+    expect(kinds(recorded.records)).toEqual(kinds(unrecorded.records));
+  }, 30_000);
+});

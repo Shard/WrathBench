@@ -47,6 +47,10 @@
  * many tokens per turn so far from the cache, and $WB_FAKE_CONTEXT_WINDOW
  * puts the model's window on the `result` envelope's `modelUsage`.
  *
+ * $WB_FAKE_STALL_MS makes the default turn go quiet that long after its tool
+ * results, but for a keep-alive `ping` and a `system` `api_retry` notice, before
+ * the model speaks again.
+ *
  * Everything it saw (argv, selected env, the system prompt, the MCP tool list,
  * the user messages) is written to $WB_FAKE_RECORD as JSON after every event.
  */
@@ -541,6 +545,17 @@ for await (const chunk of Bun.stdin.stream()) {
           session_id: "fake-session",
         });
       }
+    }
+
+    // $WB_FAKE_STALL_MS: after the tool results, the stream goes quiet that long
+    // but for the API's keep-alive and one retry notice, then the model speaks.
+    if (Bun.env["WB_FAKE_STALL_MS"] !== undefined) {
+      const ms = Number(Bun.env["WB_FAKE_STALL_MS"]);
+      await new Promise((r) => setTimeout(r, ms / 2));
+      emit({ type: "stream_event", event: { type: "ping" }, session_id: "fake-session", parent_tool_use_id: null, uuid: `ping-${turn}` });
+      emit({ type: "system", subtype: "api_retry", attempt: 1, max_retries: 10, retry_delay_ms: 500, error_status: 529, error: "overloaded", session_id: "fake-session" });
+      await new Promise((r) => setTimeout(r, ms / 2));
+      emit({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: `turn ${turn}: after a pause` }] }, session_id: "fake-session" });
     }
 
     const errored = Bun.env["WB_FAKE_ERROR_TURN"] !== undefined && turn === Number(Bun.env["WB_FAKE_ERROR_TURN"]);

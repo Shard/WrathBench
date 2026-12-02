@@ -119,6 +119,7 @@ import { ThreadContext } from "./context";
 import { ContextBuilder, startStateTicker, stopRequestOf, type LoopOutcome, type ObservationStallHook } from "./loop";
 import { MCP_BRIDGE_PATH } from "@wrathbench/mcp/paths";
 import { McpServer } from "./mcp";
+import { ModelSilence, type SilenceEnd } from "./model-silence";
 import { CLAUDE_CODE_SYSTEM_PROMPT, buildSystemPrompt, programPromptOf, steeringOf } from "./prompt";
 import { toolsFor, type ProgramTools, type ToolContext } from "./tools";
 import { MessageQueue, cliBaseEnv, readLines, signalGroup } from "./adapter-shared";
@@ -513,6 +514,34 @@ export function finalizeClaudeUsage(base: ClaudeUsage | undefined, delta: Record
   return usage;
 }
 
+/**
+ * What a stream-json envelope says of the model, for its silences
+ * (`model-silence.ts`): an `assistant` envelope or any stream event but the
+ * API's keep-alive `ping` is the model's output (the CLI streams every token),
+ * the `result` the turn's end, and a `system` envelope of subtype `api_retry`
+ * a retry counted on the open silence (that subtype is assumed from the CLI's
+ * documentation; no recorded run has carried one). Every other `system`
+ * envelope, `rate_limit_event`, the `user` echo of a tool result and the
+ * driver's own wake marker are nothing of the model's.
+ */
+export function claudeSilenceEvent(msg: Record<string, unknown>): SilenceEnd | "retry" | null {
+  switch (msg["type"]) {
+    case "assistant":
+      return { kind: "output", name: "assistant" };
+    case "stream_event": {
+      const type = (msg["event"] as { type?: unknown } | null | undefined)?.type;
+      if (type === "ping") return null;
+      return { kind: "output", name: typeof type === "string" ? type : "stream_event" };
+    }
+    case "result":
+      return { kind: "turn_end", name: "result" };
+    case "system":
+      return msg["subtype"] === "api_retry" ? "retry" : null;
+    default:
+      return null;
+  }
+}
+
 /** The envelope type `wakeReader` pushes; not a CLI message, and acted on nowhere. */
 const WAKE_TYPE = "__wrathbench_wake";
 
@@ -705,6 +734,8 @@ export interface ClaudeEpisodeOptions {
    * inside the turn.
    */
   programWake?: ProgramWake | undefined;
+  /** A model silence's threshold (`MODEL_SILENCE_MS`). Test hook only. */
+  silenceMs?: number;
 }
 
 /**
@@ -983,6 +1014,9 @@ export async function runClaudeEpisode(o: ClaudeEpisodeOptions): Promise<LoopOut
     return true;
   };
 
+  /** The model's silences past `MODEL_SILENCE_MS` (`model-silence.ts`): an operator record, nothing of it reaches the model. */
+  const silence = new ModelSilence({ append: (r) => trajectory.append(r), ...(o.silenceMs !== undefined ? { thresholdMs: o.silenceMs } : {}) });
+
   const server = new McpServer(toolCtx, {
     onToolCall: (name, args, result, dispatchTs) => {
       const short = name.replace(`mcp__${MCP_SERVER_NAME}__`, "");
@@ -1036,15 +1070,19 @@ export async function runClaudeEpisode(o: ClaudeEpisodeOptions): Promise<LoopOut
           conn.chain = conn.chain.then(async () => {
             let method: string | undefined;
             let id: unknown;
+            let tool = "?";
             try {
-              const m = JSON.parse(line) as { method?: string; id?: unknown };
+              const m = JSON.parse(line) as { method?: string; id?: unknown; params?: { name?: unknown } };
               method = m.method;
               id = m.id;
+              if (typeof m.params?.name === "string") tool = m.params.name.replace(`mcp__${MCP_SERVER_NAME}__`, "");
             } catch {
               // handleLine answers with a parse error
             }
             if (method === "tools/call") {
               if (!enforceLimits()) {
+                // The model acted, though nothing ran.
+                silence.heard({ kind: "tool_call", name: tool });
                 // Refuse rather than run: the episode is over, nothing here
                 // reaches the game, and a refused call is honest about why.
                 //
@@ -1087,10 +1125,15 @@ export async function runClaudeEpisode(o: ClaudeEpisodeOptions): Promise<LoopOut
               // would fire mid-turn on a model that is demonstrably working:
               // assistant text can be minutes apart while tool calls stream.
               watchdogs.noteModelOutput();
+              silence.toolStarted(tool, toolCalls);
             }
             restartsBefore = o.sandbox.totalRestarts;
-            const response = await server.handleLine(line);
-            if (response !== null) socket.write(`${response}\n`);
+            try {
+              const response = await server.handleLine(line);
+              if (response !== null) socket.write(`${response}\n`);
+            } finally {
+              if (method === "tools/call") silence.toolEnded(tool);
+            }
             // A snippet can burn minutes; re-check before the next one arrives.
             if (method === "tools/call") enforceLimits();
           });
@@ -1511,6 +1554,7 @@ export async function runClaudeEpisode(o: ClaudeEpisodeOptions): Promise<LoopOut
           `claude stdin closed: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
+      silence.requestSent(turn);
 
       // Read this turn's stream until its `result` message.
       let turnEnded = false;
@@ -1533,6 +1577,10 @@ export async function runClaudeEpisode(o: ClaudeEpisodeOptions): Promise<LoopOut
           finishWindDown("exit");
           break; // process ended mid-turn
         }
+        const heard = claudeSilenceEvent(msg);
+        if (heard === "retry") silence.retry();
+        else if (heard?.kind === "turn_end") silence.turnEnded(heard);
+        else if (heard !== null) silence.heard(heard);
         switch (msg["type"]) {
           case "system": {
             trajectory.append({ t: "claude_system", turn, ...msg });
@@ -1756,6 +1804,8 @@ export async function runClaudeEpisode(o: ClaudeEpisodeOptions): Promise<LoopOut
         // closing `result` away. Keep reading until `finishWindDown` runs.
         if (limit !== null || (done() && (windDown as WindDown | null) === null)) break;
       }
+      // A turn that ended without its `result` said so: the CLI exited, hit its limit, or the harness stopped it.
+      silence.turnEnded({ kind: "stopped", name: done() ? "harness" : limit !== null ? "failure" : "exit" });
       turnInFlight = false;
       // Nothing else can resolve a wind-down once the read loop is out.
       finishWindDown("exit");
