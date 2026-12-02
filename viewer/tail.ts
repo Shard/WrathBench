@@ -371,6 +371,19 @@ function isServedEntry(rec: Record<string, unknown>): boolean {
 }
 
 /**
+ * Record kinds the viewer reads past as though they were not in the file
+ * (`TrajectoryTail.scan`): no page is served them and no accumulator counts
+ * them, so no projection of the feed can publish them. The public site carries
+ * none of their fields, not their kind, time or turn either, and every served
+ * index (`i`, `total`) and derived figure is what it would be without them. `model_silence` (runner/src/model-silence.ts) is an
+ * operator record read with `bun wb inspect`; whether the public site shows it
+ * is the operator's decision, not yet asked. This set is the switch: take a
+ * kind out of it to serve it, and name the fields it may publish in
+ * `ENTRY_FIELDS` (`public-projection.ts`), which otherwise ships its skeleton.
+ */
+export const UNSERVED_KINDS: ReadonlySet<string> = new Set(["model_silence"]);
+
+/**
  * A `thinking_tokens` marker's increment. The markers' `estimated_tokens` is
  * a running total within one message, so the deltas are what sum across the
  * messages between two replies; 0 for any other record.
@@ -604,6 +617,8 @@ export class TrajectoryTail {
           /* summarised as unparseable below */
         }
         if (rec !== null) {
+          // A kind the viewer does not serve is read past whole, as though not in the file (`UNSERVED_KINDS`).
+          if (typeof rec["t"] === "string" && UNSERVED_KINDS.has(rec["t"])) continue;
           this.turns.note(rec);
           // The session record's rows from before this line come first: the feed is in time order.
           if (this.pendingRecord.length > 0 && typeof rec["ts"] === "number") this.flushRecord(rec["ts"], added);

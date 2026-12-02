@@ -1360,3 +1360,38 @@ describe("claude driver: the subscription's usage windows", () => {
     scored.trajectory.close();
   }, 30_000);
 });
+
+describe("claude driver: a model silence is the operator's record only", () => {
+  /** One turn whose stream goes quiet 600 ms after its tool result, under the given threshold. */
+  async function stalled(silenceMs: number) {
+    const { runDir, recordPath, trajectory, options } = setupEpisode("tools", { maxTurns: 1 }, { WB_FAKE_STALL_MS: "600" });
+    const outcome = await runClaudeEpisode({ ...options, silenceMs });
+    const records = readTrajectory(runDir);
+    trajectory.close();
+    return { outcome, record: readRecord(recordPath), records, silences: records.filter((r) => r.t === "model_silence") };
+  }
+
+  test("past the threshold: one record after the tool result, a keep-alive does not end it, a retry notice is counted on it", async () => {
+    const { outcome, silences } = await stalled(300);
+    expect(outcome).toEqual({ kind: "terminated", reason: "turn-limit", detail: "1 turns" });
+    expect(silences).toHaveLength(1);
+    const s = silences[0]!;
+    expect(s).toMatchObject({ turn: 1, after: "tool_result:run_snippet", endedBy: { kind: "output", name: "assistant" }, retries: 1 });
+    expect(s["durationMs"] as number).toBeGreaterThanOrEqual(500);
+    expect(s["rollout"]).toBeUndefined();
+  }, 30_000);
+
+  test("what the model sees is the same bytes whether or not a silence was recorded", async () => {
+    const recorded = await stalled(300);
+    const unrecorded = await stalled(60_000);
+    expect(recorded.silences).toHaveLength(1);
+    expect(unrecorded.silences).toHaveLength(0);
+    // What the CLI was handed: every user message, every tool result over MCP, its system prompt and its tool list.
+    for (const key of ["userMessages", "toolResults", "systemPrompt", "mcpToolsList"]) expect(recorded.record[key]).toEqual(unrecorded.record[key]);
+    const seen = (records: typeof recorded.records) =>
+      records.filter((r) => r.t === "request" || r.t === "tool_result" || r.t === "snippet_result").map((r) => JSON.stringify(r["messages"] ?? r["text"]));
+    expect(seen(recorded.records)).toEqual(seen(unrecorded.records));
+    const kinds = (records: typeof recorded.records) => records.map((r) => r.t).filter((t) => t !== "model_silence");
+    expect(kinds(recorded.records)).toEqual(kinds(unrecorded.records));
+  }, 30_000);
+});

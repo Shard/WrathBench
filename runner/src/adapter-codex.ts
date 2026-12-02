@@ -154,7 +154,13 @@
  * server's retry flag — and a retried 429 reads exactly like a rate limit. So
  * an `error` whose message starts with the CLI's own "Reconnecting..." is
  * recorded (`codex_retry`) and never classified; if the retries run out the
- * CLI says so with a `turn.failed`, which is.
+ * CLI says so with a `turn.failed`, which is. Not every retry prints. The CLI
+ * retries a stream up to five times (after its 300 s stream idle timeout,
+ * among other causes), and on the websocket transport the first retry emits
+ * no notice at all: only the second to the fifth print theirs, so a stream
+ * retried once leaves no `codex_retry` behind. What it does leave is a gap,
+ * which the `model_silence` record keeps (`model-silence.ts`) with what the
+ * rollout holds of it.
  *
  * A freeplay run whose lane's usage window reaches the freeplay threshold
  * pauses at its next turn boundary as `subscription-budget`, waiting for the
@@ -175,7 +181,8 @@ import { ContextBuilder, startStateTicker, stopRequestOf, type LoopOutcome, type
 import { ThreadContext } from "./context";
 import { MCP_BRIDGE_PATH } from "@wrathbench/mcp/paths";
 import { McpServer } from "./mcp";
-import { CodexLastCallReader, CodexRolloutFollower, deleteCodexThread, removeThreadRollouts, writeCodexThread, type CodexCompaction, type CodexToolCall } from "./codex-rollout";
+import { CodexLastCallReader, CodexRolloutFollower, deleteCodexThread, findRollout, removeThreadRollouts, silenceOfRollout, writeCodexThread, type CodexCompaction, type CodexToolCall } from "./codex-rollout";
+import { ModelSilence, type SilenceEnd } from "./model-silence";
 import { CompactionAsk, codexAutoCompactLimit, codexWindowCapRefusal, compactionNotice, compactWindowTokens, summaryFields, type CompactionRecord } from "./cli-compaction";
 import { codexUsageDelta, codexUsageRegressed, normalizeCodexUsage, type CodexUsage } from "./codex-usage";
 import { SUBSCRIPTION_PAUSE } from "./lapse";
@@ -322,11 +329,34 @@ const eventSchema = z.looseObject({ type: z.string() });
  * stream (exec drops the server's retry flag). Not a failure: a retried 429
  * would otherwise read as a rate limit and pause a run the CLI was still
  * carrying. Only the `error` type: a `turn.failed` is terminal by construction.
+ * A websocket stream's first retry prints none (header), so the count of these
+ * is a floor on the retries, never the number.
  */
 export function isRetryNotice(msg: Record<string, unknown>): boolean {
   const m = msg["message"];
   return msg["type"] === "error" && typeof m === "string" && m.trimStart().startsWith("Reconnecting...");
 }
+
+/**
+ * What an exec event says of the model, for its silences (`model-silence.ts`):
+ * an item is the model's output (exec prints whole items, never a token), a
+ * `turn.completed` or `turn.failed` the turn's end, any other `error` the CLI
+ * speaking, a retry notice a retry counted on the open silence; `thread.started`, `turn.started` and the
+ * driver's own wake marker are nothing of the model's.
+ */
+export function codexSilenceEvent(msg: Record<string, unknown>): SilenceEnd | "retry" | null {
+  const type = msg["type"];
+  if (type === "item.started" || type === "item.updated" || type === "item.completed") {
+    const kind = (msg["item"] as { type?: unknown } | undefined)?.type;
+    return { kind: "output", name: typeof kind === "string" ? kind : type };
+  }
+  if (type === "turn.completed" || type === "turn.failed") return { kind: "turn_end", name: type };
+  if (type === "error") return isRetryNotice(msg) ? "retry" : { kind: "cli", name: "error" };
+  return null;
+}
+
+/** How long after a silence ends its rollout is read: the response that ended it writes its count just after. */
+export const SILENCE_ROLLOUT_SETTLE_MS = 5_000;
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
@@ -640,6 +670,9 @@ export interface CodexEpisodeOptions {
   programWake?: ProgramWake | undefined;
   /** The capacity retries' waits (`CAPACITY_BACKOFF_MS`). Test hook only. */
   capacityBackoffMs?: readonly number[];
+  /** A model silence's threshold (`MODEL_SILENCE_MS`) and its rollout read's settle (`SILENCE_ROLLOUT_SETTLE_MS`). Test hook only. */
+  silenceMs?: number;
+  silenceSettleMs?: number;
 }
 
 /** The program loop's MCP tool timeout, in the seconds the CLI takes: above the longest `yield` hold (`PROGRAM_TOOL_TIMEOUT_MS`). */
@@ -863,6 +896,34 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
     return true;
   };
 
+  /**
+   * The model's silences past `MODEL_SILENCE_MS` (`model-silence.ts`), each
+   * with what the thread's rollout holds of the gap, read a few seconds after
+   * it ended and off the turn's path. An operator record: nothing of it
+   * reaches the model.
+   */
+  const silence = new ModelSilence({
+    append: (r) => trajectory.append(r),
+    ...(o.silenceMs !== undefined ? { thresholdMs: o.silenceMs } : {}),
+    detailDelayMs: o.silenceSettleMs ?? SILENCE_ROLLOUT_SETTLE_MS,
+    // The thread the silence was on, fixed as it closes: the read comes later, when the episode may have moved on.
+    detail: (span) => {
+      const id = silenceThread;
+      return async () => {
+        const home = env["CODEX_HOME"];
+        const path = home === undefined || id === undefined ? undefined : findRollout(home, id);
+        if (path === undefined) return { rolloutUnread: id === undefined ? "no thread id" : "rollout file not found" };
+        try {
+          return { rollout: await silenceOfRollout(path, span, { settleMs: o.silenceSettleMs ?? SILENCE_ROLLOUT_SETTLE_MS }) };
+        } catch (err) {
+          return { rolloutUnread: (err instanceof Error ? err.message : String(err)).slice(0, 200) };
+        }
+      };
+    },
+  });
+  /** The thread the episode is on, for a silence's rollout read: `threadId` below, declared here because the tracker is. */
+  let silenceThread: string | undefined;
+
   const server = new McpServer(toolCtx, {
     onToolCall: (name, args, result, dispatchTs) => {
       // Codex calls with the plain tool name; the claude prefix is stripped
@@ -913,15 +974,19 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
           conn.chain = conn.chain.then(async () => {
             let method: string | undefined;
             let id: unknown;
+            let tool = "?";
             try {
-              const m = JSON.parse(line) as { method?: string; id?: unknown };
+              const m = JSON.parse(line) as { method?: string; id?: unknown; params?: { name?: unknown } };
               method = m.method;
               id = m.id;
+              if (typeof m.params?.name === "string") tool = m.params.name.replace(`mcp__${MCP_SERVER_NAME}__`, "").replace(`mcp__${MCP_SERVER_NAME}.`, "");
             } catch {
               // handleLine answers with a parse error
             }
             if (method === "tools/call") {
               if (!enforceLimits()) {
+                // The model acted, though nothing ran.
+                silence.heard({ kind: "tool_call", name: tool });
                 // Refuse rather than run; the text is the mechanism that tells
                 // the model to stop (see adapter-claude.ts for the reasoning).
                 if (id !== undefined) {
@@ -943,10 +1008,15 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
               // Acting, at dispatch: a `yield` counts before the sleep it starts (`Watchdogs.noteToolCall`).
               watchdogs.noteToolCall();
               watchdogs.noteModelOutput();
+              silence.toolStarted(tool, toolCalls);
             }
             restartsBefore = o.sandbox.totalRestarts;
-            const response = await server.handleLine(line);
-            if (response !== null) socket.write(`${response}\n`);
+            try {
+              const response = await server.handleLine(line);
+              if (response !== null) socket.write(`${response}\n`);
+            } finally {
+              if (method === "tools/call") silence.toolEnded(tool);
+            }
             if (method === "tools/call") enforceLimits();
           });
         }
@@ -1121,6 +1191,8 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
     } catch {
       // the reader never throws; a recorder that does must not cost the verdict
     }
+    // A silence's record still waiting on its rollout read: read now, before the rollout goes.
+    await silence.settle();
     dropRollouts([...ownThreads], "exit");
     process.off("exit", onProcessExit);
     listener.stop(true);
@@ -1330,6 +1402,7 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
         current = null;
         return terminate("adapter-error", `codex stdin closed: ${err instanceof Error ? err.message : String(err)}`);
       }
+      silence.requestSent(turn);
 
       const queue = new MessageQueue();
       wakeReader = (): void => queue.push({ type: WAKE_TYPE });
@@ -1376,6 +1449,10 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
           finishWindDown("exit");
           break;
         }
+        const heard = codexSilenceEvent(msg);
+        if (heard === "retry") silence.retry();
+        else if (heard?.kind === "turn_end") silence.turnEnded(heard);
+        else if (heard !== null) silence.heard(heard);
         switch (msg["type"]) {
           case "thread.started": {
             const id = msg["thread_id"];
@@ -1394,6 +1471,7 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
                 ownThreads.add(id);
               }
               threadId = id;
+              silenceThread = id;
             }
             break;
           }
@@ -1532,6 +1610,8 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
         // `finishWindDown` runs, exactly as the claude driver does.
         if (failure !== null || (done() && (windDown as WindDown | null) === null)) break;
       }
+      // A turn that ended without its own end said so: the CLI exited, failed, or the harness stopped it.
+      silence.turnEnded({ kind: "stopped", name: done() ? "harness" : failure !== null ? "failure" : "exit" });
       turnInFlight = false;
       finishWindDown("exit");
       // The turn's process is done with either way: let it leave (or make it),
@@ -1566,7 +1646,9 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
         observedLimits = followed.rateLimits;
         usage.observe(followed.rateLimits, Date.now());
       }
-      // A thread this turn moved off was read to its end after the turn before.
+      // A thread this turn moved off was read to its end after the turn before;
+      // a silence's read of it still waiting runs first (a few ms, and only then).
+      if (leftThreads.length > 0) await silence.settle();
       dropRollouts(leftThreads.splice(0), "thread-change");
 
       if (done()) return finish();

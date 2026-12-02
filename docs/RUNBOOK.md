@@ -77,7 +77,7 @@ run directories and `fleet-<stamp>.jsonl` are the record.
 
 ```
 bun wb inspect live                                  # every run with a heartbeat, one line each
-bun wb inspect run <run-id> [--since 2h] [--until 1h] # verdict, level, quests across restarts, counts, errors by class, marks, cost, sizes, trace
+bun wb inspect run <run-id> [--since 2h] [--until 1h] # verdict, level, quests across restarts, counts, errors by class, model silences, marks, cost, sizes, trace
 bun wb inspect trajectory <run-id> --errors --last 10
 bun wb inspect trajectory <run-id> --since <iso> --next 20   # the first 20 after a moment
 bun wb inspect tools <run-id> [--since 2h] [--until 1h]       # calls per tool, ok/error, reflect granted/refused, pad writers
@@ -86,7 +86,7 @@ bun wb inspect pad <run-id> --at <iso>                         # the pad's text 
 bun wb inspect stuck [<run-id>] [--window 2h] [--until 1h]     # no game progress over a window (a death loop included), and the failure signals in it
 bun wb inspect session <run-id> [--stream calls] [--character Name] [--kind death,level] [--grep RE] [--last 20]   # a v1 run's record, a line per row
 bun wb inspect session '<run-id>~Name'                         # one fan-out character, by the session id the viewer shows
-bun wb inspect requests <run-id> [--at-level 5] [--at-minutes 60,90] [--json]   # per request, per wake or turn and per hour, cost, stall minutes
+bun wb inspect requests <run-id> [--at-level 5] [--at-minutes 60,90] [--json]   # per request, per wake or turn and per hour, model silences, cost, stall minutes
 bun wb inspect messages <run-id> [--last 50] [--wakes]   # each turn's context message by part, in characters; --wakes prints the wake blocks
 bun wb inspect audit <run-id> [--op WB_MOVE_RESULT [--status S]] [--since 1h]
 bun wb inspect audit <run-id> --summary --op move_path,WB_MOVE_RESULT   # move verdicts by op

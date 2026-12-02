@@ -1895,10 +1895,37 @@ interface Activity {
   cliNumbered: number;
   /** claude-code, when the run's driver says so: its model turns over the records read (`claudeModelTurns`). */
   claude: ClaudeTally | null;
+  /** The `model_silence` records read (runner/src/model-silence.ts): how many, their total and the longest. */
+  silences: SilenceTally;
 }
 
 function newActivity(claude = false): Activity {
-  return { records: 0, kinds: new Map(), last: null, snippetErrors: new Map(), toolErrors: new Map(), harness: new Map(), cliTurns: 0, cliNumbered: 0, claude: claude ? newClaude() : null };
+  return { records: 0, kinds: new Map(), last: null, snippetErrors: new Map(), toolErrors: new Map(), harness: new Map(), cliTurns: 0, cliNumbered: 0, claude: claude ? newClaude() : null, silences: newSilences() };
+}
+
+/** Model silences summed (runner/src/model-silence.ts). */
+export interface SilenceTally {
+  count: number;
+  totalMs: number;
+  longestMs: number;
+}
+
+function newSilences(): SilenceTally {
+  return { count: 0, totalMs: 0, longestMs: 0 };
+}
+
+/** One `model_silence` record into a tally; a record without its duration still counts. */
+function noteSilence(s: SilenceTally, p: Record<string, unknown> | null): void {
+  const ms = finite(p?.["durationMs"]) ?? 0;
+  s.count++;
+  s.totalMs += ms;
+  s.longestMs = Math.max(s.longestMs, ms);
+}
+
+/** `run`'s line for a run's silences: how many, their minutes in all, the longest. */
+export function silenceLine(s: SilenceTally): string {
+  const sec = Math.round(s.longestMs / 1000);
+  return `${s.count} model silence(s) past 2m, ${(s.totalMs / 60_000).toFixed(1)} min in all, longest ${Math.floor(sec / 60)}m${String(sec % 60).padStart(2, "0")}s`;
 }
 
 /**
@@ -1932,6 +1959,8 @@ function noteActivity(a: Activity, r: Rec, token: string | null): void {
   } else if (r.t === "harness") {
     const p = r.bytes < 64 << 10 ? r.parse() : null;
     count(a.harness, typeof p?.["kind"] === "string" ? (p["kind"] as string) : "?");
+  } else if (r.t === "model_silence") {
+    noteSilence(a.silences, r.bytes < 64 << 10 ? r.parse() : null);
   }
 }
 
@@ -2303,7 +2332,7 @@ async function storeCost(store: InspectStore, runId: string, claude: boolean): P
 
 /** The errors and harness notices only: the counts come from the extent. */
 const ACTIVITY_SPEC: ReadSpec = {
-  kinds: { snippet_result: { row: { error: true }, raw: "all" }, tool_result: { row: { error: true }, raw: "all" }, harness: { raw: "all" }, claude_result: { raw: "all" } },
+  kinds: { snippet_result: { row: { error: true }, raw: "all" }, tool_result: { row: { error: true }, raw: "all" }, harness: { raw: "all" }, claude_result: { raw: "all" }, model_silence: { raw: "all" } },
 };
 
 async function storeActivity(store: InspectStore, runId: string, ext: Extent, w: Window, token: string | null, claude = false): Promise<Activity> {
@@ -2460,6 +2489,8 @@ export async function inspectRun(runId: string, opts: Ctx & Window, out: Out): P
         `snippets ${se}/${k("snippet_result")}${se > 0 ? `: ${topCounts(a.snippetErrors, 6)}` : ""} · tools ${te}/${k("tool_result")}${te > 0 ? `: ${topCounts(a.toolErrors, 4)}` : ""}`,
       );
       if (a.harness.size > 0) say("harness", topCounts(a.harness, 8));
+      // A run recorded before the record, or with none past the threshold, has no line.
+      if (a.silences.count > 0) say("silences", silenceLine(a.silences));
       // A v1 run's milestones and turn-ins are its record's `events` rows, not trajectory records; a fan-out run's are each character's, below.
       const marks = [["pause", "resume", "termination", "quest_complete", "milestone"].filter((t) => k(t) > 0).map((t) => `${t} ${k(t)}`).join(", "), v1 ? eventMarks(join(dir, "session"), opts) : ""];
       if (marks.some((m) => m !== "")) say("marks", marks.filter((m) => m !== "").join(" · "));
@@ -2609,7 +2640,7 @@ interface Item {
 }
 
 /** Kinds the default view shows as their own line. */
-const NOTICES = new Set(["harness", "pause", "resume", "termination", "continue", "quest_complete", "codex_stderr"]);
+const NOTICES = new Set(["harness", "pause", "resume", "termination", "continue", "quest_complete", "codex_stderr", "model_silence"]);
 
 function around(text: string, re: RegExp | null, width: number): string {
   if (re === null) return text;
@@ -2667,6 +2698,39 @@ function repeatLine(r: Record<string, unknown>, token: string | null): string {
   const n = typeof r["count"] === "number" ? r["count"] : "?";
   const since = typeof r["since"] === "number" ? `  since ${clock(r["since"])}` : "";
   return `repeat ×${n} ${strike(String(r["signature"] ?? "?"), token)}${since}`;
+}
+
+/**
+ * A `model_silence` record (runner/src/model-silence.ts) as one line: how long,
+ * from when, after what and ended by what, the CLI's retry notices in it, and
+ * on codex what the rollout held of the gap (`RolloutSilence`), or why it was
+ * not read.
+ */
+export function silenceItemLine(r: Record<string, unknown>): string {
+  const minSec = (ms: number): string => {
+    const sec = Math.round(ms / 1000);
+    return `${Math.floor(sec / 60)}m${String(sec % 60).padStart(2, "0")}s`;
+  };
+  const ms = finite(r["durationMs"]);
+  const ended = obj(r["endedBy"]);
+  const by = [str(ended["kind"]), str(ended["name"]), typeof ended["call"] === "number" ? `#${ended["call"]}` : null].filter((x) => x !== null).join(" ");
+  const start = finite(r["start"]);
+  const bits = [
+    `t${String(r["turn"] ?? "?")} ${ms === null ? "?" : minSec(ms)} silent${start !== null ? ` from ${clock(start)}` : ""} after ${str(r["after"]) ?? "?"}, ended by ${by || "?"}`,
+    `retries ${String(r["retries"] ?? "?")}`,
+  ];
+  const ro = r["rollout"];
+  if (ro !== null && typeof ro === "object") {
+    const o = ro as Record<string, unknown>;
+    const signed = (v: unknown): string => (typeof v === "number" ? `${v >= 0 ? "+" : ""}${v}` : "?");
+    const tools = Object.entries(obj(o["cliTools"])).map(([k, n]) => `${k} ${String(n)}`).join(", ");
+    const at = Array.isArray(o["resentAtMs"]) ? (o["resentAtMs"] as unknown[]).filter((x): x is number => typeof x === "number").map(minSec) : [];
+    const compactions = typeof o["compactions"] === "number" && o["compactions"] > 0 ? `, ${o["compactions"]} compaction(s)` : "";
+    bits.push(
+      `rollout: ${String(o["counts"] ?? "?")} count(s) in it, ${String(o["resent"] ?? "?")} resent unchanged${at.length > 0 ? ` (${at.join(", ")} in)` : ""}${compactions}, output ${signed(o["outputTokens"])} (reasoning ${signed(o["reasoningTokens"])})${tools !== "" ? `, CLI tools ${tools}` : ""}`,
+    );
+  } else if (typeof r["rolloutUnread"] === "string") bits.push(`rollout unread: ${r["rolloutUnread"]}`);
+  return bits.join(" · ");
 }
 
 /** One half of a call and its result. */
@@ -2789,6 +2853,7 @@ export async function inspectTrajectory(runId: string, opts: TrajectoryOptions, 
       if (rec.t === "program_error" && r["kind"] === "repeat") {
         return keep({ ts: rec.ts, error: false, text: cap(`${clock(rec.ts)}  program_error  ${repeatLine(r, token)}`, w) });
       }
+      if (rec.t === "model_silence") return keep({ ts: rec.ts, error: false, text: cap(`${clock(rec.ts)}  model_silence  ${silenceItemLine(r)}`, w) });
       const line = compact(r, w, token, opts.grep);
       const error = r["isError"] === true;
       return keep({ ts: rec.ts, error, text: `${clock(rec.ts)}  ${rec.t}  ${line}` });
@@ -2816,7 +2881,7 @@ export async function inspectTrajectory(runId: string, opts: TrajectoryOptions, 
         if (!NOTICES.has(rec.t) || opts.errors || rec.bytes > 64 << 10) return;
         const r = rec.parse();
         if (r === null) return;
-        const line = compact(r, w, token);
+        const line = rec.t === "model_silence" ? cap(silenceItemLine(r), w) : compact(r, w, token);
         if (!grepOk(line)) return;
         return keep({ ts: rec.ts, error: false, text: `${clock(rec.ts)}  ${rec.t}  ${line}` });
       }
@@ -4489,6 +4554,8 @@ export interface RequestScan {
   pauses: { from: number; to: number | null }[];
   /** A 0.5 trajectory's own `state` records, for a run with no other samples. */
   states: ProgressSample[];
+  /** `model_silence` records (runner/src/model-silence.ts): when each ended and how long it was. */
+  silences: { at: number; durationMs: number }[];
   first: number | null;
   last: number | null;
 }
@@ -4541,6 +4608,7 @@ function requestReducer(shape: UsageShape): { fn: RecFn; done: () => RequestScan
     responseTs: [],
     pauses: [],
     states: [],
+    silences: [],
     first: null,
     last: null,
   };
@@ -4656,6 +4724,12 @@ function requestReducer(shape: UsageShape): { fn: RecFn; done: () => RequestScan
         if (shape === "turn-snapshot") segment.push(call);
         return;
       }
+      case "model_silence": {
+        // Placed in a window by when it ended, which on codex is a few seconds before the record.
+        const p = r.parse();
+        a.silences.push({ at: finite(p?.["end"]) ?? r.ts, durationMs: finite(p?.["durationMs"]) ?? 0 });
+        return;
+      }
     }
   };
   const done = (): RequestScan => {
@@ -4677,6 +4751,7 @@ const REQUESTS_SPEC: ReadSpec = {
     driver: { raw: "none" },
     pause: { raw: "none" },
     resume: { raw: "none" },
+    model_silence: { raw: "all" },
   },
 };
 
@@ -5009,6 +5084,8 @@ export interface WindowFigures {
   stallMinutes: number;
   uncoveredMinutes: number;
   characters: CharacterFigures[];
+  /** The model's silences past the threshold that ended in the window (runner/src/model-silence.ts). */
+  silences: SilenceTally;
 }
 
 function perHour(n: number, activeMinutes: number): number | null {
@@ -5124,6 +5201,8 @@ export function windowFigures(
   const runUncovered = chars.length === 0 ? [[w.since, w.until] as Span] : chars.slice(1).reduce((acc, c) => spanAnd(acc, c.uncovered), chars[0]!.uncovered);
   const gained = chars.reduce<number | null>((n, c) => (c.levelFrom !== null && c.levelTo !== null ? (n ?? 0) + c.levelTo - c.levelFrom : n), null);
   const quests = chars.reduce((n, c) => n + c.quests, 0);
+  const silences = newSilences();
+  for (const x of scan.silences) if (inW(x.at)) noteSilence(silences, { durationMs: x.durationMs });
   return {
     label: w.label,
     since: w.since,
@@ -5156,6 +5235,7 @@ export function windowFigures(
     stallMinutes: spanTotal(runStalls) / 60_000,
     uncoveredMinutes: spanTotal(runUncovered) / 60_000,
     characters: chars.map(({ stalls: _s, uncovered: _u, ...c }) => c),
+    silences,
   };
 }
 
@@ -5326,6 +5406,7 @@ export async function inspectRequests(runId: string, opts: RequestsOptions, out:
     notes.push("a subscription endpoint (OpenCode Go): cost reported is its usage.cost, $0 inside the allowance and Extra Usage past it, never the run's cost; cost priced is, at list and as-if-metered");
   }
   notes.push("uncached input is the prompt less its cache reads (cache writes are in it); reasoning, where reported, is part of output");
+  if (scan.silences.length > 0) notes.push("model silences: the model quiet past 2m with a turn in flight and no tool call, by when each ended (each on inspect trajectory)");
   if (scan.pauses.length > 0) notes.push(`${scan.pauses.length} pause(s): paused time is left out of every minute and per-hour figure, and of the --at-minutes cuts`);
   notes.push("active time is the wall clock less pause-to-resume spans; a process that died and was resumed with no pause record counts as active");
   if (scan.wakes.length === 0) notes.push("no wake records: wakes are harness turns (distinct turn numbers among the requests)");
@@ -5375,6 +5456,11 @@ export async function inspectRequests(runId: string, opts: RequestsOptions, out:
   if (windows.some((w) => w.reported.write > 0)) head("cache write/request", cell((w) => covered(fmtTok(w.cacheWritePerRequest), w.reported.write, w.requests)));
   head("output/request", cell((w) => covered(fmtTok(w.outputPerRequest), w.reported.output, w.requests)));
   head("  reasoning/request", cell((w) => covered(fmtTok(w.reasoningPerRequest), w.reported.reasoning, w.requests)));
+  // Only on a run that has any: one recorded before the record has none, and no row.
+  if (scan.silences.length > 0) {
+    head("model silences", cell((w) => String(w.silences.count)));
+    head("  minutes, longest", cell((w) => (w.silences.count === 0 ? "—" : `${(w.silences.totalMs / 60_000).toFixed(1)}, ${(w.silences.longestMs / 60_000).toFixed(1)}`)));
+  }
   const by = scan.wakes.length > 0 ? "wakes" : "turns";
   head(by, cell((w) => String(w.wakes.count)));
   head(`  per hour`, cell((w) => fmtPer(w.wakes.perHour)));
