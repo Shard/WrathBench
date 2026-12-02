@@ -155,7 +155,7 @@ describe("the party smokes' members", () => {
       expect(party).toHaveLength(d.raid ? 10 : 5);
       for (const [i, m] of party.entries()) {
         expect(m.level).toBe(d.level);
-        expect(m.loadout).toEqual(d.raid ? RAID_LOADOUTS[m.loadout.id as RaidLoadoutId] : loadoutAt(LOADOUTS[m.loadout.id as (typeof LOADOUT_IDS)[number]], d.level));
+        expect(m.loadout).toEqual(d.level === 80 ? RAID_LOADOUTS[m.loadout.id as RaidLoadoutId] : loadoutAt(LOADOUTS[m.loadout.id as (typeof LOADOUT_IDS)[number]], d.level));
         expect(m.spot).toEqual(partySpot(SCENARIOS[d.scenario] as Scenario, i));
       }
     });

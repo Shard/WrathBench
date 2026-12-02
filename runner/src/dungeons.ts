@@ -22,7 +22,7 @@ import deadminesJson from "../dungeons/deadmines.json";
 import onyxiasLairJson from "../dungeons/onyxias-lair.json";
 import shadowfangKeepJson from "../dungeons/shadowfang-keep.json";
 import stockadeJson from "../dungeons/stockade.json";
-import { GENERATED_DUNGEONS } from "./dungeons-generated";
+import { GENERATED_DUNGEONS } from "../dungeons/generated";
 
 const idSchema = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/);
 const coord = z.number().finite();
@@ -113,7 +113,7 @@ function parse(id: string, raw: unknown): Dungeon {
 /**
  * Every instance, the Deadmines first: the four written by hand, then those
  * `infra/dungeons/generate.ts` derives from the pinned core and the client's
- * DBC (`dungeons-generated.ts`, its static index, so the dashboard's bundle
+ * DBC (`runner/dungeons/generated.ts`, its static index, so the dashboard's bundle
  * holds them as it holds these).
  */
 export const DUNGEONS: readonly Dungeon[] = [

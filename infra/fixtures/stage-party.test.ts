@@ -15,9 +15,10 @@ import { commandStager, type StageRequest as RosterRequest } from "../party-stag
 import { tempDirs } from "../temp-dirs";
 import { stagingEnvOf } from "../world";
 import { insideTrigger } from "../dungeons/geometry";
+import { accountFixtureName } from "../smoke/lib/fixture";
 import { PARTY_DUNGEONS, partyDungeon } from "../smoke/lib/party";
-import { loadoutFor, partyCharacterName, type Loadout } from "./loadouts";
-import { RAID_LOADOUTS } from "./raid-loadouts";
+import { loadoutFor, partyScenario, type Loadout } from "./loadouts";
+import { PARTY80_LOADOUT_IDS, RAID_LOADOUTS, RAID_MONEY } from "./raid-loadouts";
 import { ONYXIA_ENTRANCE_TRIGGER, SCENARIOS, type Scenario } from "./scenarios";
 import { SoapClient } from "./soap";
 import {
@@ -28,6 +29,7 @@ import {
   checkStageRequest,
   convertToRaid,
   defaultStageRequest,
+  groupKind,
   maxMembers,
   parseStageRequest,
   stageParty,
@@ -189,6 +191,51 @@ describe("checkStageRequest", () => {
   });
 });
 
+describe("a five-member party at 80, outside a five-player instance", () => {
+  const scenario = "coldarra-nexus";
+
+  test("the default request is the level-20 party's five classes in its order, each naming the spec of its raid loadout, on PARTY1..PARTY5 under the same names", () => {
+    const req = defaultStageRequest({ party: "p", scenario, level: 80 });
+    expect(req.members.map((m) => [m.member, m.role, m.spec, m.race, m.class, m.account, m.character])).toEqual([
+      ["protwarrior", "tank", "protection", 1, 1, "PARTY1", "Tankpartyb"],
+      ["holypriest", "healer", "holy", 3, 5, "PARTY2", "Healpartyc"],
+      ["frostmage", "damage", "frost", 1, 8, "PARTY3", "Magepartyd"],
+      ["combatrogue", "damage", "combat", 1, 4, "PARTY4", "Roguepartye"],
+      ["retpaladin", "damage", "retribution", 3, 2, "PARTY5", "Palapartyf"],
+    ]);
+    expect(req.members.map((m) => m.member)).toEqual([...PARTY80_LOADOUT_IDS]);
+    expect(checkStageRequest(req)).toEqual([]);
+  });
+
+  test("the stager takes it and forms a party, not a raid: five at most, and the group step converts nothing", () => {
+    expect(groupKind(scenario)).toBe("party");
+    expect(maxMembers(scenario)).toBe(5);
+    // The raid scenarios still form a raid of ten.
+    expect(groupKind("dustwallow-lair")).toBe("raid");
+    expect(defaultStageRequest({ party: "p", scenario: "dustwallow-lair", level: 80 }).members).toHaveLength(10);
+  });
+
+  test("each member wears its raid loadout, with the raid kit's money and supplies, on its own spot of the scenario", () => {
+    const req = defaultStageRequest({ party: "p", scenario, level: 80 });
+    const base = SCENARIOS[scenario] as Scenario;
+    for (const [i, m] of req.members.entries()) {
+      const l = loadoutFor(m, 80) as Loadout;
+      expect(l).toBe(RAID_LOADOUTS[m.member as (typeof PARTY80_LOADOUT_IDS)[number]]);
+      const placed = partyScenario(l, [], base, 80, i);
+      expect([placed.level, placed.money, placed.position]).toEqual([80, RAID_MONEY, base.partySpots![i]!]);
+      expect(l.supplies.length).toBeGreaterThan(0);
+    }
+  });
+
+  test("refused before anything is touched: a member naming no spec at 80, and a sixth member outside a five-player instance", () => {
+    const req = defaultStageRequest({ party: "p", scenario, level: 80 });
+    const { spec: _, ...bare } = req.members[2]!;
+    expect(checkStageRequest({ ...req, members: req.members.map((m, i) => (i === 2 ? bare : m)) }).join("; ")).toMatch(/frostmage: a member staged at 80 names its spec/);
+    const raid = defaultStageRequest({ party: "p", scenario: "dustwallow-lair", level: 80 });
+    expect(checkStageRequest({ ...raid, scenario }).join("; ")).toMatch(/a party is 1\.\.5 members, got 10/);
+  });
+});
+
 describe("the party scenarios' spots", () => {
   // The three hand-placed groups' spots, read off the navmesh in the band the
   // Deadmines set; a raid's are its own test's (below): ten, outside a larger
@@ -262,11 +309,13 @@ describe("the checked-in party definitions", () => {
         version: def.version,
         scenario: start.staged,
         level: start.level,
-        members: members.map((m, i) => ({ member: m.id, role: m.role, race: m.race, class: m.class, character: m.character, account: DEFAULT_PARTY_ACCOUNTS[i]!, runId: `p-${m.id}` })),
+        members: members.map((m, i) => ({ member: m.id, role: m.role, ...(m.spec !== undefined ? { spec: m.spec } : {}), race: m.race, class: m.class, character: m.character, account: DEFAULT_PARTY_ACCOUNTS[i]!, runId: `p-${m.id}` })),
       };
       expect(checkStageRequest(req)).toEqual([]);
+      // A party of five forms a party wherever it stands outside a five-player instance, at 80 as at 20.
+      expect(groupKind(start.staged)).toBe("party");
       // The names the staging smokes leave on those accounts: no create on one account races a delete on another.
-      expect(members.map((m) => m.character)).toEqual(members.map((m, i) => partyCharacterName((loadoutFor(m) as Loadout).id as (typeof LOADOUT_IDS)[number], DEFAULT_PARTY_ACCOUNTS[i]!)));
+      expect(members.map((m) => m.character)).toEqual(members.map((m, i) => accountFixtureName((loadoutFor(m, start.level) as Loadout).namePrefix, DEFAULT_PARTY_ACCOUNTS[i]!)));
     });
 
   }
