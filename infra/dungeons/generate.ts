@@ -42,6 +42,12 @@
  * searching up to 30 yards further out than it otherwise would; an entry
  * whose spots are still within reach fails `--check` unless its override
  * accepts its door's hostiles (`hostiles`). Every run prints it.
+ *
+ * The walk back after a wipe (`corpse-run.ts`) is judged for every derived
+ * instance and printed: from the graveyard the core sends a ghost that died
+ * inside to, over the navmesh to the door, in moves of at most 250 yards. An
+ * entry whose walk back does not path says so in its registry note; it is
+ * never a failure.
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -51,6 +57,7 @@ import { DUNGEONS, dungeonByStaged, dungeonSchema, type Dungeon } from "../../ru
 import { SCENARIOS, validateScenario, type Scenario } from "../fixtures/scenarios";
 import { DeriveError, STAGED_RACES, derive, type Derived } from "./derive";
 import { judgeSpot } from "./entry-check";
+import { describeCorpseRun } from "./corpse-run";
 import { describeThreat } from "./hostiles";
 import type { Point, TriggerVolume } from "./geometry";
 import { HOMEBINDS, OVERRIDES } from "./overrides";
@@ -275,6 +282,7 @@ function main(argv: readonly string[]): number {
     for (const f of d.flags) console.log(`  - ${f}`);
     if (d.unvouched) console.log(`  ! no floor holds spots one plain move of the door's centre enters from: ${d.unvouched}`);
     if (d.hostile) console.log(`  ! ${d.hostile}`);
+    if (d.corpse) console.log(`  corpse run: ${typeof d.corpse === "string" ? `not judged: ${d.corpse}` : describeCorpseRun(d.corpse.graveyard, d.dungeon.entrance, d.corpse.run)}`);
   }
   // The entry and hostile checks over what is now the registry: the derived entries as derived, every other as on disk.
   const fresh = new Map(derived.map((d) => [d.dungeon.id, { dungeon: d.dungeon, scenario: d.scenario }]));

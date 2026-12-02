@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseWdbc, type Wdbc } from "../../minimap/src/dbc";
 import { mapFileName } from "../../minimap/src/mapfile";
+import type { CorpsePoint, GraveyardLink, GraveyardRow } from "./corpse-run";
 import type { Point } from "./geometry";
 import { hostileSpawns, threatsAt, type Spawn, type Threat } from "./hostiles";
 import { NavGraph } from "./navgraph";
@@ -26,7 +27,8 @@ export type EncounterRow = { id: number; map: number; difficulty: number; order:
 export type CreditRow = { entry: number; creditType: number; creditEntry: number; lastEncounterDungeon: number };
 export type AccessRow = { id: number; map: number; difficulty: number; minLevel: number; minAvgItemLevel: number };
 export type AccessReqRow = { access: number; type: number; id: number; faction: number; leaderOnly: number };
-export type MapRow = { id: number; name: string; instanceType: number; expansion: number };
+/** A Map.dbc record; `areaTable` its zone (a WMO instance's grid holds no area), `corpse` its corpse map and point. */
+export type MapRow = { id: number; name: string; instanceType: number; expansion: number; areaTable?: number; corpse?: CorpsePoint };
 export type TeleRow = { id: number; name: string; map: number; x: number; y: number; z: number };
 /** An LFGDungeons.dbc record: a dungeon as the finder lists it, a wing where several share a map. */
 export type LfgRow = { id: number; name: string; map: number; difficulty: number; minLevel: number; maxLevel: number; targetLevel: number };
@@ -69,6 +71,9 @@ export interface Sources {
   threats?(map: number, level: number, races: readonly number[], p: Point): Threat[];
   /** How many spawn-table updates the hostile check passed over (`spawns.ts`); absent until it has read them. */
   skippedSpawnUpdates?(): number;
+  /** `game_graveyard` by id and `graveyard_zone`, for the corpse-run note (`corpse-run.ts`); absent from synthetic sources. */
+  graveyards?: ReadonlyMap<number, GraveyardRow>;
+  graveyardLinks?: readonly GraveyardLink[];
 }
 
 /** The columns the generator uses: an update that sets none of them is skipped. */
@@ -79,12 +84,19 @@ const USED: UsedColumns = {
   dungeon_access_template: "all",
   dungeon_access_requirements: "all",
   game_tele: "all",
+  game_graveyard: "all",
+  graveyard_zone: "all",
   lfg_dungeon_template: "all",
   creature_template: ["entry", "name", "rank", "maxlevel"],
   item_template: ["entry", "name"],
 };
 
 const int32 = (u: number) => u | 0;
+const float32 = (u: number) => {
+  const v = new DataView(new ArrayBuffer(4));
+  v.setUint32(0, u);
+  return v.getFloat32(0);
+};
 
 function dbc(dir: string, name: string): Wdbc {
   return parseWdbc(new Uint8Array(readFileSync(join(dir, `${name}.dbc`))));
@@ -178,7 +190,13 @@ export function loadSources(core: string, client: string): Sources {
     credits: rows("instance_encounters").map((r) => ({ entry: num(r, "entry"), creditType: num(r, "creditType"), creditEntry: num(r, "creditEntry"), lastEncounterDungeon: num(r, "lastEncounterDungeon") })),
     access: rows("dungeon_access_template").map((r) => ({ id: num(r, "id"), map: num(r, "map_id"), difficulty: num(r, "difficulty"), minLevel: num(r, "min_level"), minAvgItemLevel: num(r, "min_avg_item_level") })),
     accessReqs: rows("dungeon_access_requirements").map((r) => ({ access: num(r, "dungeon_access_id"), type: num(r, "requirement_type"), id: num(r, "requirement_id"), faction: num(r, "faction"), leaderOnly: num(r, "leader_only") })),
-    maps: new Map(records(mapDbc).map((r) => [mapDbc.u32(r, 0), { id: mapDbc.u32(r, 0), name: mapDbc.str(r, 5), instanceType: mapDbc.u32(r, 2), expansion: mapDbc.u32(r, 63) }])),
+    // Map.dbc: ID, Directory, InstanceType, ..., the name (enUS) 5, AreaTableID 22, CorpseMapID 59, CorpseX 60, CorpseY 61, ExpansionID 63.
+    maps: new Map(
+      records(mapDbc).map((r) => [
+        mapDbc.u32(r, 0),
+        { id: mapDbc.u32(r, 0), name: mapDbc.str(r, 5), instanceType: mapDbc.u32(r, 2), expansion: mapDbc.u32(r, 63), areaTable: mapDbc.u32(r, 22), corpse: { map: int32(mapDbc.u32(r, 59)), x: float32(mapDbc.u32(r, 60)), y: float32(mapDbc.u32(r, 61)) } },
+      ]),
+    ),
     maxPlayers: (map, difficulty) => players.get(`${map}:${difficulty}`) ?? null,
     tele: rows("game_tele").map((r) => ({ id: num(r, "id"), name: str(r, "name"), map: num(r, "map"), x: num(r, "position_x"), y: num(r, "position_y"), z: num(r, "position_z") })),
     // LFGDungeons.dbc: ID, the name (enUS of 17 locale strings), MinLevel 18, MaxLevel 19, Target_level 20, MapID 23, Difficulty 24.
@@ -209,6 +227,8 @@ export function loadSources(core: string, client: string): Sources {
       return graphs.get(map)!;
     },
     threats: (map, level, races, p) => threatsAt(hostilesOn(map, races), p, level),
+    graveyards: new Map(rows("game_graveyard").map((r) => [num(r, "ID"), { id: num(r, "ID"), map: num(r, "Map"), x: num(r, "x"), y: num(r, "y"), z: num(r, "z") }])),
+    graveyardLinks: rows("graveyard_zone").map((r) => ({ id: num(r, "ID"), ghostZone: num(r, "GhostZone"), faction: num(r, "Faction") })),
     skippedSpawnUpdates: () => spawns?.skipped ?? 0,
   };
 }
