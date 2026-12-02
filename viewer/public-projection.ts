@@ -1611,6 +1611,13 @@ function projectInventory(inv: TrackInventory, points: number): TrackInventory {
  * and a target that is no registered boss never reaches it. The flags are
  * the trace's public `dead`, `ghost` and `combat`.
  */
+/**
+ * Whether a published track carries its character's `fight` at all: the one
+ * switch. False withholds the boss bar, the pulls and the wipes from the
+ * public site and leaves every published track the bytes it was.
+ */
+export const PUBLISH_FIGHT: boolean = true;
+
 export function projectFight(f: FightTrack): FightTrack {
   const int = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : 0);
   const rows = <T>(v: unknown, row: (r: unknown[]) => T | null): T[] => {
@@ -1684,7 +1691,7 @@ export function projectTrack(t: TrackResponse): TrackResponse {
     // no trace keeps the bytes, and so the key, it had before the recorder.
     ...(t.trace === undefined ? {} : { trace: projectTrackTrace(t.trace) }),
     // The boss fights, as numbers (`projectFight`). Absent stays absent.
-    ...(t.fight === undefined ? {} : { fight: projectFight(t.fight) }),
+    ...(t.fight === undefined || !PUBLISH_FIGHT ? {} : { fight: projectFight(t.fight) }),
   });
 }
 

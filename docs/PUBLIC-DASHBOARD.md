@@ -619,7 +619,9 @@ copy-and-delete projection is not statically bounded. The rules, mapped to
   that is no registered boss never reaches the field. The entry is the one a
   boss kill already ships and the health what the public nearby layer already
   draws a unit by. Only a character that met a boss or entered an instance
-  carries the field, so no other track is re-keyed by it.
+  carries the field, so no other track is re-keyed by it. One switch,
+  `PUBLISH_FIGHT` in `viewer/public-projection.ts`: false withholds the field
+  whole, and with it the public boss bar, pulls and wipes.
 - **Deaths are public** (operator, 2026-10-18), everywhere a page shows them.
   A run's death count, its releases and resurrects and each death's turn and
   time ship on its `detail.json` (`projectDeaths`; the time since 2026-11-16,

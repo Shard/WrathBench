@@ -840,6 +840,8 @@ export interface Fixture {
   ended: string;
   /** The five-agent Deadmines party, and the moments of its fight with the first boss a shot is taken at (`partyFightMoments`). */
   party: { id: string; fight: number; wiped: number; second: number };
+  /** The ten-character raid (a fan-out run, private only), and the same moments of its fight. */
+  raid: { id: string; fight: number; wiped: number; second: number };
   /** An ended run of more than three days, for the timeline's zoom. */
   long: string;
   /** Resolves once the ended run's session record is closed; the live runs' rings are on disk before `writeFixture` returns. */
@@ -954,6 +956,9 @@ function writeLiveFrames(runsDir: string, runId: string, now: number): (t: numbe
 export const DUNGEON_SOLO_RUN = "fixture-dm-solo";
 export const DUNGEON_SOLO_CLEARED_RUN = "fixture-dm-solo-cleared";
 export const DUNGEON_PARTY = "fixture-dm-party";
+/** A ten-character raid, one agent: a fan-out probe, so private only. */
+export const RAID_RUN = "fixture-raid";
+const RAID_CHARACTERS = ["Tankraida", "Healraidb", "Healraidc", "Healraidd", "Mageraide", "Mageraidf", "Rogueraidg", "Rogueraidh", "Huntraidi", "Lockraidj"];
 
 const DM_CHARACTERS = ["Tankpartyb", "Healpartyc", "Magepartyd", "Roguepartye", "Palapartyf"];
 const DM_MEMBERS = ["tank", "healer", "mage", "rogue", "paladin"];
@@ -969,6 +974,18 @@ const DM_ROLES = ["tank", "healer", "damage", "damage", "damage"];
  */
 const FIGHT_BOSS = 644;
 const FIGHT_MAP = 36;
+/** Who fights where: the boss by entry, the instance map, how many members, and whether they stand on one spot as a raid stacks. */
+interface FightScene {
+  boss: number;
+  map: number;
+  members: number;
+  /** The members who heal and so never target the boss, by place. */
+  healers: readonly number[];
+  stacked: boolean;
+}
+const PARTY_SCENE: FightScene = { boss: FIGHT_BOSS, map: FIGHT_MAP, members: 5, healers: [1], stacked: false };
+/** A ten-character raid on its one boss, stacked behind it: the registry's Onyxia's Lair by map and entry. */
+const RAID_SCENE: FightScene = { boss: 10184, map: 249, members: 10, healers: [1, 2, 3], stacked: true };
 const FIGHT = { enter: 360, pull: 780, wipe: 960, release: 1020, back: 1140, pull2: 1420, kill: 1500, end: 1800 };
 const FIGHT_DOOR = { x: -16, y: -383 };
 const FIGHT_ROOM = { x: -190, y: -440 };
@@ -981,11 +998,14 @@ export function partyFightMoments(startedAt: number): { fight: number; wiped: nu
   return { fight: startedAt + 925_000, wiped: startedAt + 966_000, second: startedAt + 1_470_000 };
 }
 
-/** One member's trace over the fight: `i` is its place in the party, the healer at 1. */
-function fightRows(i: number, startedAt: number): TraceRow[] {
+/** One member's trace over the fight: `i` is its place in the party, the tank at 0. */
+function fightRows(i: number, startedAt: number, scene: FightScene = PARTY_SCENE): TraceRow[] {
   const rows: TraceRow[] = [];
   const ts = (s: number): number => startedAt + s * 1000;
-  const side = (i - 2) * 5;
+  const side = (i - (scene.members - 1) / 2) * (scene.stacked ? 2 : 5);
+  const heals = scene.healers.includes(i);
+  const FIGHT_BOSS = scene.boss;
+  const FIGHT_MAP = scene.map;
   const lerp = (a: { x: number; y: number }, b: { x: number; y: number }, f: number): { x: number; y: number } => ({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f + side });
   const pos = (s: number, map: number, p: { x: number; y: number }, jump = false): void => {
     rows.push({ ts: ts(s), kind: "pos", map, x: p.x, y: p.y, z: 20, o: 3.6, ...(jump ? { data: { jump: 1 } } : {}) });
@@ -998,19 +1018,23 @@ function fightRows(i: number, startedAt: number): TraceRow[] {
   };
   /** Where a member stands in the fight: the tank on the boss, the rest in an arc behind it, shifting a little. */
   const stand = (s: number): { x: number; y: number } => {
-    const a = Math.PI * (0.2 + 0.15 * i) + Math.sin(s / 9 + i) * 0.12;
+    const a = Math.PI * (0.2 + (0.75 / scene.members) * i) + Math.sin(s / 9 + i) * 0.12;
+    if (scene.stacked && i > 0) {
+      // A raid's stack: everyone but the tank within a yard or two of one spot behind the boss.
+      return { x: FIGHT_ROOM.x - 30 + 1.5 * Math.cos(a * 7), y: FIGHT_ROOM.y - 20 + 1.5 * Math.sin(a * 7) };
+    }
     const r = i === 0 ? 8 : 40;
     return { x: FIGHT_ROOM.x + r * Math.cos(a), y: FIGHT_ROOM.y + r * Math.sin(a) };
   };
   /** A pull: the boss's health from `hp0` to `hp1`, this member's own health, and its fall where it has one. */
   const pull = (from: number, to: number, hp0: number, hp1: number, falls: number | null): void => {
-    state(from + i, { combat: true, ...(i === 1 ? {} : { target: { kind: "creature", entry: FIGHT_BOSS, hpPct: 100 } }) });
+    state(from + (i % 5), { combat: true, ...(heals ? {} : { target: { kind: "creature", entry: FIGHT_BOSS, hpPct: 100 } }) });
     let seen = 100;
     const until = falls ?? to;
-    for (let s = from + 2 + i; s < until; s += 4) {
+    for (let s = from + 2 + (i % 4); s < until; s += 4) {
       pos(s, FIGHT_MAP, stand(s));
       const boss = Math.round(hp0 + ((hp1 - hp0) * (s - from)) / (to - from));
-      if (i !== 1 && boss !== seen) {
+      if (!heals && boss !== seen) {
         state(s, { target: { kind: "creature", entry: FIGHT_BOSS, hpPct: boss } });
         seen = boss;
       }
@@ -1021,9 +1045,9 @@ function fightRows(i: number, startedAt: number): TraceRow[] {
     if (falls !== null) state(falls, { hp: 0, dead: true, combat: false });
   };
   walk(FIGHT.enter, FIGHT.pull - 10, FIGHT_DOOR, FIGHT_ROOM, FIGHT_MAP);
-  pull(FIGHT.pull, FIGHT.wipe, 100, 58, FIGHT_FALLS[i] ?? FIGHT.wipe);
+  pull(FIGHT.pull, FIGHT.wipe, 100, 58, i === 0 ? FIGHT.wipe : (FIGHT_FALLS[i] ?? 895 + ((i * 17) % 60)));
   // Released to the graveyard outside, walked back to the door, and alive again inside.
-  state(FIGHT.release + i, { ghost: true, hp: 1 });
+  state(FIGHT.release + (i % 5), { ghost: true, hp: 1 });
   walk(FIGHT.release + 5, FIGHT.back - 5, { x: CENTRE.x + 60, y: CENTRE.y - 40 }, { x: CENTRE.x, y: CENTRE.y }, 0);
   state(FIGHT.back, { dead: false, ghost: false, hp: 200 });
   walk(FIGHT.back, FIGHT.pull2 - 10, FIGHT_DOOR, FIGHT_ROOM, FIGHT_MAP);
@@ -1038,6 +1062,8 @@ interface DungeonCharacter {
   name: string;
   /** Its place in the party, when its trace carries the fight with the first boss (`fightRows`). */
   fight?: number;
+  /** The fight's scene and the instance entered; the Deadmines party's when left out. */
+  scene?: FightScene;
   enter?: number;
   kills?: [entry: number, minute: number][];
   deaths?: number[];
@@ -1047,7 +1073,7 @@ interface DungeonCharacter {
 function dungeonEvents(c: DungeonCharacter, startedAt: number): EventRow[] {
   const t = (m: number): number => startedAt + m * 60_000;
   const rows: EventRow[] = [];
-  if (c.enter !== undefined) rows.push({ kind: "instance", event: "entered", map: 36, instanceType: 1, from: { map: 0, instanceType: 0 }, ts: t(c.enter) });
+  if (c.enter !== undefined) rows.push({ kind: "instance", event: "entered", map: c.scene?.map ?? 36, instanceType: c.scene === undefined ? 1 : 2, from: { map: 0, instanceType: 0 }, ts: t(c.enter) });
   for (const [entry, m] of c.kills ?? []) rows.push({ kind: "kill", victimGuid: `fixture-victim-${entry}`, entry, rank: 1, self: c.name === DM_CHARACTERS[0], member: true, ts: t(m) });
   for (const m of c.deaths ?? []) rows.push({ kind: "death", ts: t(m) });
   for (const m of c.resurrects ?? []) rows.push({ kind: "resurrect", ts: t(m) });
@@ -1081,7 +1107,7 @@ function writeDungeonRun(
     writer.open();
     const key: TraceRow = { ts: o.startedAt + 60_000, kind: "key", map: 0, x: CENTRE.x, y: CENTRE.y, z: CENTRE.z, o: 0, data: { ...keyData(20, 0, 0, 30_000, false), xpMax: null } };
     writer.ingest({
-      trace: { rows: [key, ...(c.fight === undefined ? [] : fightRows(c.fight, o.startedAt))], dropped: 0, dict: DICT },
+      trace: { rows: [key, ...(c.fight === undefined ? [] : fightRows(c.fight, o.startedAt, c.scene))], dropped: 0, dict: DICT },
       events: { rows: dungeonEvents(c, o.startedAt), dropped: 0 },
       nearby: { rows: [], dropped: 0, through: 0 },
       moves: [],
@@ -1154,6 +1180,17 @@ function writeDungeonRuns(runsDir: string, now: number): Promise<void> {
       ),
     );
   });
+  // Ten characters, one agent, in a raid: a wipe on its boss and the pull that kills it.
+  const raidAccounts = RAID_CHARACTERS.map((_, i) => `FIXTURE${i + 1}`);
+  writes.push(
+    writeDungeonRun(
+      runsDir,
+      RAID_RUN,
+      { model: "fixture/fanout-model", fanout: { characters: RAID_CHARACTERS.length, accounts: raidAccounts } },
+      RAID_CHARACTERS.map((name, i) => ({ name, fight: i, scene: RAID_SCENE, enter: 6, ...(i === 0 ? { kills: [[RAID_SCENE.boss, 25]] as [number, number][] } : {}) })),
+      { startedAt: now - 3 * 3_600_000, minutes: 40, reason: "episode-limit", fanout: true },
+    ),
+  );
   return Promise.all(writes).then(() => undefined);
 }
 
@@ -1294,6 +1331,7 @@ export function writeFixture(runsDir: string, now = Date.now()): Fixture {
     fanoutLive: { runId: FANOUT_LIVE_RUN, characters: fanoutLiveSpecs.map((s) => s.character).sort() },
     ended: ENDED_RUN,
     party: { id: DUNGEON_PARTY, ...partyFightMoments(at(now) - 6 * 3_600_000) },
+    raid: { id: RAID_RUN, ...partyFightMoments(at(now) - 3 * 3_600_000) },
     long: LONG_RUN,
     ready,
     tick(t = Date.now()) {

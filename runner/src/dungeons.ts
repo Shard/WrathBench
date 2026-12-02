@@ -125,6 +125,9 @@ export const DUNGEONS: readonly Dungeon[] = [
   ...GENERATED_DUNGEONS.map(([id, raw]) => parse(id, raw)),
 ];
 
+/** The most characters any registered instance is staged for: what a replay of one run can ask for at once. */
+export const LARGEST_PARTY: number = Math.max(...DUNGEONS.map((d) => d.size));
+
 /** The instance by id. */
 export function dungeonById(id: string): Dungeon | null {
   return DUNGEONS.find((d) => d.id === id) ?? null;

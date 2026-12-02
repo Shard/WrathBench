@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { BOSS_ENTRIES, DUNGEONS, bossName } from "@runner/dungeons";
 import type { Encounter } from "@viewer/encounters";
-import { RESULT_MS, bossBarAt, creatureEntryOfGuid, fightClock, healthRing, isBossGuid, isInstanceMap, liveBossBar, ringKey, sameBossBar, type LiveFighter } from "../src/lib/encounters";
+import { RESULT_MS, spreadStacked, bossBarAt, creatureEntryOfGuid, fightClock, healthRing, isBossGuid, isInstanceMap, liveBossBar, ringKey, sameBossBar, type LiveFighter } from "../src/lib/encounters";
 
 const BOSS = DUNGEONS[0]!.bosses[0]!.entry;
 const NAME = bossName(BOSS)!;
@@ -129,5 +129,38 @@ describe("a boss among the units in view", () => {
     for (const entry of [...BOSS_ENTRIES].slice(0, 20)) expect(isBossGuid(guid(entry, 1))).toBe(true);
     expect(isBossGuid(guid(90001, 1))).toBe(false);
     expect(isBossGuid("player")).toBe(false);
+  });
+});
+
+describe("spreadStacked", () => {
+  const gap = 50;
+  const apart = (a: { sx: number; sy: number }, b: { sx: number; sy: number }): number => Math.hypot(a.sx - b.sx, a.sy - b.sy);
+
+  test("a point with nothing near it stays where it is", () => {
+    expect(spreadStacked([{ sx: 10, sy: 10 }, { sx: 200, sy: 10 }], gap)).toEqual([
+      { sx: 10, sy: 10, side: 1, moved: false },
+      { sx: 200, sy: 10, side: 1, moved: false },
+    ]);
+    expect(spreadStacked([], gap)).toEqual([]);
+  });
+
+  test("ten on one spot fan out round it, no two closer than the gap, names outward", () => {
+    const stack = Array.from({ length: 10 }, (_, i) => ({ sx: 300 + (i % 3), sy: 200 + (i % 2) }));
+    const out = spreadStacked([...stack, { sx: 900, sy: 200 }], gap);
+    for (let i = 0; i < 10; i++) for (let j = i + 1; j < 10; j++) expect(apart(out[i]!, out[j]!)).toBeGreaterThanOrEqual(gap - 1e-6);
+    expect(out.slice(0, 10).every((p) => p.moved)).toBe(true);
+    expect(out.slice(0, 10).filter((p) => p.side === 1)).toHaveLength(5);
+    for (const p of out.slice(0, 10)) expect(p.side).toBe(p.sx >= 301 ? 1 : -1);
+    // Round the spot they shared, and the eleventh left alone.
+    expect(Math.round(out.slice(0, 10).reduce((a, p) => a + p.sx, 0) / 10)).toBe(301);
+    expect(out[10]).toEqual({ sx: 900, sy: 200, side: 1, moved: false });
+  });
+
+  test("two that touch stand side by side; a chain of near points is one stack", () => {
+    const [a, b] = spreadStacked([{ sx: 100, sy: 100 }, { sx: 110, sy: 100 }], gap);
+    expect(apart(a!, b!)).toBeCloseTo(gap);
+    expect([a!.side, b!.side]).toEqual([1, -1]);
+    const chain = spreadStacked([{ sx: 0, sy: 0 }, { sx: 40, sy: 0 }, { sx: 80, sy: 0 }], gap);
+    expect(chain.every((p) => p.moved)).toBe(true);
   });
 });

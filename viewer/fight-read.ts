@@ -10,11 +10,11 @@
  */
 
 import type { SessionHandle } from "@wrathbench/inspector";
-import { BOSS_ENTRIES } from "../runner/src/dungeons";
+import { BOSS_ENTRIES, LARGEST_PARTY } from "../runner/src/dungeons";
 import { fightOf, type FightEventRow, type FightTrack, type FightTraceRow } from "./encounters";
 
-/** How many settled sessions' fights are kept: four ten-character raids. */
-const FIGHT_MEMO = 40;
+/** How many settled sessions' fights are kept: four of the largest party the registry stages. */
+const FIGHT_MEMO = 4 * LARGEST_PARTY;
 const kept = new Map<string, FightTrack | null>();
 
 async function rowsOf<R>(handle: SessionHandle, stream: "trace" | "events", kinds: readonly string[]): Promise<R[]> {

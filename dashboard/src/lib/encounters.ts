@@ -139,3 +139,49 @@ export function isBossGuid(guid: string): boolean {
   const entry = creatureEntryOfGuid(guid);
   return entry !== null && BOSS_ENTRIES.has(entry);
 }
+
+/** Where a pip is drawn once the pips stacked on it are fanned out: its place, the side its name goes on, and whether it was moved. */
+export interface SpreadPoint {
+  sx: number;
+  sy: number;
+  side: 1 | -1;
+  moved: boolean;
+}
+
+/**
+ * Screen points with every stack fanned out: points closer than `gap` to one
+ * another (directly, or through others) are one stack, laid on a circle round
+ * the spot they share, `gap` apart, in the order given, clockwise from the top.
+ * Names go outward: on the right for the right half, on the left for the
+ * left. A point with nothing near it stays where it is. One pass: a fanned
+ * stack is not tested against its neighbours again.
+ */
+export function spreadStacked(points: readonly { sx: number; sy: number }[], gap: number): SpreadPoint[] {
+  const group = points.map((_, i) => i);
+  const find = (i: number): number => {
+    while (group[i] !== i) i = group[i] = group[group[i]!]!;
+    return i;
+  };
+  for (let i = 0; i < points.length; i++) {
+    for (let j = i + 1; j < points.length; j++) {
+      if (Math.hypot(points[i]!.sx - points[j]!.sx, points[i]!.sy - points[j]!.sy) < gap) group[find(j)] = find(i);
+    }
+  }
+  const stacks = new Map<number, number[]>();
+  points.forEach((_, i) => stacks.set(find(i), [...(stacks.get(find(i)) ?? []), i]));
+  const out: SpreadPoint[] = points.map((p) => ({ sx: p.sx, sy: p.sy, side: 1, moved: false }));
+  for (const members of stacks.values()) {
+    const n = members.length;
+    if (n < 2) continue;
+    const cx = members.reduce((a, i) => a + points[i]!.sx, 0) / n;
+    const cy = members.reduce((a, i) => a + points[i]!.sy, 0) / n;
+    const r = gap / (2 * Math.sin(Math.PI / n));
+    members.forEach((i, k) => {
+      // Half a step off the top, so no pip sits where its neighbour's name would go.
+      const a = -Math.PI / 2 + (2 * Math.PI * (k + 0.5)) / n;
+      const cos = Math.cos(a);
+      out[i] = { sx: cx + r * cos, sy: cy + r * Math.sin(a), side: cos < -1e-9 ? -1 : 1, moved: true };
+    });
+  }
+  return out;
+}

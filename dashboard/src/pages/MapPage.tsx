@@ -61,7 +61,7 @@ import { createUrlSync, parseT, withT, type Origin } from "../lib/timeline";
 import { runMarks, startLevelOf, withEncounters } from "@viewer/timeline-marks";
 import { attemptStartAt, encountersOf, partyWipesOf } from "@viewer/encounters";
 import { bossName } from "@runner/dungeons";
-import { RING_LOW, bossBarAt, fightClock, healthRing, isBossGuid, isInstanceMap, liveBossBar, ringKey, sameBossBar, type BossBar, type HealthRing } from "../lib/encounters";
+import { RING_LOW, spreadStacked, bossBarAt, fightClock, healthRing, isBossGuid, isInstanceMap, liveBossBar, ringKey, sameBossBar, type BossBar, type HealthRing } from "../lib/encounters";
 import { UnitFrame } from "@wrathbench/inspector/views";
 import { InventoryPanel } from "@wrathbench/inspector/views";
 import { LiveList } from "../components/LiveList";
@@ -145,7 +145,6 @@ import {
   cellAbsent,
   frameLevels,
   headingOnScreen,
-  hitTest,
   isDoubleTap,
   latticeLines,
   layerDue,
@@ -416,6 +415,8 @@ export default function MapPage() {
    */
   let traceChanged = true;
   const store = createTraceStore({
+    // A raid's ten characters each hold their first, last, current and next window, and a trail's worth behind.
+    maxSegments: 12 * MEMBER_SLOTS,
     onChange: () => {
       traceChanged = true;
       needsDraw = true;
@@ -710,8 +711,16 @@ export default function MapPage() {
   function resize(): void {
     const dpr = window.devicePixelRatio || 1;
     const r = stage.getBoundingClientRect();
+    const was = { w: W, h: H };
     W = Math.max(1, Math.round(r.width));
     H = Math.max(1, Math.round(r.height));
+    /*
+     * What was at the stage's centre stays there. A fit is made for the stage
+     * as it stands, and on a phone the stage is the page's height until the
+     * sidebar under it fills in: without this the party it framed was left
+     * where the centre had been, behind the play strip.
+     */
+    if (was.w > 1 && was.h > 1 && !mapFit.pending()) view = { ...view, ox: view.ox + (W - was.w) / 2, oy: view.oy + (H - was.h) / 2 };
     // Setting a size wipes a canvas even when it does not change, so both
     // layers redraw after this whatever the view does.
     for (const c of [ground, canvas]) {
@@ -1567,8 +1576,22 @@ export default function MapPage() {
     ctx.restore();
   }
 
+  /** Where each pip was last drawn, for the tap that picks one: a stacked pip is drawn beside where it stands. */
+  const pipsDrawn = new Map<string, { sx: number; sy: number }>();
+
   function drawPips(ctx: CanvasRenderingContext2D, list: Pip[], sel: AgentPosition | null, cursorNow: number | null): void {
     const now = Date.now();
+    /*
+     * Inside an instance, pips that would draw over each other are fanned out
+     * round the spot they share (`spreadStacked`), each tied to where it
+     * really stands by a thin line: a raid stacks ten characters on a yard,
+     * and ten rings and names on one point read as none.
+     */
+    const ringed = list.filter((pip) => isInstanceMap(pip.map));
+    const reach = (logoImageOf(ringed[0]?.data.model ?? null) !== null ? PUCK_R : DOT_R_SEL) + RING_GAP + RING_W;
+    const spread = spreadStacked(ringed.map((pip) => project(view, pip.x, pip.y)), 2 * reach + 6);
+    const placed = new Map(ringed.map((pip, i) => [pip.runId, spread[i]!]));
+    pipsDrawn.clear();
     // Staleness is against the feed's own clock: the cursor in a replay, where
     // every sample is hours or months old on the wall and none of them is
     // "stale" — the character was exactly there, then. Live, the two agree.
@@ -1576,8 +1599,22 @@ export default function MapPage() {
     ctx.textBaseline = "middle";
     ctx.font = "12px ui-monospace, monospace";
     for (const pip of list) {
-      const p = project(view, pip.x, pip.y);
+      const real = project(view, pip.x, pip.y);
+      const at = placed.get(pip.runId);
+      const p = at === undefined ? real : { sx: at.sx, sy: at.sy };
       if (p.sx < -60 || p.sy < -30 || p.sx > W + 60 || p.sy > H + 30) continue;
+      pipsDrawn.set(pip.runId, p);
+      if (at !== undefined && at.moved) {
+        ctx.beginPath();
+        ctx.moveTo(real.sx, real.sy);
+        ctx.lineTo(p.sx, p.sy);
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = 0.6;
+        ctx.strokeStyle = theme.dim;
+        ctx.stroke();
+      }
+      // A fanned pip on the left of its stack is named on its left, clear of the others.
+      const left = at !== undefined && at.side < 0;
       const stale = positionAgeMs(pip.data.ts, ageRef, feedClock) > STALE_MS;
       const on = sel !== null && pip.runId === sel.runId;
       const ring = ringOf(pip, cursorNow);
@@ -1638,10 +1675,11 @@ export default function MapPage() {
       ctx.fillStyle = theme.bg;
       ctx.globalAlpha = stale ? 0.3 : 0.75;
       const w = ctx.measureText(name).width;
-      ctx.fillRect(p.sx + edge, p.sy - 8, w + 6, 16);
+      const lx = left ? p.sx - edge - w - 6 : p.sx + edge;
+      ctx.fillRect(lx, p.sy - 8, w + 6, 16);
       ctx.globalAlpha = stale ? 0.4 : 1;
       ctx.fillStyle = theme.fg;
-      ctx.fillText(name, p.sx + edge + 3, p.sy + 1);
+      ctx.fillText(name, lx + 3, p.sy + 1);
       // Over the label rather than under it: a character facing east would
       // otherwise lose its heading to its own name.
       drawHeading(ctx, pip, p.sx, p.sy, puck + out);
@@ -2461,7 +2499,17 @@ export default function MapPage() {
       return;
     }
     lastTap = tap;
-    const hit = hitTest(view, onMap(), tap.x, tap.y, PIP_HIT_R);
+    // A pip is picked where it was drawn, which for a stacked one is beside where it stands.
+    let hit: Pip | null = null;
+    let near = PIP_HIT_R * PIP_HIT_R;
+    for (const pip of onMap()) {
+      const p = pipsDrawn.get(pip.runId) ?? project(view, pip.x, pip.y);
+      const d = (p.sx - tap.x) ** 2 + (p.sy - tap.y) ** 2;
+      if (d <= near) {
+        near = d;
+        hit = pip;
+      }
+    }
     setSelectedId(hit === null ? null : hit.runId);
     needsDraw = true;
   };
