@@ -3125,7 +3125,12 @@ suite touches them.
      each scenario before you publish its probe. The generator placed the
      spots on the navmesh floor where the way out lands a party, but only the
      smokes show that a member logs in standing there, that one move of the
-     door's centre walks in, and that the door admits the group. Where the
+     door's centre walks in, and that the door admits the group. The walk
+     out moves to the exit trigger's centre and, when that ends
+     `path_incomplete`, to the `reachedPos` it names, as an agent would:
+     several exits' centres (Razorfen Downs', the Sunken Temple's) stand on
+     a mesh island past the module's 7y, with the reachable floor inside the
+     trigger. Where the
      scenario carries keys the staging fails unless the leader's saved
      inventory holds them. `plaguelands-main-gate` (Stratholme's main gate)
      has no way out of its own: its spots stand between the gate's two

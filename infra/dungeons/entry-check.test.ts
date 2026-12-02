@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { derive } from "./derive";
 import { judgeSpot, plainMove } from "./entry-check";
 import type { TriggerVolume } from "./geometry";
-import { NavGraph } from "./navgraph";
+import { NavGraph, closestOnPoly, type NavPoly, type P3 } from "./navgraph";
 import { HOMEBINDS, type DungeonOverride } from "./overrides";
 import type { Sources } from "./sources";
 
@@ -91,6 +91,17 @@ describe("the navmesh graph", () => {
     expect(a.pt).toEqual({ x: 100, y: 100, z: 100 });
     expect(nav.hops(a.poly, b.poly)).toBe(1);
     expect(nav.onIsland(b.poly, a.poly)).toBe(false);
+  });
+
+  test("a point off a polygon is nearest its outline at the detail surface's height there, as Detour's closestPointOnDetailEdges reads it", () => {
+    // A 10y square whose corners stand at z 0, with a detail vertex 1y lower midway along its x 10 side.
+    const [a, b, c, d, m]: P3[] = [{ x: 0, y: 0, z: 0 }, { x: 10, y: 0, z: 0 }, { x: 10, y: 10, z: 0 }, { x: 0, y: 10, z: 0 }, { x: 10, y: 5, z: -1 }];
+    const poly = { pts: [a, b, c, d], tris: [[a, b, m], [a, m, c], [a, c, d]], minX: 0, maxX: 10, minY: 0, maxY: 10, minZ: -1, maxZ: 0 } as unknown as NavPoly;
+    expect(closestOnPoly(poly, { x: 12, y: 5, z: 0 })).toEqual({ pt: { x: 10, y: 5, z: -1 }, over: false });
+    expect(closestOnPoly(poly, { x: 12, y: 7.5, z: 0 }).pt.z).toBeCloseTo(-0.5);
+    // Over the polygon it is the point itself on the surface; with no detail mesh, the outline's own heights.
+    expect(closestOnPoly(poly, { x: 5, y: 5, z: 3 })).toMatchObject({ over: true, pt: { x: 5, y: 5 } });
+    expect(closestOnPoly({ ...poly, tris: [] }, { x: 12, y: 5, z: 0 }).pt).toEqual({ x: 10, y: 5, z: 0 });
   });
 
   test("two floors with no link: each a closed island to the other", () => {

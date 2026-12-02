@@ -165,17 +165,25 @@ export function polyHeight(p: NavPoly, x: number, y: number): number | null {
   return null;
 }
 
-/** Detour's `closestPointOnPoly`: the point itself on the surface when over the polygon, else the nearest point of its outline. */
+/**
+ * Detour's `closestPointOnPoly`: the point itself on the surface when over the
+ * polygon, else the nearest point (in 2D) of its outline, at the detail
+ * surface's height there (`closestPointOnDetailEdges`): the outline's corners
+ * alone can sit a yard or more off the detail heights along an edge, which
+ * moved the Wailing Caverns door's nearest reachable point inside the core's
+ * 7y where the module's own read puts it outside. Every edge of the detail
+ * triangles is tried; for a point off the polygon the nearest is on its
+ * boundary, as Detour's boundary-only pass finds it.
+ */
 export function closestOnPoly(p: NavPoly, q: P3): { pt: P3; over: boolean } {
   if (inside2d(p.pts, q.x, q.y)) {
     const h = polyHeight(p, q.x, q.y);
     if (h !== null) return { pt: { x: q.x, y: q.y, z: h }, over: true };
   }
+  const edges: [P3, P3][] = p.tris.length ? p.tris.flatMap(([a, b, c]) => [[a, b], [b, c], [c, a]] as [P3, P3][]) : p.pts.map((a, i) => [a, p.pts[(i + 1) % p.pts.length]!]);
   let best: P3 = p.pts[0]!;
   let bd = Infinity;
-  for (let i = 0; i < p.pts.length; i++) {
-    const a = p.pts[i]!;
-    const b = p.pts[(i + 1) % p.pts.length]!;
+  for (const [a, b] of edges) {
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const len = dx * dx + dy * dy;
