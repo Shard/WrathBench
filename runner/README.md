@@ -328,8 +328,12 @@ does the same thing to whichever model is given it, and the tuple says so.
   name (`cliTools`); or `rolloutUnread` and why. An operator record only: nothing
   of it reaches the model, no timing, wake or hint follows from it
   (`test/codex-driver.test.ts` and `test/claude-driver.test.ts` hold the
-  model-visible stream to the same bytes with and without one), and the public
-  projection carries its kind, time and turn and none of its fields. `bun wb inspect run`, `trajectory`
+  model-visible stream to the same bytes with and without one). The viewer
+  reads past it as though it were not in the file (`UNSERVED_KINDS`,
+  `viewer/tail.ts`), so neither the public site nor the private dashboard
+  shows it, not even its kind or time, until the operator decides what the
+  public site carries of it; `viewer/test/viewer-unserved.test.ts` holds the
+  public pages of a run with one to the same bytes as without. `bun wb inspect run`, `trajectory`
   and `requests` read it.
 - Cost as the provider or the CLI reported it, and absent otherwise, never a
   zero. An estimate is the viewer's, marked as-if-metered (`docs/COSTS.md`).
