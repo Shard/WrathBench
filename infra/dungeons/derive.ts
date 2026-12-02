@@ -194,6 +194,8 @@ export function derive(o: DungeonOverride, s: Sources, homebind: { tele: string;
   const route = bosses.filter((b) => b.optional !== true);
   if (route.at(-1)?.entry !== end) fail(o, `the route ends on ${route.at(-1)?.entry}, not the last encounter's ${end}`);
   const endName = bosses.find((b) => b.entry === end)!.name;
+  // A kill end is read off kill records, which skip rank-0 victims.
+  if (!((s.creatureRank(end!) ?? 0) > 0)) fail(o, `the end, ${endName} (${end}), is rank ${s.creatureRank(end!)}: kill records skip rank 0, so its kill could never end a run`);
   flags.push(...bySpell);
 
   // The spots: on the navmesh floor the way out lands a party on, reached

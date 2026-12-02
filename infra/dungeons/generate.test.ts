@@ -108,6 +108,7 @@ function sources(over: Partial<Sources> = {}): Sources {
     maxPlayers: (map, d) => (map === 900 && d === 0 ? 5 : null),
     tele: [{ id: 1, name: "Dalaran", map: 571, x: 5800, y: 600, z: 660 }],
     creatureName: (e) => ({ 501: "Gatekeeper", 502: "The Vault Lord" })[e] ?? null,
+    creatureRank: () => 1,
     areaAt: () => 4000,
     zoneOf: () => 65,
     meshAt: (_map, x, y) => (Math.hypot(x - 20, y) <= 20 ? [100] : []),
@@ -157,6 +158,7 @@ describe("the derivation", () => {
     refuses(/its first raid difficulty holds 25/, OVERRIDE, sources({ maps: new Map([[900, { id: 900, name: "R", instanceType: 2, expansion: 2 }]]), maxPlayers: () => 25 }));
     refuses(/holds \d spots 3y apart .* for 5 members/, OVERRIDE, sources({ meshAt: (_m, x, y) => (Math.hypot(x - 20, y) <= 3.5 ? [100] : []) }));
     refuses(/on no navmesh floor within 4y/, OVERRIDE, sources({ meshAt: () => [150] }));
+    refuses(/the end, The Vault Lord \(502\), is rank 0: kill records skip rank 0/, OVERRIDE, sources({ creatureRank: (e) => (e === 502 ? 0 : 1) }));
     refuses(/no trigger on map 900 is sent back to map 571/, OVERRIDE, sources({ teleports: sources().teleports.filter((t) => t.id !== 11) }));
   });
 

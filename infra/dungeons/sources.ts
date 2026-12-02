@@ -38,6 +38,8 @@ export interface Sources {
   tele: readonly TeleRow[];
   /** creature_template's name for an entry, or null for none. */
   creatureName(entry: number): string | null;
+  /** creature_template's rank for an entry (0 normal, 1 elite, 3 boss), or null for none: a kill end needs a victim above 0. */
+  creatureRank(entry: number): number | null;
   /** The AreaTable id of the terrain cell at a point, or null where the grid has none. */
   areaAt(map: number, x: number, y: number): number | null;
   /** The zone an area is in: its top ParentAreaID. */
@@ -54,7 +56,7 @@ const USED: UsedColumns = {
   dungeon_access_template: "all",
   dungeon_access_requirements: "all",
   game_tele: "all",
-  creature_template: ["entry", "name"],
+  creature_template: ["entry", "name", "rank"],
 };
 
 const int32 = (u: number) => u | 0;
@@ -104,6 +106,7 @@ export function loadSources(core: string, client: string): Sources {
   const parents = new Map(records(at).map((r) => [at.u32(r, 0), at.u32(r, 2)]));
   const players = new Map(records(md).map((r) => [`${md.u32(r, 1)}:${md.u32(r, 2)}`, md.u32(r, 21)]));
   const names = new Map(rows("creature_template").map((r) => [num(r, "entry"), str(r, "name")]));
+  const ranks = new Map(rows("creature_template").map((r) => [num(r, "entry"), num(r, "rank")]));
 
   const grids = new Map<string, Grid | null>();
   const grid = (map: number, x: number, y: number) => {
@@ -142,6 +145,7 @@ export function loadSources(core: string, client: string): Sources {
     maxPlayers: (map, difficulty) => players.get(`${map}:${difficulty}`) ?? null,
     tele: rows("game_tele").map((r) => ({ id: num(r, "id"), name: str(r, "name"), map: num(r, "map"), x: num(r, "position_x"), y: num(r, "position_y"), z: num(r, "position_z") })),
     creatureName: (entry) => names.get(entry) ?? null,
+    creatureRank: (entry) => ranks.get(entry) ?? null,
     areaAt: (map, x, y) => {
       const { g, fx, fy } = grid(map, x, y);
       if (!g) return null;
