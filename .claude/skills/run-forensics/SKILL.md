@@ -20,6 +20,7 @@ bun wb inspect trajectory <run-id> --last 20          # one capped line per snip
 bun wb inspect trajectory <run-id> --errors --last 10
 bun wb inspect trajectory <run-id> --grep 'moveTo|too_far' --since 30m
 bun wb inspect trajectory <run-id> --all --last 50    # every record kind; big ones by size only
+bun wb inspect trajectory <run-id> --all --grep 'yield\(' --width 3000   # a value the grep matches runs long from just before the match (a codex exec's input)
 bun wb inspect trajectory <run-id> --since <iso> --next 20   # the first 20 items after a moment
 bun wb inspect tools <run-id> [--since 2h] [--until 1h]      # calls per tool, ok/error, reflect granted/refused, pad writers
 bun wb inspect pad <run-id> [--since 6h] [--last 30]         # pad size over time, its writes (drops over 30% flagged), cap refusals

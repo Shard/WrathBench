@@ -2634,8 +2634,12 @@ const VALUE_CHARS = 80;
 const LONG_VALUE_CHARS = 2_000;
 const LONG_VALUE_KEYS: ReadonlySet<string> = new Set(["error", "frames", "hint", "reason", "block", "detail", "note"]);
 
-/** A record as one capped line of JSON, each value struck and then cut short, its bulky fields elided. */
-function compact(r: Record<string, unknown>, width: number, token: string | null): string {
+/**
+ * A record as one capped line of JSON, each value struck and then cut short, its bulky fields elided.
+ * A value `--grep` matches runs to the long length from just before the match, so a match deep in a
+ * long field (a codex `exec` call's input, say) is shown rather than cut away.
+ */
+export function compact(r: Record<string, unknown>, width: number, token: string | null, grep: RegExp | null = null): string {
   const shown: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(r)) {
     if (k === "ts" || k === "t") continue;
@@ -2644,8 +2648,10 @@ function compact(r: Record<string, unknown>, width: number, token: string | null
       continue;
     }
     const raw = typeof v === "string" ? v : JSON.stringify(v);
-    const s = raw === undefined ? undefined : strike(raw, token);
-    const most = LONG_VALUE_KEYS.has(k) ? LONG_VALUE_CHARS : VALUE_CHARS;
+    const struck = raw === undefined ? undefined : strike(raw, token);
+    const matched = struck !== undefined && grep !== null && grep.test(struck);
+    const s = matched ? around(struck, grep, LONG_VALUE_CHARS) : struck;
+    const most = matched || LONG_VALUE_KEYS.has(k) ? LONG_VALUE_CHARS : VALUE_CHARS;
     shown[k] = s === undefined ? v : s.length > most ? `${s.slice(0, most - 1)}…` : typeof v === "string" ? s : s === raw ? v : s;
   }
   return cap(JSON.stringify(shown), width);
@@ -2783,7 +2789,7 @@ export async function inspectTrajectory(runId: string, opts: TrajectoryOptions, 
       if (rec.t === "program_error" && r["kind"] === "repeat") {
         return keep({ ts: rec.ts, error: false, text: cap(`${clock(rec.ts)}  program_error  ${repeatLine(r, token)}`, w) });
       }
-      const line = compact(r, w, token);
+      const line = compact(r, w, token, opts.grep);
       const error = r["isError"] === true;
       return keep({ ts: rec.ts, error, text: `${clock(rec.ts)}  ${rec.t}  ${line}` });
     }
