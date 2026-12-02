@@ -93,6 +93,7 @@ import { PARTY_MAX } from "../../runner/src/party";
 import { MODULE_SECRET } from "../smoke/lib/auth";
 import { accountFixtureName, characterNames, type FixtureContext } from "../smoke/lib/fixture";
 import { moduleBase } from "../smoke/lib/module";
+import { BRACKET_LEVELS, isBracketLevel } from "./brackets";
 import {
   OFFHAND_SLOT,
   applyStatements,
@@ -126,7 +127,6 @@ import {
   type Loadout,
   type StockLine,
 } from "./loadouts";
-import { BRACKET_LEVELS, isBracketLevel } from "./brackets";
 import { RAID_LEVEL, RAID_LOADOUTS, RAID_LOADOUT_IDS, isRaidLoadout, itemEnchantments, raidTrainerSpells, type TrainerRow } from "./raid-loadouts";
 import { SCENARIOS, isScenarioName, type Scenario } from "./scenarios";
 import { soapFromEnv, type SoapClient } from "./soap";

@@ -19,9 +19,7 @@
  * stages and checks another party dungeon's (lib/party.ts `PARTY_DUNGEONS`:
  * `silverpine-keep` at 20, `stormwind-stockade` at 24, the level its probe
  * campaign's `start.level` states, with the loadouts' `LEVEL_EXTENSIONS`
- * applied), on demand and never in the suite. A party dungeon listed at a
- * levelling bracket (30 to 75) stages and checks that bracket's loadouts
- * (`fixtures/bracket-loadouts.ts`) the same way.
+ * applied), on demand and never in the suite.
  *
  *   bun wb smoke party-staging                                # the Deadmines' party at 20
  *   bun wb smoke party-staging --scenario stormwind-stockade  # the Stockade's at 24
