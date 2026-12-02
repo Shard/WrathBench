@@ -2182,6 +2182,7 @@ export default function MapPage() {
       money: null,
       questsCompleted: null,
       harnessVersion: t.harnessVersion,
+      ...(typeof t.class === "number" ? { class: t.class } : {}),
     };
     return [{ ...base, map: pose.map, x: pose.x, y: pose.y }];
   }
@@ -2384,10 +2385,10 @@ export default function MapPage() {
     async (id) => await api.run(id).catch(() => null),
   );
   /*
-   * A character's class, for the class-colour health setting: the live
-   * reading's own, and in a replay off what already rides with it — a single
-   * run's detail, a party member's listing row. A fan-out character carries
-   * none, and keeps the green.
+   * A character's class, for the class-colour health setting: the reading's
+   * own (a live position's, a fan-out character's track's), and otherwise in
+   * a replay off what already rides with it — a single run's detail, a party
+   * member's listing row. The public site has no fan-out character to draw.
    */
   const replayClasses = createMemo(() => {
     const m = new Map<string, number>();

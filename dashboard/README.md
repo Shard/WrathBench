@@ -624,8 +624,10 @@ wherever storage is blocked. Three, on both builds:
   bar in the sidebar and the health rings on the map in the client's class
   colour (`--class-<id>`) instead of green, the ring on the bar's dark track
   so a priest's white still reads on the light theme. The class is the
-  reading's own live, and in a replay a single run's detail or a party
-  member's listing row; a fan-out character carries none and keeps the green.
+  reading's own live (a fan-out character's off its own session record), and
+  in a replay a fan-out character's track's (`TrackResponse.class`, private:
+  the public site publishes no fan-out character), a single run's detail or a
+  party member's listing row.
 
 The map zooms in to scale 16 (about 7.7 pixels to the yard), a double tap past
 where it used to stop; every tile is upscaled long before that.

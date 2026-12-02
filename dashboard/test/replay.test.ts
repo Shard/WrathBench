@@ -31,6 +31,11 @@ const TRACK: TrackResponse = {
 };
 
 describe("positionsAt", () => {
+  test("a fan-out character's class rides from its track to the position, and is absent where the track has none", () => {
+    expect(positionsAt({ ...TRACK, class: 5 }, 250)[0]!.class).toBe(5);
+    expect("class" in positionsAt(TRACK, 250)[0]!).toBe(false);
+  });
+
   test("produces the live feed's shape at the cursor, and nothing before the first position", () => {
     const [p] = positionsAt(TRACK, 250);
     expect(p).toMatchObject({
