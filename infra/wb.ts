@@ -367,6 +367,13 @@ export const ENTRIES: readonly Entry[] = [
   },
   {
     group: "inspect",
+    command: "encounters",
+    takes: "<run-id> [--json]",
+    summary: "a run's boss encounters as the run view derives them: each pull, how it ended (kill, wipe, reset), the boss's lowest health and how many were down; a fan-out run's characters together",
+    ...inRunner("bun", "infra/inspect-encounters.ts"),
+  },
+  {
+    group: "inspect",
     command: "worlds",
     takes: "[--all]",
     summary: "the worlds per eval: state, runs, realm, boots and teardown, the boot hold, and schemas or realm rows no record holds",

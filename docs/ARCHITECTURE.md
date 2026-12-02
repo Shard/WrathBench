@@ -422,6 +422,12 @@ viewer deploys alone.
   the browser from the listing and each member's run detail, which carries that
   member's own records (`viewer/party-marks.ts`); there is no party
   route, so the private viewer and the public bucket run one derivation.
+  The boss fights are derived the same way (`viewer/encounters.ts`): each
+  track carries its character's part, off the trace and events its record
+  already holds, and the map merges a run's one, a party's five or a fan-out
+  run's characters into pulls, wipes and kills (`dashboard/README.md`, "A boss
+  fight is marked"). Nothing is recorded for it, so a run from before it has
+  its encounters too.
 - **The harness series is one shell-wide filter, not a per-page control.** The
   series — `major.minor` of a version stamp — is already the comparability
   group every page of runs is a view of, so the selector lives once, in the top

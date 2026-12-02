@@ -610,6 +610,16 @@ copy-and-delete projection is not statically bounded. The rules, mapped to
   chapters: each one's time and creature entry, and no name. Only a run that
   has one carries the field, so no other run is re-keyed by it. The kills of a
   party member's block already carried the same times and entries.
+- **A character's part in the boss fights ships** on its `track.json`
+  (`fight`, `projectFight`), for the replay's boss bar and the timeline's
+  pulls and wipes: a boss of the dungeon registry by its entry and its health
+  in percent while it was the character's target, when the character was down
+  or in combat, and the boss kills it was told of. The trace's `target` stays
+  withheld; this is one reading derived from it at the source, and a target
+  that is no registered boss never reaches the field. The entry is the one a
+  boss kill already ships and the health what the public nearby layer already
+  draws a unit by. Only a character that met a boss or entered an instance
+  carries the field, so no other track is re-keyed by it.
 - **Deaths are public** (operator, 2026-10-18), everywhere a page shows them.
   A run's death count, its releases and resurrects and each death's turn and
   time ship on its `detail.json` (`projectDeaths`; the time since 2026-11-16,

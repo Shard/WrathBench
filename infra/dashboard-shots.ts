@@ -34,7 +34,10 @@
  * sidebar lists the live characters), `map-live-selected` (the live
  * character's row clicked, so the map frames it and the sidebar shows its
  * sheet), `map-live-nearby` (then zoomed in on it, where the units around it
- * draw), and `map-replay` (the ended run, paused halfway). `--path P` adds a shot of any path, named after it.
+ * draw), `map-replay` (the ended run, paused halfway), and a party's replay
+ * inside an instance: `map-party-fight` (mid-fight: the health rings and the
+ * boss bar), `map-party-wipe` (just after its wipe) and `map-party-second`
+ * (the pull after it). `--path P` adds a shot of any path, named after it.
  * `facts.json` beside the shots holds each page's uncaught errors, console
  * errors and third-party requests. For states that need clicks, import
  * `startRig` and drive `rig.page(...)` from a script of your own.
@@ -101,6 +104,8 @@ export interface Rig {
   ended: string | null;
   /** The fixture's run of more than three days, whose timeline can be zoomed; null over copied runs. */
   long: string | null;
+  /** The fixture's five-agent dungeon party and the moments of its boss fight (`Fixture.party`); null over copied runs. */
+  party: Fixture["party"] | null;
   /** The live run's character, as the map's sidebar names it. */
   liveCharacter: string | null;
   /** A page on one site, its third parties answered as the rig was told. */
@@ -335,6 +340,7 @@ export async function startRig(opts: RigOptions): Promise<Rig> {
     live: picked.live,
     ended: picked.ended,
     long: picked.long,
+    party: fixture?.party ?? null,
     liveCharacter: picked.liveCharacter,
     publish,
     async page(site, popts = {}) {
@@ -434,7 +440,7 @@ export interface State {
 }
 
 /** The named states, for the runs the rig picked: a state whose run is missing is left out. */
-function defaultStates(live: string | null, ended: string | null, liveCharacter: string | null): State[] {
+function defaultStates(live: string | null, ended: string | null, liveCharacter: string | null, party: Fixture["party"] | null = null): State[] {
   const states: State[] = [{ name: "home", path: "/", wait: "main" }];
   if (live !== null) states.push({ name: "run-live", path: `/run/${encodeURIComponent(live)}`, wait: "main" });
   states.push({ name: "map-live", path: "/map", wait: "canvas" });
@@ -444,6 +450,13 @@ function defaultStates(live: string | null, ended: string | null, liveCharacter:
     states.push({ name: "map-live-nearby", path: "/map", wait: "canvas", zoom: 6, select: liveCharacter });
   }
   if (ended !== null) states.push({ name: "map-replay", path: `/map?run=${encodeURIComponent(ended)}`, wait: ".timeline-track:not(.off)", seek: 0.5 });
+  if (party !== null) {
+    // A party inside an instance: mid-fight (the rings, the boss bar), just after its wipe, and on the pull after it.
+    const at = (ts: number): string => `/map?party=${encodeURIComponent(party.id)}&t=${Math.floor(ts / 1000)}`;
+    states.push({ name: "map-party-fight", path: at(party.fight), wait: ".map-boss", zoom: 8 });
+    states.push({ name: "map-party-wipe", path: at(party.wiped), wait: ".map-boss", zoom: 8 });
+    states.push({ name: "map-party-second", path: at(party.second), wait: ".map-boss", zoom: 7 });
+  }
   return states;
 }
 
@@ -566,7 +579,7 @@ async function main(argv: readonly string[]): Promise<number> {
     await rig.close();
     return 0;
   }
-  const states: State[] = [...defaultStates(rig.live, rig.ended, rig.liveCharacter), ...c.paths.map((p) => ({ name: pathName(p), path: p, wait: "main" }))];
+  const states: State[] = [...defaultStates(rig.live, rig.ended, rig.liveCharacter, rig.party), ...c.paths.map((p) => ({ name: pathName(p), path: p, wait: "main" }))];
   const facts: Record<string, unknown> = {};
   let failed = 0;
   try {

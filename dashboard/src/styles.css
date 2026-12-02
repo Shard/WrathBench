@@ -624,6 +624,16 @@ pre.block.diff > .dl.add .dw { background: color-mix(in srgb, var(--diff-add) 35
   overflow-wrap: anywhere; box-shadow: 0 2px 8px rgba(0, 0, 0, .25);
 }
 .map-bubble:not(:last-child) { opacity: .75; }
+/* The boss being fought, top centre of the stage: its name, the pull and its clock, and its health as a bar. */
+.card.map-boss {
+  position: absolute; top: 46px; left: 50%; transform: translateX(-50%); width: min(420px, calc(100% - 20px));
+  padding: 6px 10px 8px; pointer-events: auto; box-shadow: 0 2px 8px rgba(0, 0, 0, .25);
+}
+.map-boss-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; font-size: var(--fs-sm); }
+.map-boss-name { font-weight: 600; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-boss-result { font-weight: 600; white-space: nowrap; }
+.map-boss-result.kill { color: var(--warn); }
+.map-boss-result.lost { color: var(--err); }
 .map-bubble.party { border-left: 3px solid var(--accent); }
 .map-bubble.whisper { border-left: 3px solid var(--pi); }
 
@@ -729,6 +739,14 @@ pre.block.diff > .dl.add .dw { background: color-mix(in srgb, var(--diff-add) 35
 .timeline-tip-mark.level { color: var(--xp); }
 .timeline-tip-mark.boss { color: var(--warn); }
 .timeline-tip-mark.death { color: var(--err); }
+/* A boss fight: the pull a thin tick, a wipe a red one, and each attempt a strip along the bar's foot from one to the other. */
+.timeline-mark.pull { background: var(--fg); width: 1px; margin-left: 0; opacity: .7; }
+.timeline-mark.wipe { background: var(--err); width: 3px; margin-left: -1px; }
+.timeline-tip-mark.pull { color: var(--fg); }
+.timeline-tip-mark.wipe { color: var(--err); }
+.timeline-attempt { position: absolute; bottom: 0; height: 5px; min-width: 2px; pointer-events: none; background: var(--err); opacity: .6; }
+.timeline-attempt.kill { background: var(--warn); }
+.timeline-attempt.open { background: var(--fg); }
 /* What of the run the feed holds, as a rule under the bar. */
 .timeline-feed { position: absolute; top: 34px; height: 2px; min-width: 2px; border-radius: 1px; background: var(--accent); opacity: .7; pointer-events: none; }
 .timeline-axis { position: absolute; left: 0; right: 0; top: 38px; height: 14px; overflow: hidden; pointer-events: none;

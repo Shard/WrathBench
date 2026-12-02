@@ -30,7 +30,7 @@
 
 import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { keyBelongsToTarget, playbackKey } from "@wrathbench/inspector/views/playback";
-import { levelBands, type TimelineMark } from "@viewer/timeline-marks";
+import { levelBands, type AttemptBand, type TimelineMark } from "@viewer/timeline-marks";
 import { stamp } from "../lib/format";
 import { ZOOM_STEP, axisTicks, fmtRunClock, fractionOf, timeAt, type Span } from "../lib/timeline";
 import type { TimelineStore } from "../lib/timelinestore";
@@ -53,6 +53,8 @@ export interface TimelineProps {
   store: TimelineStore;
   /** Chapters and events, oldest first. */
   marks?: readonly TimelineMark[] | undefined;
+  /** The attempts at a boss, each a stretch under the bar from its pull to its end (`withEncounters`). */
+  attempts?: readonly AttemptBand[] | undefined;
   /** The level the run began on, for the first band. */
   startLevel?: number | null | undefined;
   /** The run's active stretches; what lies between two is drawn as a gap. */
@@ -122,6 +124,15 @@ export function Timeline(props: TimelineProps) {
       if (at !== null) out.push(at);
     }
     return out;
+  });
+  /** The boss attempts in view, as stretches of the bar. */
+  const attempts = createMemo(() => {
+    const sp = span();
+    if (sp === null) return [];
+    return (props.attempts ?? []).flatMap((a) => {
+      const at = place(a.from, a.to ?? sp.to);
+      return at === null ? [] : [{ at, outcome: a.outcome ?? "open" }];
+    });
   });
   /** The run's clock at a time: counted from `zero`, or from the bar's start. */
   const zero = (): number => props.zero ?? span()?.from ?? 0;
@@ -362,6 +373,7 @@ export function Timeline(props: TimelineProps) {
             )}
           </For>
           <For each={gaps()}>{(g) => <div class="timeline-gap" style={g} />}</For>
+          <For each={attempts()}>{(a) => <div class={`timeline-attempt ${a.outcome}`} style={a.at} />}</For>
           <div class="timeline-played" style={{ width: pct(played()) }} />
           <For each={inView(marks())}>{(m) => <div class={`timeline-mark ${m.kind}`} style={{ left: pct(fractionOf(shown()!, m.ts)) }} />}</For>
         </div>

@@ -58,7 +58,8 @@ import type { AchievementFacts, ActiveSegment, ActionNoteView, CharacterStatus, 
 import type { ArmSummary, CampaignView, CampaignsResponse, DungeonsResponse, EpisodesResponse, Square } from "./api-types-evals";
 import type { FleetAccountView, FleetEndedView, FleetJobView, FleetPausedView, ResumeHoldCode, FleetRunFacts, FleetPreflightView, FleetResponse, FleetServerView, ModelEpisodeView, ModelRowView, ModelRunView, ModelsResponse, TierView, ToolsResponse } from "./api-types-runner";
 import { EPISODE_IDS, hasBoard, isTaskEpisode } from "../runner/src/episodes";
-import { bossName } from "../runner/src/dungeons";
+import { BOSS_ENTRIES, bossName } from "../runner/src/dungeons";
+import { FIGHT_COMBAT, FIGHT_DOWN, type FightTrack } from "./encounters";
 import { STALL_PAUSE } from "../runner/src/lapse";
 import { THEME_TOKENS } from "../runner/src/site-settings";
 import { redactGameProse, redactProseText } from "./redact-prose";
@@ -1601,6 +1602,32 @@ function projectInventory(inv: TrackInventory, points: number): TrackInventory {
   return { items, at };
 }
 
+/**
+ * A character's part in the boss fights, number by number. A sight is a
+ * boss of the dungeon registry by its entry and its health in percent: the
+ * same creature a boss kill already names (`projectRunDetail`), and the
+ * health the public nearby layer draws a unit by (`PUBLIC_NEARBY_KEYS`). The
+ * trace's `target` stays withheld; this is the one reading derived from it,
+ * and a target that is no registered boss never reaches it. The flags are
+ * the trace's public `dead`, `ghost` and `combat`.
+ */
+export function projectFight(f: FightTrack): FightTrack {
+  const int = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : 0);
+  const rows = <T>(v: unknown, row: (r: unknown[]) => T | null): T[] => {
+    const out: T[] = [];
+    for (const r of Array.isArray(v) ? v : []) {
+      const kept = Array.isArray(r) ? row(r) : null;
+      if (kept !== null) out.push(kept);
+    }
+    return out;
+  };
+  return {
+    sights: rows<[number, number, number]>(f.sights, (r) => (BOSS_ENTRIES.has(int(r[1])) ? [int(r[0]), int(r[1]), Math.min(100, Math.max(0, int(r[2])))] : null)),
+    flags: rows<[number, number]>(f.flags, (r) => [int(r[0]), int(r[1]) & (FIGHT_DOWN | FIGHT_COMBAT)]),
+    kills: rows<[number, number]>(f.kills, (r) => (BOSS_ENTRIES.has(int(r[1])) ? [int(r[0]), int(r[1])] : null)),
+  };
+}
+
 export function projectTrack(t: TrackResponse): TrackResponse {
   return scrubPathsValue<TrackResponse>({
     runId: t.runId,
@@ -1656,6 +1683,8 @@ export function projectTrack(t: TrackResponse): TrackResponse {
     // Which windows have a published segment. Absent stays absent: a run with
     // no trace keeps the bytes, and so the key, it had before the recorder.
     ...(t.trace === undefined ? {} : { trace: projectTrackTrace(t.trace) }),
+    // The boss fights, as numbers (`projectFight`). Absent stays absent.
+    ...(t.fight === undefined ? {} : { fight: projectFight(t.fight) }),
   });
 }
 

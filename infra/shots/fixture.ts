@@ -783,6 +783,8 @@ function nearbyScene(): SceneUnit[] {
     { id: unitGuid(90002, 7), ty: "creature", s: { entry: 90002, name: "Invented Quartermaster", sub: "Supplies", level: 30, hp: 100, nf: 0x3, qg: 8 }, at: still(-6, 8), moves: false },
     { id: unitGuid(90003, 8), ty: "creature", s: { entry: 90003, name: "Invented Scout", level: 12, hp: 100, nf: 0x2, qg: 10 }, at: still(6, -8), moves: false },
     { id: unitGuid(90004, 9), ty: "creature", s: { entry: 90004, name: "Invented Hare", ctype: 8, level: 1, hp: 100 }, at: wander(-30, 34, 3, 40_000, 0), moves: true },
+    // A boss of the dungeon registry by its entry, under an invented name: the pin the map draws larger.
+    { id: unitGuid(FIGHT_BOSS, 12), ty: "creature", s: { entry: FIGHT_BOSS, name: "Invented Overseer", level: 20, hp: 64 }, at: wander(-34, -20, 4, 80_000, 0), moves: true },
     // The character's own pet, and a creature chasing another player: the
     // player is never in the ring, and the writer's gate cuts the target's guid to its kind.
     { id: unitGuid(90005, 10, 0xf140), ty: "pet", s: { entry: 90005, name: "Invented Hound", ow: SELF_GUID }, at: wander(-4, -4, 3, 50_000, 0), moves: true },
@@ -836,6 +838,8 @@ export interface Fixture {
   /** The live fan-out run, and its characters in name order. */
   fanoutLive: { runId: string; characters: string[] };
   ended: string;
+  /** The five-agent Deadmines party, and the moments of its fight with the first boss a shot is taken at (`partyFightMoments`). */
+  party: { id: string; fight: number; wiped: number; second: number };
   /** An ended run of more than three days, for the timeline's zoom. */
   long: string;
   /** Resolves once the ended run's session record is closed; the live runs' rings are on disk before `writeFixture` returns. */
@@ -955,9 +959,85 @@ const DM_CHARACTERS = ["Tankpartyb", "Healpartyc", "Magepartyd", "Roguepartye", 
 const DM_MEMBERS = ["tank", "healer", "mage", "rogue", "paladin"];
 const DM_ROLES = ["tank", "healer", "damage", "damage", "damage"];
 
+/*
+ * The party's fight with its first boss, in seconds from the attempt's start:
+ * a pull that ends in a wipe, the walk back from the graveyard, and the pull
+ * that kills it at the board's minute 25. Each member's trace has it (`fightRows`):
+ * where it stood, its health, when it fell, and for all but the healer the
+ * boss's health as its target, which is all the map's encounters are derived
+ * from. Coordinates and numbers invented; the entry is the registry's.
+ */
+const FIGHT_BOSS = 644;
+const FIGHT_MAP = 36;
+const FIGHT = { enter: 360, pull: 780, wipe: 960, release: 1020, back: 1140, pull2: 1420, kill: 1500, end: 1800 };
+const FIGHT_DOOR = { x: -16, y: -383 };
+const FIGHT_ROOM = { x: -190, y: -440 };
+const FIGHT_ON = { x: -290, y: -480 };
+/** When each member falls on the first pull, by its place: the mage first, the tank last. */
+const FIGHT_FALLS = [960, 935, 900, 915, 948];
+
+/** The party fixture's moments a shot is taken at, in epoch ms for an attempt started at `startedAt`. */
+export function partyFightMoments(startedAt: number): { fight: number; wiped: number; second: number } {
+  return { fight: startedAt + 925_000, wiped: startedAt + 966_000, second: startedAt + 1_470_000 };
+}
+
+/** One member's trace over the fight: `i` is its place in the party, the healer at 1. */
+function fightRows(i: number, startedAt: number): TraceRow[] {
+  const rows: TraceRow[] = [];
+  const ts = (s: number): number => startedAt + s * 1000;
+  const side = (i - 2) * 5;
+  const lerp = (a: { x: number; y: number }, b: { x: number; y: number }, f: number): { x: number; y: number } => ({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f + side });
+  const pos = (s: number, map: number, p: { x: number; y: number }, jump = false): void => {
+    rows.push({ ts: ts(s), kind: "pos", map, x: p.x, y: p.y, z: 20, o: 3.6, ...(jump ? { data: { jump: 1 } } : {}) });
+  };
+  const state = (s: number, data: Record<string, unknown>): void => {
+    rows.push({ ts: ts(s), kind: "state", data } as TraceRow);
+  };
+  const walk = (from: number, to: number, a: { x: number; y: number }, b: { x: number; y: number }, map: number): void => {
+    for (let s = from; s <= to; s += 5) pos(s, map, lerp(a, b, (s - from) / (to - from)), s === from);
+  };
+  /** Where a member stands in the fight: the tank on the boss, the rest in an arc behind it, shifting a little. */
+  const stand = (s: number): { x: number; y: number } => {
+    const a = Math.PI * (0.2 + 0.15 * i) + Math.sin(s / 9 + i) * 0.12;
+    const r = i === 0 ? 8 : 40;
+    return { x: FIGHT_ROOM.x + r * Math.cos(a), y: FIGHT_ROOM.y + r * Math.sin(a) };
+  };
+  /** A pull: the boss's health from `hp0` to `hp1`, this member's own health, and its fall where it has one. */
+  const pull = (from: number, to: number, hp0: number, hp1: number, falls: number | null): void => {
+    state(from + i, { combat: true, ...(i === 1 ? {} : { target: { kind: "creature", entry: FIGHT_BOSS, hpPct: 100 } }) });
+    let seen = 100;
+    const until = falls ?? to;
+    for (let s = from + 2 + i; s < until; s += 4) {
+      pos(s, FIGHT_MAP, stand(s));
+      const boss = Math.round(hp0 + ((hp1 - hp0) * (s - from)) / (to - from));
+      if (i !== 1 && boss !== seen) {
+        state(s, { target: { kind: "creature", entry: FIGHT_BOSS, hpPct: boss } });
+        seen = boss;
+      }
+      // Its own health: the tank's swings, the others' sinks toward the fall.
+      const left = falls === null ? 0.5 + 0.4 * Math.abs(Math.sin(s / 7 + i)) : Math.max(0.08, 1 - ((s - from) / (falls - from)) * (0.55 + 0.1 * i) + 0.15 * Math.sin(s / 5 + i));
+      state(s, { hp: Math.round(200 * Math.min(1, left)) });
+    }
+    if (falls !== null) state(falls, { hp: 0, dead: true, combat: false });
+  };
+  walk(FIGHT.enter, FIGHT.pull - 10, FIGHT_DOOR, FIGHT_ROOM, FIGHT_MAP);
+  pull(FIGHT.pull, FIGHT.wipe, 100, 58, FIGHT_FALLS[i] ?? FIGHT.wipe);
+  // Released to the graveyard outside, walked back to the door, and alive again inside.
+  state(FIGHT.release + i, { ghost: true, hp: 1 });
+  walk(FIGHT.release + 5, FIGHT.back - 5, { x: CENTRE.x + 60, y: CENTRE.y - 40 }, { x: CENTRE.x, y: CENTRE.y }, 0);
+  state(FIGHT.back, { dead: false, ghost: false, hp: 200 });
+  walk(FIGHT.back, FIGHT.pull2 - 10, FIGHT_DOOR, FIGHT_ROOM, FIGHT_MAP);
+  pull(FIGHT.pull2, FIGHT.kill, 100, 0, null);
+  state(FIGHT.kill + 2, { combat: false, hp: 190, target: null });
+  walk(FIGHT.kill + 10, FIGHT.end, FIGHT_ROOM, FIGHT_ON, FIGHT_MAP);
+  return rows.sort((a, b) => a.ts - b.ts);
+}
+
 /** One character's events on a Deadmines attempt: entered at `enter`, the bosses killed at their minutes, deaths and resurrections. */
 interface DungeonCharacter {
   name: string;
+  /** Its place in the party, when its trace carries the fight with the first boss (`fightRows`). */
+  fight?: number;
   enter?: number;
   kills?: [entry: number, minute: number][];
   deaths?: number[];
@@ -1001,7 +1081,7 @@ function writeDungeonRun(
     writer.open();
     const key: TraceRow = { ts: o.startedAt + 60_000, kind: "key", map: 0, x: CENTRE.x, y: CENTRE.y, z: CENTRE.z, o: 0, data: { ...keyData(20, 0, 0, 30_000, false), xpMax: null } };
     writer.ingest({
-      trace: { rows: [key], dropped: 0, dict: DICT },
+      trace: { rows: [key, ...(c.fight === undefined ? [] : fightRows(c.fight, o.startedAt))], dropped: 0, dict: DICT },
       events: { rows: dungeonEvents(c, o.startedAt), dropped: 0 },
       nearby: { rows: [], dropped: 0, through: 0 },
       moves: [],
@@ -1069,7 +1149,7 @@ function writeDungeonRuns(runsDir: string, now: number): Promise<void> {
           watchdogs: { episodeMs: 14_400_000, idleMs: 1_200_000, noXpMs: null },
           maxToolCallsPerEpisode: 8000,
         },
-        [{ name: DM_CHARACTERS[i]!, enter: 6, ...(i === 0 ? { kills: [[644, 25], [643, 50], [642, 49], [1763, 66], [645, 90]] as [number, number][] } : {}), deaths: [110 + i] }],
+        [{ name: DM_CHARACTERS[i]!, fight: i, enter: 6, ...(i === 0 ? { kills: [[644, 25], [643, 50], [642, 49], [1763, 66], [645, 90]] as [number, number][] } : {}), deaths: [110 + i] }],
         { startedAt: now - 6 * 3_600_000, minutes: 240, reason: i === 0 ? "episode-limit" : "party-ended", fanout: false },
       ),
     );
@@ -1213,6 +1293,7 @@ export function writeFixture(runsDir: string, now = Date.now()): Fixture {
     lives: liveSpecs.map((s) => s.runId),
     fanoutLive: { runId: FANOUT_LIVE_RUN, characters: fanoutLiveSpecs.map((s) => s.character).sort() },
     ended: ENDED_RUN,
+    party: { id: DUNGEON_PARTY, ...partyFightMoments(at(now) - 6 * 3_600_000) },
     long: LONG_RUN,
     ready,
     tick(t = Date.now()) {

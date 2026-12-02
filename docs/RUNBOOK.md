@@ -91,6 +91,7 @@ bun wb inspect messages <run-id> [--last 50] [--wakes]   # each turn's context m
 bun wb inspect audit <run-id> [--op WB_MOVE_RESULT [--status S]] [--since 1h]
 bun wb inspect audit <run-id> --summary --op move_path,WB_MOVE_RESULT   # move verdicts by op
 bun wb inspect audit --smoke edge-drop --op move_edge_drop --since 1h   # a smoke's sessions (from the smoke-session ledger)
+bun wb inspect encounters <run-id> [--json]          # boss pulls as the run view derives them: kill, wipe or reset, lowest health, who was down
 bun wb inspect publisher [<run-id>]                  # last flip, versions per run, the secret scan, last passes
 ```
 
