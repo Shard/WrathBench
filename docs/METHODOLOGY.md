@@ -221,8 +221,13 @@ meaning there (operator, 2026-11-18).
 player points at things by name, so wherever a helper takes a guid it also
 takes the name of something currently observed. One candidate acts; none, or
 two or more, refuse and say what is in view — the harness never picks between
-plausible referents. Guids are opaque strings, never fuzzed or aliased: a stale
-alias silently naming the wrong unit is the forbidden class.
+plausible referents. Several stacks of one identical item are one referent to
+`useItem` and `equipItem`, and the first in bag order acts, since nothing
+distinguishes them and a player is not expected to track which bag holds which
+stack; helpers where the stack chosen sets a quantity (destroy, mail, bank),
+or where the copies differ, still refuse (operator, 2026-12-02). Guids are opaque
+strings, never fuzzed or aliased: a stale alias silently naming the wrong unit
+is the forbidden class.
 
 **The SDK keeps its own sends under the server's flood limits** (operator,
 2026-11-18). The core kicks a session that sends more of some opcodes in a
