@@ -345,7 +345,9 @@ export function lineOf(g: FeedGroup, surface: Surface = {}): LineView {
         case "wake": {
           const reasons = Array.isArray(e["reasons"]) ? (e["reasons"] as unknown[]).filter((x): x is string => typeof x === "string") : [];
           const slept = num(e["sleptMs"]);
-          return { ...base, label: "wake", text: [slept !== undefined ? `slept ${fmtDuration(slept)}` : "", reasons.join(", ")].filter((s) => s.length > 0).join(" · ") };
+          // A block a tool result carried (a probe arm) ended no sleep.
+          const how = e["via"] === "tool-result" ? "on a tool result" : slept !== undefined ? `slept ${fmtDuration(slept)}` : "";
+          return { ...base, label: "wake", text: [how, reasons.join(", ")].filter((s) => s.length > 0).join(" · ") };
         }
         case "claude_system":
           return { ...base, label: "claude", text: claudeSystemLine(entry) };

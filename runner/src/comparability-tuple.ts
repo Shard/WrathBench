@@ -222,6 +222,13 @@ export const comparabilitySchema = z.object({
    */
   task: z.object({ definition: z.string(), staging: z.string().optional() }).strict().optional(),
   /**
+   * A probe campaign's arm (`RunConfig.wakeOnResult`): a wake raised while
+   * the model is awake rode its next tool result. A KEY: the model is told
+   * of a death or a refusal at another moment, so the two are two
+   * conditions. ABSENT when off, which is every run but that arm's.
+   */
+  wakeOnResult: z.literal(true).optional(),
+  /**
    * The agent an `external` run declared (`RunConfig.agent`): a KEY of that
    * harness's own group. ABSENT on every run of ours.
    */

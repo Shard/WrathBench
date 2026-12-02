@@ -180,6 +180,8 @@ async function codexProgramRun(
     mode?: string;
     /** `WB_FAKE_ROLLOUT`'s entries; a rollout of every turn unless said. */
     rollout?: unknown[];
+    /** `--wake-on-result true`: the probe arm. */
+    wakeOnResult?: boolean;
   } = {},
 ) {
   const runDir = tempDir("wrathbench-program-codex-");
@@ -194,6 +196,7 @@ async function codexProgramRun(
       stateIntervalMs: 1,
       loop: "program",
       yield: true,
+      ...(o.wakeOnResult === true ? { wakeOnResult: true } : {}),
       ...(o.maxTurns !== undefined ? { maxTurns: o.maxTurns } : {}),
     }),
     runId: "run-program-codex",
@@ -354,5 +357,56 @@ describe("the event window on codex's program loop", () => {
     // the turn has started), so the second is the line; every later one is whole.
     const r = await codexProgramRun(TRIPS(4), { maxTurns: 4, events: () => evs(1, 5), mode: "new-thread" });
     expect((r.rec["userMessages"] as string[]).map((m) => m.includes(EVENTS_UNCHANGED_LINE))).toEqual([false, true, false, false]);
+  }, 60_000);
+});
+
+/** A routine that asks for attention a moment after it starts, while the model is still awake, and runs on. */
+const SHOUT = `export async function shout() {
+  await sleep(100, { wake: false });
+  wake("bags full");
+  while (!signal.aborted) await sleep(50, { wake: false });
+}
+`;
+/** One turn that never sleeps until its last call: the wake is raised while the first snippet is in flight. */
+const AWAKE = [
+  [
+    { name: "write_file", arguments: { path: "main.ts", content: SHOUT } },
+    { name: "start_routine", arguments: { name: "shout" } },
+    { name: "run_snippet", arguments: { code: 'await sleep(1200, { wake: false }); return "walked"' } },
+    { name: "run_snippet", arguments: { code: 'return "again"' } },
+    { name: "yield", arguments: { seconds: 1 } },
+  ],
+];
+
+describe("the wakeOnResult arm on the codex driver, through the fake CLI", () => {
+  const texts = (r: Awaited<ReturnType<typeof codexProgramRun>>, t: string, name: string): string[] => r.records.filter((x) => x.t === t && x["name"] === name).map((x) => String(x["text"]));
+
+  test("off: a wake raised while the model is awake waits for its sleep, and no result carries it", async () => {
+    const r = await codexProgramRun(AWAKE, { maxTurns: 1 });
+    expect(r.records.filter((x) => x.t === "snippet_result" || x.t === "tool_result").filter((x) => x["name"] !== "yield").some((x) => String(x["text"]).includes("[wake"))).toBe(false);
+    expect(texts(r, "tool_result", "yield")[0]).toMatch(/^\[wake 1 · slept \d+s · woke for: wake\("bags full"\) from shout\]/);
+    expect(r.records.filter((x) => x.t === "wake").map((x) => [x["via"], x["fired"]])).toEqual([["yield", "wake"]]);
+  }, 60_000);
+
+  test("on: the next tool result carries it at its foot, the sleep after is not woken by it again, and the prompt is the same bytes", async () => {
+    const off = await codexProgramRun([[]], { maxTurns: 1 });
+    const r = await codexProgramRun(AWAKE, { maxTurns: 1, wakeOnResult: true });
+    const [walked, again] = texts(r, "snippet_result", "run_snippet");
+    expect(walked).toContain('"walked"');
+    // The same block, in the same words, as the claude-code driver's result carries.
+    expect(walked).toMatch(/\n\n\[wake 1 · slept 0s · woke for: wake\("bags full"\) from shout\]\nroutines:\nshout running \d+s[^\n]*\nwake calls:\n  shout: "bags full", \d+s ago\nsince you slept: [^\n]*$/);
+    expect(again).toContain('"again"');
+    expect(again).not.toContain("[wake");
+    expect(texts(r, "tool_result", "yield")[0]).toStartWith("[wake 2 · slept 1s · woke for: 1s passed]");
+    const wakes = r.records.filter((x) => x.t === "wake");
+    expect(wakes.map((x) => [x["via"], x["fired"], x["sleptMs"] === 0])).toEqual([
+      ["tool-result", "wake", true],
+      ["yield", "cap", false],
+    ]);
+    expect(wakes[0]).toMatchObject({ tool: "run_snippet", n: 1, reasons: ["wake"] });
+    expect(walked).toEndWith(String(wakes[0]!["block"]));
+    // Nothing of the arm is in the prompt: its prefix is the control's.
+    expect(r.rec["instructions"]).toBe(off.rec["instructions"]);
+    expect((r.rec["userMessages"] as string[])[0]).not.toContain("[wake");
   }, 60_000);
 });
