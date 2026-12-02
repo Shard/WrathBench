@@ -23,6 +23,7 @@ export type { SiteTheme, ThemeToken } from "../runner/src/site-settings";
 import type { RunCondition } from "./condition";
 export type { ChartGroup, RunCondition } from "./condition";
 import type { NearbyWindow, SessionPosition, SessionTrack, SessionTrackPoint } from "@wrathbench/inspector/wire";
+import type { FightTrack } from "./encounters";
 // The run row and the run totals are the runner's (`runner/src/run-types.ts`),
 // which the runner's core and the collector read without importing the viewer.
 import type {
@@ -1425,6 +1426,15 @@ export interface TrackResponse extends SnapshotEnvelope, SessionTrack<TrackPoint
    * id. Absent on every other run. Private, as on the run's detail.
    */
   fanout?: FanoutSessionView[];
+  /**
+   * The character's part in the boss fights (`encounters.ts`): a registered
+   * boss's health while it was the character's target, when the character
+   * was down or in combat, the boss kills it was told of. Derived at read
+   * time from the session record; the map merges the members' into pulls,
+   * wipes and kills (`encountersOf`). Absent on a character that never met a
+   * boss or entered an instance, and on a track from before it.
+   */
+  fight?: FightTrack;
 }
 
 /* ------------------------------------------------------ trace, nearby --- */

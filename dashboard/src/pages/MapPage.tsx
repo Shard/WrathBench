@@ -58,7 +58,10 @@ import { PlayBar } from "../components/PlayBar";
 import { Timeline, type TimelineSteps } from "../components/Timeline";
 import { createTimeline } from "../lib/timelinestore";
 import { createUrlSync, parseT, withT, type Origin } from "../lib/timeline";
-import { runMarks, startLevelOf } from "@viewer/timeline-marks";
+import { runMarks, startLevelOf, withEncounters } from "@viewer/timeline-marks";
+import { attemptStartAt, encountersOf, partyWipesOf } from "@viewer/encounters";
+import { bossName } from "@runner/dungeons";
+import { RING_LOW, spreadStacked, bossBarAt, fightClock, healthRing, isBossGuid, isInstanceMap, liveBossBar, ringKey, sameBossBar, type BossBar, type HealthRing } from "../lib/encounters";
 import { UnitFrame } from "@wrathbench/inspector/views";
 import { InventoryPanel } from "@wrathbench/inspector/views";
 import { LiveList } from "../components/LiveList";
@@ -142,7 +145,6 @@ import {
   cellAbsent,
   frameLevels,
   headingOnScreen,
-  hitTest,
   isDoubleTap,
   latticeLines,
   layerDue,
@@ -258,7 +260,14 @@ const DEFAULT_THEME = {
   ok: "#9ece6a",
   accent: "#7aa2f7",
   warn: "#e0af68",
+  // A health ring's fill: the unit frame's own health colour.
+  hp: "#2fb34a",
 };
+/** A health ring round a pip, inside an instance: how far outside the puck it sits, and how wide it is. */
+const RING_GAP = 5;
+const RING_W = 3;
+/** A boss among the units in view: its dot's radius over a unit's. */
+const BOSS_DOT_EXTRA = 3;
 /** A nearby unit's label: smaller than a pip's, in the same chip. */
 const NEARBY_FONT = "10px ui-monospace, monospace";
 const NEARBY_MARK_FONT = "700 11px ui-monospace, monospace";
@@ -350,6 +359,14 @@ export default function MapPage() {
     const s = single();
     return s === undefined ? [] : [s];
   });
+  /*
+   * The boss encounters of what is replayed (`@viewer/encounters`): every
+   * member's fight track merged into pulls, wipes and kills, and the times
+   * the whole party was down. Empty for a run that met no boss, which then
+   * draws as it always did.
+   */
+  const encounters = createMemo(() => encountersOf(replayed().map((t) => t.fight)));
+  const partyWipes = createMemo(() => partyWipesOf(replayed().map((t) => t.fight)));
   /** The replayed track the map follows: the run's; in a party's, the member picked, the leader until one is. */
   const track = createMemo<TrackResponse | undefined>(() => {
     const g = group();
@@ -398,6 +415,8 @@ export default function MapPage() {
    */
   let traceChanged = true;
   const store = createTraceStore({
+    // A raid's ten characters each hold their first, last, current and next window, and a trail's worth behind.
+    maxSegments: 12 * MEMBER_SLOTS,
     onChange: () => {
       traceChanged = true;
       needsDraw = true;
@@ -679,6 +698,7 @@ export default function MapPage() {
       ok: get("--ok", DEFAULT_THEME.ok),
       accent: get("--accent", DEFAULT_THEME.accent),
       warn: get("--warn", DEFAULT_THEME.warn),
+      hp: get("--hp", DEFAULT_THEME.hp),
     };
     INTENT_FAIL = get("--err", "#f7768e");
     REST_TINT = get("--xp", "#7b3fd6");
@@ -691,8 +711,16 @@ export default function MapPage() {
   function resize(): void {
     const dpr = window.devicePixelRatio || 1;
     const r = stage.getBoundingClientRect();
+    const was = { w: W, h: H };
     W = Math.max(1, Math.round(r.width));
     H = Math.max(1, Math.round(r.height));
+    /*
+     * What was at the stage's centre stays there. A fit is made for the stage
+     * as it stands, and on a phone the stage is the page's height until the
+     * sidebar under it fills in: without this the party it framed was left
+     * where the centre had been, behind the play strip.
+     */
+    if (was.w > 1 && was.h > 1 && !mapFit.pending()) view = { ...view, ox: view.ox + (W - was.w) / 2, oy: view.oy + (H - was.h) / 2 };
     // Setting a size wipes a canvas even when it does not change, so both
     // layers redraw after this whatever the view does.
     for (const c of [ground, canvas]) {
@@ -1393,6 +1421,21 @@ export default function MapPage() {
     ctx.lineWidth = 1;
     ctx.strokeStyle = theme.dim;
     ctx.stroke();
+    /*
+     * A boss of the dungeon registry (`isBossGuid`): a larger dot in the
+     * warning colour with a light rim, over the other units, so the one unit
+     * a fight is about is found at a glance; hollow once it is dead.
+     */
+    const bosses = drawn.filter((d) => isBossGuid(d.dot.id));
+    for (const d of bosses) {
+      ctx.beginPath();
+      ctx.arc(d.sx, d.sy, r + BOSS_DOT_EXTRA, 0, Math.PI * 2);
+      ctx.fillStyle = d.dot.cls === "dead" ? theme.bg : theme.warn;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = d.dot.cls === "dead" ? theme.dim : theme.fg;
+      ctx.stroke();
+    }
     // The selected character's own target, ringed as a selected pip is.
     const target = sel === null ? null : (nearbyStore.targetAt(sel.runId, t)?.id ?? null);
     const ringed = target === null ? undefined : drawn.find((d) => d.dot.id === target);
@@ -1404,6 +1447,19 @@ export default function MapPage() {
       ctx.stroke();
     }
     const names = nearbyNamesShown(view.scale);
+    // A boss is named at any zoom the layer is drawn at, in the mark's weight, never culled.
+    ctx.font = NEARBY_MARK_FONT;
+    ctx.textBaseline = "middle";
+    for (const d of bosses) {
+      if (d.dot.id === hoveredId || d.dot.name === null || d.dot.name === "") continue;
+      const x = d.sx + r + BOSS_DOT_EXTRA + 4;
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = theme.bg;
+      ctx.fillRect(x, d.sy - 8, ctx.measureText(d.dot.name).width + 6, 16);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = theme.warn;
+      ctx.fillText(d.dot.name, x + 3, d.sy + 0.5);
+    }
     if (names) {
       ctx.font = NEARBY_MARK_FONT;
       ctx.textBaseline = "alphabetic";
@@ -1420,7 +1476,7 @@ export default function MapPage() {
     ctx.font = NEARBY_FONT;
     ctx.textBaseline = "middle";
     const labelled = drawn
-      .filter((d) => d.dot.id !== hoveredId && d.dot.name !== null && d.dot.name !== "")
+      .filter((d) => d.dot.id !== hoveredId && d.dot.name !== null && d.dot.name !== "" && !bosses.includes(d))
       .map((d) => {
         const text = d.dot.name!;
         const rank = d.dot.id === target ? -1 : LABEL_RANK[d.dot.cls];
@@ -1467,8 +1523,75 @@ export default function MapPage() {
     ctx.restore();
   }
 
+  /**
+   * A pip's health ring at playhead `t`, inside an instance and nowhere else:
+   * the trace's reading where the trace drives, the pip's own otherwise
+   * (`gaugesOf`, as the sidebar's bars). Null on any other map.
+   */
+  function ringOf(pip: Pip, t: number | null): HealthRing | null {
+    if (!isInstanceMap(pip.map)) return null;
+    const state = t !== null && traceDrives() ? (store.unitAt(pip.runId, t)?.state ?? null) : null;
+    return healthRing(gaugesOf(pip.data, state));
+  }
+
+  /**
+   * The ring round a puck of radius `r`: a full track, the health left drawn
+   * over it clockwise from the top (the warning colour once it is low), and
+   * for a character that is down the whole ring and a cross over the puck in
+   * the error colour, so a death reads without a number.
+   */
+  function drawRing(ctx: CanvasRenderingContext2D, sx: number, sy: number, r: number, ring: HealthRing): void {
+    const rr = r + RING_GAP;
+    const top = -Math.PI / 2;
+    ctx.save();
+    ctx.lineCap = "butt";
+    ctx.beginPath();
+    ctx.arc(sx, sy, rr, 0, Math.PI * 2);
+    ctx.lineWidth = RING_W + 2;
+    ctx.strokeStyle = theme.bg;
+    ctx.stroke();
+    ctx.lineWidth = RING_W;
+    ctx.strokeStyle = ring.down ? theme.err : theme.line;
+    ctx.stroke();
+    if (!ring.down && ring.f !== null && ring.f > 0) {
+      ctx.beginPath();
+      ctx.arc(sx, sy, rr, top, top + ring.f * Math.PI * 2);
+      ctx.strokeStyle = ring.f < RING_LOW ? theme.warn : theme.hp;
+      ctx.stroke();
+    }
+    if (ring.down) {
+      const d = r * 0.5;
+      ctx.lineCap = "round";
+      for (const [w, style] of [[5, theme.bg], [2.5, theme.err]] as const) {
+        ctx.beginPath();
+        ctx.moveTo(sx - d, sy - d);
+        ctx.lineTo(sx + d, sy + d);
+        ctx.moveTo(sx + d, sy - d);
+        ctx.lineTo(sx - d, sy + d);
+        ctx.lineWidth = w;
+        ctx.strokeStyle = style;
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Where each pip was last drawn, for the tap that picks one: a stacked pip is drawn beside where it stands. */
+  const pipsDrawn = new Map<string, { sx: number; sy: number }>();
+
   function drawPips(ctx: CanvasRenderingContext2D, list: Pip[], sel: AgentPosition | null, cursorNow: number | null): void {
     const now = Date.now();
+    /*
+     * Inside an instance, pips that would draw over each other are fanned out
+     * round the spot they share (`spreadStacked`), each tied to where it
+     * really stands by a thin line: a raid stacks ten characters on a yard,
+     * and ten rings and names on one point read as none.
+     */
+    const ringed = list.filter((pip) => isInstanceMap(pip.map));
+    const reach = (logoImageOf(ringed[0]?.data.model ?? null) !== null ? PUCK_R : DOT_R_SEL) + RING_GAP + RING_W;
+    const spread = spreadStacked(ringed.map((pip) => project(view, pip.x, pip.y)), 2 * reach + 6);
+    const placed = new Map(ringed.map((pip, i) => [pip.runId, spread[i]!]));
+    pipsDrawn.clear();
     // Staleness is against the feed's own clock: the cursor in a replay, where
     // every sample is hours or months old on the wall and none of them is
     // "stale" — the character was exactly there, then. Live, the two agree.
@@ -1476,11 +1599,29 @@ export default function MapPage() {
     ctx.textBaseline = "middle";
     ctx.font = "12px ui-monospace, monospace";
     for (const pip of list) {
-      const p = project(view, pip.x, pip.y);
+      const real = project(view, pip.x, pip.y);
+      const at = placed.get(pip.runId);
+      const p = at === undefined ? real : { sx: at.sx, sy: at.sy };
       if (p.sx < -60 || p.sy < -30 || p.sx > W + 60 || p.sy > H + 30) continue;
+      pipsDrawn.set(pip.runId, p);
+      if (at !== undefined && at.moved) {
+        ctx.beginPath();
+        ctx.moveTo(real.sx, real.sy);
+        ctx.lineTo(p.sx, p.sy);
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = 0.6;
+        ctx.strokeStyle = theme.dim;
+        ctx.stroke();
+      }
+      // A fanned pip on the left of its stack is named on its left, clear of the others.
+      const left = at !== undefined && at.side < 0;
       const stale = positionAgeMs(pip.data.ts, ageRef, feedClock) > STALE_MS;
       const on = sel !== null && pip.runId === sel.runId;
-      ctx.globalAlpha = stale ? 0.4 : 1;
+      const ring = ringOf(pip, cursorNow);
+      const out = ring === null ? 0 : RING_GAP + RING_W;
+      // A character that is down is drawn faint under its cross; its ring is not.
+      const alpha = stale ? 0.4 : 1;
+      ctx.globalAlpha = ring?.down === true ? alpha * 0.45 : alpha;
       /*
        * The model's logo where the position names a model we recognise and its
        * asset has decoded, and the colored dot everywhere else — an
@@ -1505,7 +1646,7 @@ export default function MapPage() {
         ctx.stroke();
         if (member && on) {
           ctx.beginPath();
-          ctx.arc(p.sx, p.sy, r + 3, 0, Math.PI * 2);
+          ctx.arc(p.sx, p.sy, r + 3 + out, 0, Math.PI * 2);
           ctx.lineWidth = 1.5;
           ctx.strokeStyle = theme.fg;
           ctx.stroke();
@@ -1523,21 +1664,25 @@ export default function MapPage() {
           ctx.stroke();
         }
       }
+      const puck = logo !== null ? (on ? PUCK_R_SEL : PUCK_R) : on ? DOT_R_SEL : DOT_R;
+      ctx.globalAlpha = alpha;
+      if (ring !== null) drawRing(ctx, p.sx, p.sy, puck, ring);
       const name = pipName(pip.data);
       // Clear of whatever was drawn: the puck is wider than the dot it replaces.
-      const edge = logo !== null ? (on ? PUCK_R_SEL + 2 : PUCK_R + 2) : DOT_R + 4;
+      const edge = (logo !== null ? (on ? PUCK_R_SEL + 2 : PUCK_R + 2) : DOT_R + 4) + out;
       // The label chip takes the page's own background and foreground so it
       // stays legible when the viewer flips to the light scheme.
       ctx.fillStyle = theme.bg;
       ctx.globalAlpha = stale ? 0.3 : 0.75;
       const w = ctx.measureText(name).width;
-      ctx.fillRect(p.sx + edge, p.sy - 8, w + 6, 16);
+      const lx = left ? p.sx - edge - w - 6 : p.sx + edge;
+      ctx.fillRect(lx, p.sy - 8, w + 6, 16);
       ctx.globalAlpha = stale ? 0.4 : 1;
       ctx.fillStyle = theme.fg;
-      ctx.fillText(name, p.sx + edge + 3, p.sy + 1);
+      ctx.fillText(name, lx + 3, p.sy + 1);
       // Over the label rather than under it: a character facing east would
       // otherwise lose its heading to its own name.
-      drawHeading(ctx, pip, p.sx, p.sy, logo !== null ? (on ? PUCK_R_SEL : PUCK_R) : on ? DOT_R_SEL : DOT_R);
+      drawHeading(ctx, pip, p.sx, p.sy, puck + out);
       ctx.globalAlpha = 1;
       if (pip.data.reflecting === true) {
         const ph = restPhase(now, reduceMotion);
@@ -1598,6 +1743,8 @@ export default function MapPage() {
     let overlayDrawn: LayerKey | null = null;
     let posesDrawn = new Map<string, DrawnPose>();
     let trailsAt: number | null = null;
+    /* The health rings as last drawn (`ringKey`): a pip standing still in a fight still loses health. */
+    let ringsDrawn = "";
     /*
      * The frame's playhead out to Solid, throttled (`CURSOR_TICK_MS`,
      * `PLAYHEAD_TICK_MS`), and the end of a replay. The only writes the loop
@@ -1677,7 +1824,13 @@ export default function MapPage() {
         // whenever the set up changes.
         const said = updateBubbles(list, t);
         if (said || needsDraw || moved) placeBubbles();
-        if (needsDraw || moved || fading || nearbyDue || restDue || heartbeat) {
+        let rings = "";
+        for (const pip of list) {
+          const r = ringOf(pip, t);
+          if (r !== null) rings += `${ringKey(r)}|`;
+        }
+        if (needsDraw || moved || fading || nearbyDue || restDue || heartbeat || rings !== ringsDrawn) {
+          ringsDrawn = rings;
           needsDraw = false;
           lastDraw = p;
           overlayDrawn = viewKey;
@@ -2038,17 +2191,25 @@ export default function MapPage() {
     const map = activeMap();
     const ts = cursor();
     const sp = span();
+    /*
+     * From the last attempt lost (`attemptStartAt`), not from the run's
+     * start: every attempt at a boss walks the same corridors back from the
+     * graveyard, and nineteen of them drawn over each other say nothing about
+     * the one being watched. A run with no lost attempt draws all of it.
+     */
+    const since = attemptStartAt(encounters(), ts);
     // memberIndex() is read through colorOf: a party's routes take the members' colours.
     const next: RouteRun[] = [];
     for (const t of tracks) {
       const id = t.runId;
       const color = colorOf(id);
-      const coarse = routeUpTo(t.points, kinds.get(id) ?? [], map, ts, 0, (i) => store.covers(id, t.points[i]!.ts) && store.covers(id, t.points[i + 1]!.ts));
+      const from = since === null ? 0 : Math.max(0, indexAt(t.points, since));
+      const coarse = routeUpTo(t.points, kinds.get(id) ?? [], map, ts, from, (i) => store.covers(id, t.points[i]!.ts) && store.covers(id, t.points[i + 1]!.ts));
       const fine: RouteRun[] =
         sp === null
           ? []
           : store
-              .path(id, sp.from, ts)
+              .path(id, since === null ? sp.from : Math.max(sp.from, since), ts)
               .filter((r) => r.map === map)
               .map((r) => ({ kind: r.flight ? "flight" : "walk", points: r.points }));
       for (const r of [...coarse, ...fine]) next.push({ ...r, color });
@@ -2128,12 +2289,18 @@ export default function MapPage() {
     () => (partyId() === undefined ? runId() : undefined),
     async (id) => await api.run(id).catch(() => null),
   );
-  const marks = createMemo(() => {
+  const runOwnMarks = createMemo(() => {
     const t = single();
     const d = replayDetail();
     if (t === undefined) return [];
     return d !== null && d !== undefined && d.run.runId === t.runId ? runMarks({ leveling: d.leveling, states: d.states, deaths: d.deaths, bosses: d.bosses }) : runMarks({ states: t.points });
   });
+  /*
+   * And the boss fights over them, on any replay (a party's and a fan-out's
+   * included, whose bar had no marks): a pull, a wipe and a kill each a mark,
+   * each attempt a stretch of the bar.
+   */
+  const marks = createMemo(() => withEncounters(runOwnMarks(), encounters(), partyWipes(), bossName));
   const startLevel = (): number | null => {
     const t = single();
     const d = replayDetail();
@@ -2332,7 +2499,17 @@ export default function MapPage() {
       return;
     }
     lastTap = tap;
-    const hit = hitTest(view, onMap(), tap.x, tap.y, PIP_HIT_R);
+    // A pip is picked where it was drawn, which for a stacked one is beside where it stands.
+    let hit: Pip | null = null;
+    let near = PIP_HIT_R * PIP_HIT_R;
+    for (const pip of onMap()) {
+      const p = pipsDrawn.get(pip.runId) ?? project(view, pip.x, pip.y);
+      const d = (p.sx - tap.x) ** 2 + (p.sy - tap.y) ** 2;
+      if (d <= near) {
+        near = d;
+        hit = pip;
+      }
+    }
     setSelectedId(hit === null ? null : hit.runId);
     needsDraw = true;
   };
@@ -2422,6 +2599,28 @@ export default function MapPage() {
     const s = selectedTrace();
     return s === null || s.unit === null ? null : castReading(s.unit.state.cast, s.unit.castFrom, s.t);
   });
+  /*
+   * The boss bar, while the map shows an instance: in a replay the encounter
+   * at the cursor (`bossBarAt`); live, the boss the characters on the map are
+   * fighting, as their own targets read it (`liveBossBar`).
+   */
+  const bossBar = createMemo<BossBar | null>(
+    () => {
+      const map = activeMap();
+      if (!isInstanceMap(map)) return null;
+      if (track() !== undefined) return bossBarAt(encounters(), cursor());
+      traceRev();
+      const at = playhead();
+      if (at === null) return null;
+      return liveBossBar(
+        feedList()
+          .filter((p) => p.map === map)
+          .map((p) => store.unitAt(p.runId, at)?.state ?? null),
+      );
+    },
+    null,
+    { equals: sameBossBar },
+  );
   /** The selected run's nearby layer at the playhead: how many units it has in view, and its own target among them. */
   const nearbyHere = createMemo(() => {
     nearbyRev();
@@ -2534,6 +2733,23 @@ export default function MapPage() {
             </For>
           </Show>
         </div>
+        <Show when={bossBar()}>
+          {(b) => (
+            <div class="card map-boss" title="the boss being fought, its health as the characters' own targets read it">
+              <div class="map-boss-head">
+                <span class="map-boss-name">{b().name}</span>
+                <span class="mono dim">
+                  {[b().pull, b().result === null && b().elapsedMs > 0 ? fightClock(b().elapsedMs) : null].filter((x) => x !== null).join(" · ")}
+                </span>
+                <Show when={b().result}>{(r) => <span class={`map-boss-result ${r().kind}`}>{r().text}</span>}</Show>
+              </div>
+              <div class="bar hp" classList={{ dead: b().result?.kind === "kill" }}>
+                <div class="bar-fill" style={{ width: `${b().hp}%` }} />
+                <span class="bar-text">{b().hp}%</span>
+              </div>
+            </div>
+          )}
+        </Show>
         <PlayBar
           replayId={replayId()}
           track={playTrack()}
@@ -2771,7 +2987,8 @@ export default function MapPage() {
       <Show when={replayId() !== undefined}>
         <Timeline
           store={tl}
-          marks={marks()}
+          marks={marks().marks}
+          attempts={marks().attempts}
           startLevel={startLevel()}
           sessions={pauses()}
           zero={runStart()}

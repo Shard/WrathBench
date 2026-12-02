@@ -31,6 +31,8 @@ import { scrubPathsText } from "./scrub-paths";
 import { SEG_MS } from "@wrathbench/inspector/codec/trace";
 import { nearbyWindow, traceIndex, traceSegment } from "@wrathbench/inspector";
 import { fanoutSession, fanoutSessions, isFanoutRun, runSession } from "./runs-source";
+import { fightTrackOf } from "./fight-read";
+import { LARGEST_PARTY } from "../runner/src/dungeons";
 import { parseFanoutSessionId } from "../runner/src/run-reader";
 import { latestFrameResponse } from "./camera-live";
 import { CLIP_CONTENT_TYPE, CLIP_MEDIA_ROUTE, clipMedia, clipsView, fileResponse, hadCamera, type ClipMediaKind } from "./camera";
@@ -81,8 +83,14 @@ function entriesWindowAt(entries: readonly { ts: number }[], at: number, limit: 
  */
 export const TRACK_SETTLE_MS = 5 * 60_000;
 
-/** How many settled runs' track cores are kept; each is one replay's points, inventory patches and moves. */
-export const TRACK_MEMO_RUNS = 6;
+/**
+ * How many settled track cores are kept; each is one replay's points,
+ * inventory patches and moves. A fan-out run's replay asks for one per
+ * character, so the memo holds two of the largest party the dungeon registry
+ * stages (`LARGEST_PARTY`): at six, a ten-character raid evicted its own
+ * members on every open.
+ */
+export const TRACK_MEMO_RUNS = Math.max(6, 2 * LARGEST_PARTY);
 
 /** Whether a request's `If-None-Match` names this ETag (weak comparison, as RFC 9110 has for it). */
 function ifNoneMatch(req: Request, etag: string): boolean {
@@ -207,6 +215,7 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
     const run = await runRowOne(parent);
     const core = await trackCoreOf(id, isSettled(run));
     const trace = await closedWindows(`${runsDir}\0${id}`, session, Date.now());
+    const fight = await fightTrackOf(`${runsDir}\0${id}`, session, isSettled(run));
     const body: TrackResponse = {
       runId: id,
       characterName: character,
@@ -217,6 +226,7 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
       moves: core.moves,
       travel: [],
       ...(trace === null ? {} : { trace }),
+      ...(fight === null ? {} : { fight }),
     };
     return pub(body, projectTrack, [parent]);
   }
@@ -450,6 +460,8 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
       await scan(runId, tail);
       const settled = isSettled(run);
       const core = await trackCoreOf(runId, settled);
+      // The character's part in the boss fights, off its own record; a fan-out run's is each character's.
+      const fight = isFanoutRun(runsDir, runId) ? null : await fightTrackOf(`${runsDir}\0${runId}`, runSession(runsDir, runId), settled);
       const body: TrackResponse = {
         runId,
         characterName: run.character,
@@ -481,6 +493,8 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
         ...(trace === null ? {} : { trace }),
         // A fan-out run's characters, whose tracks the map replays together.
         ...(isFanoutRun(runsDir, runId) ? { fanout: fanoutSessions(runsDir, runId) } : {}),
+        // Absent where the character met no boss, so every other track is the bytes it was.
+        ...(fight === null ? {} : { fight }),
       };
       if (!settled) return pub(body, projectTrack, [runId]);
       /*

@@ -89,7 +89,11 @@ with a private build, runs one publisher pass into a local bucket for a public
 build, and drives a headless Chromium over the DevTools protocol to named
 states: `home`, `run-live`, `map-live` (nothing selected: the sidebar's live
 list), `map-live-selected` (the live character's row clicked: framed, with its
-sheet), `map-live-nearby` (then zoomed in on it) and `map-replay`. The fixture
+sheet), `map-live-nearby` (then zoomed in on it), `map-replay`, and a party
+inside an instance: `map-party-fight` (mid-fight, with the health rings and the
+boss bar), `map-party-wipe` (just after its wipe) and `map-party-second` (the
+pull after it), and on the private site a ten-character fan-out raid stacked
+on one spot (`map-raid-fight`, `map-raid-wipe`). The fixture
 has four live characters at different levels, one of them on Kalimdor and one in
 the Deadmines, so the list has an order to show and a pick a map to cross to, and
 a live fan-out run whose three characters are a pip each on the private map,
@@ -562,6 +566,41 @@ tick; a pause is a gap; the rule under the bar is the stretch the feed holds.
 The levels come from the run's level marks, or from its state samples where a
 detail carries none (the public one). A boss kill is the detail's `bosses`: a
 victim of creature rank 3, or a five-man dungeon's boss by entry.
+
+**A boss fight is marked on the map's replay** (operator, 2026-12-02), a
+party's and a fan-out run's included: a thin tick where each pull began, a
+red one where an attempt was lost, the boss mark at a kill, and each attempt
+a strip along the bar's foot from one to the other, so nineteen attempts read
+as nineteen. They are derived, never recorded (`@viewer/encounters`): each
+track carries its character's `fight` (a registered boss's health while it
+was the character's target, when the character was down or in combat, the
+boss kills it was told of), read off the session record the run already has,
+and the page merges the members' into encounters. A pull is the first reading
+of a boss below full health while someone is alive and in combat; a kill is
+the boss's kill line; otherwise the attempt ends when nobody is alive and in
+combat, a wipe when at least half the party was down and a reset when it
+walked away. A mark's hover says which pull it was, how low the boss got and
+how many were down. No phases: those are thresholds the record does not state.
+
+**Inside an instance the map draws more** (`lib/encounters.ts`): a health
+ring round every pip on a registered dungeon's map, the warning colour once
+it is low, and the whole ring red with a cross over the puck for a character
+that is down; a bar for the boss being fought, top centre, with its registry
+name, the pull, the fight's clock, and for a few seconds after it how it
+ended; and the route drawn from the last lost attempt rather than from the
+run's start, because every attempt walks the same corridors back from the
+graveyard and all of them over each other say nothing about the one being
+watched (a kill does not cut it: the way on is new ground). Live, the bar is
+the boss the characters on the map have targeted, and a boss among the units
+in view (by its guid's entry, against the registry) is a larger dot in the
+warning colour, named at any zoom the layer is drawn at. Pips that would draw
+over each other inside an instance are fanned out round the spot they share
+(`spreadStacked`), each tied to where it stands by a thin line and named
+outward, because a raid stacks ten characters on a yard and ten rings on one
+point read as none; a tap picks a pip where it was drawn. And a resize keeps
+what was at the stage's centre there: a fit made before a phone's sidebar
+filled in used to leave the party behind the play strip. A replay has no
+units, so it has no boss pin: the ring is live-only by the session format.
 
 **A run of more than a day can be zoomed**: the wheel or a pinch over the bar,
 or the two buttons, about the time under the pointer, down to ten minutes

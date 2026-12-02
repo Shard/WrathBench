@@ -1,0 +1,285 @@
+/**
+ * The boss encounters the run view derives (`viewer/encounters.ts`): a pull,
+ * a wipe, a kill, a wipe and the pull after it, and a run with no boss, each
+ * from invented trace and event rows, and the marks a timeline draws them as.
+ */
+
+import { describe, expect, test } from "bun:test";
+import {
+  FIGHT_COMBAT,
+  FIGHT_DOWN,
+  QUIET_MS,
+  attemptStartAt,
+  bossHealthAt,
+  encounterAt,
+  encountersOf,
+  fightOf,
+  lastEndedAt,
+  partyWipesOf,
+  type FightEventRow,
+  type FightTrack,
+  type FightTraceRow,
+} from "../encounters";
+import { PUBLISH_FIGHT, projectFight, projectTrack } from "../public-projection";
+import { runMarks, withEncounters } from "../timeline-marks";
+import { BOSS_ENTRIES } from "../../runner/src/dungeons";
+
+const BOSS = 644;
+const OTHER = 643;
+const BOSSES: ReadonlySet<number> = new Set([BOSS, OTHER]);
+const S = 1000;
+const T0 = Date.UTC(2030, 0, 2, 12, 0, 0);
+const at = (s: number): number => T0 + s * S;
+
+/** A member's track from a few words: `c` in combat, `d` down, `u` up and out of combat, `[s, hp]` a boss reading, `k` a kill line. */
+function member(o: { flags?: [number, "c" | "d" | "u"][]; sights?: [number, number, number?][]; kills?: [number, number?][] }): FightTrack {
+  const bits = { c: FIGHT_COMBAT, d: FIGHT_DOWN, u: 0 } as const;
+  return {
+    flags: (o.flags ?? []).map(([s, f]) => [at(s), bits[f]]),
+    sights: (o.sights ?? []).map(([s, hp, entry]) => [at(s), entry ?? BOSS, hp]),
+    kills: (o.kills ?? []).map(([s, entry]) => [at(s), entry ?? BOSS]),
+  };
+}
+
+/** A boss's health falling a point a second from `from`, as one member's target reads it. */
+const falling = (from: number, to: number, hp0 = 99): [number, number][] => Array.from({ length: to - from }, (_, i) => [from + i, hp0 - i] as [number, number]);
+
+describe("fightOf", () => {
+  const key = (ts: number, data: Record<string, unknown>): FightTraceRow => ({ ts, kind: "key", data: { dead: false, ghost: false, combat: false, target: null, ...data } });
+  const state = (ts: number, data: Record<string, unknown>): FightTraceRow => ({ ts, kind: "state", data });
+  const boss = (hpPct: number, entry = BOSS): { target: { kind: string; entry: number; hpPct: number } } => ({ target: { kind: "creature", entry, hpPct } });
+
+  test("a run that met no boss and entered no instance carries nothing", () => {
+    const trace = [key(at(0), {}), state(at(5), { combat: true, target: { kind: "creature", entry: 90001, hpPct: 80 } }), state(at(9), { combat: false })];
+    expect(fightOf(trace, [{ ts: at(9), kind: "kill", entry: 90001 }], BOSSES)).toBeNull();
+  });
+
+  test("a boss's health while targeted, the flags at each change, and its kill line", () => {
+    const trace = [
+      key(at(0), {}),
+      state(at(10), { combat: true, ...boss(100) }),
+      state(at(11), boss(97)),
+      state(at(12), { hp: 150 }),
+      state(at(13), boss(97)),
+      state(at(14), { target: { kind: "player" } }),
+      state(at(20), { dead: true, combat: false, hp: 0 }),
+      state(at(40), { ghost: true }),
+      state(at(90), { dead: false, ghost: false }),
+    ];
+    const events: FightEventRow[] = [{ ts: at(300), kind: "kill", entry: BOSS }, { ts: at(200), kind: "kill", entry: 90001 }, { ts: at(1), kind: "death" }];
+    expect(fightOf(trace, events, BOSSES)).toEqual({
+      sights: [[at(10), BOSS, 100], [at(11), BOSS, 97]],
+      flags: [[at(0), 0], [at(10), FIGHT_COMBAT], [at(20), FIGHT_DOWN], [at(90), 0]],
+      kills: [[at(300), BOSS]],
+    });
+  });
+
+  test("a segment's head restating a target is no reading: only a change is", () => {
+    const trace = [key(at(0), {}), state(at(10), boss(60)), key(at(300), { dead: true, ...boss(60) }), key(at(600), boss(60))];
+    expect(fightOf(trace, [], BOSSES)?.sights).toEqual([[at(10), BOSS, 60]]);
+  });
+
+  test("a member inside an instance who never targets the boss still says when it was down", () => {
+    const trace = [key(at(0), {}), state(at(30), { dead: true })];
+    const entered: FightEventRow = { ts: at(1), kind: "instance", event: "entered", instanceType: 1 };
+    expect(fightOf(trace, [entered], BOSSES)).toEqual({ sights: [], flags: [[at(0), 0], [at(30), FIGHT_DOWN]], kills: [] });
+    expect(fightOf(trace, [{ ts: at(1), kind: "key", state: { instanceType: 2 } }], BOSSES)).not.toBeNull();
+    expect(fightOf(trace, [{ ts: at(1), kind: "instance", event: "left", instanceType: 0 }], BOSSES)).toBeNull();
+  });
+});
+
+describe("encountersOf", () => {
+  test("no boss: no encounter, from no tracks, null tracks and tracks with only flags", () => {
+    expect(encountersOf([])).toEqual([]);
+    expect(encountersOf([null, undefined])).toEqual([]);
+    expect(encountersOf([member({ flags: [[0, "c"], [50, "d"]] })])).toEqual([]);
+  });
+
+  test("a pull is the first reading below full health while someone is alive and in combat", () => {
+    const tank = member({ flags: [[10, "c"]], sights: [[10, 100], [12, 99], [14, 97]] });
+    const [e] = encountersOf([tank]);
+    expect(e).toMatchObject({ entry: BOSS, attempt: 1, pull: at(12), end: null, outcome: null, low: 97 });
+    expect(e!.hp).toEqual([[at(12), 99], [at(14), 97]]);
+    // Nobody in combat: a boss regenerating in front of the dead pulls nothing.
+    expect(encountersOf([member({ flags: [[0, "d"]], sights: [[12, 40], [14, 45]] })])).toEqual([]);
+  });
+
+  test("a kill: the boss's kill line ends the pull, told to several members once", () => {
+    const tank = member({ flags: [[10, "c"], [42, "u"]], sights: falling(11, 40), kills: [[40]] });
+    const healer = member({ flags: [[10, "c"], [42, "u"]], kills: [[41]] });
+    const list = encountersOf([tank, healer]);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ pull: at(11), end: at(40), outcome: "kill", low: 0, attempt: 1 });
+    expect(list[0]!.hp.at(-1)).toEqual([at(40), 0]);
+  });
+
+  test("a wipe: every member down, the attempt ending when the last one fell", () => {
+    const tank = member({ flags: [[10, "c"], [60, "d"]], sights: falling(11, 50) });
+    const mage = member({ flags: [[10, "c"], [40, "d"]], sights: [[20, 91], [30, 80]] });
+    const healer = member({ flags: [[10, "c"], [50, "d"], [200, "u"]] });
+    const [e, ...rest] = encountersOf([tank, mage, healer]);
+    expect(rest).toEqual([]);
+    expect(e).toMatchObject({ pull: at(11), end: at(60), outcome: "wipe", low: 61, down: 3, members: 3 });
+  });
+
+  test("an attempt still open at the end of the data stays open until it has been quiet long enough", () => {
+    const fighting = member({ flags: [[10, "c"]], sights: falling(11, 30) });
+    expect(encountersOf([fighting])[0]).toMatchObject({ end: null, outcome: null });
+    const justDied = member({ flags: [[10, "c"], [31, "d"]], sights: falling(11, 30) });
+    expect(encountersOf([justDied])[0]).toMatchObject({ end: null });
+    const longDead = member({ flags: [[10, "c"], [31, "d"], [31 + QUIET_MS / S, "d"]], sights: falling(11, 30) });
+    // The same flags twice are one change in a real track; a later row of any kind settles it.
+    const later = { ...longDead, flags: [...longDead.flags.slice(0, 2), [at(31 + QUIET_MS / S + 5), 0] as [number, number]] };
+    expect(encountersOf([later])[0]).toMatchObject({ end: at(31), outcome: "wipe" });
+  });
+
+  test("a wipe and the pull after it: two attempts, numbered, the second a kill", () => {
+    const tank = member({
+      flags: [[10, "c"], [60, "d"], [200, "u"], [300, "c"], [342, "u"]],
+      sights: [...falling(11, 50), ...falling(301, 340, 99)],
+      kills: [[340]],
+    });
+    const healer = member({ flags: [[10, "c"], [55, "d"], [200, "u"], [300, "c"], [342, "u"]], kills: [[340]] });
+    const list = encountersOf([tank, healer]);
+    expect(list.map((e) => [e.attempt, e.outcome, e.pull, e.end])).toEqual([
+      [1, "wipe", at(11), at(60)],
+      [2, "kill", at(301), at(340)],
+    ]);
+    // The route is drawn from the wipe on, and a kill does not cut it.
+    expect(attemptStartAt(list, at(30))).toBeNull();
+    expect(attemptStartAt(list, at(100))).toBe(at(60));
+    expect(attemptStartAt(list, at(400))).toBe(at(60));
+    // The encounter under way, its health, and the one that last ended.
+    expect(encounterAt(list, at(5))).toBeNull();
+    expect(encounterAt(list, at(30))?.attempt).toBe(1);
+    expect(bossHealthAt(list[0]!, at(30))).toBe(80);
+    expect(encounterAt(list, at(100))).toBeNull();
+    expect(lastEndedAt(list, at(100))?.attempt).toBe(1);
+    expect(encounterAt(list, at(320))?.attempt).toBe(2);
+    expect(lastEndedAt(list, at(5))).toBeNull();
+  });
+
+  test("a reset: the party walked away, most of it alive", () => {
+    const tank = member({ flags: [[10, "c"], [30, "u"], [60, "u"]], sights: [[12, 99], [20, 95], [45, 100]] });
+    const mage = member({ flags: [[10, "c"], [30, "u"]] });
+    const healer = member({ flags: [[10, "c"], [25, "d"]] });
+    const [e] = encountersOf([tank, mage, healer]);
+    expect(e).toMatchObject({ outcome: "reset", end: at(30), low: 95, down: 1, members: 3 });
+  });
+
+  test("a wipe one member outlived or ran out of is still a wipe, then or a little later", () => {
+    // Four of five down when the fight went quiet.
+    const down = (s: number): FightTrack => member({ flags: [[10, "c"], [s, "d"]] });
+    const tank = member({ flags: [[10, "c"], [50, "d"]], sights: falling(11, 45) });
+    const runner = member({ flags: [[10, "c"], [52, "u"], [90, "u"]] });
+    expect(encountersOf([tank, down(30), down(35), down(40), runner])[0]).toMatchObject({ outcome: "wipe", down: 4, members: 5 });
+    // One down when it went quiet, the rest falling over the next minute.
+    const late = (s: number): FightTrack => member({ flags: [[10, "c"], [52, "u"], [s, "d"]] });
+    const first = member({ flags: [[10, "c"], [52, "d"]], sights: falling(11, 45) });
+    expect(encountersOf([first, late(70), late(80), late(90)])[0]).toMatchObject({ outcome: "wipe", down: 4, members: 4 });
+  });
+
+  test("a full-health reading a moment behind the pull does not end it; one long after does", () => {
+    const tank = member({ flags: [[10, "c"]], sights: [[12, 99], [14, 97], [20, 90]] });
+    const lagging = member({ flags: [[10, "c"]], sights: [[13, 100]] });
+    expect(encountersOf([tank, lagging])[0]).toMatchObject({ end: null, low: 90 });
+    const evaded = member({ flags: [[10, "c"]], sights: [[40, 100]] });
+    expect(encountersOf([tank, evaded])[0]).toMatchObject({ end: at(40), outcome: "reset" });
+  });
+
+  test("a kill line just after the last member fell makes the attempt a kill; a kill with no reading stands alone", () => {
+    const tank = member({ flags: [[10, "c"], [40, "d"], [60, "d"]], sights: falling(11, 39), kills: [[55]] });
+    const late = { ...tank, flags: [...tank.flags.slice(0, 2), [at(52), FIGHT_DOWN | 0] as [number, number]] };
+    const [e] = encountersOf([{ ...late, flags: [[at(10), FIGHT_COMBAT], [at(40), FIGHT_DOWN], [at(52), 0]] }]);
+    expect(e).toMatchObject({ outcome: "kill", end: at(55), low: 0 });
+    const lone = encountersOf([member({ kills: [[500, OTHER]] }), member({ kills: [[501, OTHER]] })]);
+    expect(lone).toHaveLength(1);
+    expect(lone[0]).toMatchObject({ entry: OTHER, pull: at(500), end: at(500), outcome: "kill" });
+    // A kill alone is no stretch of a fight: nothing is under way at its instant.
+    expect(encounterAt(lone, at(500))).toBeNull();
+  });
+
+  test("two bosses are two encounters, each counted by its own pulls", () => {
+    const tank = member({
+      flags: [[10, "c"], [42, "u"], [100, "c"], [142, "u"]],
+      sights: [...falling(11, 40), ...falling(101, 140).map(([s, hp]) => [s, hp, OTHER] as [number, number, number])],
+      kills: [[40], [140, OTHER]],
+    });
+    expect(encountersOf([tank]).map((e) => [e.entry, e.attempt, e.outcome])).toEqual([[BOSS, 1, "kill"], [OTHER, 1, "kill"]]);
+  });
+});
+
+describe("partyWipesOf", () => {
+  test("every member down at once, each time; never for one character", () => {
+    const a = member({ flags: [[0, "u"], [50, "d"], [100, "u"], [300, "d"], [400, "u"]] });
+    const b = member({ flags: [[0, "u"], [60, "d"], [110, "u"], [290, "d"], [410, "u"]] });
+    expect(partyWipesOf([a, b])).toEqual([at(60), at(300)]);
+    expect(partyWipesOf([a])).toEqual([]);
+    expect(partyWipesOf([a, null])).toEqual([]);
+    // One still standing: no wipe.
+    expect(partyWipesOf([a, member({ flags: [[0, "u"]] })])).toEqual([]);
+  });
+});
+
+describe("withEncounters", () => {
+  const name = (entry: number): string | null => (entry === BOSS ? "Invented Foreman" : null);
+  const tank = member({
+    flags: [[10, "c"], [60, "d"], [200, "u"], [300, "c"], [342, "u"]],
+    sights: [...falling(11, 50), ...falling(301, 340, 99)],
+    kills: [[340]],
+  });
+  const list = encountersOf([tank, member({ flags: [[10, "c"], [55, "d"], [200, "u"], [300, "c"], [342, "u"]] })]);
+
+  test("no encounter: the run's marks as they were", () => {
+    const own = runMarks({ bosses: [{ ts: at(5), entry: BOSS, name: null }], deaths: { sites: [{ ts: at(9) }] } });
+    expect(withEncounters(own, [], [], name)).toEqual({ marks: own, attempts: [] });
+  });
+
+  test("a pull, a wipe and a kill each a mark, each attempt a band, and the detail's own kill mark not doubled", () => {
+    const own = runMarks({ bosses: [{ ts: at(341), entry: BOSS, name: null }], deaths: { sites: [{ ts: at(60) }] } });
+    const { marks, attempts } = withEncounters(own, list, [at(60), at(900)], name);
+    expect(marks.map((m) => [m.kind, m.ts, m.label])).toEqual([
+      ["pull", at(11), "Invented Foreman · pull 1"],
+      ["death", at(60), "died"],
+      ["wipe", at(60), "Invented Foreman · pull 1 · wipe at 61% · 2 of 2 down"],
+      ["pull", at(301), "Invented Foreman · pull 2"],
+      ["boss", at(340), "Invented Foreman killed · pull 2"],
+      ["wipe", at(900), "party wipe"],
+    ]);
+    expect(marks.filter((m) => m.role === "chapter").map((m) => m.kind)).toEqual(["boss"]);
+    expect(attempts).toEqual([
+      { from: at(11), to: at(60), outcome: "wipe" },
+      { from: at(301), to: at(340), outcome: "kill" },
+    ]);
+  });
+
+  test("a boss killed on its first pull carries no pull number, and one with no registry name its entry", () => {
+    const once = encountersOf([member({ flags: [[10, "c"], [42, "u"]], sights: falling(11, 40).map(([s, hp]) => [s, hp, OTHER] as [number, number, number]), kills: [[40, OTHER]] })]);
+    expect(withEncounters([], once, [], name).marks.map((m) => m.label)).toEqual([`boss ${OTHER}`, `boss ${OTHER} killed`]);
+  });
+});
+
+describe("the public projection of a fight track", () => {
+  const entry = [...BOSS_ENTRIES][0]!;
+  const fight: FightTrack = {
+    sights: [[at(1), entry, 99], [at(2), 90001, 50], [at(3), entry, 140]],
+    flags: [[at(0), FIGHT_COMBAT], [at(9), FIGHT_DOWN | 64]],
+    kills: [[at(9), entry], [at(10), 90001]],
+  };
+
+  test("a registered boss's readings and kills pass as numbers; any other creature's are dropped", () => {
+    const pub = projectFight(fight);
+    expect(pub).toEqual({ sights: [[at(1), entry, 99], [at(3), entry, 100]], flags: [[at(0), FIGHT_COMBAT], [at(9), FIGHT_DOWN]], kills: [[at(9), entry]] });
+    // The publisher projects what a public handle already projected.
+    expect(projectFight(pub)).toEqual(pub);
+    expect(projectFight({ sights: "x", flags: [["a", {}], 7], kills: null } as unknown as FightTrack)).toEqual({ sights: [], flags: [[0, 0]], kills: [] });
+  });
+
+  test("a published track carries none while the switch is off: withheld whole, the rest as it was", () => {
+    const base = { runId: "r", characterName: "Fixture", model: "m", harnessVersion: "h", points: [] };
+    expect(PUBLISH_FIGHT).toBe(false);
+    expect("fight" in projectTrack(base)).toBe(false);
+    expect("fight" in projectTrack({ ...base, fight })).toBe(false);
+    expect(projectTrack({ ...base, fight })).toEqual(projectTrack(base));
+  });
+});

@@ -34,7 +34,11 @@
  * sidebar lists the live characters), `map-live-selected` (the live
  * character's row clicked, so the map frames it and the sidebar shows its
  * sheet), `map-live-nearby` (then zoomed in on it, where the units around it
- * draw), and `map-replay` (the ended run, paused halfway). `--path P` adds a shot of any path, named after it.
+ * draw), `map-replay` (the ended run, paused halfway), and a party's replay
+ * inside an instance: `map-party-fight` (mid-fight: the health rings and the
+ * boss bar), `map-party-wipe` (just after its wipe) and `map-party-second`
+ * (the pull after it); and, on the private site only, a ten-character
+ * fan-out raid stacked on one spot, `map-raid-fight` and `map-raid-wipe`. `--path P` adds a shot of any path, named after it.
  * `facts.json` beside the shots holds each page's uncaught errors, console
  * errors and third-party requests. For states that need clicks, import
  * `startRig` and drive `rig.page(...)` from a script of your own.
@@ -47,6 +51,7 @@ import { copyRunDb, isRunDbSideFile, RUN_DB_FILE } from "../runner/src/rundb";
 import { localRunStore } from "../viewer/clickhouse";
 import { createApi } from "../viewer/api";
 import { createRenderer } from "../viewer/snapshot";
+import { PUBLISH_FIGHT } from "../viewer/public-projection";
 import { ALL_GROUPS, groupsFromEnv, type Groups } from "../viewer/groups";
 import { ConfigStore } from "../runner/src/config-store";
 import { findChromium, launch, type Browser, type Page, type PageOptions } from "./shots/cdp";
@@ -101,6 +106,10 @@ export interface Rig {
   ended: string | null;
   /** The fixture's run of more than three days, whose timeline can be zoomed; null over copied runs. */
   long: string | null;
+  /** The fixture's five-agent dungeon party and the moments of its boss fight (`Fixture.party`); null over copied runs. */
+  party: Fixture["party"] | null;
+  /** The fixture's ten-character raid, a fan-out run the public site never has (`Fixture.raid`); null over copied runs. */
+  raid: Fixture["raid"] | null;
   /** The live run's character, as the map's sidebar names it. */
   liveCharacter: string | null;
   /** A page on one site, its third parties answered as the rig was told. */
@@ -335,6 +344,8 @@ export async function startRig(opts: RigOptions): Promise<Rig> {
     live: picked.live,
     ended: picked.ended,
     long: picked.long,
+    party: fixture?.party ?? null,
+    raid: fixture?.raid ?? null,
     liveCharacter: picked.liveCharacter,
     publish,
     async page(site, popts = {}) {
@@ -431,10 +442,14 @@ export interface State {
   select?: string;
   /** Notches to wheel the map in on its centre first. */
   zoom?: number;
+  /** The one site that has it; both when absent. */
+  only?: Site;
+  /** What the public site must show instead of `wait`, where it differs. */
+  publicWait?: string;
 }
 
 /** The named states, for the runs the rig picked: a state whose run is missing is left out. */
-function defaultStates(live: string | null, ended: string | null, liveCharacter: string | null): State[] {
+function defaultStates(live: string | null, ended: string | null, liveCharacter: string | null, party: Fixture["party"] | null = null, raid: Fixture["raid"] | null = null): State[] {
   const states: State[] = [{ name: "home", path: "/", wait: "main" }];
   if (live !== null) states.push({ name: "run-live", path: `/run/${encodeURIComponent(live)}`, wait: "main" });
   states.push({ name: "map-live", path: "/map", wait: "canvas" });
@@ -444,6 +459,21 @@ function defaultStates(live: string | null, ended: string | null, liveCharacter:
     states.push({ name: "map-live-nearby", path: "/map", wait: "canvas", zoom: 6, select: liveCharacter });
   }
   if (ended !== null) states.push({ name: "map-replay", path: `/map?run=${encodeURIComponent(ended)}`, wait: ".timeline-track:not(.off)", seek: 0.5 });
+  if (party !== null) {
+    // A party inside an instance: mid-fight (the rings, the boss bar), just after its wipe, and on the pull after it.
+    const at = (ts: number): string => `/map?party=${encodeURIComponent(party.id)}&t=${Math.floor(ts / 1000)}`;
+    // The public site has a boss bar only while the fight field is published (`PUBLISH_FIGHT`).
+    const publicWait = PUBLISH_FIGHT ? {} : { publicWait: ".timeline-track:not(.off)" };
+    states.push({ name: "map-party-fight", path: at(party.fight), wait: ".map-boss", zoom: 8, ...publicWait });
+    states.push({ name: "map-party-wipe", path: at(party.wiped), wait: ".map-boss", zoom: 8, ...publicWait });
+    states.push({ name: "map-party-second", path: at(party.second), wait: ".map-boss", zoom: 7, ...publicWait });
+  }
+  if (raid !== null) {
+    // Ten characters stacked on one spot, which a fan-out run's replay draws and the public site never has.
+    const at = (ts: number): string => `/map?run=${encodeURIComponent(raid.id)}&t=${Math.floor(ts / 1000)}`;
+    states.push({ name: "map-raid-fight", path: at(raid.fight), wait: ".map-boss", zoom: 8, only: "private" });
+    states.push({ name: "map-raid-wipe", path: at(raid.wiped), wait: ".map-boss", zoom: 8, only: "private" });
+  }
   return states;
 }
 
@@ -566,15 +596,16 @@ async function main(argv: readonly string[]): Promise<number> {
     await rig.close();
     return 0;
   }
-  const states: State[] = [...defaultStates(rig.live, rig.ended, rig.liveCharacter), ...c.paths.map((p) => ({ name: pathName(p), path: p, wait: "main" }))];
+  const states: State[] = [...defaultStates(rig.live, rig.ended, rig.liveCharacter, rig.party, rig.raid), ...c.paths.map((p) => ({ name: pathName(p), path: p, wait: "main" }))];
   const facts: Record<string, unknown> = {};
   let failed = 0;
   try {
     for (const site of c.sites) {
       for (const st of states) {
+        if (st.only !== undefined && st.only !== site) continue;
         const name = `${site}-${st.name}`;
         const p = await rig.page(site, { ...c.viewport, scheme: c.scheme });
-        const found = await p.open(st.path, st.wait, c.settle);
+        const found = await p.open(st.path, site === "public" ? (st.publicWait ?? st.wait) : st.wait, c.settle);
         const seeked = st.seek === undefined ? undefined : await p.seek(st.seek);
         // Select before zooming: a pick from the live list frames the character, and the zoom is then on it.
         const selected = st.select === undefined ? undefined : await p.select(st.select);

@@ -37,6 +37,7 @@ bun wb inspect audit <run-id> --op WB_MOVE_RESULT --status target_off_mesh --las
 bun wb inspect audit <run-id> --summary --op move_path,WB_MOVE_RESULT   # move verdicts by op
 bun wb inspect audit --smoke edge-drop --op move_edge_drop --since 1h   # a smoke's own sessions, by the name `bun wb smoke` takes
 bun wb inspect publisher [<run-id>]                   # last flip, versions per run, the secret scan, last passes
+bun wb inspect encounters <run-id> [--json]           # boss pulls as the run view derives them: kill, wipe or reset, the boss's lowest health, who was down
 bun wb inspect worlds [--all]                         # the worlds per eval: state, runs, realm, boots, teardown, the boot hold, orphan schemas
 ```
 
@@ -172,8 +173,11 @@ prints `per-turn  none for N of M snippet write(s)` when any went unsized.
 ## When the checkout is ahead of the deployed image
 
 `live`, `run`, `trajectory`, `tools`, `pad`, `stuck`, `session`, `requests` and
-`messages` run the runner pod's copy of `infra/inspect-run.ts`, and `worlds`
-its copy of `infra/inspect-worlds.ts`; `audit` and `publisher` run this
+`messages` run the runner pod's copy of `infra/inspect-run.ts`, `worlds`
+its copy of `infra/inspect-worlds.ts` and `encounters` its copy of
+`infra/inspect-encounters.ts` (which imports the viewer's derivation, so it
+cannot be run from stdin into an older image: copy the ended run out and use
+`--runs-dir`); `audit` and `publisher` run this
 checkout's code. If `bun wb` says the file is not in the
 runner pod, or the pod's copy answers `unknown command` or refuses a flag, run
 this checkout's copy in the pod from stdin, the command and its flags after

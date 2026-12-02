@@ -7,6 +7,10 @@
  *   turn-in was one until a real run's bar was a solid band of them, and a
  *   zone crossed likewise: neither says where in a run a reader is.
  * - A death is an **event**: a red tick, never a chapter.
+ * - A boss **pull** and a **wipe** are events too (operator, 2026-12-02), on
+ *   the timeline only: derived from the session record (`encounters.ts`),
+ *   never recorded as marks, so the camera and the chapter list do not know
+ *   them (`TimelineKind` is wider than `MarkKind` for exactly these).
  * - Everything else the camera once marked (`quest`, `zone`) is nothing. A
  *   `clips.json` cut before this rule still lists them and still plays; a
  *   reader drops them here rather than drawing them.
@@ -17,6 +21,7 @@
  */
 
 import type { LevelUpFacts } from "./api-types";
+import type { Encounter } from "./encounters";
 
 import { isChapter, MARK_KINDS, type MarkKind, type MarkRole } from "../runner/src/mark-kinds";
 
@@ -53,11 +58,17 @@ export function bossKillsOf(
   return out;
 }
 
+/** What a timeline draws: the recorded marks' kinds, and the two only an encounter has. */
+export type TimelineKind = MarkKind | "pull" | "wipe";
+
+/** The order marks at one instant are drawn in: the recorded kinds', then a pull, then a wipe. */
+const KIND_ORDER: readonly TimelineKind[] = [...MARK_KINDS, "pull", "wipe"];
+
 /** One mark on a run's timeline, at a run time. */
 export interface TimelineMark {
   /** Run time, epoch ms. */
   ts: number;
-  kind: MarkKind;
+  kind: TimelineKind;
   role: MarkRole;
   /** Our own short text: numbers and ids, never game prose. */
   label: string;
@@ -114,7 +125,64 @@ export function runMarks(facts: {
   for (const d of facts.deaths?.sites ?? []) {
     if (typeof d.ts === "number") out.push({ ts: d.ts, kind: "death", role: "event", label: "died" });
   }
-  return out.sort((a, b) => a.ts - b.ts || MARK_KINDS.indexOf(a.kind) - MARK_KINDS.indexOf(b.kind));
+  return sortMarks(out);
+}
+
+function sortMarks(marks: TimelineMark[]): TimelineMark[] {
+  return marks.sort((a, b) => a.ts - b.ts || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
+}
+
+/** A lost attempt in a few words: how it ended, how low the boss got, and who was down. */
+export function lostLabel(e: Pick<Encounter, "outcome" | "low" | "down" | "members">): string {
+  return `${e.outcome === "reset" ? "reset" : "wipe"} at ${e.low}%${e.members > 0 ? ` · ${e.down} of ${e.members} down` : ""}`;
+}
+
+/** A stretch of the timeline one attempt at a boss took. */
+export interface AttemptBand {
+  from: number;
+  /** Null while it is still being fought: the band runs to the bar's end. */
+  to: number | null;
+  outcome: Encounter["outcome"];
+}
+
+/**
+ * A run's or a party's marks with its encounters laid in (`encountersOf`):
+ * a pull where each attempt began, a wipe where one was lost (a reset reads
+ * as one: the attempt failed either way, and its label says which), and a
+ * boss mark at each kill, in place of the detail's own for the same boss so
+ * one kill is one mark. `wipes` are the times the whole party was down with
+ * no boss pulled, less the ones an encounter already ends on. `name` is the
+ * registry's short name for an entry.
+ */
+export function withEncounters(
+  marks: readonly TimelineMark[],
+  encounters: readonly Encounter[],
+  wipes: readonly number[],
+  name: (entry: number) => string | null,
+): { marks: TimelineMark[]; attempts: AttemptBand[] } {
+  if (encounters.length === 0 && wipes.length === 0) return { marks: [...marks], attempts: [] };
+  const who = (e: Encounter): string => name(e.entry) ?? `boss ${e.entry}`;
+  const killed = encounters.filter((e) => e.outcome === "kill");
+  // The detail's boss mark for a kill an encounter states: the same kill, told twice.
+  const dup = (m: TimelineMark): boolean => m.kind === "boss" && killed.some((e) => Math.abs(e.end! - m.ts) <= 120_000 && (m.label === who(e) || m.label === `boss ${e.entry}`));
+  const out: TimelineMark[] = marks.filter((m) => !dup(m));
+  const attempts: AttemptBand[] = [];
+  for (const e of encounters) {
+    const n = e.attempt > 1 || encounters.some((x) => x.entry === e.entry && x.attempt > 1) ? ` · pull ${e.attempt}` : "";
+    if (e.end === null || e.end > e.pull) {
+      out.push({ ts: e.pull, kind: "pull", role: "event", label: `${who(e)}${n}` });
+      attempts.push({ from: e.pull, to: e.end, outcome: e.outcome });
+    }
+    if (e.end === null) continue;
+    if (e.outcome === "kill") out.push({ ts: e.end, kind: "boss", role: "chapter", label: `${who(e)} killed${n}` });
+    else out.push({ ts: e.end, kind: "wipe", role: "event", label: `${who(e)}${n} · ${lostLabel(e)}` });
+  }
+  const lost = encounters.filter((e) => e.end !== null && e.outcome !== "kill").map((e) => e.end!);
+  for (const ts of wipes) {
+    if (lost.some((end) => Math.abs(end - ts) <= 120_000)) continue;
+    out.push({ ts, kind: "wipe", role: "event", label: "party wipe" });
+  }
+  return { marks: sortMarks(out), attempts };
 }
 
 /** The level a run began on: its level marks' word, else its first state sample's. */
