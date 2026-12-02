@@ -197,9 +197,11 @@ A new instance is a probe target and nothing more. The scored machinery (the
 episode ids, the ladder's board, the tiers) stays the Deadmines', and an
 instance becomes an eval only by the operator's decision and a new id. An
 entry is registered with its staging: its `staged` scenario exists with a
-spot for each member of a full party, and its `level` is the one the party
-smokes and every checked-in definition staged there use
-(`infra/dungeons-registry.test.ts`). Ids, coordinates and short names only,
+spot for each member of the group staged there (five, or a raid's size), and
+its `level` is the one the party smokes and every checked-in definition staged
+there use (`infra/dungeons-registry.test.ts`). It also names the trigger
+inside that leads back out (`exit`). The party smokes read their dungeons
+from the registry, so a registered instance is a `--scenario` they take. Ids, coordinates and short names only,
 read from the pinned core's world tables and the client's DBC files, with
 where each came from in the entry's `note`; never game text.
 
@@ -220,6 +222,47 @@ tree (`spec`), because a raid carries two of a class: a member's loadout is
 keyed by class, spec and level (`infra/fixtures/raid-loadouts.ts`), and a
 member that names none wears its class's level-20 loadout as every party
 always has, so no existing definition or staging hash moves.
+
+**Generated entries.** The level-80 sweep (operator, 2026-12-02: every
+level-80 five-player dungeon and the ten-player raids that end on a kill,
+normal difficulty first, one agent driving the group) is not written by hand:
+`infra/dungeons/generate.ts` derives each instance listed in
+`infra/dungeons/overrides.ts` from the pinned core's world tables, with their
+updates applied, and the client's DBC, area grid and navmesh, and writes its
+registry entry, the scenario that stages its group
+(`infra/fixtures/scenarios/<name>.json`) and its probe definition. Deriving
+rather than copying means a core bump shows up as a diff when the generator
+is run again, and every entry reads its facts the same way. The door is the
+trigger `areatrigger_teleport` sends into the map. The spots are on the
+navmesh floor where the instance's way out lands a party, clear of every
+trigger. The bosses are the normal mode's encounters in `DungeonEncounter.dbc`
+order, each named by the creature `instance_encounters` credits.
+
+What the tables cannot say lives in the overrides file, each with its
+reason: which door, where an instance has several; the creature whose kill
+ends an encounter credited by spell; random or optional bosses; and the place
+phrases the objective uses. An encounter credited by spell with no kill (the
+Four Horsemen, the Faction Champions, the Gunship, Valithria) gets no boss
+entry, and its entry's note says so. When the generator cannot derive
+something, it stops with the reason rather than guess. The probes come from
+one template (`infra/dungeons/template.ts`): stockade@1's shape for a group
+of five at 80, which wears the raid loadouts of its five classes, and
+onyxia@2's for a raid of ten. Only the members, the place, the portal, the
+dungeon and the boss are substituted. A test renders stockade@1 and onyxia@2
+from it byte for byte. Each probe allows one attempt a square.
+
+Run it by hand from a checkout with the pinned core and the server data
+directory: `bun infra/dungeons/generate.ts` for every instance,
+`bun infra/dungeons/generate.ts <id>` for one, `--check` to change nothing
+and fail if anything would change. Adding an instance is one override plus a
+run. A campaign file it already wrote is never rewritten, because a
+published version is never edited. The hand-written four (the Deadmines,
+Shadowfang Keep, the Stockade, Onyxia's Lair) stay as they are.
+
+Left out for now: the Culling of Stratholme, Halls of Reflection, the Oculus,
+Trial of the Champion, Pit of Saron, the Eye of Eternity, Ulduar and the
+Vault of Archavon, plus everything below 80. Heroic modes come later as
+their own versions.
 
 ## `probing` — the probe-campaign episode
 

@@ -3108,6 +3108,15 @@ suite touches them.
      not), or ten named in `MODULE_PARTY_ACCOUNTS` (`bun wb --env
      MODULE_PARTY_ACCOUNTS=… smoke party-staging …`); and a stack release that
      allows `CMSG_GROUP_RAID_CONVERT`. On demand only.
+   - Both take every instance the generator registered
+     (docs/EPISODES.md, "Defining a dungeon"). The `--scenario` names are the
+     registry entries' `staged`. A five-player one stages the five-member
+     party at 80 on PARTY1..PARTY5 and forms a party. A raid stages ten on
+     EVAL01..EVAL10, as `dustwallow-lair` does. Run both smokes on each
+     scenario before you publish its probe. The generator placed the spots on
+     the navmesh floor where the way out lands a party, but only the smokes
+     show that a member logs in standing there, that one move of the door's
+     centre walks in, and that the door admits the group.
 5. While a party campaign is enabled, run `deadmines-entry` after any release
    that touches the module, on PROBE with the fleet live.
 
@@ -3138,16 +3147,22 @@ talent's points load but the ability is not in the spellbook and cannot be
 cast. Each member stands on its own
 spot of the scenario (`partySpots`): `moonbrook-mine` for the Deadmines,
 `silverpine-keep` outside Shadowfang Keep and `stormwind-stockade` above the
-Stockade's door, five spots each. A member of any other race and class, a
-level other than 20 or 24, or a party larger than its scenario's spots is
-refused before anything is touched.
+Stockade's door, five spots each, and the generated scenarios beside every
+level-80 instance (`infra/fixtures/scenarios/`). A member of any other race
+and class, a level other than 20 or 24 (or 80 for a member that names its
+spec), or a party larger than its scenario's spots is refused before
+anything is touched.
 
 A raid is staged the same way at 80, with ten members. Each member names its
 talent tree (`spec` in the definition and the request), which picks its
 loadout with its class (`infra/fixtures/raid-loadouts.ts`: two tanks, three
 healers, five damage in item level 226-232 gear, the tier Onyxia is tuned
 for, enchanted, gemmed and glyphed, with 1000 gold and reagents, food,
-potions and flasks for many wipes). A party above five is taken only on a
+potions and flasks for many wipes). A party of five at 80, which a
+five-player instance's probe stages, wears the raid loadouts of the level-20
+party's five classes (protection warrior leading, holy priest, frost mage,
+combat rogue, retribution paladin; `PARTY80_LOADOUT_IDS`) with the same kit,
+and is formed as a party. A party above five is taken only on a
 scenario outside a raid that large (`dustwallow-lair`, ten spots outside
 Onyxia's Lair), never on a group's. Four steps differ from a group's. A raid
 set does not fit a fresh backpack, so each member's four bags are stored and
