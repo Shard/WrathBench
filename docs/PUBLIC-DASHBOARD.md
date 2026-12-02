@@ -610,20 +610,23 @@ copy-and-delete projection is not statically bounded. The rules, mapped to
   chapters: each one's time and creature entry, and no name. Only a run that
   has one carries the field, so no other run is re-keyed by it. The kills of a
   party member's block already carried the same times and entries.
-- **A character's part in the boss fights ships** on its `track.json`
-  (`fight`, `projectFight`), for the replay's boss bar and the timeline's
-  pulls and wipes: a boss of the dungeon registry by its entry and its health
-  in percent while it was the character's target (and, where the record has it,
-the map and whole-yard place the boss stood at, for the replay's boss pin),
-when the character was down
+- **A character's part in the boss fights is withheld, for now.** The private
+  track's `fight` does not reach `track.json`: `PUBLISH_FIGHT` in
+  `viewer/public-projection.ts` is false until the operator says it ships, so
+  the public replay has no boss bar, pulls or wipes and every published track
+  is the bytes it was. Its health rings are drawn all the same, from the
+  trace's `hp`, `hpMax`, `dead` and `ghost`, which were public already. What
+  the switch would publish (`projectFight`), for the replay's boss bar and the
+  timeline's pulls and wipes: a boss of the dungeon registry by its entry and its health
+  in percent while it was the character's target (and, where the record has
+  it, the map and whole-yard place the boss stood at, for the replay's boss
+  pin), when the character was down
   or in combat, and the boss kills it was told of. The trace's `target` stays
   withheld; this is one reading derived from it at the source, and a target
   that is no registered boss never reaches the field. The entry is the one a
   boss kill already ships and the health what the public nearby layer already
   draws a unit by. Only a character that met a boss or entered an instance
-  carries the field, so no other track is re-keyed by it. One switch,
-  `PUBLISH_FIGHT` in `viewer/public-projection.ts`: false withholds the field
-  whole, and with it the public boss bar, pulls and wipes.
+  would carry the field, so no other track would be re-keyed by it.
 - **Deaths are public** (operator, 2026-10-18), everywhere a page shows them.
   A run's death count, its releases and resurrects and each death's turn and
   time ship on its `detail.json` (`projectDeaths`; the time since 2026-11-16,

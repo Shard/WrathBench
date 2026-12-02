@@ -14,7 +14,7 @@ import { RAID_LOADOUTS, type RaidLoadoutId } from "./fixtures/raid-loadouts";
 import { SCENARIOS, type Scenario } from "./fixtures/scenarios";
 import { openEventStream, waitForEvent } from "./smoke/lib/events";
 import { moduleAction, moduleRequest, moduleSession } from "./smoke/lib/module";
-import { PARTY_DUNGEONS, membersOf, partyDungeon, partySmokeArgs, smokeRequest } from "./smoke/lib/party";
+import { PARTY_DUNGEONS, membersOf, notRested, partyDungeon, partySmokeArgs, smokeRequest } from "./smoke/lib/party";
 import { checks, stampedLog, taggedLog } from "./smoke/lib/report";
 
 let printed: string[] = [];
@@ -185,5 +185,22 @@ describe("the party smokes' members", () => {
     expect(req.members.every((m) => m.spec !== undefined)).toBe(true);
     expect(() => smokeRequest("party-staging", { MODULE_PARTY_ACCOUNTS: "PARTY1,PARTY2,PARTY3,PARTY4,PARTY5" }, raid)).toThrow(/names 5 accounts; a raid is 10/);
     expect([raid.instanceMap, raid.entrance.map, raid.raid]).toEqual([249, 1, true]);
+  });
+});
+
+describe("a staged member at rest at login", () => {
+  const hp = (current: number, max = 18324) => ({ current, max });
+  test("full health and mana or energy, no rage or runic power, is rested", () => {
+    expect(notRested(hp(18324), { current: 9000, max: 9000 }, 0)).toEqual([]);
+    expect(notRested(hp(18324), { current: 100, max: 100 }, 3)).toEqual([]);
+    expect(notRested(hp(18324), { current: 0, max: 1000 }, 1)).toEqual([]);
+    expect(notRested(hp(18324), { current: 0, max: 1000 }, 6)).toEqual([]);
+  });
+
+  test("names every gauge off its resting value, with both numbers", () => {
+    expect(notRested(hp(10934), { current: 4000, max: 9000 }, 0)).toEqual(["health 10934/18324", "mana 4000/9000"]);
+    expect(notRested(hp(18324), { current: 60, max: 100 }, 3)).toEqual(["energy 60/100"]);
+    expect(notRested(hp(12742, 33551), { current: 950, max: 1000 }, 1)).toEqual(["health 12742/33551", "rage 950/1000, expected 0"]);
+    expect(notRested(hp(18324), { current: 300, max: 1000 }, 6)).toEqual(["runic power 300/1000, expected 0"]);
   });
 });

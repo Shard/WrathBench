@@ -10,6 +10,7 @@
  *   bun infra/dungeons/generate.ts                 # every instance in overrides.ts
  *   bun infra/dungeons/generate.ts gundrak nexus   # only those (the indexes still list all)
  *   bun infra/dungeons/generate.ts --check         # write nothing; exit 1 if any file would change
+ *   bun infra/dungeons/generate.ts --entries       # only the entry check, over every registry entry; exit 1 if one fails
  *
  * `--core <dir>` (default `deps/azerothcore`) and `--client <dir>` (default
  * `data/client`) say where the sources are. Nothing it reads is committed;
@@ -18,16 +19,33 @@
  * the whole run with the reason. A campaign file already on disk is never
  * rewritten with other content: a published version is never edited, so a
  * change to one is a new version, which its override would have to name.
+ *
+ * The entry check (`entry-check.ts`) follows, on the server's navmesh, the one
+ * plain move of the entrance trigger's centre each staged member makes (the
+ * entry smoke's, and an agent's told the portal's coordinates), for every
+ * registry entry, the hand-written ones too: from each staging spot, to the
+ * centre and to the centre as the objective rounds it. A move that never
+ * stands inside the trigger fails the entry (`path_incomplete`, off the mesh,
+ * or ending outside); one that ends inside by less than half a yard is listed
+ * as one only a smoke can vouch for. Every run prints it; `--entries` runs
+ * only it and exits 1 on a failure. The generator places spots only where the
+ * move enters, standing them on the floor under the door when the way out's
+ * landing is not joined to it, so a generated entry that still fails is the
+ * door's own (its run says so); a smoke after a release is the proof.
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { campaignDefinitionSchema } from "../../runner/src/campaign-def";
-import { dungeonByStaged, dungeonSchema } from "../../runner/src/dungeons";
-import { validateScenario } from "../fixtures/scenarios";
+import { DUNGEONS, dungeonByStaged, dungeonSchema, type Dungeon } from "../../runner/src/dungeons";
+import { SCENARIOS, validateScenario, type Scenario } from "../fixtures/scenarios";
 import { DeriveError, derive, type Derived } from "./derive";
+import { judgeSpot } from "./entry-check";
+import type { Point, TriggerVolume } from "./geometry";
 import { HOMEBINDS, OVERRIDES } from "./overrides";
-import { loadSources } from "./sources";
+import { loadSources, type Sources } from "./sources";
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
 
 const ROOT = join(import.meta.dir, "..", "..");
 
@@ -84,16 +102,72 @@ function filesOf(d: Derived): Out[] {
   ];
 }
 
-function parseArgs(argv: readonly string[]): { ids: string[]; core: string; client: string; check: boolean } {
-  const out = { ids: [] as string[], core: join(ROOT, "deps", "azerothcore"), client: join(ROOT, "data", "client"), check: false };
+/** A registry entry's entrance as a volume. */
+function doorOf(e: Dungeon["entrance"]): TriggerVolume {
+  const at = { id: e.trigger, map: e.map, x: e.x, y: e.y, z: e.z };
+  return "radius" in e ? { ...at, radius: e.radius } : { ...at, box: { length: e.box.length, width: e.box.width, height: e.box.height, yaw: e.box.orientation } };
+}
+
+export type EntryReport = { id: string; staged: string; failed: string[]; edge: string[]; spots: number };
+
+/**
+ * The entry check over registry entries: from each of the scenario's spots,
+ * one plain move of the door's centre, and of the centre as the objective
+ * rounds it (`template.ts`), judged on the navmesh (`judgeSpot`).
+ */
+export function checkEntries(sources: Sources, entries: readonly { dungeon: Dungeon; scenario: Scenario }[]): EntryReport[] {
+  if (!sources.navGraph) throw new Error("the entry check needs the navmesh graph (loadSources)");
+  return entries.map(({ dungeon: d, scenario }) => {
+    const nav = sources.navGraph!(d.entrance.map);
+    const exact = doorOf(d.entrance);
+    const rounded = { ...exact, x: Math.round(exact.x), y: Math.round(exact.y), z: Math.round(exact.z) };
+    const spots: Point[] = scenario.partySpots ?? [scenario.position];
+    const report: EntryReport = { id: d.id, staged: d.staged, failed: [], edge: [], spots: spots.length };
+    for (const [i, spot] of spots.entries()) {
+      for (const [what, door] of [["centre", exact], ["rounded centre", rounded]] as const) {
+        if (what === "rounded centre" && rounded.x === exact.x && rounded.y === exact.y && rounded.z === exact.z) continue;
+        // The volume is the trigger's own; only the point moved to is rounded.
+        const verdict = judgeSpot(nav, exact, spot, door);
+        const line = `spot ${i} (${spot.x}, ${spot.y}, ${spot.z}) to the ${what} (${r1(door.x)}, ${r1(door.y)}, ${r1(door.z)}): ${verdict.why}`;
+        if (!verdict.ok) report.failed.push(line);
+        else if (!verdict.sure) report.edge.push(line);
+      }
+    }
+    return report;
+  });
+}
+
+function scenarioOf(name: string): Scenario {
+  const sc = (SCENARIOS as Record<string, Scenario>)[name];
+  if (!sc) throw new Error(`no fixture scenario '${name}'`);
+  return sc;
+}
+
+/** Prints the entry check, an entry a line and each distinct reason under it; true when any entry fails. */
+function printEntries(reports: readonly EntryReport[]): boolean {
+  const reasons = (lines: readonly string[]) => [...new Map(lines.map((l) => [l.replace(/\([^)]*\)/g, "()"), l])).values()];
+  for (const r of reports) {
+    const verdict = r.failed.length ? "FAIL" : r.edge.length ? "edge" : "ok";
+    console.log(`entry ${verdict.padEnd(4)} ${r.id} (${r.staged}, ${r.spots} spots)${r.failed.length ? `: ${r.failed.length} move(s) never stand inside the door` : r.edge.length ? `: ${r.edge.length} move(s) end inside the door by under half a yard, for a smoke to vouch for` : ""}`);
+    for (const l of reasons([...r.failed, ...r.edge])) console.log(`    ${l}`);
+  }
+  const failed = reports.filter((r) => r.failed.length);
+  const edge = reports.filter((r) => !r.failed.length && r.edge.length);
+  console.log(`entry check: ${reports.length - failed.length - edge.length} of ${reports.length} enter, ${edge.length} at the edge${edge.length ? ` (${edge.map((r) => r.id).join(", ")})` : ""}, ${failed.length} fail${failed.length ? ` (${failed.map((r) => r.id).join(", ")})` : ""}`);
+  return failed.length > 0;
+}
+
+function parseArgs(argv: readonly string[]): { ids: string[]; core: string; client: string; check: boolean; entries: boolean } {
+  const out = { ids: [] as string[], core: join(ROOT, "deps", "azerothcore"), client: join(ROOT, "data", "client"), check: false, entries: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "--check") out.check = true;
+    else if (a === "--entries") out.entries = true;
     else if (a === "--core" || a === "--client") {
       const v = argv[++i];
       if (!v) throw new Error(`${a} needs a directory`);
       out[a === "--core" ? "core" : "client"] = v;
-    } else if (a.startsWith("--")) throw new Error(`unknown flag ${a}; usage: bun infra/dungeons/generate.ts [<id>...] [--check] [--core <dir>] [--client <dir>]`);
+    } else if (a.startsWith("--")) throw new Error(`unknown flag ${a}; usage: bun infra/dungeons/generate.ts [<id>...] [--check | --entries] [--core <dir>] [--client <dir>]`);
     else out.ids.push(a);
   }
   return out;
@@ -113,6 +187,10 @@ function main(argv: readonly string[]): number {
     }
   }
   const sources = loadSources(args.core, args.client);
+  if (args.entries) {
+    const entries = DUNGEONS.filter((d) => args.ids.length === 0 || args.ids.includes(d.id)).map((d) => ({ dungeon: d, scenario: scenarioOf(d.staged) }));
+    return printEntries(checkEntries(sources, entries)) ? 1 : 0;
+  }
   const chosen = OVERRIDES.filter((o) => args.ids.length === 0 || args.ids.includes(o.id));
   const derived: Derived[] = [];
   const failures: string[] = [];
@@ -149,7 +227,11 @@ function main(argv: readonly string[]): number {
   for (const d of derived) {
     console.log(`${d.dungeon.id}: ${d.dungeon.name}, map ${d.dungeon.map}, ${d.dungeon.kind} of ${d.dungeon.size}, door ${d.dungeon.entrance.trigger}, way out ${d.dungeon.exit.trigger}, ${d.dungeon.bosses.length} bosses, end ${d.dungeon.end}, staged on ${d.dungeon.staged} at ${d.dungeon.level}`);
     for (const f of d.flags) console.log(`  - ${f}`);
+    if (d.unvouched) console.log(`  ! no floor holds spots one plain move of the door's centre enters from: ${d.unvouched}`);
   }
+  // The entry check over what is now the registry: the derived entries as derived, every other as on disk.
+  const fresh = new Map(derived.map((d) => [d.dungeon.id, { dungeon: d.dungeon, scenario: d.scenario }]));
+  printEntries(checkEntries(sources, DUNGEONS.filter((d) => args.ids.length === 0 || args.ids.includes(d.id)).map((d) => fresh.get(d.id) ?? { dungeon: d, scenario: scenarioOf(d.staged) })));
   if (args.check) {
     for (const f of changed) console.log(`would change ${f.path}`);
     console.log(changed.length ? `${changed.length} file(s) would change` : "no change");

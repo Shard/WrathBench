@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseWdbc, type Wdbc } from "../../minimap/src/dbc";
 import { mapFileName } from "../../minimap/src/mapfile";
+import { NavGraph } from "./navgraph";
 import { meshReader } from "./navmesh";
 import { num, readTable, str, type SqlRow } from "./sql";
 import { applyUpdates, type UsedColumns } from "./updates";
@@ -56,6 +57,8 @@ export interface Sources {
   zoneOf(area: number): number;
   /** Every navmesh floor's height under a point (`navmesh.ts`), or null where no tile was built. */
   meshAt(map: number, x: number, y: number): number[] | null;
+  /** A map's navmesh as a graph (`navgraph.ts`), for the entry check; absent from synthetic sources, which then skip it. */
+  navGraph?(map: number): NavGraph;
 }
 
 /** The columns the generator uses: an update that sets none of them is skipped. */
@@ -124,6 +127,7 @@ export function loadSources(core: string, client: string): Sources {
   const items = new Map(rows("item_template").map((r) => [num(r, "entry"), str(r, "name")]));
 
   const grids = new Map<string, Grid | null>();
+  const graphs = new Map<number, NavGraph>();
   const grid = (map: number, x: number, y: number) => {
     const { gx, gy, fx, fy } = gridPos(x, y);
     const file = join(client, "maps", mapFileName(map, gx, gy));
@@ -182,5 +186,9 @@ export function loadSources(core: string, client: string): Sources {
       return a;
     },
     meshAt: meshReader(client),
+    navGraph: (map) => {
+      if (!graphs.has(map)) graphs.set(map, new NavGraph(client, map));
+      return graphs.get(map)!;
+    },
   };
 }

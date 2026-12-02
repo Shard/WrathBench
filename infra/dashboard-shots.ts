@@ -51,6 +51,7 @@ import { copyRunDb, isRunDbSideFile, RUN_DB_FILE } from "../runner/src/rundb";
 import { localRunStore } from "../viewer/clickhouse";
 import { createApi } from "../viewer/api";
 import { createRenderer } from "../viewer/snapshot";
+import { PUBLISH_FIGHT } from "../viewer/public-projection";
 import { ALL_GROUPS, groupsFromEnv, type Groups } from "../viewer/groups";
 import { ConfigStore } from "../runner/src/config-store";
 import { findChromium, launch, type Browser, type Page, type PageOptions } from "./shots/cdp";
@@ -443,6 +444,8 @@ export interface State {
   zoom?: number;
   /** The one site that has it; both when absent. */
   only?: Site;
+  /** What the public site must show instead of `wait`, where it differs. */
+  publicWait?: string;
   /** A longer wait before the shot than the rig's, for a page with many feeds to load. */
   settle?: number;
 }
@@ -461,9 +464,11 @@ function defaultStates(live: string | null, ended: string | null, liveCharacter:
   if (party !== null) {
     // A party inside an instance: mid-fight (the rings, the boss bar), just after its wipe, and on the pull after it.
     const at = (ts: number): string => `/map?party=${encodeURIComponent(party.id)}&t=${Math.floor(ts / 1000)}`;
-    states.push({ name: "map-party-fight", path: at(party.fight), wait: ".map-boss", zoom: 8 });
-    states.push({ name: "map-party-wipe", path: at(party.wiped), wait: ".map-boss", zoom: 8 });
-    states.push({ name: "map-party-second", path: at(party.second), wait: ".map-boss", zoom: 7 });
+    // The public site has a boss bar only while the fight field is published (`PUBLISH_FIGHT`).
+    const publicWait = PUBLISH_FIGHT ? {} : { publicWait: ".timeline-track:not(.off)" };
+    states.push({ name: "map-party-fight", path: at(party.fight), wait: ".map-boss", zoom: 8, ...publicWait });
+    states.push({ name: "map-party-wipe", path: at(party.wiped), wait: ".map-boss", zoom: 8, ...publicWait });
+    states.push({ name: "map-party-second", path: at(party.second), wait: ".map-boss", zoom: 7, ...publicWait });
   }
   if (raid !== null) {
     // Ten characters stacked on one spot, which a fan-out run's replay draws and the public site never has.
@@ -603,7 +608,7 @@ async function main(argv: readonly string[]): Promise<number> {
         if (st.only !== undefined && st.only !== site) continue;
         const name = `${site}-${st.name}`;
         const p = await rig.page(site, { ...c.viewport, scheme: c.scheme });
-        const found = await p.open(st.path, st.wait, Math.max(c.settle, st.settle ?? 0));
+        const found = await p.open(st.path, site === "public" ? (st.publicWait ?? st.wait) : st.wait, Math.max(c.settle, st.settle ?? 0));
         const seeked = st.seek === undefined ? undefined : await p.seek(st.seek);
         // Select before zooming: a pick from the live list frames the character, and the zoom is then on it.
         const selected = st.select === undefined ? undefined : await p.select(st.select);

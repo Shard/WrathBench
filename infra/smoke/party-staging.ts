@@ -4,6 +4,8 @@
  * SQL and STAGER's SOAP `.additem`), then log each one in through the SDK
  * the way its run will and check, from what the client is sent at login:
  *
+ *   - full health, full mana or energy, no rage or runic power, read first
+ *     for every member (regen would close a gap the staging left);
  *   - the scenario's level, standing within 3y of its own spot of the
  *     scenario;
  *   - every loadout item in its equipment slot (`slot < 19`), the bags worn,
@@ -51,7 +53,7 @@
 
 import { MODULE_SECRET } from "./lib/auth";
 import { moduleBase } from "./lib/module";
-import { assertStagedMember, deleteMembers, loginMember, membersOf, partySmokeArgs, smokeRequest } from "./lib/party";
+import { assertRestedAtLogin, assertStagedMember, deleteMembers, loginMember, membersOf, partySmokeArgs, smokeRequest } from "./lib/party";
 import { stageParty } from "../fixtures/stage-party";
 import type { WrathClient } from "@wrathbench/sdk";
 import { stampedLog } from "./lib/report";
@@ -81,6 +83,9 @@ try {
   // All five at once, as the party's runs log in.
   for (const m of party) clients.push(await loginMember(BASE, MODULE_SECRET, m, "party-staging"));
   await Bun.sleep(2000);
+  // Every member's gauges first, before regen can close a gap the staging left.
+  for (const [i, m] of party.entries()) await assertRestedAtLogin(clients[i]!, m);
+  log(`all ${party.length} at full health and mana or energy, no rage or runic power`);
   for (const [i, m] of party.entries()) await assertStagedMember(clients[i]!, m, party, log);
   ok = true;
   console.log(`PASS: party-staging${args.scenario ?` --scenario ${dungeon.scenario} (level ${dungeon.level})` : ""}${RECHECK ? " --recheck (nothing staged was reaped by the boot)" : ""} (${((Date.now() - started) / 1000).toFixed(1)}s)`);

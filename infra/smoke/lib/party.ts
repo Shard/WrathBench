@@ -131,6 +131,42 @@ async function until<T>(what: string, ms: number, read: () => T | undefined): Pr
   }
 }
 
+/** The power types (`powerType`) whose resting value is full, and those whose is empty: `Player::ResetAllPowers`. */
+const FULL_AT_REST = new Map([[0, "mana"], [3, "energy"]]);
+const EMPTY_AT_REST = new Map([[1, "rage"], [6, "runic power"]]);
+
+/**
+ * What is not at rest in a member's first reading after login: health below
+ * its maximum, mana or energy below theirs, rage or runic power above zero.
+ * Empty when it is rested. Pure.
+ */
+export function notRested(health: { current: number; max: number }, power: { current: number; max: number } | undefined, powerType: number | undefined): string[] {
+  const out: string[] = [];
+  if (health.current !== health.max) out.push(`health ${health.current}/${health.max}`);
+  if (power !== undefined && powerType !== undefined) {
+    const full = FULL_AT_REST.get(powerType);
+    const empty = EMPTY_AT_REST.get(powerType);
+    if (full !== undefined && power.current !== power.max) out.push(`${full} ${power.current}/${power.max}`);
+    if (empty !== undefined && power.current !== 0) out.push(`${empty} ${power.current}/${power.max}, expected 0`);
+  }
+  return out;
+}
+
+/**
+ * A member is at rest at login: full health and mana or energy, no rage or
+ * runic power. Read at once, the gauges' first reading: out-of-combat regen
+ * closes a small gap within seconds and would hide a staged one, so the
+ * smoke reads every member before the slower checks.
+ */
+export async function assertRestedAtLogin(c: WrathClient, m: PartyMember): Promise<void> {
+  const who = `${m.character} (${m.loadout.label})`;
+  const health = await until(`${who} health`, 15_000, () => c.state.self.health?.value);
+  const powerType = await until(`${who} powerType`, 15_000, () => c.state.self.fields.get("powerType")?.value);
+  const power = await until(`${who} power`, 15_000, () => c.state.self.power?.value);
+  const off = notRested(health, power, powerType);
+  if (off.length) throw new Error(`${who} is not at rest at login: ${off.join(", ")} (the staging's last save is what the run loads)`);
+}
+
 /**
  * The staging smoke's assertions for one logged-in member, each read off the
  * state cache the way a run's own client sees it at login: level, position,

@@ -1,0 +1,201 @@
+/**
+ * The entry check (`entry-check.ts`) and the navmesh graph it reads
+ * (`navgraph.ts`), on synthetic mmtiles written as the core's generator lays
+ * them out, and the generator's use of it: spots stand only where one plain
+ * move of the door's centre enters, on the floor under the door when the
+ * landing's is not joined to it.
+ */
+
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { derive } from "./derive";
+import { judgeSpot, plainMove } from "./entry-check";
+import type { TriggerVolume } from "./geometry";
+import { NavGraph } from "./navgraph";
+import { HOMEBINDS, type DungeonOverride } from "./overrides";
+import type { Sources } from "./sources";
+
+type Rect = { x0: number; x1: number; y0: number; y1: number; z: number; links?: (number | 0)[] };
+
+/**
+ * One mmtile of axis-aligned rectangles, each a four-corner ground polygon
+ * (corners (x0, y0), (x1, y0), (x1, y1), (x0, y1), so edge 1 is its x1 side
+ * and edge 3 its x0 side); `links[k]` is the index (plus one) of the
+ * rectangle across edge k. No detail mesh: heights are the polygons' own.
+ */
+function tile(rects: readonly Rect[]): Uint8Array {
+  const verts = rects.flatMap((r) => [[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]].map(([x, y]) => ({ x: x!, y: y!, z: r.z })));
+  const size = 100 + verts.length * 12 + rects.length * 32;
+  const buf = new Uint8Array(20 + size);
+  const v = new DataView(buf.buffer);
+  v.setUint32(12, size, true);
+  const at = 20;
+  v.setInt32(at, ("D".charCodeAt(0) << 24) | ("N".charCodeAt(0) << 16) | ("A".charCodeAt(0) << 8) | "V".charCodeAt(0), true);
+  v.setInt32(at + 24, rects.length, true);
+  v.setInt32(at + 28, verts.length, true);
+  v.setFloat32(at + 68, 1, true); // walkableClimb
+  verts.forEach((p, i) => {
+    // Detour keeps (y, z, x).
+    v.setFloat32(at + 100 + i * 12, p.y, true);
+    v.setFloat32(at + 100 + i * 12 + 4, p.z, true);
+    v.setFloat32(at + 100 + i * 12 + 8, p.x, true);
+  });
+  const polys = at + 100 + verts.length * 12;
+  rects.forEach((r, i) => {
+    const o = polys + i * 32;
+    for (let k = 0; k < 4; k++) {
+      v.setUint16(o + 4 + k * 2, i * 4 + k, true);
+      v.setUint16(o + 16 + k * 2, r.links?.[k] ?? 0, true);
+    }
+    v.setUint16(o + 28, 0x01, true); // NAV_GROUND
+    v.setUint8(o + 30, 4);
+    v.setUint8(o + 31, 0); // a ground polygon
+  });
+  return buf;
+}
+
+const dirs: string[] = [];
+afterAll(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+/** A client data directory holding map 571's one tile (x and y between 0 and 533 are grid 31, 31). */
+function client(rects: readonly Rect[]): string {
+  const dir = mkdtempSync(join(tmpdir(), "wb-navgraph-"));
+  dirs.push(dir);
+  mkdirSync(join(dir, "mmaps"));
+  writeFileSync(join(dir, "mmaps", "5713131.mmtile"), tile(rects));
+  return dir;
+}
+
+/** A door at x 100, y 100, a sphere of 5 over the floor; the landing's floor east of it, the door's own floor under it. */
+const DOOR: TriggerVolume = { id: 10, map: 571, x: 100, y: 100, z: 101, radius: 5 };
+const doorFloor: Rect = { x0: 85, x1: 107, y0: 80, y1: 120, z: 100 };
+const landing: Rect = { x0: 107, x1: 140, y0: 80, y1: 120, z: 100 };
+/** The two floors joined along x 107 (the door's edge 1 to the landing's edge 3), or with no link between them. */
+const joined = [
+  { ...doorFloor, links: [0, 2, 0, 0] },
+  { ...landing, links: [0, 0, 0, 1] },
+];
+const apart = [doorFloor, landing];
+
+describe("the navmesh graph", () => {
+  test("reads a tile's polygons, their heights and their links", () => {
+    const nav = new NavGraph(client(joined), 571);
+    expect(nav.heightsAt(100, 100)).toEqual([100]);
+    expect(nav.heightsAt(200, 100)).toEqual([]);
+    const a = nav.corePoly({ x: 100, y: 100, z: 103 })!;
+    const b = nav.corePoly({ x: 120, y: 100, z: 100 })!;
+    expect(a.pt).toEqual({ x: 100, y: 100, z: 100 });
+    expect(nav.hops(a.poly, b.poly)).toBe(1);
+    expect(nav.onIsland(b.poly, a.poly)).toBe(false);
+  });
+
+  test("two floors with no link: each a closed island to the other", () => {
+    const nav = new NavGraph(client(apart), 571);
+    const a = nav.corePoly({ x: 100, y: 100, z: 100 })!;
+    const b = nav.corePoly({ x: 120, y: 100, z: 100 })!;
+    expect(nav.hops(b.poly, a.poly)).toBeNull();
+    expect(nav.onIsland(b.poly, a.poly)).toBe(true);
+  });
+});
+
+describe("one plain move of the door's centre", () => {
+  test("enters from a floor joined to the door's", () => {
+    const nav = new NavGraph(client(joined), 571);
+    expect(judgeSpot(nav, DOOR, { x: 120, y: 100, z: 100.3 })).toMatchObject({ ok: true, sure: true });
+  });
+
+  test("ends path_incomplete from a floor not joined to the door's, past the 7y the walk may end short of it", () => {
+    const nav = new NavGraph(client(apart), 571);
+    const v = judgeSpot(nav, DOOR, { x: 120, y: 100, z: 100.3 });
+    expect(v).toMatchObject({ ok: false, sure: false });
+    expect(v.why).toStartWith("path_incomplete: ");
+  });
+
+  test("ends at the reachable floor nearest the centre when the door's floor is an island within 7y, and enters if that is inside", () => {
+    const near = [{ ...doorFloor, x1: 103 }, { ...landing, x0: 104 }];
+    const nav = new NavGraph(client(near), 571);
+    const m = plainMove(nav, { x: 120, y: 100, z: 100.3 }, DOOR);
+    expect(m.status).toBe("arrived");
+    expect(m.why).toContain("on an island the start is not on");
+    expect(judgeSpot(nav, DOOR, { x: 120, y: 100, z: 100.3 }).ok).toBe(true);
+  });
+
+  test("a centre far over the floor is walked at the ground under it; a floor under the volume's bottom is never inside", () => {
+    const nav = new NavGraph(client(joined), 571);
+    const high: TriggerVolume = { id: 11, map: 571, x: 100, y: 100, z: 112, box: { length: 6, width: 6, height: 26, yaw: 0 } };
+    const m = plainMove(nav, { x: 120, y: 100, z: 100.3 }, high);
+    expect(m.why).toStartWith("the request is 12y over the ground under it");
+    expect(judgeSpot(nav, high, { x: 120, y: 100, z: 100.3 })).toMatchObject({ ok: true, sure: true });
+    const above: TriggerVolume = { ...high, box: { length: 6, width: 6, height: 20, yaw: 0 } };
+    expect(judgeSpot(nav, above, { x: 120, y: 100, z: 100.3 })).toMatchObject({ ok: false });
+    const edge: TriggerVolume = { ...high, box: { length: 6, width: 6, height: 24.6, yaw: 0 } };
+    expect(judgeSpot(nav, edge, { x: 120, y: 100, z: 100.3 })).toMatchObject({ ok: true, sure: false });
+  });
+});
+
+/** The derivation's synthetic instance (generate.test.ts's), its door and landing moved onto the tile, with the graph. */
+function sources(rects: readonly Rect[]): Sources {
+  return {
+    triggers: [
+      { id: 10, map: 571, x: 100, y: 100, z: 101, radius: 5, length: 0, width: 0, height: 0, orientation: 0 },
+      { id: 11, map: 900, x: 0, y: 0, z: 0, radius: 0, length: 4, width: 10, height: 8, orientation: 0 },
+    ],
+    teleports: [
+      { id: 10, map: 900, x: 5, y: 0, z: 0, o: 0 },
+      { id: 11, map: 571, x: 125, y: 100, z: 100, o: 0 },
+    ],
+    encounters: [{ id: 2, map: 900, difficulty: 0, order: 1, name: "Last" }],
+    credits: [{ entry: 2, creditType: 0, creditEntry: 502, lastEncounterDungeon: 77 }],
+    access: [{ id: 5, map: 900, difficulty: 0, minLevel: 70, minAvgItemLevel: 0 }],
+    accessReqs: [],
+    maps: new Map([[900, { id: 900, name: "The Test Vault", instanceType: 1, expansion: 2 }]]),
+    maxPlayers: () => 5,
+    tele: [{ id: 1, name: "Dalaran", map: 571, x: 5800, y: 600, z: 660 }],
+    lfg: [],
+    lfgEntrances: [],
+    creatureName: () => "The Vault Lord",
+    creatureRank: () => 1,
+    creatureLevel: () => 82,
+    itemName: () => null,
+    areaAt: () => 4000,
+    zoneOf: () => 65,
+    meshAt: (_map, x, y) => (x >= 85 && x <= 140 && y >= 80 && y <= 120 ? [100] : []),
+    navGraph: (() => {
+      const nav = new NavGraph(client(rects), 571);
+      return () => nav;
+    })(),
+  };
+}
+const OVERRIDE: DungeonOverride = { id: "test-vault", map: 900, staged: "test-vault-door", place: "in the test fields", from: "the test fields" };
+
+describe("the generator's spots", () => {
+  test("stand round the way out's landing when its floor is joined to the door's", () => {
+    const d = derive(OVERRIDE, sources(joined), HOMEBINDS);
+    expect(d.scenario.partySpots![0]).toMatchObject({ x: 125, y: 100 });
+    expect(d.dungeon.note).toContain("the anchor of the staging spots");
+    expect(d.unvouched).toBeUndefined();
+  });
+
+  test("stand on the floor under the door when the landing's is not joined to it, outside the trigger, and the campaign is unchanged", () => {
+    const d = derive(OVERRIDE, sources(apart), HOMEBINDS);
+    const nav = sources(apart).navGraph!(571);
+    for (const p of d.scenario.partySpots!) {
+      expect(p.x).toBeLessThan(107);
+      expect(Math.hypot(p.x - 100, p.y - 100, p.z - 101)).toBeGreaterThan(7);
+      expect(judgeSpot(nav, DOOR, p).ok).toBe(true);
+    }
+    expect(d.dungeon.note).toContain("the staging spots stand instead on the floor under the entrance");
+    expect(d.scenario.description).toContain("on the floor under The Test Vault's entrance trigger");
+    expect(d.campaign).toEqual(derive(OVERRIDE, sources(joined), HOMEBINDS).campaign);
+  });
+
+  test("stand round the landing, unvouched, when no floor holds spots a plain move enters from", () => {
+    const d = derive(OVERRIDE, sources([landing]), HOMEBINDS);
+    expect(d.scenario.partySpots![0]).toMatchObject({ x: 125, y: 100 });
+    expect(d.unvouched).toContain("reaches no polygon within 7y");
+  });
+});
