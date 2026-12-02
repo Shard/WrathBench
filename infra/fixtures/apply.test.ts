@@ -9,6 +9,7 @@ import {
   ACCOUNT_PATTERN,
   assertFixturableAccount,
   buildEquipStatements,
+  buildRestedStatements,
   buildStatements,
   connectOptions,
   renderStatement,
@@ -94,6 +95,16 @@ describe("buildStatements", () => {
   test("no statement touches an item table", () => {
     const rendered = buildStatements(217, scenario).map(renderStatement).join("\n");
     expect(rendered).not.toMatch(/item_instance|character_inventory/);
+  });
+});
+
+describe("buildRestedStatements", () => {
+  test("health, mana and energy left to the loader's clamp; rage and runic power empty; nothing else written", () => {
+    const stmts = buildRestedStatements(217);
+    expect(stmts).toHaveLength(1);
+    const [s] = stmts;
+    expect(s!.sql.split("?").length - 1).toBe(s!.params.length);
+    expect(renderStatement(s!)).toBe("UPDATE characters SET health = 100000, power1 = 100000, power2 = 0, power4 = 100000, power7 = 0 WHERE guid = 217");
   });
 });
 

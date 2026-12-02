@@ -78,6 +78,11 @@
  *      dungeon's route) go to the leader with its supplies; a key lands on
  *      the keyring, which no bag view lists, so they are read back off the
  *      saved inventory after the logout.
+ *   6. After that save, health, mana and energy are written full and rage
+ *      and runic power empty (`buildRestedStatements`). Every save since the
+ *      gear round holds that round's health, clamped to the maximum of a
+ *      character whose gear was still in its backpack, and a login only
+ *      clamps down: the run's own login brings it to the geared maximum.
  *
  * Why the item guids are safe across a worldserver boot: every one was
  * handed out by the live generator and saved by the player, so the next
@@ -102,6 +107,7 @@ import {
   applyStatements,
   buildEnchantStatements,
   buildEquipStatements,
+  buildRestedStatements,
   buildStatements,
   connect as connectDb,
   connectOptions,
@@ -747,6 +753,8 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
     for (const [, c] of online) await close(c, true);
     await each("logout", async (m) => {
       await waitForNewSave(sql!, befores.get(m.index)!, saveWaitMs);
+      // That save holds the health of the naked gear login, clamped; the run's login clamps this to the geared maximum.
+      await applyStatements(sql!, buildRestedStatements(m.guid!));
     });
     if (keys.length) {
       const missing = missingKeys(await readInventory(sql, leader.guid!), keys);

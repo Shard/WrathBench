@@ -94,9 +94,34 @@ export const maxSkillForLevel = (level: number): number => level * 5;
  * Health and each power are written high on purpose. The loader clamps:
  * PlayerStorage.cpp does `SetHealth(saved > GetMaxHealth() ? GetMaxHealth() :
  * saved)` and the same for every power. So "bigger than any max at level 80"
- * means "full", without this tool having to know the character's stats.
+ * means "full", without this tool having to know the character's stats —
+ * the maximum at the next login, which counts only the gear worn then
+ * (`buildRestedStatements` is for a character whose gear moves after it).
  */
 const FULL = 100000;
+
+/**
+ * Full health and the resting powers, for a character whose maximum changed
+ * offline: health, mana and energy full (written high for the loader's clamp),
+ * rage and runic power empty, as `Player::ResetAllPowers` leaves them; focus,
+ * happiness and runes as the core saved them. Pure.
+ *
+ * The clamp is why a party member needs it after its last save. The loader
+ * clamps the saved value to the maximum of the gear the character wears at
+ * that login, and a member logs in with its loadout in the backpack (the
+ * `.additem` round), saves at that naked maximum, and has the gear moved to
+ * its slots offline afterwards: every later login loads the naked value under
+ * the geared maximum, so the run would start at 40-60% health. Written once
+ * the staging's last session has saved, the run's own login is the clamp.
+ */
+export function buildRestedStatements(guid: number): Statement[] {
+  return [
+    {
+      sql: `UPDATE characters SET health = ?, power1 = ?, power2 = 0, power4 = ?, power7 = 0 WHERE guid = ?`,
+      params: [FULL, FULL, FULL, guid],
+    },
+  ];
+}
 
 // ------------------------------------------------------------------ arguments
 
