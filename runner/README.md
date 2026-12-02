@@ -1512,16 +1512,42 @@ snippet's does. A resume finds the workspace where it was, and the stack loads
 the program and starts the routines that were running from the top before the
 first request.
 
+A probe campaign's arm, off everywhere else (`--wake-on-result true`,
+`RunConfig.wakeOnResult`; operator, 2026-12-02, to be measured before it is
+any rule): a wake raised while the model is awake does not wait for its next
+sleep. The next tool result carries the block at its foot, after the tool's
+own text and any hint, whichever tool it is and whether or not it failed
+(`callTool`, `ToolContext.resultWake`); `yield`'s result is the wake already
+and never carries a second. It is the block a sleep ending at that moment
+would return, built by the same code (`ProgramWake.atResult`), with the
+harness notices queued for the next turn message after it as a `yield`'s
+answer has them, and it takes what a sleep takes, so nothing it showed wakes
+a later sleep. A result is never held, so there is no coalescing window and
+no settle: a wipe's deaths that land seconds apart can arrive on two results.
+Without the arm a CLI turn that polls for an hour and never calls `yield` is
+told of a death only by what it happens to read. It needs `--episode probing`
+and the program loop, and runs on claude-code and codex: the fixed loop's
+window keeps the head of a tool result (`WINDOW_MESSAGE_CHARS`), which would
+cut a block at its foot after the wake was taken, so it is refused there
+(`wakeOnResultRefusal`), and a campaign pair on any other driver is parked
+before it launches. The prompt does not change, so the arm's prefix is the
+control's; the tuple carries `wakeOnResult` as a key.
+
 Records: `wake` per sleep (`via` `turn-end` or `yield`, `turn`, `fired`,
-`sleptMs`, `maxMs`, the `reasons`, the rendered `block`), `deploy` per load, `routine` per routine
+`sleptMs`, `maxMs`, the `reasons`, the rendered `block`) and, on the
+`wakeOnResult` arm, per block a tool result carried (`via` `tool-result`,
+`sleptMs` 0, the `tool`, numbered in the same sequence), `deploy` per load, `routine` per routine
 end, restart, `wake` call and pre-emption, and `program_error` per fresh error
 or refusal and per repeat count at each wake. A repeat record (`kind`
 `repeat`, its `signature` and `count`) counts the further occurrences between
 `since` (the previous wake, or the process's start) and `at` (this wake), not
 a running total. `bun wb inspect requests` reads
 wakes per hour, requests per wake (on codex, responses per wake too) and the
-share asleep off the `wake` records; `bun wb inspect messages` sizes each
-turn's message by part and prints the wake blocks. `loop` and `yield` are
+share asleep off the `wake` records of sleeps, and counts the blocks tool
+results carried on a row of their own (`wakes on results`), in none of
+those figures; `bun wb inspect messages` sizes each
+turn's message by part and prints the wake blocks, marking those a tool
+result carried. `loop` and `yield` are
 config keys written at every launch, and comparability keys on the program
 loop only: a snippet-loop tuple stamps neither, as every tuple before them
 did. The scheduler counts a run toward its entry's target only when its tuple

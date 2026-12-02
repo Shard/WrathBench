@@ -86,6 +86,11 @@
  * counted on one line (`ROUTINE_ROW_STALE_MS`, operator, 2026-11-18): an idle
  * run's wakes otherwise repeat hours-old ends whose value they refer back to.
  *
+ * On a `wakeOnResult` arm (a probe campaign's, off everywhere else) a wake
+ * raised while the model is awake does not wait for its next sleep: the next
+ * tool result carries the block at its foot (`ProgramWake.atResult`), taken
+ * as a sleep takes it, and its record is `via: "tool-result"`.
+ *
  * Every sleep writes one `wake` record (`via`, `turn`, `fired`, `sleptMs`,
  * `maxMs`), every fact a `deploy`, `routine` or `program_error` record as it
  * happens, and every wake the repeats it counted, so `bun wb inspect requests`
@@ -967,6 +972,13 @@ export class ProgramWake {
   private lastSample: WakeSample | null = null;
   /** The session record's counts as the last wake block read them: what the next block's deaths and quests count from. */
   private countsShown: WakeCounts | null = null;
+  /**
+   * The counts at this process's first state sample: what a block on a tool
+   * result counts from when no block came before it (`atResult`). A sleep's
+   * first block counts from its own start; a result's has no start, and the
+   * death it reports has already been counted by the time it is built.
+   */
+  private countsFirst: WakeCounts | null = null;
   private connected: boolean | undefined;
   /** At fan-out, whether each character's stream was open at the last sample. */
   private readonly connectedOf = new Map<string, boolean>();
@@ -1128,6 +1140,7 @@ export class ProgramWake {
   /** Every state sample: the stream closing wakes, and the last reading is what progress is measured from. */
   onSample(snap: WakeSample): void {
     this.lastSample = snap;
+    this.countsFirst ??= this.o.counts?.() ?? null;
     // A single character's first worn reading is what its first crossing is measured from (`wornCrossings`).
     if (snap.seats === undefined && !this.wornReported.has("")) {
       const first = wornReadings(snap.inventory);
@@ -1370,6 +1383,52 @@ export class ProgramWake {
     } finally {
       o.idle?.noteAwake();
     }
+    return this.build(program, woke, before, o);
+  }
+
+  /**
+   * On a `wakeOnResult` arm (`RunConfig.wakeOnResult`, a probe campaign's):
+   * the wake a tool result carries at its foot while the model is awake, or
+   * null when no reason is pending, which is every result of a model that
+   * sleeps often. The block is the one a sleep that ended now would have
+   * returned, built the same way and of the same facts, and it takes what a
+   * sleep takes: the pending reasons, the deaths, the counts and the program
+   * since the last wake, so none of it wakes a later sleep or is said twice.
+   * Nothing is waited for: no coalescing window and no settle, since a
+   * result is never held, so a wipe's deaths that land seconds apart can
+   * reach the model on two results. It slept for nothing (`sleptMs: 0`) and
+   * its record says `via: "tool-result"`, with the tool that carried it.
+   */
+  async atResult(program: WakeProgram, o: { turn: number; tool?: string | undefined }): Promise<string | null> {
+    const first = this.waker.first();
+    if (first === undefined) return null;
+    // No HUD follows a tool result, and the result stays in the conversation, as a `yield`'s does.
+    const reading = this.reading();
+    const before = { ...reading, counts: this.countsFirst ?? reading.counts };
+    const woke = await this.build(program, { fired: first.key, sleptMs: 0 }, before, { via: "tool-result", turn: o.turn, capMs: 0, hud: false, kept: true, tool: o.tool });
+    return woke.block;
+  }
+
+  /**
+   * A `resultWake` hook over this wake (`ToolContext.resultWake`): the block
+   * of `atResult`, then the harness notices queued for the next turn
+   * message, as a `yield`'s answer carries them (`yieldAnswer`). The same
+   * for every driver that takes the arm.
+   */
+  resultWakeOf(program: WakeProgram, turn: () => number, queued: () => HarnessNotice[], drain: () => HarnessNotice[]): (tool?: string) => Promise<string | null> {
+    return async (tool) => {
+      const block = await this.atResult(program, { turn: turn(), tool });
+      return block === null ? null : this.yieldAnswer(block, queued(), drain);
+    };
+  }
+
+  /** The wake of a sleep that ended as `woke` says: everything since the previous wake, rendered, recorded and taken. */
+  private async build(
+    program: WakeProgram,
+    woke: SleepResult,
+    before: ReturnType<ProgramWake["reading"]>,
+    o: Pick<WakeSleepOptions, "turn" | "capMs" | "hud" | "kept"> & { via: WakeSleepOptions["via"] | "tool-result"; tool?: string | undefined },
+  ): Promise<{ block: string; fired: WakeFired; sleptMs: number }> {
     try {
       await program.beat();
     } catch {
@@ -1447,6 +1506,8 @@ export class ProgramWake {
       ...(reasons.length > 0 ? { reasons: [...new Set(reasons.map((r) => r.key))] } : {}),
       n: this.n,
       block,
+      // A block a tool result carried names the tool, where the dispatcher knew it.
+      ...(o.tool !== undefined ? { tool: o.tool } : {}),
     });
     // `count` is the occurrences since the previous wake, not a running total: `since` and `at` say which span.
     for (const r of facts.repeats) this.o.trajectory.append({ t: "program_error", kind: "repeat", signature: r.signature, ...refusalOfSignature(r.signature), count: r.count, since: this.drainedAt, at: now });

@@ -103,3 +103,31 @@ describe("inspect messages", () => {
     expect(rows(stored.out).length).toBe(5);
   });
 });
+
+/** A run whose wake records carry their blocks: a sleep's, and one a tool result carried (the wakeOnResult arm). */
+const RESULT_RUN = "run-messages-on-result";
+{
+  const dir = join(RUNS, RESULT_RUN);
+  let clock = T0;
+  const traj = new Trajectory(dir, { now: () => clock });
+  traj.writeMeta({ runId: RESULT_RUN, harnessVersion: "t", startedAt: T0, config: { ...loadRunConfig({ driver: "stub" }), runId: RESULT_RUN, token: TOKEN, driver: "codex" } });
+  const at = (ts: number, r: Record<string, unknown>): void => {
+    clock = ts;
+    traj.append(r as Parameters<Trajectory["append"]>[0]);
+  };
+  at(T0 + 1 * MIN, { t: "request", turn: 1, adapter: "codex:sol", messages: [{ role: "user", content: context(1, { pad: "p" }) }] });
+  at(T0 + 2 * MIN, { t: "wake", via: "tool-result", turn: 1, fired: "died", sleptMs: 0, maxMs: 0, n: 1, tool: "run_snippet", block: "[wake 1 · slept 0s · woke for: your character died]" });
+  at(T0 + 3 * MIN, { t: "wake", via: "turn-end", turn: 1, fired: "cap", sleptMs: 300_000, maxMs: 300_000, n: 2, block: "[wake 2 · slept 5m00s · woke for: five minutes passed]" });
+  traj.close();
+}
+
+describe("inspect messages --wakes, with a block a tool result carried", () => {
+  test("says how many of the blocks rode a tool result, and which", async () => {
+    const r = await inspect(["messages", RESULT_RUN, "--runs-dir", RUNS, "--wakes", "--width", "400"]);
+    expect(r.code).toBe(0);
+    const text = r.out.join("\n");
+    expect(text).toContain("wakes     2 block(s), 1 on a tool result, off the wake records");
+    expect(text).toMatch(/^--- \S+ \S+ on a tool result\n\[wake 1 · slept 0s · woke for: your character died\]$/m);
+    expect(text).toMatch(/^--- \S+ \S+\n\[wake 2 · slept 5m00s/m);
+  });
+});

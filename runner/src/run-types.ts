@@ -86,6 +86,8 @@ export interface ComparabilityView {
   loop?: "program";
   /** The program loop's `yield` tool, a key; absent when off. */
   yield?: true;
+  /** A probe arm: wakes raised while the model was awake rode its tool results, a key; absent when off. */
+  wakeOnResult?: true;
   /** A local build's weights, quantisation and runtime, a key; absent on a hosted run. */
   serving?: { weights: string; quant: string; runtime: string };
   /** What is being tested; stamped only when not `hosted` (`subjectOfConfig`). */

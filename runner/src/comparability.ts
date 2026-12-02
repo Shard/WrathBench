@@ -129,6 +129,8 @@ export function comparabilityOf(
     ...(subject !== "hosted" ? { subject } : {}),
     // Last of all, and only on a task episode: after `subject`, for the same reason.
     ...taskKeysOf(config),
+    // A probe arm's key, and never beside a task episode's: last, for the same reason.
+    ...(config.wakeOnResult === true ? { wakeOnResult: true as const } : {}),
   };
 }
 

@@ -316,6 +316,9 @@ export function configFromArgs(
       { driver: isDriver(driverArg) ? driverArg : DEFAULT_DRIVER, fanout: fanout ?? (probe as { fanout?: unknown } | undefined)?.fanout },
       { loop: loopOf(args["loop"]), yield: flag(args["yield"]) },
     ),
+    // A probe campaign's arm: wakes raised while the model is awake ride its
+    // tool results. Identity like the loop, so a resume keeps it.
+    ...(flag(args["wake-on-result"]) === true ? { wakeOnResult: true as const } : {}),
     // The roster entry's own billing, when it stated one; identity like the
     // rest, so a resume keeps the side it launched on.
     billing: typeof args["billing"] === "string" ? args["billing"] : undefined,

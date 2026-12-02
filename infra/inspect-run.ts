@@ -4481,6 +4481,8 @@ export interface RequestScan {
   cli: { ts: number; session: string; usd: number }[];
   /** `wake` records (the shape `harness/wake` defined): what ended each wait, and how long it slept. */
   wakes: { ts: number; fired: string; sleptMs: number }[];
+  /** `wake` records of a block a tool result carried while the model was awake (`via: "tool-result"`, a probe arm's): no sleep ended, so none is a wake above. */
+  resultWakes: { ts: number; fired: string }[];
   /** Every `response` record's clock, usage or none: on a scaffold, one per item the model answered with (a tool call, a message), not one per model call. */
   responseTs: number[];
   /** Spans from a `pause` record to the next `resume`, `to` null when the run never resumed. */
@@ -4535,6 +4537,7 @@ function requestReducer(shape: UsageShape): { fn: RecFn; done: () => RequestScan
     orphanTurns: 0,
     cli: [],
     wakes: [],
+    resultWakes: [],
     responseTs: [],
     pauses: [],
     states: [],
@@ -4584,7 +4587,9 @@ function requestReducer(shape: UsageShape): { fn: RecFn; done: () => RequestScan
       }
       case "wake": {
         const p = r.parse();
-        a.wakes.push({ ts: r.ts, fired: str(p?.["fired"]) ?? "?", sleptMs: finite(p?.["sleptMs"]) ?? 0 });
+        // A block on a tool result ended no sleep: counted apart, so wakes per hour, requests per wake and the asleep share stay the sleeps'.
+        if (p?.["via"] === "tool-result") a.resultWakes.push({ ts: r.ts, fired: str(p["fired"]) ?? "?" });
+        else a.wakes.push({ ts: r.ts, fired: str(p?.["fired"]) ?? "?", sleptMs: finite(p?.["sleptMs"]) ?? 0 });
         return;
       }
       case "state": {
@@ -4992,6 +4997,8 @@ export interface WindowFigures {
     fired: Record<string, number>;
     asleepShare: number | null;
   };
+  /** Wake blocks a tool result carried while the model was awake, and what raised them: never among `wakes`. */
+  resultWakes: { count: number; fired: Record<string, number> };
   /** The provider's own charge: OpenRouter's per response, the Claude Code CLI's per session. */
   reportedUsd: number | null;
   /** The window's tokens at the price row; output only where it is known. */
@@ -5108,6 +5115,9 @@ export function windowFigures(
   const fired: Record<string, number> = {};
   for (const x of wakes) fired[x.fired] = (fired[x.fired] ?? 0) + 1;
   const slept = wakes.reduce((n, x) => n + x.sleptMs, 0);
+  const onResults = scan.resultWakes.filter((x) => inW(x.ts));
+  const resultFired: Record<string, number> = {};
+  for (const x of onResults) resultFired[x.fired] = (resultFired[x.fired] ?? 0) + 1;
   const chars = tracks.map((tr) => characterFigures(tr, w, minutes, t));
   // A run stalls while every character does: one agent moving any of them is making progress (`fanoutProgress`).
   const runStalls = chars.length === 0 ? [] : chars.slice(1).reduce((acc, c) => spanAnd(acc, c.stalls), chars[0]!.stalls);
@@ -5137,6 +5147,7 @@ export function windowFigures(
       fired,
       asleepShare: byWake && minutes > 0 ? slept / (minutes * 60_000) : null,
     },
+    resultWakes: { count: onResults.length, fired: resultFired },
     reportedUsd,
     pricedUsd,
     levelsPerHour: gained === null ? null : perHour(gained, minutes),
@@ -5319,6 +5330,7 @@ export async function inspectRequests(runId: string, opts: RequestsOptions, out:
   notes.push("active time is the wall clock less pause-to-resume spans; a process that died and was resumed with no pause record counts as active");
   if (scan.wakes.length === 0) notes.push("no wake records: wakes are harness turns (distinct turn numbers among the requests)");
   else notes.push("wakes are the run's wake records; asleep is their slept time over the active time");
+  if (scan.resultWakes.length > 0) notes.push("wakes on results are wake blocks a tool result carried while the model was awake: no sleep ended, so they are not among the wakes");
   notes.push(`stall: a stretch longer than ${fmtAge(opts.stallMs)} with no game progress by stuck's rule (level, xp, turn-ins, money, items, map, ${t.moveYards} yd); time the record does not cover is never a stall${tracks.length > 1 ? "; the run stalls while every character does" : ""}`);
   const cost =
     "none" in price
@@ -5372,6 +5384,10 @@ export async function inspectRequests(runId: string, opts: RequestsOptions, out:
   if (scan.wakes.length > 0) {
     head("  asleep", cell((w) => (w.wakes.asleepShare === null ? "—" : `${Math.round(w.wakes.asleepShare * 100)}%`)));
     head("  fired by", cell((w) => Object.entries(w.wakes.fired).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, n]) => `${k} ${n}`).join(", ") || "—"));
+  }
+  if (scan.resultWakes.length > 0) {
+    head("wakes on results", cell((w) => String(w.resultWakes.count)));
+    head("  fired by", cell((w) => Object.entries(w.resultWakes.fired).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, n]) => `${k} ${n}`).join(", ") || "—"));
   }
   head("cost reported", cell((w) => (w.reportedUsd === null ? "—" : scan.cli.length > 0 ? fmtUsd(w.reportedUsd) : covered(fmtUsd(w.reportedUsd), w.reported.cost, w.requests))));
   head("cost priced", cell((w) => (w.pricedUsd === null ? "—" : `${fmtUsd(w.pricedUsd)}${w.reported.output < w.requests ? "*" : ""}`)));
@@ -5488,8 +5504,8 @@ interface WakeText {
 }
 
 /** The read behind `messages`: the requests' messages cut into parts, and the wake blocks a record or a yield result holds. */
-function messagesReducer(o: Window): { fn: RecFn; rows: MessageRow[]; wakes: WakeText[]; yields: WakeText[]; unread: number } {
-  const a = { rows: [] as MessageRow[], wakes: [] as WakeText[], yields: [] as WakeText[], unread: 0, fn: (() => undefined) as RecFn };
+function messagesReducer(o: Window): { fn: RecFn; rows: MessageRow[]; wakes: (WakeText & { onResult?: true })[]; yields: WakeText[]; unread: number } {
+  const a = { rows: [] as MessageRow[], wakes: [] as (WakeText & { onResult?: true })[], yields: [] as WakeText[], unread: 0, fn: (() => undefined) as RecFn };
   a.fn = (r) => {
     if (Number.isFinite(r.ts) && ((o.since !== null && r.ts < o.since) || (o.until !== null && r.ts > o.until))) return;
     if (r.t === "request") {
@@ -5501,8 +5517,9 @@ function messagesReducer(o: Window): { fn: RecFn; rows: MessageRow[]; wakes: Wak
       }
       a.rows.push({ ts: r.ts, turn: intOf(p!["turn"]), parts: messageParts(text) });
     } else if (r.t === "wake") {
-      const block = str(r.parse()?.["block"]);
-      if (block !== null) a.wakes.push({ ts: r.ts, text: block });
+      const p = r.parse();
+      const block = str(p?.["block"]);
+      if (block !== null) a.wakes.push({ ts: r.ts, text: block, ...(p?.["via"] === "tool-result" ? { onResult: true as const } : {}) });
     } else if (r.t === "tool_result" && r.name() === "yield") {
       const text = str(r.parse()?.["text"]);
       if (text !== null) a.yields.push({ ts: r.ts, text });
@@ -5569,11 +5586,12 @@ export async function inspectMessages(runId: string, opts: MessagesOptions, out:
   if (m.unread > 0) say(`${m.unread} request(s) carried no message this view can read`);
   if (opts.wakes) {
     // A run that writes the block on its records has them all there; an older run's are in the messages and the yield results.
-    const blocks: WakeText[] =
+    const blocks: (WakeText & { onResult?: true })[] =
       m.wakes.length > 0 ? m.wakes : [...m.rows.filter((r) => r.parts.wake !== "").map((r) => ({ ts: r.ts, text: r.parts.wake })), ...m.yields].sort((x, y) => x.ts - y.ts);
-    say(`wakes     ${blocks.length} block(s)${m.wakes.length > 0 ? ", off the wake records" : ", off the messages and the yield results"}`);
+    const onResults = blocks.filter((b) => b.onResult === true).length;
+    say(`wakes     ${blocks.length} block(s)${onResults > 0 ? `, ${onResults} on a tool result` : ""}${m.wakes.length > 0 ? ", off the wake records" : ", off the messages and the yield results"}`);
     for (const b of blocks.slice(-opts.last)) {
-      say(`--- ${clock(b.ts)}`);
+      say(`--- ${clock(b.ts)}${b.onResult === true ? " on a tool result" : ""}`);
       for (const l of b.text.split("\n")) say(l);
     }
   }

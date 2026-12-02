@@ -834,6 +834,16 @@ export const runConfigSchema = z.object({
    */
   yield: z.literal(true).optional(),
   /**
+   * A probe campaign's arm (`--wake-on-result true`; operator, 2026-12-02,
+   * to be measured before it is any rule): a wake raised while the model is
+   * awake reaches it at the foot of its next tool result, as the block a
+   * sleep would have returned and taken as a sleep takes it (`wake.ts`,
+   * `ProgramWake.atResult`). Off, a wake waits for the model's next sleep.
+   * Absent when off; only on a probe, on the program loop, on a CLI driver
+   * (`wakeOnResultRefusal`). Identity: a resume keeps it.
+   */
+  wakeOnResult: z.literal(true).optional(),
+  /**
    * Which backend the aggregator may route this run to, as the fleet config
    * declared it (`routing.ts`) — the DECLARED block, not the resolved one, so
    * a resumed run re-derives against the same rules rather than freezing a
@@ -1032,6 +1042,9 @@ export function loadRunConfig(raw: unknown): RunConfig {
   // claude-code and codex.
   const loopRefusal = programLoopRefusal(config);
   if (loopRefusal !== null) throw new Error(loopRefusal);
+  // Refused, never ignored: the arm is a probe's, on the program loop of a CLI driver.
+  const wakeRefusal = wakeOnResultRefusal(config);
+  if (wakeRefusal !== null) throw new Error(wakeRefusal);
   // Refused, never ignored: one agent driving several characters is its own
   // measurement (operator, 2026-11-11), whose one scored episode is
   // `deadmines-solo` (operator, 2026-11-14), so no other scored tier starts
@@ -1182,6 +1195,25 @@ export function programLoopRefusal(c: Pick<RunConfig, "loop" | "yield" | "driver
   const entry = entryOf(c.driver);
   if (!runsProgramLoop(c.driver)) return `--loop program runs on the fixed loop, claude-code and codex; the ${c.driver} driver runs a CLI's own turn loop`;
   if (entry.route === true) return `--loop program drives a model; the ${c.driver} driver plays a scripted route`;
+  return null;
+}
+
+/**
+ * Why a config's `wakeOnResult` cannot run as stated, or null. It is a probe
+ * campaign's arm and nothing else's until the operator has read one, so it
+ * runs only on `--episode probing`; a wake is the program loop's; and it
+ * runs on the CLI drivers (claude-code, codex), whose one turn can run for
+ * hours of tool calls with no sleep in it. The fixed loop is refused: its
+ * window keeps the head of a tool result (`WINDOW_MESSAGE_CHARS`), which
+ * would cut a block at its foot after the wake had been taken.
+ */
+export function wakeOnResultRefusal(c: Pick<RunConfig, "wakeOnResult" | "loop" | "driver" | "episode">): string | null {
+  if (c.wakeOnResult !== true) return null;
+  if (c.episode !== "probing") return "--wake-on-result is a probe campaign's arm (--episode probing)";
+  if (c.loop !== "program") return "--wake-on-result is a setting of the program loop; it needs --loop program";
+  if (entryOf(c.driver).kind !== "scaffold" || !runsProgramLoop(c.driver)) {
+    return `--wake-on-result runs on claude-code and codex; the ${c.driver} driver's window would cut a wake block at the foot of a long tool result`;
+  }
   return null;
 }
 

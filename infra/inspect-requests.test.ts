@@ -291,6 +291,8 @@ await writeRun(
     [T0 + 12 * MIN, { t: "wake", via: "turn-end", turn: 3, fired: "cap", sleptMs: 4 * MIN, maxMs: 5 * MIN }],
     ...openrouter(T0 + 12 * MIN + 5_000, 4),
     ...openrouter(T0 + 13 * MIN, 5),
+    // A block a tool result carried while the model was awake (the wakeOnResult arm): no sleep ended.
+    [T0 + 13 * MIN + 30_000, { t: "wake", via: "tool-result", turn: 5, fired: "refusal", sleptMs: 0, maxMs: 0, n: 3, tool: "run_snippet" }],
     [T0 + 15 * MIN, { t: "wake", via: "turn-end", turn: 5, fired: "died", sleptMs: 1 * MIN, maxMs: 5 * MIN }],
     ...openrouter(T0 + 15 * MIN + 5_000, 6),
   ],
@@ -625,5 +627,18 @@ describe("wake records", () => {
     expect(text).toMatch(/^ {2}requests per wake +2\.0$/m);
     expect(text).toMatch(/^ {2}asleep +50%$/m);
     expect(text).toMatch(/^ {2}fired by +cap 2, died 1$/m);
+  });
+
+  test("a wake block a tool result carried is no sleep: counted apart, and in none of the wakes' figures", async () => {
+    const r = await readout(WAKE);
+    const w = r.windows[0]!;
+    expect(w.wakes.count).toBe(3);
+    expect(w.wakes.fired).toEqual({ cap: 2, died: 1 });
+    expect(w.resultWakes).toEqual({ count: 1, fired: { refusal: 1 } });
+    expect(r.notes.some((n) => n.startsWith("wakes on results are wake blocks a tool result carried"))).toBe(true);
+    const text = (await inspect(["requests", WAKE, "--runs-dir", RUNS])).out.join("\n");
+    expect(text).toMatch(/^wakes on results +1\n {2}fired by +refusal 1$/m);
+    // A run with none has no such row.
+    expect((await inspect(["requests", CODEX, "--runs-dir", RUNS])).out.join("\n")).not.toContain("wakes on results");
   });
 });

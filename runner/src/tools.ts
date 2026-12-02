@@ -132,6 +132,15 @@ export interface ToolContext extends CoreToolContext {
    * presence is what serves the tool.
    */
   yieldWake?: ((seconds: number) => Promise<string>) | undefined;
+  /**
+   * On a `wakeOnResult` arm only (`RunConfig.wakeOnResult`, a probe
+   * campaign's): asked as each tool result is returned, it answers the wake
+   * block of the reasons pending while the model is awake, taken as a sleep
+   * takes them, or null when none is (`ProgramWake.atResult`). The block
+   * goes at the result's foot, after any hint. Absent on every other run,
+   * whose results are untouched.
+   */
+  resultWake?: ((tool?: string) => Promise<string | null>) | undefined;
   /** Called after a routine tool answered, with its text: its routine lines are the model's news of every routine's state. */
   onRoutinesShown?: ((text: string) => void) | undefined;
 }
@@ -738,12 +747,31 @@ export function nearestTool(name: string): string | undefined {
  */
 export function callTool(ctx: ToolContext, name: string, args: unknown, origin: CallOrigin = {}): Promise<ToolResult> {
   const served = toolSetOf(ctx);
-  return served.set.call(served.ctx, name, args, origin);
+  const result = served.set.call(served.ctx, name, args, origin);
+  // A `yield`'s result is itself the wake, which took what was pending.
+  return ctx.resultWake === undefined || name === "yield" ? result : result.then((r) => withResultWake(ctx, r, name));
 }
 
 /** `result` with the pending hint block at its foot (the stack's `appendPendingActionHints`). */
 export function appendPendingActionHints(ctx: ToolContext, result: ToolResult): Promise<ToolResult> {
-  return appendPending(ctx, result);
+  const hinted = appendPending(ctx, result);
+  return ctx.resultWake === undefined ? hinted : hinted.then((r) => withResultWake(ctx, r));
+}
+
+/**
+ * `result` with the pending wake block at its foot, on a `wakeOnResult` arm
+ * (`ToolContext.resultWake`): after the tool's own text, its snippet delta
+ * and any hint, whether or not the result is an error, and its `isError`
+ * unchanged. Never throws: a wake that could not be built costs the model
+ * the block, never the result it asked for.
+ */
+async function withResultWake(ctx: ToolContext, result: ToolResult, tool?: string): Promise<ToolResult> {
+  try {
+    const block = await ctx.resultWake?.(tool);
+    return block === null || block === undefined ? result : { ...result, text: `${result.text}\n\n${block}` };
+  } catch {
+    return result;
+  }
 }
 
 /** Whether a run's sandbox serves the fan-out tools: for a caller that lists tools with no tool context. */

@@ -71,6 +71,7 @@ export const RUN_FLAGS = [
   "stub",
   "token",
   "usage-max-pct",
+  "wake-on-result",
   "watchdogs-json",
   "wiki",
   "wiki-bundle",
