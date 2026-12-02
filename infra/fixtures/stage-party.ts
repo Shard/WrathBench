@@ -74,7 +74,10 @@
  *      the leader converts the group to a raid after the first accept
  *      (`convertToRaid`), before the sixth invite. A group survives
  *      its members' logout (`LeaveGroupOnLogout.Enabled` is off), so the runs
- *      log in grouped.
+ *      log in grouped. A scenario's keys (`Scenario.keys`, a door on a
+ *      dungeon's route) go to the leader with its supplies; a key lands on
+ *      the keyring, which no bag view lists, so they are read back off the
+ *      saved inventory after the logout.
  *
  * Why the item guids are safe across a worldserver boot: every one was
  * handed out by the live generator and saved by the player, so the next
@@ -518,6 +521,7 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
     });
     sql ??= await connectDb();
     const scenario = SCENARIOS[req.scenario as keyof typeof SCENARIOS];
+    const keys: readonly number[] = (scenario as Scenario).keys ?? [];
     const members: Member[] = req.members.map((m, index) => ({
       index,
       id: m.member,
@@ -674,6 +678,7 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
       const baseline = countByItem(c.state.bag().items);
       for (const l of m.loadout.supplies) await soap.addItem(m.character, l.item, l.count);
       await waitForItems(c, baseline, m.loadout.supplies, `${m.character} supplies`);
+      if (m.index === 0) for (const key of keys) await soap.addItem(m.character, key, 1);
     });
 
     const staged: StagedMember[] = [];
@@ -733,6 +738,12 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
     await each("logout", async (m) => {
       await waitForNewSave(sql!, befores.get(m.index)!, saveWaitMs);
     });
+    if (keys.length) {
+      const held = new Set((await readInventory(sql, leader.guid!)).map((r) => r.entry));
+      const missing = keys.filter((k) => !held.has(k));
+      if (missing.length) throw new StageFailure("supplies", `the saved inventory lacks key ${missing.join(", ")} after .additem`, leader.character);
+      log(`  ${leader.character} carries ${keys.length === 1 ? "key" : "keys"} ${keys.join(", ")}`);
+    }
 
     const ms = Date.now() - t0;
     const detail = `staged ${members.length} for party ${req.party} in ${Math.round(ms / 1000)}s: ${members.map((m) => `${m.character} (${m.loadout.label})`).join(", ")}; ${leader.character} leads`;

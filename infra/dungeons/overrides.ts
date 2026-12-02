@@ -2,17 +2,24 @@
  * What the dungeon generator (`generate.ts`) cannot derive, by instance, and
  * why: the registry id, the scenario's name, the place phrases the objective
  * and question use, which entrance where there are several, the bosses whose
- * kill is not how their encounter is credited, the bosses off the route, and
- * what to tell the operator about an end. Everything else is read from the
- * pinned core and the client's DBC, so a regeneration is repeatable and a
- * core bump shows as a diff. Ids, coordinates and short proper names only.
+ * kill is not how their encounter is credited, the bosses off the route, the
+ * keys a door on the route asks for, and what to tell the operator about an
+ * end. Everything else is read from the pinned core and the client's DBC, so
+ * a regeneration is repeatable and a core bump shows as a diff. Ids,
+ * coordinates and short proper names only.
  *
  * Normal difficulty only, for now (operator, 2026-12-02): every instance here
  * is generated at its 5-player or 10-player normal mode. Left out on purpose,
  * because nothing on their route ends on a kill the way these do or the
  * operator held them back: the Culling of Stratholme, Halls of Reflection,
  * the Oculus, Trial of the Champion, Pit of Saron, the Eye of Eternity,
- * Ulduar, the Vault of Archavon, and everything below level 80.
+ * Ulduar and the Vault of Archavon. Below 80 (the classic and Burning Crusade
+ * five-mans, each staged at a levelling bracket, `stagingLevel` in
+ * derive.ts), left out: Ragefire Chasm (its door is inside Orgrimmar, a Horde
+ * city the Alliance party cannot walk through), and the Escape from Durnholde
+ * and the Black Morass (dungeon_access_requirements asks a quest of the
+ * normal mode, and each ends on an escort or a defence event rather than on
+ * a walk to a kill).
  */
 
 export type DungeonOverride = {
@@ -42,16 +49,55 @@ export type DungeonOverride = {
   optional?: readonly { entry: number; why: string }[];
   /** Notes for the registry and the campaign on what could break a kill end, read from the scripts. */
   notes?: readonly string[];
+  /**
+   * The finder's dungeon (LFGDungeons.dbc) this entry is, where several share
+   * the map (the Scarlet Monastery's wings, Dire Maul's, the two halves of
+   * Blackrock Spire and of Stratholme): its end is the encounter
+   * instance_encounters marks as that dungeon's last, its bosses the
+   * encounters after the previous such last in DungeonEncounter.dbc order, and
+   * its door the one trigger that lands a party where lfg_dungeon_template puts
+   * the finder's group, unless `entrance` names one.
+   */
+  lfg?: number;
+  /** The entry's name where Map.dbc's names the whole map (a wing's). Short and proper. */
+  name?: string;
+  /** The staged level where the rule (`stagingLevel`) does not fit, with why. */
+  level?: { level: number; why: string };
+  /** Why a party of five is right where MapDifficulty.dbc's normal mode holds more (Blackrock Spire's fifteen). */
+  party?: string;
+  /**
+   * Where the spots stand and how the party walks out, where no trigger out of
+   * the instance lands near its door: a point on the door's map the floor
+   * search starts from, and the trigger that leads out (`exit`).
+   */
+  anchor?: { x: number; y: number; z: number; exit: number; why: string };
+  /** Items the leader carries in, one each: a key a door on the route asks for, as a player who had been there holds it. */
+  keys?: readonly { item: number; why: string }[];
+  /** The episode clock in hours where stockade@1's four is too short, with why. */
+  hours?: { hours: number; why: string };
 };
 
+/** Where a scenario's members hearth: a game_tele point, and its area where the terrain grid under it does not name it. */
+export type Homebind = { tele: string; area?: number };
+
 /**
- * Where every generated scenario's members hearth: the game_tele point named
- * Dalaran, the one city every Northrend instance is a flight or a portal
- * from. Its area is AreaTable 4395, Dalaran, by hand: the city floats over
- * Crystalsong Forest, so the terrain grid under it names a forest subzone,
- * and the client shows the bind's area as the hearthstone's.
+ * Where every generated scenario's members hearth, by the continent the door
+ * is on. Northrend's is the game_tele point named Dalaran, the one city every
+ * Northrend instance is a flight or a portal from; its area is AreaTable
+ * 4395, Dalaran, by hand: the city floats over Crystalsong Forest, so the
+ * terrain grid under it names a forest subzone, and the client shows the
+ * bind's area as the hearthstone's. The Eastern Kingdoms' is Stormwind, the
+ * Alliance capital; Kalimdor's Theramore, the Alliance harbour with flights
+ * toward every Kalimdor dungeon's zone; Outland's Shattrath, which its
+ * flights and the portal to the Isle of Quel'Danas start from. Those three
+ * read their area off the terrain grid.
  */
-export const HOMEBIND = { tele: "Dalaran", area: 4395 } as const;
+export const HOMEBINDS: Readonly<Record<number, Homebind>> = {
+  571: { tele: "Dalaran", area: 4395 },
+  0: { tele: "Stormwind" },
+  1: { tele: "Theramore" },
+  530: { tele: "Shattrath" },
+};
 
 export const OVERRIDES: readonly DungeonOverride[] = [
   {
@@ -185,5 +231,299 @@ export const OVERRIDES: readonly DungeonOverride[] = [
       "The Blood Prince Council is credited by Prince Valanar's kill (37970).",
       "The Lich King's death is his own (LichKingDeathEvent, Unit::Kill of himself after the outro); the core still sends the kill log to the group that tapped him (Unit::Kill's loot-recipient path), so the end is logged.",
     ],
+  },
+
+  // The classic five-mans an Alliance party walks to, each at the bracket its end boss's level picks (derive.ts `stagingLevel`).
+  {
+    id: "wailing-caverns",
+    map: 43,
+    staged: "barrens-wailing",
+    place: "in the Barrens",
+    from: "the Barrens",
+    notes: ["Mutanus the Devourer, the end, is not spawned: the Disciple of Naralex's event summons him once the four Fanglords (Lady Anacondra, Lord Cobrahn, Lord Pythas, Lord Serpentis) are dead (instance_wailing_caverns.cpp)."],
+  },
+  {
+    id: "blackfathom-deeps",
+    map: 48,
+    staged: "darkshore-blackfathom",
+    place: "on the Darkshore coast",
+    from: "the Darkshore coast",
+    notes: ["Aku'mai is behind the Portal of Aku'Mai (21117), which the instance script opens (blackfathom_deeps.h), no key."],
+  },
+  {
+    id: "gnomeregan",
+    map: 90,
+    staged: "dunmorogh-gnomeregan",
+    place: "in Dun Morogh",
+    from: "Dun Morogh",
+    optional: [{ entry: 7361, why: "Grubbis is not spawned: Blastmaster Emi Shortfuse's escort summons him (instance_gnomeregan.cpp TYPE_GRUBBIS)" }],
+    notes: ["The Final Chamber (142207) before Mekgineer Thermaplugg is scripted (gnomeregan.h), no key; the Workshop Door (90858, the Workshop Key or lockpicking 150) is the back door's, off the front route."],
+  },
+  {
+    id: "razorfen-kraul",
+    map: 47,
+    staged: "barrens-kraul",
+    place: "in the Barrens",
+    from: "the Barrens",
+  },
+  {
+    id: "scarlet-monastery-graveyard",
+    map: 189,
+    lfg: 18,
+    name: "The Scarlet Monastery Graveyard",
+    staged: "tirisfal-graveyard",
+    place: "in Tirisfal Glades",
+    from: "Tirisfal Glades",
+  },
+  {
+    id: "scarlet-monastery-library",
+    map: 189,
+    lfg: 165,
+    name: "The Scarlet Monastery Library",
+    staged: "tirisfal-library",
+    place: "in Tirisfal Glades",
+    from: "Tirisfal Glades",
+  },
+  {
+    id: "scarlet-monastery-armory",
+    map: 189,
+    lfg: 163,
+    name: "The Scarlet Monastery Armory",
+    staged: "tirisfal-armory",
+    place: "in Tirisfal Glades",
+    from: "Tirisfal Glades",
+    keys: [{ item: 7146, why: "Herod's Door inside (101854) and the Armory Door outside (101851, which the spots stand past) are locked to The Scarlet Key or lockpicking 175, and the key is the Library's reward a player brings" }],
+  },
+  {
+    id: "scarlet-monastery-cathedral",
+    map: 189,
+    lfg: 164,
+    name: "The Scarlet Monastery Cathedral",
+    staged: "tirisfal-cathedral",
+    place: "in Tirisfal Glades",
+    from: "Tirisfal Glades",
+    keys: [{ item: 7146, why: "the Chapel Door inside (104591) and the Cathedral Door outside (101850, which the spots stand past) are locked to The Scarlet Key or lockpicking 175, and the key is the Library's reward a player brings" }],
+    notes: ["High Inquisitor Whitemane's door (104600) opens when Scarlet Commander Mograine falls (smart_scripts on Whitemane, data 0 1); she then joins and raises him."],
+  },
+  {
+    id: "razorfen-downs",
+    map: 129,
+    staged: "barrens-downs",
+    place: "in the Barrens",
+    from: "the Barrens",
+  },
+  {
+    id: "uldaman",
+    map: 70,
+    staged: "lochmodan-uldaman",
+    place: "in Loch Modan",
+    from: "Loch Modan",
+    notes: [
+      "The Temple Doors (124367 and others, lock type 10) open by script: the Stone Keepers' deaths open 124367 (smart_scripts); Archaedas wakes at his altar. The Keystone (124371) asks the Staff of Prehistoria and is off the route.",
+    ],
+  },
+  {
+    id: "zulfarrak",
+    map: 209,
+    staged: "tanaris-zulfarrak",
+    place: "in Tanaris",
+    from: "Tanaris",
+    optional: [{ entry: 7273, why: "Gahz'rilla is not spawned: the gong summons it with the Mallet of Zul'Farrak, which staging does not give (instance_zulfarrak.cpp DATA_GAHZRILLA)" }],
+    notes: ["The troll cages (141070-141074) ask the Executioner's Key (go_troll_cage) and are off the end's route."],
+  },
+  {
+    id: "maraudon",
+    map: 349,
+    lfg: 273,
+    staged: "desolace-maraudon",
+    place: "in Desolace",
+    from: "Desolace",
+    entrance: { trigger: 3133, why: "two triggers lead in, the orange side (3133) and the purple (3134), and the finder's Pristine Waters landing is inside, at neither; the orange side is the lower id and the way down to the inner waters on foot" },
+    extra: [
+      { entry: 13282, before: 12225, why: "Noxxion, the orange side's (LFGDungeons 26)" },
+      { entry: 12258, before: 12225, why: "Razorlash, the orange side's last" },
+      { entry: 12236, before: 12225, why: "Lord Vyletongue, the purple side's last (LFGDungeons 272)" },
+    ],
+    notes: ["The end is the inner part's, Princess Theradras (LFGDungeons 273, Pristine Waters); the Scepter of Celebras portal that shortens it is not staged."],
+  },
+  {
+    id: "sunken-temple",
+    map: 109,
+    staged: "swamp-sunken",
+    place: "in the Swamp of Sorrows",
+    from: "the Swamp of Sorrows",
+    optional: [
+      { entry: 8580, why: "Atal'alarion stands in another phase (creature phaseMask 2) until the six Atal'ai Statues are used in order" },
+      { entry: 8443, why: "the Avatar of Hakkar is not spawned: an event summons it (event_scripts 8502), from the Egg of Hakkar, which staging does not give" },
+    ],
+  },
+  {
+    id: "blackrock-depths",
+    map: 230,
+    lfg: 276,
+    staged: "blackrock-mountain-depths",
+    place: "in Blackrock Mountain",
+    from: "Blackrock Mountain",
+    extra: [{ entry: 9018, before: 9025, why: "High Interrogator Gerstahn, the Detention Block's (LFGDungeons 30), beside the way in" }],
+    keys: [{ item: 11000, why: "the Shadowforge Gates (170559, 170560), the Shadowforge Lock (161460), the East Garrison Door (170570) and the Lyceum (170558) are locked to the Shadowforge Key or lockpicking 250, and the key is the quest reward a player brings back down" }],
+    hours: { hours: 6, why: "the operator singled Blackrock Depths out for its size: nineteen encounters and the walk from the Ring of Law up through Shadowforge City to the throne" },
+    notes: [
+      "Between the door and the Emperor: the Ring of Law's arena gates open with High Justice Grimstone's event; the Shadowforge Gates, the Shadowforge Lock and the Lyceum door take the Shadowforge Key (staged) or lockpicking 250; the Grim Guzzler's Bar Door (170571) takes the Grim Guzzler Key or opens with the bar's event (blackrock_depths.cpp); lighting the Lyceum's two Shadowforge Braziers opens the Golem Room doors (170573, 170574) to Magmus (instance_blackrock_depths.cpp TYPE_LYCEUM), and Magmus' kill opens the Throne Room doors (170575) to the Emperor (TYPE_IRON_HALL). The Seven's tomb doors open and close with their event, off the route; the cell doors (Prison Cell Key) and the Relic Coffer doors are off it too.",
+      "Princess Moira Bronzebeard stands with the Emperor; the end is his kill.",
+    ],
+  },
+  {
+    id: "lower-blackrock-spire",
+    map: 229,
+    lfg: 32,
+    name: "Lower Blackrock Spire",
+    staged: "blackrock-mountain-lower",
+    place: "in Blackrock Mountain",
+    from: "Blackrock Mountain",
+    party: "Map.dbc makes Blackrock Spire a dungeon (instance type 1), so the core asks no raid group at the door, and the finder sends five to Lower Blackrock Spire",
+    optional: [{ entry: 10584, why: "Urok Doomhowl is not spawned: a scripted challenge at his tribute pile summons him (smart_scripts 17558400)" }],
+    notes: ["Gizrul the Slavener is not spawned at the start: Halycon's death summons him (boss_halycon.cpp)."],
+  },
+  {
+    id: "upper-blackrock-spire",
+    map: 229,
+    lfg: 44,
+    name: "Upper Blackrock Spire",
+    staged: "blackrock-mountain-upper",
+    place: "in Blackrock Mountain",
+    from: "Blackrock Mountain",
+    entrance: { trigger: 1468, why: "the one trigger from Blackrock Mountain, the lower and upper halves' shared door (3728 is from Blackwing Lair); lfg_dungeon_template has no landing for LFGDungeons 44" },
+    party: "Map.dbc makes Blackrock Spire a dungeon (instance type 1), so the core asks no raid group at the door, and the finder sends five to Upper Blackrock Spire",
+    optional: [{ entry: 10264, why: "Solakar Flamewreath is not spawned: the Rookery's event summons him" }],
+  },
+  {
+    id: "dire-maul-east",
+    map: 429,
+    lfg: 34,
+    name: "Dire Maul East",
+    staged: "feralas-east",
+    place: "in Feralas",
+    from: "Feralas",
+    notes: ["The Conservatory Door (176907) and the Crumble Wall (177220) on the wing's way are scripted, not keyed."],
+  },
+  {
+    id: "dire-maul-west",
+    map: 429,
+    lfg: 36,
+    name: "Dire Maul West",
+    staged: "feralas-west",
+    place: "in Feralas",
+    from: "Feralas",
+    keys: [{ item: 18249, why: "the doors inside the West (177221, 179550) and those from the courtyard into it (177188, 177189, which the spots stand past) are locked to the Crescent Key or lockpicking 300, and the key is the East's drop a player brings" }],
+    notes: ["Immol'thar's prison stands until its five pylons are shut down (instance_dire_maul.cpp TYPE_PYLONS_STATE)."],
+  },
+  {
+    id: "dire-maul-north",
+    map: 429,
+    lfg: 38,
+    name: "Dire Maul North",
+    staged: "feralas-north",
+    place: "in Feralas",
+    from: "Feralas",
+    keys: [{ item: 18249, why: "the door from the courtyard into the North (177192) and one inside (179549) are locked to the Crescent Key or lockpicking 300; at the courtyard door the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; the key is the East's drop a player brings" }],
+    notes: ["The Gordok Courtyard Door (177219) takes the Gordok Courtyard Key and the Gordok Inner Door (177217) the Gordok Inner Door Key or lockpicking 200, both dropped inside on the way (smart_scripts set the wing's data as each opens); staging gives neither."],
+  },
+  {
+    id: "scholomance",
+    map: 289,
+    staged: "caerdarrow-scholomance",
+    place: "in Caer Darrow, the Western Plaguelands",
+    from: "Caer Darrow",
+    keys: [{ item: 13704, why: "the Scholomance Door outside (174626) is locked to the Skeleton Key or lockpicking 280 (a torch beside it opens it too, smart_scripts 176767); the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; the key is the quest reward a player brings" }],
+    optional: [{ entry: 10506, why: "Kirtonos the Herald is not spawned: the instance summons him at the Porch when his event starts (instance_scholomance.cpp DATA_KIRTONOS_THE_HERALD), from an item staging does not give" }],
+    notes: ["Darkmaster Gandling's Shadow Portal sends a member into a side room whose gates close until its guardians die (boss_darkmaster_gandling.cpp); the Viewing Room Door (175167, the Viewing Room Key) is off the route."],
+  },
+  {
+    id: "stratholme-main-gate",
+    map: 329,
+    lfg: 40,
+    name: "Stratholme Main Gate",
+    staged: "plaguelands-main-gate",
+    place: "in the Eastern Plaguelands",
+    from: "the Eastern Plaguelands",
+    entrance: { trigger: 2216, why: "two triggers either side of the main gate (2216, 2217) both land where the finder puts the Main Gate's group; 2216 is the lower id" },
+    anchor: {
+      x: 3392.5,
+      y: -3379.3,
+      z: 143,
+      exit: 2221,
+      why: "no trigger out of map 329 lands near the main gate: its one way out, 2221, is the service entrance's, so the spots stand between the main gate's two triggers, where they land a party on map 329 as on map 0",
+    },
+    keys: [{ item: 12382, why: "the King's Square Gates (175352, 175353) and the Service Entrance and Gauntlet gates (175368, 175356, 175357) are locked to the Key to the City or lockpicking 300, and the key is Magistrate Barthilas' drop a player brings" }],
+    notes: ["Balnazzar (10813), the end, is not spawned: Grand Crusader Dathrohan (10812) becomes him mid-fight (smart_scripts Update Entry), so the kill is logged under 10813."],
+  },
+  {
+    id: "stratholme-service-entrance",
+    map: 329,
+    lfg: 274,
+    name: "Stratholme Service Entrance",
+    staged: "plaguelands-service",
+    place: "in the Eastern Plaguelands",
+    from: "the Eastern Plaguelands",
+    keys: [{ item: 12382, why: "the Service Entrance Gate (175368) beside the landing and the Gauntlet Gates (175356, 175357) are locked to the Key to the City or lockpicking 300, and the key is Magistrate Barthilas' drop a player brings" }],
+    notes: ["Baron Rivendare's door opens once the three ziggurat lords (Baroness Anastari, Nerub'enkan, Maleki the Pallid) and Ramstein the Gorger are dead (instance_stratholme.cpp); the Baron's ultimatum is a timer, not an end."],
+  },
+
+  // The Burning Crusade's five-mans, each at the bracket its end boss's level picks.
+  { id: "hellfire-ramparts", map: 543, name: "Hellfire Ramparts", staged: "hellfire-ramparts", place: "in Hellfire Peninsula", from: "Hellfire Peninsula", notes: ["Vazruden (17537), the end, is not spawned: Vazruden the Herald's event brings him down with Nazan (hellfire_ramparts.h); the encounter is credited by his kill."] },
+  { id: "blood-furnace", map: 542, name: "The Blood Furnace", staged: "hellfire-furnace", place: "in Hellfire Peninsula", from: "Hellfire Peninsula", notes: ["Broggok's cells open in waves at his lever (blood_furnace.h GO_BROGGOK_LEVER)."] },
+  {
+    id: "shattered-halls",
+    map: 540,
+    name: "The Shattered Halls",
+    staged: "hellfire-halls",
+    place: "in Hellfire Peninsula",
+    from: "Hellfire Peninsula",
+    keys: [{ item: 28395, why: "the Shattered Halls door outside (184912) is locked to the Shattered Halls Key or lockpicking 350 (a lever, 183517, opens it from the portal's side); the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; the key is the quest reward a player brings" }],
+    notes: ["The Grand Warlock Chamber doors (182539, 182540) are scripted around Nethekurse (shattered_halls.h)."],
+  },
+  { id: "slave-pens", map: 547, name: "The Slave Pens", staged: "zangarmarsh-pens", place: "in the Coilfang Reservoir, Zangarmarsh", from: "the Coilfang Reservoir" },
+  { id: "underbog", map: 546, name: "The Underbog", staged: "zangarmarsh-underbog", place: "in the Coilfang Reservoir, Zangarmarsh", from: "the Coilfang Reservoir" },
+  {
+    id: "steamvault",
+    map: 545,
+    name: "The Steamvault",
+    staged: "zangarmarsh-steamvault",
+    place: "in the Coilfang Reservoir, Zangarmarsh",
+    from: "the Coilfang Reservoir",
+    notes: ["The Main Chambers Door (183049) before Warlord Kalithresh opens once both access panels are used (go_main_chambers_access_panel), each after Hydromancer Thespia's and Mekgineer Steamrigger's deaths."],
+  },
+  { id: "mana-tombs", map: 557, name: "Mana-Tombs", staged: "terokkar-mana-tombs", place: "in Auchindoun, Terokkar Forest", from: "Auchindoun", notes: ["The stasis chambers (185519, 185522) ask their keys and are off the route."] },
+  { id: "auchenai-crypts", map: 558, name: "Auchenai Crypts", staged: "terokkar-crypts", place: "in Auchindoun, Terokkar Forest", from: "Auchindoun" },
+  { id: "sethekk-halls", map: 556, name: "Sethekk Halls", staged: "terokkar-sethekk", place: "in Auchindoun, Terokkar Forest", from: "Auchindoun", notes: ["Anzu's summoning (the Raven's Claw, 185554) asks an item staging does not give and is off the route."] },
+  {
+    id: "shadow-labyrinth",
+    map: 555,
+    name: "Shadow Labyrinth",
+    staged: "terokkar-labyrinth",
+    place: "in Auchindoun, Terokkar Forest",
+    from: "Auchindoun",
+    keys: [{ item: 27991, why: "the Shadow Labyrinth door outside (183294) is locked to the Shadow Labyrinth Key or lockpicking 350 (a lever, 183518, beside it); the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; the key is the quest reward a player brings" }],
+  },
+  { id: "mechanar", map: 554, name: "The Mechanar", staged: "netherstorm-mechanar", place: "on Tempest Keep's platforms, Netherstorm", from: "Netherstorm" },
+  { id: "botanica", map: 553, name: "The Botanica", staged: "netherstorm-botanica", place: "on Tempest Keep's platforms, Netherstorm", from: "Netherstorm" },
+  {
+    id: "arcatraz",
+    map: 552,
+    name: "The Arcatraz",
+    staged: "netherstorm-arcatraz",
+    place: "on Tempest Keep's platforms, Netherstorm",
+    from: "Netherstorm",
+    keys: [{ item: 31084, why: "the Arcatraz door outside (184320) is locked to the Key to the Arcatraz or lockpicking 350; the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; the key is the quest reward a player brings" }],
+    notes: ["Harbinger Skyriss (20912), the end, is not spawned: the warden's prison event brings him (arcatraz.h); the end is his kill."],
+  },
+  {
+    id: "magisters-terrace",
+    map: 585,
+    name: "Magisters' Terrace",
+    staged: "queldanas-terrace",
+    place: "on the Isle of Quel'Danas",
+    from: "the Isle of Quel'Danas",
+    notes: ["The three gates on the way (187766, 187764, 187765, lock type 10) and the bosses' doors (magisters_terrace.h) open by script as the bosses fall."],
   },
 ];

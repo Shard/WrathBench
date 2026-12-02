@@ -145,6 +145,15 @@ export type Scenario = {
    * the spell loads after it.
    */
   skills?: number[];
+  /**
+   * Item ids the party's leader carries in, one each: a key a door on a
+   * dungeon's route asks for, as a player who had been there holds it
+   * (`infra/dungeons/overrides.ts` says which and why). The party stager
+   * stores them with the leader's supplies (SOAP `.additem`; a key lands on
+   * the keyring) and reads them back off the saved inventory; a single
+   * character's staging ignores them.
+   */
+  keys?: number[];
 };
 
 /** One quest-log row with its kill counts standing (`Scenario.quests.counted`). */
@@ -1052,6 +1061,7 @@ export function validateScenario(scenario: Scenario): void {
     `glyphs must be ${GLYPH_SLOTS} GlyphProperties.dbc ids (0 for an empty slot)`,
   );
   assert(scenario.skills === undefined || (isIdList(scenario.skills) && new Set(scenario.skills).size === scenario.skills.length), "skills must be distinct positive SkillLine.dbc ids");
+  assert(scenario.keys === undefined || (isIdList(scenario.keys) && new Set(scenario.keys).size === scenario.keys.length), "keys must be distinct positive item ids");
 }
 
 /** `MAX_GLYPH_SLOT_INDEX`: a spec's glyph slots, `character_glyphs` glyph1..glyph6. */

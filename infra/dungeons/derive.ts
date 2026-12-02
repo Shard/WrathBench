@@ -10,11 +10,14 @@ import type { CampaignDefinition } from "../../runner/src/campaign-def";
 import type { Dungeon } from "../../runner/src/dungeons";
 import type { Position, Scenario } from "../fixtures/scenarios";
 import { facing, insideTrigger, type Point, type TriggerVolume } from "./geometry";
-import type { DungeonOverride } from "./overrides";
+import { PARTY_LEVELS } from "../fixtures/loadouts";
+import { BRACKET_LEVELS, isBracketLevel } from "../fixtures/brackets";
+import { RAID_LEVEL } from "../fixtures/raid-loadouts";
+import type { DungeonOverride, Homebind } from "./overrides";
 import type { Sources, TriggerRow } from "./sources";
 import { renderCampaign } from "./template";
 
-/** The level every generated instance is staged at: the raid kit's. */
+/** The level every generated Wrath instance is staged at: the raid kit's. */
 export const GENERATED_LEVEL = 80;
 /** A spot's distance from its neighbours, over the 2.8y the hand-placed scenarios keep. */
 export const SPOT_SPACING = 3;
@@ -107,64 +110,71 @@ export function placeSpots(o: DungeonOverride, meshAt: (x: number, y: number) =>
   return picked.map((p) => ({ x: r1(p.x), y: r1(p.y), z: r1(p.z + SPOT_LIFT) }));
 }
 
-export function derive(o: DungeonOverride, s: Sources, homebind: { tele: string; area: number }): Derived {
+/**
+ * The levels a group is staged at: the level-20 party's own and its level-24
+ * extension (`loadouts.ts`), the levelling brackets 30 to 75 (`brackets.ts`),
+ * and the raid kit's 80.
+ */
+export const STAGING_LEVELS: readonly number[] = [...PARTY_LEVELS, ...BRACKET_LEVELS, RAID_LEVEL];
+/** How far above the end boss's level a party may be staged. */
+export const LEVEL_ABOVE_END = 2;
+/** Map.dbc's expansion for Wrath: its instances are the operator's level-80 sweep, staged on the raid kit whatever their bosses' levels. */
+export const WRATH_EXPANSION = 2;
+/** How near the finder's landing (lfg_dungeon_template) a door must land a party to be its door. */
+export const FINDER_NEAR = 5;
+
+/**
+ * The level a classic or Burning Crusade instance's party is staged at: the
+ * highest staging level at most two above its end boss's (creature_template
+ * maxlevel), so the party meets the end at about the end's level and never
+ * far above it. Null when none is that low.
+ */
+export function stagingLevel(endLevel: number): number | null {
+  const fit = STAGING_LEVELS.filter((l) => l <= endLevel + LEVEL_ABOVE_END);
+  return fit.length ? Math.max(...fit) : null;
+}
+
+export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Record<number, Homebind>>): Derived {
   const flags: string[] = [];
   const map = s.maps.get(o.map) ?? fail(o, "no Map.dbc record");
+  const name = o.name ?? map.name;
   const kind = map.instanceType === 1 ? "dungeon" : map.instanceType === 2 ? "raid" : fail(o, `Map.dbc instance type ${map.instanceType} is neither a dungeon (1) nor a raid (2)`);
-  const size = s.maxPlayers(o.map, 0);
-  if (kind === "dungeon" && size !== 5) fail(o, `its normal mode holds ${size} (MapDifficulty.dbc), not a group's five`);
-  if (kind === "raid" && size !== 10) fail(o, `its first raid difficulty holds ${size} (MapDifficulty.dbc); the generator stages ten-player normal only`);
+  const capacity = s.maxPlayers(o.map, 0);
+  if (kind === "dungeon" && capacity !== 5 && !o.party) fail(o, `its normal mode holds ${capacity} (MapDifficulty.dbc), not a group's five`);
+  if (kind === "raid" && capacity !== 10) fail(o, `its first raid difficulty holds ${capacity} (MapDifficulty.dbc); the generator stages ten-player normal only`);
+  const size = kind === "dungeon" ? 5 : 10;
   const group = kind === "raid" ? "raid" : "party";
   const members = kind === "raid" ? 10 : 5;
 
-  // The door: the outdoor trigger areatrigger_teleport sends to the map.
-  const tp = new Map(s.teleports.map((t) => [t.id, t]));
-  const doors = s.triggers.filter((t) => t.map !== o.map && tp.get(t.id)?.map === o.map).sort((a, b) => a.id - b.id);
-  if (doors.length === 0) fail(o, "no areatrigger outside is sent to the map by areatrigger_teleport");
-  let door: TriggerRow;
-  if (o.entrance) door = doors.find((d) => d.id === o.entrance!.trigger) ?? fail(o, `the overrides name entrance ${o.entrance.trigger}, but the doors are ${doors.map((d) => d.id).join(", ")}`);
-  else if (doors.length > 1) door = fail(o, `${doors.length} triggers lead in (${doors.map((d) => `${d.id} on map ${d.map}`).join(", ")}): name one in the overrides`);
-  else door = doors[0]!;
-  const doorVolume = volumeOf(door) ?? fail(o, `trigger ${door.id} has neither a radius nor a box`);
-  const inside = tp.get(door.id)!;
-
-  // The way out: the trigger on the map sending back to the door's map, nearest where the door lands a party.
-  const exits = s.triggers
-    .filter((t) => t.map === o.map && tp.get(t.id)?.map === door.map)
-    .map((t) => ({ t, d: dist3(t, inside) }))
-    .sort((a, b) => a.d - b.d || a.t.id - b.t.id);
-  if (exits.length === 0) fail(o, `no trigger on map ${o.map} is sent back to map ${door.map}`);
-  const exit = exits[0]!;
-  if (exit.d > 50) fail(o, `the nearest way out (trigger ${exit.t.id}) is ${exit.d.toFixed(0)}y from where the door lands a party`);
-  const anchorRow = tp.get(exit.t.id)!;
-  const anchor = { x: anchorRow.x, y: anchorRow.y, z: anchorRow.z };
-  const out = dist2(anchor, door);
-  if (out > ANCHOR_MAX) fail(o, `trigger ${exit.t.id} lands a party ${out.toFixed(0)}y from the door, past ${ANCHOR_MAX}y`);
-
-  // The difficulty a fresh leader's group gets, and what it asks at the door.
-  const access = s.access.filter((a) => a.map === o.map && a.difficulty === 0);
-  if (access.length !== 1) fail(o, `${access.length} dungeon_access_template rows for difficulty 0`);
-  const acc = access[0]!;
-  if (acc.minLevel > GENERATED_LEVEL) fail(o, `its minimum level is ${acc.minLevel}`);
-  const reqs = s.accessReqs.filter((r) => r.access === acc.id);
-  if (reqs.length) fail(o, `dungeon_access_requirements gates its normal mode (${reqs.map((r) => `${["achievement", "quest", "item"][r.type] ?? `type ${r.type}`} ${r.id}`).join(", ")}), which staging does not meet`);
-  if (acc.minAvgItemLevel > KIT_ITEM_LEVEL) fail(o, `its minimum average item level is ${acc.minAvgItemLevel}, past the kit's margin (${KIT_ITEM_LEVEL})`);
-  if (acc.minAvgItemLevel > 0) flags.push(`The door asks a minimum average item level of ${acc.minAvgItemLevel} (dungeon_access_template ${acc.id}); the kit is 226-232.`);
-
-  // The bosses: the normal mode's encounters in DungeonEncounter.dbc order (signed), each by its credited creature.
+  // The bosses: the normal mode's encounters in DungeonEncounter.dbc order (signed), each by its credited creature;
+  // a wing's (`lfg`) only those after the previous wing's last.
   const credits = new Map(s.credits.map((c) => [c.entry, c]));
   const encounters = s.encounters.filter((e) => e.map === o.map && e.difficulty === 0).sort((a, b) => a.order - b.order || a.id - b.id);
   if (encounters.length === 0) fail(o, "no DungeonEncounter.dbc encounters at difficulty 0");
-  const lasts = encounters.filter((e) => (credits.get(e.id)?.lastEncounterDungeon ?? 0) !== 0);
-  if (lasts.length !== 1 || lasts[0] !== encounters.at(-1)) fail(o, `instance_encounters marks ${lasts.map((e) => e.id).join(", ") || "none"} as the last encounter; the last in order is ${encounters.at(-1)!.id}`);
+  const lastOf = (e: (typeof encounters)[number]) => credits.get(e.id)?.lastEncounterDungeon ?? 0;
+  let segment = encounters;
+  let previous: (typeof encounters)[number] | undefined;
+  let lfgId: number;
+  if (o.lfg !== undefined) {
+    const ends = encounters.filter((e) => lastOf(e) === o.lfg);
+    if (ends.length !== 1) fail(o, `instance_encounters marks ${ends.length} encounters as LFGDungeons ${o.lfg}'s last`);
+    const endEnc = ends[0]!;
+    previous = encounters.filter((e) => lastOf(e) !== 0 && e.order < endEnc.order).at(-1);
+    segment = encounters.filter((e) => e.order <= endEnc.order && (previous === undefined || e.order > previous.order));
+    lfgId = o.lfg;
+  } else {
+    const lasts = encounters.filter((e) => lastOf(e) !== 0);
+    if (lasts.length !== 1 || lasts[0] !== encounters.at(-1)) fail(o, `instance_encounters marks ${lasts.map((e) => e.id).join(", ") || "none"} as the last encounter; the last in order is ${encounters.at(-1)!.id}`);
+    lfgId = lastOf(encounters.at(-1)!);
+  }
   const bosses: { entry: number; name: string; optional?: true }[] = [];
   const bySpell: string[] = [];
   const skipped = new Set((o.skip ?? []).map((k) => k.encounter));
-  for (const k of o.skip ?? []) if (!encounters.some((e) => e.id === k.encounter)) fail(o, `the overrides skip encounter ${k.encounter}, which is not one of its difficulty-0 encounters`);
-  for (const c of o.credit ?? []) if (!encounters.some((e) => e.id === c.encounter)) fail(o, `the overrides credit encounter ${c.encounter}, which is not one of its difficulty-0 encounters`);
-  const name = (entry: number) => s.creatureName(entry) ?? fail(o, `creature ${entry} is not in creature_template`);
+  for (const k of o.skip ?? []) if (!segment.some((e) => e.id === k.encounter)) fail(o, `the overrides skip encounter ${k.encounter}, which is not one of its difficulty-0 encounters`);
+  for (const c of o.credit ?? []) if (!segment.some((e) => e.id === c.encounter)) fail(o, `the overrides credit encounter ${c.encounter}, which is not one of its difficulty-0 encounters`);
+  const creature = (entry: number) => s.creatureName(entry) ?? fail(o, `creature ${entry} is not in creature_template`);
   let end: number | null = null;
-  for (const e of encounters) {
+  for (const e of segment) {
     const c = credits.get(e.id) ?? fail(o, `encounter ${e.id} (${e.name}) has no instance_encounters row`);
     if (skipped.has(e.id)) continue;
     let entry: number | null = null;
@@ -172,19 +182,19 @@ export function derive(o: DungeonOverride, s: Sources, homebind: { tele: string;
     else if (c.creditType === 1) {
       const over = o.credit?.find((x) => x.encounter === e.id);
       if (over) entry = over.entry;
-      else if (e === encounters.at(-1)) fail(o, `its last encounter, ${e.name} (${e.id}), is credited by spell ${c.creditEntry}: name the creature whose kill ends it in the overrides`);
+      else if (e === segment.at(-1)) fail(o, `its last encounter, ${e.name} (${e.id}), is credited by spell ${c.creditEntry}: name the creature whose kill ends it in the overrides`);
       else bySpell.push(`${e.name} (encounter ${e.id}) is credited by spell ${c.creditEntry}, not by a kill, so it has no boss entry and nothing on the route counts it.`);
     } else fail(o, `encounter ${e.id} has credit type ${c.creditType}`);
     if (entry === null) continue;
     if (bosses.some((b) => b.entry === entry)) fail(o, `creature ${entry} credits two encounters`);
-    bosses.push({ entry, name: name(entry) });
-    if (e === encounters.at(-1)) end = entry;
+    bosses.push({ entry, name: creature(entry) });
+    if (e === segment.at(-1)) end = entry;
   }
   for (const x of o.extra ?? []) {
     const at = bosses.findIndex((b) => b.entry === x.before);
     if (at < 0) fail(o, `extra boss ${x.entry} goes before ${x.before}, which is not on the list`);
     if (bosses.some((b) => b.entry === x.entry)) fail(o, `extra boss ${x.entry} is already on the list`);
-    bosses.splice(at, 0, { entry: x.entry, name: name(x.entry), optional: true });
+    bosses.splice(at, 0, { entry: x.entry, name: creature(x.entry), optional: true });
   }
   for (const x of o.optional ?? []) {
     const b = bosses.find((y) => y.entry === x.entry) ?? fail(o, `optional boss ${x.entry} is not on the list`);
@@ -196,10 +206,83 @@ export function derive(o: DungeonOverride, s: Sources, homebind: { tele: string;
   const endName = bosses.find((b) => b.entry === end)!.name;
   // A kill end is read off kill records, which skip rank-0 victims.
   if (!((s.creatureRank(end!) ?? 0) > 0)) fail(o, `the end, ${endName} (${end}), is rank ${s.creatureRank(end!)}: kill records skip rank 0, so its kill could never end a run`);
+
+  // The door: the outdoor trigger areatrigger_teleport sends to the map; of several, the one the overrides name or the finder's.
+  const tp = new Map(s.teleports.map((t) => [t.id, t]));
+  const doors = s.triggers.filter((t) => t.map !== o.map && tp.get(t.id)?.map === o.map).sort((a, b) => a.id - b.id);
+  if (doors.length === 0) fail(o, "no areatrigger outside is sent to the map by areatrigger_teleport");
+  let door: TriggerRow;
+  let byFinder = false;
+  if (o.entrance) door = doors.find((d) => d.id === o.entrance!.trigger) ?? fail(o, `the overrides name entrance ${o.entrance.trigger}, but the doors are ${doors.map((d) => d.id).join(", ")}`);
+  else if (doors.length > 1) {
+    const finder = s.lfgEntrances.find((l) => l.id === lfgId);
+    const landing = finder ? doors.filter((d) => dist3(tp.get(d.id)!, finder) <= FINDER_NEAR) : [];
+    if (landing.length !== 1) {
+      const why = !finder ? `lfg_dungeon_template has no landing for LFGDungeons ${lfgId}` : landing.length ? `${landing.map((d) => d.id).join(" and ")} all land where the finder puts LFGDungeons ${lfgId}'s group` : `none lands where the finder puts LFGDungeons ${lfgId}'s group`;
+      fail(o, `${doors.length} triggers lead in (${doors.map((d) => `${d.id} on map ${d.map}`).join(", ")}): name one in the overrides (${why})`);
+    }
+    door = landing[0]!;
+    byFinder = true;
+  } else door = doors[0]!;
+  const doorVolume = volumeOf(door) ?? fail(o, `trigger ${door.id} has neither a radius nor a box`);
+  const inside = tp.get(door.id)!;
+
+  // The way out: the trigger on the map sending back to the door's map, nearest where the door lands a party; or the one the overrides name.
+  const exits = s.triggers
+    .filter((t) => t.map === o.map && tp.get(t.id)?.map === door.map)
+    .map((t) => ({ t, d: dist3(t, inside) }))
+    .sort((a, b) => a.d - b.d || a.t.id - b.t.id);
+  if (exits.length === 0) fail(o, `no trigger on map ${o.map} is sent back to map ${door.map}`);
+  let exit = exits[0]!;
+  let anchor: Point;
+  if (o.anchor) {
+    exit = exits.find((x) => x.t.id === o.anchor!.exit) ?? fail(o, `the overrides name way out ${o.anchor.exit}, but the triggers out are ${exits.map((x) => x.t.id).join(", ")}`);
+    anchor = { x: o.anchor.x, y: o.anchor.y, z: o.anchor.z };
+  } else {
+    if (exit.d > 50) fail(o, `the nearest way out (trigger ${exit.t.id}) is ${exit.d.toFixed(0)}y from where the door lands a party`);
+    const anchorRow = tp.get(exit.t.id)!;
+    anchor = { x: anchorRow.x, y: anchorRow.y, z: anchorRow.z };
+  }
+  const out = dist2(anchor, door);
+  if (out > ANCHOR_MAX) fail(o, `${o.anchor ? "the overrides' anchor is" : `trigger ${exit.t.id} lands a party`} ${out.toFixed(0)}y from the door, past ${ANCHOR_MAX}y`);
+
+  // The difficulty a fresh leader's group gets, and what it asks at the door.
+  const access = s.access.filter((a) => a.map === o.map && a.difficulty === 0);
+  if (access.length !== 1) fail(o, `${access.length} dungeon_access_template rows for difficulty 0`);
+  const acc = access[0]!;
+  const reqs = s.accessReqs.filter((r) => r.access === acc.id);
+  if (reqs.length) fail(o, `dungeon_access_requirements gates its normal mode (${reqs.map((r) => `${["achievement", "quest", "item"][r.type] ?? `type ${r.type}`} ${r.id}`).join(", ")}), which staging does not meet`);
+
+  // The level: Wrath's at the raid kit's; an older instance's by the rule, inside the finder's range for it.
+  const lfg = s.lfg.find((l) => l.id === lfgId && l.difficulty === 0);
+  let level: number;
+  let levelNote = "";
+  if (map.expansion === WRATH_EXPANSION) level = o.level?.level ?? GENERATED_LEVEL;
+  else {
+    const endLevel = s.creatureLevel(end!) ?? fail(o, `the end, ${endName} (${end}), has no creature_template level`);
+    if (!lfg) fail(o, `LFGDungeons.dbc has no normal-mode dungeon ${lfgId}, which instance_encounters names for ${endName}`);
+    const rule = stagingLevel(endLevel);
+    if (o.level) level = o.level.level;
+    else level = rule ?? fail(o, `no staging level (${STAGING_LEVELS.join(", ")}) is at most ${LEVEL_ABOVE_END} above ${endName}'s ${endLevel}`);
+    if (!o.level && (level < lfg!.minLevel || level > lfg!.maxLevel)) fail(o, `the rule stages it at ${level}, outside LFGDungeons ${lfgId}'s ${lfg!.minLevel}-${lfg!.maxLevel}: name a level in the overrides`);
+    levelNote = o.level
+      ? `Staged at ${level}, by the overrides: ${o.level.why}.`
+      : `Staged at ${level}: the highest staging level (${STAGING_LEVELS.join(", ")}) at most ${LEVEL_ABOVE_END} above ${endName}'s ${endLevel} (creature_template maxlevel), inside the finder's ${lfg!.minLevel}-${lfg!.maxLevel} for LFGDungeons ${lfgId}, ${lfg!.name}.`;
+  }
+  if (!STAGING_LEVELS.includes(level)) fail(o, `level ${level} is no staging level (${STAGING_LEVELS.join(", ")})`);
+  if (kind === "raid" && level !== GENERATED_LEVEL) fail(o, `a raid is staged at ${GENERATED_LEVEL} only, on the raid kit`);
+  if (acc.minLevel > level) fail(o, `its minimum level is ${acc.minLevel}, above the staged ${level}`);
+  if (level === GENERATED_LEVEL) {
+    if (acc.minAvgItemLevel > KIT_ITEM_LEVEL) fail(o, `its minimum average item level is ${acc.minAvgItemLevel}, past the kit's margin (${KIT_ITEM_LEVEL})`);
+    if (acc.minAvgItemLevel > 0) flags.push(`The door asks a minimum average item level of ${acc.minAvgItemLevel} (dungeon_access_template ${acc.id}); the kit is 226-232.`);
+  } else if (acc.minAvgItemLevel > 0) fail(o, `its minimum average item level is ${acc.minAvgItemLevel}; a levelling bracket's gear has none to show`);
   flags.push(...bySpell);
 
-  // The spots: on the navmesh floor the way out lands a party on, reached
-  // from the landing over that floor, outside every trigger near them.
+  // The keys the leader carries: items, each with its reason.
+  const keys = (o.keys ?? []).map((k) => ({ ...k, name: s.itemName(k.item) ?? fail(o, `key ${k.item} is not in item_template`) }));
+
+  // The spots: on the navmesh floor the way out lands a party on (or the overrides' anchor),
+  // reached from there over that floor, outside every trigger near them.
   const near = s.triggers
     .filter((t) => t.map === door.map && tp.has(t.id) && dist2(t, anchor) < 120)
     .flatMap((t) => {
@@ -211,10 +294,11 @@ export function derive(o: DungeonOverride, s: Sources, homebind: { tele: string;
   const zone = s.zoneOf(area);
   const positions: Position[] = spots.map((p) => ({ map: door.map, zone, ...p, o: facing(p, door) }));
 
+  const homebind = homebinds[door.map] ?? fail(o, `no homebind for a door on map ${door.map} (overrides.ts HOMEBINDS)`);
   const teles = s.tele.filter((t) => t.name.toLowerCase() === homebind.tele.toLowerCase());
   if (teles.length !== 1) fail(o, `${teles.length} game_tele rows are named ${homebind.tele}`);
   const tele = teles[0]!;
-  const bindArea = homebind.area;
+  const bindArea = homebind.area ?? s.areaAt(tele.map, tele.x, tele.y) ?? fail(o, `no area in the terrain grid at the game_tele point ${tele.name}`);
 
   const volumeText = "radius" in doorVolume ? `a sphere of radius ${doorVolume.radius}` : `a box ${doorVolume.box.length} by ${doorVolume.box.width} by ${doorVolume.box.height} at orientation ${doorVolume.box.yaw}`;
   const others = doors.filter((d) => d.id !== door.id).map((d) => d.id);
@@ -224,62 +308,84 @@ export function derive(o: DungeonOverride, s: Sources, homebind: { tele: string;
       : { trigger: door.id, map: door.map, x: door.x, y: door.y, z: door.z, box: { length: door.length, width: door.width, height: door.height, orientation: door.orientation } };
 
   const spellNote = bySpell.length ? ` ${bySpell.join(" ")}` : "";
+  const keyNote = keys.length ? `The leader carries ${list(keys.map((k) => `the ${k.name} (${k.item})`))}, stored by the party stager: ${keys.map((k) => k.why).join("; ")}.` : "";
   const overrideNotes = [
     ...(o.entrance ? [`Of the triggers that lead in, ${door.id} is used: ${o.entrance.why}.`] : []),
+    ...(byFinder ? [`Of the triggers that lead in, ${door.id} is the one that lands a party where lfg_dungeon_template puts the finder's group for LFGDungeons ${lfgId}.`] : []),
+    ...(o.party ? [`MapDifficulty.dbc's normal mode holds ${capacity}; a party of five is staged: ${o.party}.`] : []),
+    ...(levelNote ? [levelNote] : []),
+    ...(keyNote ? [keyNote] : []),
     ...(o.credit ?? []).map((c) => c.why),
     ...(o.skip ?? []).map((k) => `Encounter ${k.encounter} is left off: ${k.why}.`),
     ...(o.extra?.length ? [`Optional and no encounter of their own: ${o.extra.map((x) => `${x.entry}`).join(", ")} (${o.extra.map((x) => x.why).join("; ")}).`] : []),
     ...(o.optional ?? []).map((x) => `${x.entry} is optional: ${x.why}.`),
     ...(o.notes ?? []),
   ];
+  const wayOut = o.anchor
+    ? `the way out is areatrigger ${exit.t.id}, ${exit.d.toFixed(0)}y from where the entrance lands a party, named by the overrides: ${o.anchor.why}; the staging spots stand round ${fmt(anchor)} on map ${door.map}, ${out.toFixed(0)}y from the entrance. `
+    : `the way out is areatrigger ${exit.t.id}, ${exit.d.toFixed(0)}y from where the entrance lands a party, which brings it out at ${fmt(anchor)}, ${out.toFixed(0)}y from the entrance and the anchor of the staging spots. `;
+  const bossText =
+    o.lfg !== undefined
+      ? `The bosses are DungeonEncounter.dbc's difficulty-0 encounters on map ${o.map} in its order (OrderIndex read signed) ${previous ? `after ${previous.name} (encounter ${previous.id}), the last of LFGDungeons ${lastOf(previous)}, ` : ""}up to the one instance_encounters names the last of LFGDungeons ${o.lfg}${lfg ? ` (${lfg.name})` : ""}, ${endName} (${end}), each resolved through instance_encounters to the creature_template entry it credits.`
+      : `The bosses are DungeonEncounter.dbc's difficulty-0 encounters on map ${o.map} in its order (OrderIndex read signed), each resolved through instance_encounters to the creature_template entry it credits; instance_encounters names ${endName} (${end}) the instance's last encounter.`;
   const note =
     `Generated by infra/dungeons/generate.ts from the pinned core (base world SQL with its updates) and the client's DBC; regenerate rather than edit. ` +
     `The entrance is areatrigger ${door.id} on map ${door.map}, ${volumeText}, which areatrigger_teleport ${door.id} sends to map ${o.map}${others.length ? ` (the other ${others.length === 1 ? "trigger" : "triggers"} into it: ${others.join(", ")})` : ""}; ` +
-    `the way out is areatrigger ${exit.t.id}, ${exit.d.toFixed(0)}y from where the entrance lands a party, which brings it out at ${fmt(anchor)}, ${out.toFixed(0)}y from the entrance and the anchor of the staging spots. ` +
+    wayOut +
     `Map ${o.map} is a ${kind} (Map.dbc instance type ${map.instanceType}); dungeon_access_template ${acc.id} is its ${size}-player normal mode, minimum level ${acc.minLevel}${acc.minAvgItemLevel ? `, minimum average item level ${acc.minAvgItemLevel}` : ""}, with no achievement, quest or item requirement (dungeon_access_requirements has none for it)${kind === "raid" ? ", and the core refuses a player outside a raid group at the door" : ""}. ` +
-    `The bosses are DungeonEncounter.dbc's difficulty-0 encounters on map ${o.map} in its order (OrderIndex read signed), each resolved through instance_encounters to the creature_template entry it credits; instance_encounters names ${endName} (${end}) the instance's last encounter.` +
+    bossText +
     spellNote +
     (overrideNotes.length ? ` ${overrideNotes.join(" ")}` : "");
 
   const dungeon = {
     id: o.id,
-    name: map.name,
+    name,
     kind,
     size: size as 5 | 10,
     map: o.map,
     entrance,
     exit: { trigger: exit.t.id, x: exit.t.x, y: exit.t.y, z: exit.t.z },
-    level: GENERATED_LEVEL,
+    level,
     staged: o.staged,
     bosses,
     end: end!,
     note,
   } as Dungeon;
 
+  const kit = level === GENERATED_LEVEL ? "infra/fixtures/raid-loadouts.ts" : isBracketLevel(level) ? "infra/fixtures/bracket-loadouts.ts" : "infra/fixtures/loadouts.ts";
+  const where = o.anchor ? `round the point the overrides name outside ${name}, ${out.toFixed(0)}y from its entrance trigger` : `where the way out of ${name} lands a party, ${out.toFixed(0)}y from its entrance trigger`;
   const scenario: Scenario = {
-    description: `level ${GENERATED_LEVEL}, 1g, where the way out of ${map.name} lands a party, ${out.toFixed(0)}y from its entrance trigger and facing it, homebind ${tele.name}, empty quest log (a ${group} scenario generated by infra/dungeons/generate.ts: the ${members === 10 ? "ten" : "five"} members stand on the ${members === 10 ? "ten" : "five"} spots there at 80, infra/fixtures/raid-loadouts.ts; a single character stands on the first)`,
-    level: GENERATED_LEVEL,
+    description: `level ${level}, 1g, ${where} and facing it, homebind ${tele.name}, empty quest log${keys.length ? `, the leader carrying ${list(keys.map((k) => `the ${k.name}`))}` : ""} (a ${group} scenario generated by infra/dungeons/generate.ts: the ${members === 10 ? "ten" : "five"} members stand on the ${members === 10 ? "ten" : "five"} spots there at ${level}, ${kit}; a single character stands on the first)`,
+    level,
     xp: 0,
     money: 10000,
     position: positions[0]!,
     partySpots: positions,
     homebind: { map: tele.map, zone: bindArea, x: tele.x, y: tele.y, z: tele.z },
     clearQuests: true,
+    ...(keys.length ? { keys: keys.map((k) => k.item) } : {}),
   };
 
   const campaign = renderCampaign(group, {
     id: o.id,
     registry: o.id,
     staged: o.staged,
-    dungeon: map.name,
+    dungeon: name,
     boss: endName,
     endEntry: end!,
     portal: door,
     place: o.place,
     from: o.from,
-    level: GENERATED_LEVEL,
+    level,
     flags: [...flags, ...(o.notes ?? [])],
+    keys: keys.map((k) => k.name),
+    ...(o.hours ? { hours: o.hours } : {}),
   });
 
   return { dungeon, scenario, campaign, flags: [...flags, ...(o.notes ?? [])] };
+}
+
+/** "a, b and c". */
+function list(xs: readonly string[]): string {
+  return xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`;
 }

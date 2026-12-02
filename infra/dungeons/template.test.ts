@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { checkedIn } from "../../runner/test/fixtures/campaigns";
 import { PARTY80_LOADOUT_IDS, RAID_LOADOUTS } from "../fixtures/raid-loadouts";
-import { PARTY80_MEMBERS, RAID10_MEMBERS, midSentence, renderText, type TemplateMember } from "./template";
+import { PARTY80_MEMBERS, PARTY_MEMBERS, RAID10_MEMBERS, midSentence, renderText, type TemplateMember } from "./template";
 
 const strip = (m: { id: string; role: string; spec?: string; race: number; class: number; character: string }): TemplateMember =>
   ({ id: m.id, role: m.role, ...(m.spec ? { spec: m.spec } : {}), race: m.race, class: m.class, character: m.character }) as TemplateMember;
@@ -48,6 +48,8 @@ describe("the template reproduces the probes it is taken from", () => {
     expect(RAID10_MEMBERS).toEqual(checkedIn("onyxia@2").party!.members.map(strip));
     const stockade = checkedIn("stockade@1").party!.members.map(strip);
     expect(PARTY80_MEMBERS.map(({ spec: _, ...m }) => m)).toEqual(stockade);
+    // Below 80 the party is stockade@1's as it stands: each member's class picks its level-20 or bracket loadout.
+    expect(PARTY_MEMBERS).toEqual(stockade);
     expect(PARTY80_MEMBERS.map((m) => RAID_LOADOUTS[PARTY80_LOADOUT_IDS[PARTY80_MEMBERS.indexOf(m)]!])).toEqual(
       PARTY80_MEMBERS.map((m) => Object.values(RAID_LOADOUTS).find((l) => l.class === m.class && l.spec === m.spec && l.race === m.race && l.partyRole === m.role)!),
     );

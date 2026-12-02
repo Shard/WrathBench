@@ -24,6 +24,10 @@ export type AccessRow = { id: number; map: number; difficulty: number; minLevel:
 export type AccessReqRow = { access: number; type: number; id: number; faction: number; leaderOnly: number };
 export type MapRow = { id: number; name: string; instanceType: number; expansion: number };
 export type TeleRow = { id: number; name: string; map: number; x: number; y: number; z: number };
+/** An LFGDungeons.dbc record: a dungeon as the finder lists it, a wing where several share a map. */
+export type LfgRow = { id: number; name: string; map: number; difficulty: number; minLevel: number; maxLevel: number; targetLevel: number };
+/** An `lfg_dungeon_template` row: where the finder puts a group inside, which names the door of a wing. */
+export type LfgEntranceRow = { id: number; x: number; y: number; z: number };
 
 export interface Sources {
   triggers: readonly TriggerRow[];
@@ -36,10 +40,16 @@ export interface Sources {
   /** MapDifficulty.dbc's MaxPlayers for a map and difficulty, or null. */
   maxPlayers(map: number, difficulty: number): number | null;
   tele: readonly TeleRow[];
+  lfg: readonly LfgRow[];
+  lfgEntrances: readonly LfgEntranceRow[];
   /** creature_template's name for an entry, or null for none. */
   creatureName(entry: number): string | null;
   /** creature_template's rank for an entry (0 normal, 1 elite, 3 boss), or null for none: a kill end needs a victim above 0. */
   creatureRank(entry: number): number | null;
+  /** creature_template's maxlevel for an entry, or null for none. */
+  creatureLevel(entry: number): number | null;
+  /** item_template's name for an entry, or null for none: a staged key must be an item. */
+  itemName(entry: number): string | null;
   /** The AreaTable id of the terrain cell at a point, or null where the grid has none. */
   areaAt(map: number, x: number, y: number): number | null;
   /** The zone an area is in: its top ParentAreaID. */
@@ -56,7 +66,9 @@ const USED: UsedColumns = {
   dungeon_access_template: "all",
   dungeon_access_requirements: "all",
   game_tele: "all",
-  creature_template: ["entry", "name", "rank"],
+  lfg_dungeon_template: "all",
+  creature_template: ["entry", "name", "rank", "maxlevel"],
+  item_template: ["entry", "name"],
 };
 
 const int32 = (u: number) => u | 0;
@@ -101,12 +113,15 @@ export function loadSources(core: string, client: string): Sources {
   const mapDbc = dbc(dbcDir, "Map");
   const md = dbc(dbcDir, "MapDifficulty");
   const at = dbc(dbcDir, "AreaTable");
+  const lfg = dbc(dbcDir, "LFGDungeons");
   const records = (d: Wdbc) => Array.from({ length: d.recordCount }, (_, r) => r);
 
   const parents = new Map(records(at).map((r) => [at.u32(r, 0), at.u32(r, 2)]));
   const players = new Map(records(md).map((r) => [`${md.u32(r, 1)}:${md.u32(r, 2)}`, md.u32(r, 21)]));
   const names = new Map(rows("creature_template").map((r) => [num(r, "entry"), str(r, "name")]));
   const ranks = new Map(rows("creature_template").map((r) => [num(r, "entry"), num(r, "rank")]));
+  const levels = new Map(rows("creature_template").map((r) => [num(r, "entry"), num(r, "maxlevel")]));
+  const items = new Map(rows("item_template").map((r) => [num(r, "entry"), str(r, "name")]));
 
   const grids = new Map<string, Grid | null>();
   const grid = (map: number, x: number, y: number) => {
@@ -144,8 +159,13 @@ export function loadSources(core: string, client: string): Sources {
     maps: new Map(records(mapDbc).map((r) => [mapDbc.u32(r, 0), { id: mapDbc.u32(r, 0), name: mapDbc.str(r, 5), instanceType: mapDbc.u32(r, 2), expansion: mapDbc.u32(r, 63) }])),
     maxPlayers: (map, difficulty) => players.get(`${map}:${difficulty}`) ?? null,
     tele: rows("game_tele").map((r) => ({ id: num(r, "id"), name: str(r, "name"), map: num(r, "map"), x: num(r, "position_x"), y: num(r, "position_y"), z: num(r, "position_z") })),
+    // LFGDungeons.dbc: ID, the name (enUS of 17 locale strings), MinLevel 18, MaxLevel 19, Target_level 20, MapID 23, Difficulty 24.
+    lfg: records(lfg).map((r) => ({ id: lfg.u32(r, 0), name: lfg.str(r, 1), map: int32(lfg.u32(r, 23)), difficulty: lfg.u32(r, 24), minLevel: lfg.u32(r, 18), maxLevel: lfg.u32(r, 19), targetLevel: lfg.u32(r, 20) })),
+    lfgEntrances: rows("lfg_dungeon_template").map((r) => ({ id: num(r, "dungeonId"), x: num(r, "position_x"), y: num(r, "position_y"), z: num(r, "position_z") })),
     creatureName: (entry) => names.get(entry) ?? null,
     creatureRank: (entry) => ranks.get(entry) ?? null,
+    creatureLevel: (entry) => levels.get(entry) ?? null,
+    itemName: (entry) => items.get(entry) ?? null,
     areaAt: (map, x, y) => {
       const { g, fx, fy } = grid(map, x, y);
       if (!g) return null;

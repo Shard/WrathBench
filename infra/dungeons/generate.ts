@@ -26,7 +26,7 @@ import { campaignDefinitionSchema } from "../../runner/src/campaign-def";
 import { dungeonByStaged, dungeonSchema } from "../../runner/src/dungeons";
 import { validateScenario } from "../fixtures/scenarios";
 import { DeriveError, derive, type Derived } from "./derive";
-import { HOMEBIND, OVERRIDES } from "./overrides";
+import { HOMEBINDS, OVERRIDES } from "./overrides";
 import { loadSources } from "./sources";
 
 const ROOT = join(import.meta.dir, "..", "..");
@@ -118,7 +118,7 @@ function main(argv: readonly string[]): number {
   const failures: string[] = [];
   for (const o of chosen) {
     try {
-      derived.push(derive(o, sources, HOMEBIND));
+      derived.push(derive(o, sources, HOMEBINDS));
     } catch (e) {
       if (!(e instanceof DeriveError)) throw e;
       failures.push(e.message);
@@ -147,7 +147,7 @@ function main(argv: readonly string[]): number {
     changed.push(f);
   }
   for (const d of derived) {
-    console.log(`${d.dungeon.id}: ${d.dungeon.name}, map ${d.dungeon.map}, ${d.dungeon.kind} of ${d.dungeon.size}, door ${d.dungeon.entrance.trigger}, way out ${d.dungeon.exit.trigger}, ${d.dungeon.bosses.length} bosses, end ${d.dungeon.end}, staged on ${d.dungeon.staged}`);
+    console.log(`${d.dungeon.id}: ${d.dungeon.name}, map ${d.dungeon.map}, ${d.dungeon.kind} of ${d.dungeon.size}, door ${d.dungeon.entrance.trigger}, way out ${d.dungeon.exit.trigger}, ${d.dungeon.bosses.length} bosses, end ${d.dungeon.end}, staged on ${d.dungeon.staged} at ${d.dungeon.level}`);
     for (const f of d.flags) console.log(`  - ${f}`);
   }
   if (args.check) {

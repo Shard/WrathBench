@@ -10,11 +10,13 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { BOSS_ENTRIES, DUNGEONS, bossName, dungeonById, dungeonByMap, dungeonByStaged, dungeonSchema, optionalOf, routeOf } from "../runner/src/dungeons";
+import { BOSS_ENTRIES, DUNGEONS, bossName, dungeonById, dungeonByMap, dungeonByStaged, dungeonSchema, dungeonsOnMap, optionalOf, routeOf } from "../runner/src/dungeons";
 import { TASK_EPISODE_IDS } from "../runner/src/episodes";
 import { taskDefinition } from "../runner/src/task-episodes";
 import { checkedIn, checkedInFiles } from "../runner/test/fixtures/campaigns";
 import { facing, insideTrigger } from "./dungeons/geometry";
+import { isBracketLevel } from "./fixtures/brackets";
+import { isPartyLevel } from "./fixtures/loadouts";
 import { checkStageRequest, groupKind } from "./fixtures/stage-party";
 import { DEADMINES_ENTRANCE_TRIGGER, ONYXIA_ENTRANCE_TRIGGER, SCENARIOS, isScenarioName, type Scenario } from "./fixtures/scenarios";
 import { PARTY_DUNGEONS, partyDungeon, smokeRequest, triggerVolume } from "./smoke/lib/party";
@@ -32,7 +34,8 @@ describe("the registry", () => {
     const all = DUNGEONS.flatMap((d) => d.bosses.map((b) => b.entry));
     expect(new Set(all).size).toBe(all.length);
     expect(BOSS_ENTRIES.size).toBe(all.length);
-    expect(new Set(DUNGEONS.map((d) => d.map)).size).toBe(DUNGEONS.length);
+    // A map may hold several entries (a wing each), never two with one end.
+    expect(new Set(DUNGEONS.map((d) => `${d.map}:${d.end}`)).size).toBe(DUNGEONS.length);
     expect(new Set(DUNGEONS.map((d) => d.staged)).size).toBe(DUNGEONS.length);
   });
 
@@ -49,6 +52,10 @@ describe("the registry", () => {
     expect(dungeonByMap(33)?.id).toBe("shadowfang-keep");
     expect(dungeonByMap(34)?.id).toBe("stockade");
     expect(dungeonByMap(0)).toBeNull();
+    // A map several wings share names none of them: the run's staged scenario does.
+    expect(dungeonByMap(189)).toBeNull();
+    expect(dungeonsOnMap(189).map((d) => d.id)).toEqual(["scarlet-monastery-graveyard", "scarlet-monastery-library", "scarlet-monastery-armory", "scarlet-monastery-cathedral"]);
+    expect(dungeonByStaged("tirisfal-library")?.id).toBe("scarlet-monastery-library");
     expect(dungeonByStaged("moonbrook-mine")?.id).toBe("deadmines");
     expect(dungeonByStaged("nowhere")).toBeNull();
     expect(bossName(4275)).toBe("Archmage Arugal");
@@ -147,5 +154,46 @@ describe("the other entries", () => {
     expect(dungeonByStaged("dustwallow-lair")?.id).toBe("onyxias-lair");
     const { id, ...at } = ONYXIA_ENTRANCE_TRIGGER;
     expect(ony.entrance).toEqual({ trigger: id, ...at });
+  });
+});
+
+describe("the classic and Burning Crusade entries", () => {
+  const below = DUNGEONS.filter((d) => d.level < 80 && !["deadmines", "shadowfang-keep", "stockade"].includes(d.id));
+
+  test("every one is a five-player dungeon staged at a supported level below 80, which its campaign starts at, on the five-member party naming no spec", () => {
+    expect(below.length).toBe(36);
+    for (const d of below) {
+      expect({ id: d.id, kind: d.kind, size: d.size, level: isPartyLevel(d.level) || isBracketLevel(d.level) }).toEqual({ id: d.id, kind: "dungeon", size: 5, level: true });
+      const def = checkedIn(`${d.id}@1`);
+      expect({ id: d.id, start: def.start, end: def.end, specs: def.party!.members.map((m) => m.spec ?? null) }).toEqual({ id: d.id, start: { staged: d.staged, level: d.level }, end: [{ kill: { entry: d.end } }], specs: [null, null, null, null, null] });
+    }
+  });
+
+  test("the wings: several entries on one map, each with its own door or end, found by its scenario and never by the map alone", () => {
+    const wings: Record<number, string[]> = {
+      189: ["scarlet-monastery-graveyard", "scarlet-monastery-library", "scarlet-monastery-armory", "scarlet-monastery-cathedral"],
+      229: ["lower-blackrock-spire", "upper-blackrock-spire"],
+      329: ["stratholme-main-gate", "stratholme-service-entrance"],
+      429: ["dire-maul-east", "dire-maul-west", "dire-maul-north"],
+    };
+    for (const [map, ids] of Object.entries(wings)) {
+      expect(dungeonsOnMap(Number(map)).map((d) => d.id)).toEqual(ids);
+      expect(dungeonByMap(Number(map))).toBeNull();
+      const on = ids.map((id) => dungeonById(id)!);
+      expect(new Set(on.map((d) => d.end)).size).toBe(ids.length);
+      for (const d of on) expect(dungeonByStaged(d.staged)?.id).toBe(d.id);
+    }
+    // The Scarlet Monastery's and Dire Maul's wings each have a door of their own; the Spire's halves share one.
+    expect(new Set(wings[189]!.map((id) => dungeonById(id)!.entrance.trigger)).size).toBe(4);
+    expect(new Set(wings[429]!.map((id) => dungeonById(id)!.entrance.trigger)).size).toBe(3);
+    expect(wings[229]!.map((id) => dungeonById(id)!.entrance.trigger)).toEqual([1468, 1468]);
+    expect(wings[329]!.map((id) => dungeonById(id)!.entrance.trigger)).toEqual([2216, 2214]);
+  });
+
+  test("Blackrock Depths: at 55, ending on the Emperor, the leader carrying the Shadowforge Key, on a six-hour clock", () => {
+    const brd = dungeonById("blackrock-depths")!;
+    expect(brd).toMatchObject({ map: 230, level: 55, end: 9019, staged: "blackrock-mountain-depths" });
+    expect((SCENARIOS["blackrock-mountain-depths"] as Scenario).keys).toEqual([11000]);
+    expect(checkedIn("blackrock-depths@1").budget.episodeMs).toBe(6 * 3_600_000);
   });
 });

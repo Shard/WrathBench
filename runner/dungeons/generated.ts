@@ -17,6 +17,42 @@ import obsidianSanctum from "./obsidian-sanctum.json";
 import trialOfTheCrusader from "./trial-of-the-crusader.json";
 import rubySanctum from "./ruby-sanctum.json";
 import icecrownCitadel from "./icecrown-citadel.json";
+import wailingCaverns from "./wailing-caverns.json";
+import blackfathomDeeps from "./blackfathom-deeps.json";
+import gnomeregan from "./gnomeregan.json";
+import razorfenKraul from "./razorfen-kraul.json";
+import scarletMonasteryGraveyard from "./scarlet-monastery-graveyard.json";
+import scarletMonasteryLibrary from "./scarlet-monastery-library.json";
+import scarletMonasteryArmory from "./scarlet-monastery-armory.json";
+import scarletMonasteryCathedral from "./scarlet-monastery-cathedral.json";
+import razorfenDowns from "./razorfen-downs.json";
+import uldaman from "./uldaman.json";
+import zulfarrak from "./zulfarrak.json";
+import maraudon from "./maraudon.json";
+import sunkenTemple from "./sunken-temple.json";
+import blackrockDepths from "./blackrock-depths.json";
+import lowerBlackrockSpire from "./lower-blackrock-spire.json";
+import upperBlackrockSpire from "./upper-blackrock-spire.json";
+import direMaulEast from "./dire-maul-east.json";
+import direMaulWest from "./dire-maul-west.json";
+import direMaulNorth from "./dire-maul-north.json";
+import scholomance from "./scholomance.json";
+import stratholmeMainGate from "./stratholme-main-gate.json";
+import stratholmeServiceEntrance from "./stratholme-service-entrance.json";
+import hellfireRamparts from "./hellfire-ramparts.json";
+import bloodFurnace from "./blood-furnace.json";
+import shatteredHalls from "./shattered-halls.json";
+import slavePens from "./slave-pens.json";
+import underbog from "./underbog.json";
+import steamvault from "./steamvault.json";
+import manaTombs from "./mana-tombs.json";
+import auchenaiCrypts from "./auchenai-crypts.json";
+import sethekkHalls from "./sethekk-halls.json";
+import shadowLabyrinth from "./shadow-labyrinth.json";
+import mechanar from "./mechanar.json";
+import botanica from "./botanica.json";
+import arcatraz from "./arcatraz.json";
+import magistersTerrace from "./magisters-terrace.json";
 
 export const GENERATED_DUNGEONS: readonly (readonly [string, unknown])[] = [
   ["utgarde-keep", utgardeKeep],
@@ -35,4 +71,40 @@ export const GENERATED_DUNGEONS: readonly (readonly [string, unknown])[] = [
   ["trial-of-the-crusader", trialOfTheCrusader],
   ["ruby-sanctum", rubySanctum],
   ["icecrown-citadel", icecrownCitadel],
+  ["wailing-caverns", wailingCaverns],
+  ["blackfathom-deeps", blackfathomDeeps],
+  ["gnomeregan", gnomeregan],
+  ["razorfen-kraul", razorfenKraul],
+  ["scarlet-monastery-graveyard", scarletMonasteryGraveyard],
+  ["scarlet-monastery-library", scarletMonasteryLibrary],
+  ["scarlet-monastery-armory", scarletMonasteryArmory],
+  ["scarlet-monastery-cathedral", scarletMonasteryCathedral],
+  ["razorfen-downs", razorfenDowns],
+  ["uldaman", uldaman],
+  ["zulfarrak", zulfarrak],
+  ["maraudon", maraudon],
+  ["sunken-temple", sunkenTemple],
+  ["blackrock-depths", blackrockDepths],
+  ["lower-blackrock-spire", lowerBlackrockSpire],
+  ["upper-blackrock-spire", upperBlackrockSpire],
+  ["dire-maul-east", direMaulEast],
+  ["dire-maul-west", direMaulWest],
+  ["dire-maul-north", direMaulNorth],
+  ["scholomance", scholomance],
+  ["stratholme-main-gate", stratholmeMainGate],
+  ["stratholme-service-entrance", stratholmeServiceEntrance],
+  ["hellfire-ramparts", hellfireRamparts],
+  ["blood-furnace", bloodFurnace],
+  ["shattered-halls", shatteredHalls],
+  ["slave-pens", slavePens],
+  ["underbog", underbog],
+  ["steamvault", steamvault],
+  ["mana-tombs", manaTombs],
+  ["auchenai-crypts", auchenaiCrypts],
+  ["sethekk-halls", sethekkHalls],
+  ["shadow-labyrinth", shadowLabyrinth],
+  ["mechanar", mechanar],
+  ["botanica", botanica],
+  ["arcatraz", arcatraz],
+  ["magisters-terrace", magistersTerrace],
 ];
