@@ -1617,7 +1617,7 @@ export default function MapPage() {
       ctx.lineWidth = 2;
       ctx.strokeStyle = pin.dead ? theme.dim : theme.fg;
       ctx.stroke();
-      if (bar !== null) drawRing(ctx, p.sx, p.sy, r - 1, { f: bar.hp / 100, down: false });
+      if (bar !== null) drawRing(ctx, p.sx, p.sy, r - 1, { f: bar.hp === null ? null : bar.hp / 100, down: false });
     } else {
       // Over the pips and above the dot: the tank stands on the boss, and its name goes to the right.
       ctx.font = NEARBY_MARK_FONT;
@@ -2857,7 +2857,14 @@ export default function MapPage() {
         </div>
         <Show when={bossBar()}>
           {(b) => (
-            <div class="card map-boss" title="the boss being fought, its health as the characters' own targets read it">
+            <div
+              class="card map-boss"
+              title={
+                b().hp === null
+                  ? "the boss being fought, from the party's combat; no health reading, since no character targeted it"
+                  : "the boss being fought, its health as the characters' own targets read it"
+              }
+            >
               <div class="map-boss-head">
                 <span class="map-boss-name">{b().name}</span>
                 <span class="mono dim">
@@ -2865,9 +2872,9 @@ export default function MapPage() {
                 </span>
                 <Show when={b().result}>{(r) => <span class={`map-boss-result ${r().kind}`}>{r().text}</span>}</Show>
               </div>
-              <div class="bar hp" classList={{ dead: b().result?.kind === "kill" }}>
-                <div class="bar-fill" style={{ width: `${b().hp}%` }} />
-                <span class="bar-text">{b().hp}%</span>
+              <div class="bar hp" classList={{ dead: b().result?.kind === "kill", unobserved: b().hp === null }}>
+                <div class="bar-fill" style={{ width: `${b().hp ?? 0}%` }} />
+                <span class="bar-text">{b().hp === null ? "—" : `${b().hp}%`}</span>
               </div>
             </div>
           )}

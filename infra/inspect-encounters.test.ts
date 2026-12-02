@@ -68,7 +68,40 @@ async function writeRun(runsDir: string, runId: string): Promise<void> {
   await writeCharacter(run, "Healfixture", "102", [state(10, { combat: true }), state(44, { hp: 0, dead: true, combat: false }), state(200, { dead: false, hp: 200 }), state(300, { combat: true }), state(342, { combat: false })], [entered, kill(340)]);
 }
 
+/** A run whose characters never set a target (a program casting by guid): a party wipe, then a kill. */
+async function writeUntargetedRun(runsDir: string, runId: string): Promise<void> {
+  const run = join(runsDir, runId);
+  const rows = (downAt: number): TraceRow[] => [
+    state(10, { combat: true }),
+    state(downAt, { hp: 0, dead: true, combat: false }),
+    state(200, { dead: false, hp: 200 }),
+    state(300, { combat: true }),
+    state(372, { combat: false }),
+  ];
+  await writeCharacter(run, "Tankfixture", "101", rows(50), [entered, kill(370)]);
+  await writeCharacter(run, "Healfixture", "102", rows(44), [entered, kill(370)]);
+}
+
 describe("inspect encounters", () => {
+  test("a run with no target rows: the kill pulled where the combat began, the wipe a party wipe", async () => {
+    const runsDir = tmp("wb-inspect-encounters-");
+    await writeUntargetedRun(runsDir, "fixture-untargeted");
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (...a: unknown[]): void => void lines.push(a.join(" "));
+    try {
+      expect(await main(["fixture-untargeted", "--runs-dir", runsDir])).toBe(0);
+    } finally {
+      console.log = log;
+    }
+    expect(lines.slice(2)).toEqual([
+      `${BOSS.name.padEnd(22)} 1 pull(s): 1 kill, 0 wipe, 0 reset, 0 open · lowest 0%`,
+      `2030-01-02T12:05:00Z  ${BOSS.name.padEnd(22)} pull  1  kill           1m10s  no health read, pull from combat`,
+      "2030-01-02T12:00:50Z  party wipe             no boss read: trash, or a boss nobody targeted",
+    ]);
+  });
+
+
   test("a fan-out run's characters together: a wipe, then the kill", async () => {
     const runsDir = tmp("wb-inspect-encounters-");
     await writeRun(runsDir, "fixture-raid");

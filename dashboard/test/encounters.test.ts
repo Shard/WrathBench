@@ -73,6 +73,14 @@ describe("bossBarAt", () => {
     const lone: Encounter = { entry: BOSS, attempt: 1, pull: at(10), end: at(10), outcome: "kill", low: 0, hp: [[at(10), 0]], down: 0, members: 5 };
     expect(bossBarAt([lone], at(12))).toBeNull();
   });
+
+  test("a kill nobody's target read: the bar for the fight's length with no health, then the kill", () => {
+    const unread: Encounter = { entry: BOSS, attempt: 1, pull: at(10), end: at(65), outcome: "kill", low: 0, hp: [[at(65), 0]], down: 0, members: 5 };
+    expect(bossBarAt([unread], at(30))).toEqual({ entry: BOSS, name: NAME, hp: null, pull: null, elapsedMs: 20_000, result: null });
+    expect(bossBarAt([unread], at(70))).toMatchObject({ hp: 0, elapsedMs: 55_000, result: { kind: "kill", text: "killed" } });
+    // No place was read either: no pin.
+    expect(bossPinAt([unread], at(30))).toBeNull();
+  });
 });
 
 describe("liveBossBar", () => {

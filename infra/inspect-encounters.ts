@@ -1,8 +1,9 @@
 /**
  * `bun wb inspect encounters <run-id>`: a run's boss encounters as the run
  * view derives them (`viewer/encounters.ts`): each pull of a registered boss,
- * how it ended and the lowest health the boss was read at. One character's
- * for a single-character run, every character's together for a fan-out run.
+ * how it ended and the lowest health the boss was read at, then each party
+ * wipe no encounter ends on. One character's for a single-character run,
+ * every character's together for a fan-out run.
  *
  * Read-only: the session records' trace and events, through the same handles
  * the viewer reads them by. The runs directory is `--runs-dir`, else
@@ -12,9 +13,10 @@
 
 import { join } from "node:path";
 import { bossName } from "../runner/src/dungeons";
-import { encountersOf, type Encounter, type FightTrack } from "../viewer/encounters";
+import { encountersOf, healthRead, partyWipesOf, type Encounter, type FightTrack } from "../viewer/encounters";
 import { fightTrackOf } from "../viewer/fight-read";
 import { fanoutSession, fanoutSessions, isFanoutRun, runSession } from "../viewer/runs-source";
+import { bossLessWipes } from "../viewer/timeline-marks";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 
@@ -25,13 +27,15 @@ function clock(ms: number): string {
   return `${h > 0 ? `${h}h` : ""}${String(m).padStart(h > 0 ? 2 : 1, "0")}m${String(s % 60).padStart(2, "0")}s`;
 }
 
-/** One encounter, one line. */
+const iso = (ms: number): string => new Date(ms).toISOString().slice(0, 19) + "Z";
+
+/** One encounter, one line; a kill nobody's target read says its pull is the party's combat. */
 export function formatEncounter(e: Encounter): string {
   const name = bossName(e.entry) ?? `entry ${e.entry}`;
-  const at = new Date(e.pull).toISOString().slice(0, 19) + "Z";
   const how = e.outcome === null ? "open" : e.outcome === "kill" ? "kill" : `${e.outcome} at ${e.low}%`;
   const took = e.end === null ? "" : `  ${clock(e.end - e.pull)}`;
-  return `${at}  ${name.padEnd(22)} pull ${String(e.attempt).padStart(2)}  ${how.padEnd(13)}${took}${e.outcome === null || e.outcome === "kill" ? "" : `  ${e.down}/${e.members} down`}`;
+  const unread = healthRead(e) ? "" : e.pull === e.end ? "  no health read, no combat seen" : "  no health read, pull from combat";
+  return `${iso(e.pull)}  ${name.padEnd(22)} pull ${String(e.attempt).padStart(2)}  ${how.padEnd(13)}${took}${e.outcome === null || e.outcome === "kill" ? "" : `  ${e.down}/${e.members} down`}${unread}`;
 }
 
 /** A run's fight tracks, one per character with a record. */
@@ -59,7 +63,7 @@ export async function main(argv: string[] = Bun.argv.slice(2)): Promise<number> 
   const tracks = await fightTracksOfRun(runsDir, runId);
   const encounters = encountersOf(tracks.map((t) => t.fight));
   if (argv.includes("--json")) {
-    console.log(JSON.stringify(encounters.map(({ hp: _hp, ...e }) => ({ ...e, name: bossName(e.entry) }))));
+    console.log(JSON.stringify(encounters.map((e) => { const { hp: _hp, ...rest } = e; return { ...rest, name: bossName(e.entry), healthRead: healthRead(e) }; })));
     return 0;
   }
   const withFight = tracks.filter((t) => t.fight !== null).length;
@@ -74,6 +78,8 @@ export async function main(argv: string[] = Bun.argv.slice(2)): Promise<number> 
   }
   if (encounters.length === 0) console.log("no boss encounter");
   for (const e of encounters) console.log(formatEncounter(e));
+  // A wipe at a boss nobody targeted is no encounter: the record says the party fell, not to whom.
+  for (const ts of bossLessWipes(encounters, partyWipesOf(tracks.map((t) => t.fight)))) console.log(`${iso(ts)}  party wipe             no boss read: trash, or a boss nobody targeted`);
   return 0;
 }
 

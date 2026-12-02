@@ -177,12 +177,17 @@ export function withEncounters(
     if (e.outcome === "kill") out.push({ ts: e.end, kind: "boss", role: "chapter", label: `${who(e)} killed${n}` });
     else out.push({ ts: e.end, kind: "wipe", role: "event", label: `${who(e)}${n} · ${lostLabel(e)}` });
   }
-  const lost = encounters.filter((e) => e.end !== null && e.outcome !== "kill").map((e) => e.end!);
-  for (const ts of wipes) {
-    if (lost.some((end) => Math.abs(end - ts) <= 120_000)) continue;
-    out.push({ ts, kind: "wipe", role: "event", label: "party wipe" });
-  }
+  for (const ts of bossLessWipes(encounters, wipes)) out.push({ ts, kind: "wipe", role: "event", label: "party wipe" });
   return { marks: sortMarks(out), attempts };
+}
+
+/**
+ * The party wipes (`partyWipesOf`) no lost encounter ends on: trash, or a boss
+ * nobody targeted, which the record cannot name.
+ */
+export function bossLessWipes(encounters: readonly Encounter[], wipes: readonly number[]): number[] {
+  const lost = encounters.filter((e) => e.end !== null && e.outcome !== "kill").map((e) => e.end!);
+  return wipes.filter((ts) => !lost.some((end) => Math.abs(end - ts) <= 120_000));
 }
 
 /** The level a run began on: its level marks' word, else its first state sample's. */

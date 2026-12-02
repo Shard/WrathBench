@@ -38,8 +38,9 @@ page threw or a state was not reached.
 | `map-party-wipe` | the same party just after its wipe: every pip crossed, the result on the bar |
 | `map-party-second` | the pull after it: the route drawn from the wipe on, the bar's pull count |
 | `map-raid-fight`, `map-raid-wipe` | private only: a ten-character fan-out raid stacked on one spot, its pips shrunk where they stand (fanned out only with the reader's spread setting on) |
+| `map-untargeted-fight`, `map-untargeted-kill` | private only: the party's fight with nobody's target on the boss, the bar from its combat with no health, then the kill |
 
-`rig.party` and `rig.raid` carry those runs' ids and moments for a script.
+`rig.party`, `rig.raid` and `rig.untargeted` carry those runs' ids and moments for a script.
 
 The rig is self-contained (`infra/dashboard-shots.ts`; `dashboard/README.md`,
 "Screenshots", says what it stands up): invented fixture runs, or copies of

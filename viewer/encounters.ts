@@ -18,6 +18,12 @@
  *   restatement at a segment's head is never one, so a target held since the
  *   last attempt pulls nothing.
  * - A **kill** is the boss's kill line, which every member in range is told.
+ * - A kill with no pull before it (nobody's target read the boss below full:
+ *   a program that casts by guid never sets one) began where the party's
+ *   **combat** that the kill ended began: the first member alive and in
+ *   combat after a quiet of `QUIET_MS`, or the last encounter's end where
+ *   that is later. It has no health reading but the kill's. A kill outside
+ *   any combat the record saw stands alone, at its own time.
  * - Otherwise the attempt is over once no member is both alive and in combat
  *   for `QUIET_MS`, or at once when the boss reads full health again: a
  *   **wipe** when at least half the members whose state is known were down,
@@ -25,7 +31,9 @@
  *   fight by a few seconds, and one who ran out does not undo it), a **reset**
  *   when the party walked away.
  * - A **party wipe** (`partyWipesOf`) is every member down at once, boss or no
- *   boss: a pack of trash ends an attempt as surely.
+ *   boss: a pack of trash ends an attempt as surely. A lost attempt at a boss
+ *   nobody targeted is only this: the record says the party fell, not to
+ *   whom, so no encounter is made of it.
  *
  * No phases: a boss's phases are thresholds this repository would have to
  * state from game knowledge. The lowest health an attempt reached says how
@@ -88,7 +96,7 @@ export interface Encounter {
   outcome: EncounterOutcome | null;
   /** The lowest health the boss was read at, in percent; 0 on a kill. */
   low: number;
-  /** `[ts, health %]`, at each change, from the pull. */
+  /** `[ts, health %]`, at each change, from the pull; only the kill's 0 where nobody's target read the boss. */
   hp: [number, number][];
   /** How many members were down when it ended, of how many whose state was known. */
   down: number;
@@ -198,6 +206,8 @@ export function encountersOf(tracks: readonly (FightTrack | null | undefined)[])
   const bits = new Map<number, number>();
   /** Since when nobody was alive and in combat, and how many were down and known then. */
   let quiet: { since: number; down: number; known: number } | null = null;
+  /** The party's latest stretch of combat: from when some member was alive and in combat after a quiet of `QUIET_MS`, to when it went quiet (null while it lasts). */
+  let spell: { from: number; to: number | null } | null = null;
 
   const engaged = (): boolean => {
     for (const b of bits.values()) if ((b & FIGHT_COMBAT) !== 0 && (b & FIGHT_DOWN) === 0) return true;
@@ -244,6 +254,11 @@ export function encountersOf(tracks: readonly (FightTrack | null | undefined)[])
         if (wiped(now)) e.outcome = "wipe";
       }
       soft = soft.filter((e) => m.ts - e.end! <= LAST_DOWN_MS);
+      if (engaged()) {
+        // A flag dropped for less than the quiet that ends an attempt is the same fight.
+        if (spell === null || (spell.to !== null && m.ts - spell.to >= QUIET_MS)) spell = { from: m.ts, to: null };
+        else spell.to = null;
+      } else if (spell !== null && spell.to === null) spell.to = m.ts;
       if (engaged()) quiet = null;
       else if (quiet === null) quiet = { since: m.ts, ...tally() };
       // Later deaths in the same quiet spell still count: the last member down is what makes it a wipe.
@@ -287,8 +302,11 @@ export function encountersOf(tracks: readonly (FightTrack | null | undefined)[])
         continue;
       }
     }
-    // A kill nobody's target ever read below full: the kill alone, at its own time.
-    const lone = begin(m.entry, m.ts, null);
+    // A kill nobody's target ever read below full: pulled where the combat it ended began,
+    // and never before the last encounter ended; with no such combat, the kill alone.
+    const fought = spell !== null && (spell.to === null || m.ts - spell.to <= LATE_KILL_MS) ? spell.from : m.ts;
+    const after = out.reduce((t, x) => (x.end !== null && x.end <= m.ts ? Math.max(t, x.end) : t), fought);
+    const lone = begin(m.entry, after, null);
     lone.hp.push([m.ts, 0]);
     lone.low = 0;
     close(lone, m.ts, "kill", tally());
@@ -316,14 +334,23 @@ export function lastEndedAt(encounters: readonly Encounter[], ts: number): Encou
   return best;
 }
 
-/** The boss's health at `ts` within an encounter: its last reading by then, in percent. */
-export function bossHealthAt(e: Encounter, ts: number): number {
-  let hp = e.hp[0]?.[1] ?? 100;
+/**
+ * The boss's health at `ts` within an encounter: its last reading by then, in
+ * percent; null before any, which is the whole fight where nobody's target
+ * read the boss (a pulled encounter's first reading is its pull).
+ */
+export function bossHealthAt(e: Encounter, ts: number): number | null {
+  let hp: number | null = null;
   for (const [t, v] of e.hp) {
     if (t > ts) break;
     hp = v;
   }
   return hp;
+}
+
+/** Whether the boss's health was read before an encounter ended: false for a kill nobody's target saw. */
+export function healthRead(e: Encounter): boolean {
+  return e.hp.some(([t]) => e.end === null || t < e.end);
 }
 
 /**
