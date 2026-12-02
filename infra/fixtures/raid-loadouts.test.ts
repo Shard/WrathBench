@@ -39,6 +39,7 @@ import {
   type RaidGearLine,
   type RaidLoadout,
 } from "./raid-loadouts";
+import { SKILL_RIDING, kitKeySpells, ridingKit, ridingKitProblems } from "./riding";
 import { ONYXIA_STAGING_SPOTS, SCENARIOS, THERAMORE_BIND, validateScenario } from "./scenarios";
 
 const ALL = RAID_LOADOUT_IDS.map((id) => RAID_LOADOUTS[id]);
@@ -296,13 +297,35 @@ describe("a raid member's scenario", () => {
     expect(s.level).toBe(80);
     expect(s.position).toMatchObject({ map: 1, x: ONYXIA_STAGING_SPOTS[9]!.x, y: ONYXIA_STAGING_SPOTS[9]!.y });
     expect(s.homebind).toEqual(THERAMORE_BIND);
-    expect(s.spells).toEqual([71, 100, 355, 2458, 7386, 47488]);
+    // The trainer's and the quests' spells, and the riding kit: four ranks, the Swift Brown Steed, the Swift Blue Gryphon, Cold Weather Flying.
+    expect(s.spells).toEqual([71, 100, 355, 2458, 7386, 23229, 32242, 33388, 33391, 34090, 34091, 47488, 54197]);
     expect(s.talents).toHaveLength(tank.talents.length);
     const rendered = buildStatements(7, s).map(renderStatement);
     expect(rendered).toContain("UPDATE character_skills SET value = 400, max = 400 WHERE guid = 7 AND max > 1 AND max < 300");
-    // A paladin's Judgement entry teaches its two spells; the mounts are never learned.
+    // A paladin's Judgement entry teaches its two spells; its class mounts are never learned, the kit's vendor ones are (a Dwarf's ram).
     const pala = partyScenario(RAID_LOADOUTS.holypaladin as Loadout, [10321, 13820, 20217], SCENARIOS["dustwallow-lair"], RAID_LEVEL, 4);
-    expect(pala.spells).toEqual([5502, 7328, 20217, 20271, 21084]);
+    expect(pala.spells).toEqual([5502, 7328, 20217, 20271, 21084, 23238, 32242, 33388, 33391, 34090, 34091, 54197]);
+  });
+
+  test("every member rides as a level-80 character does: riding 300 written after the cap, the ranks, Cold Weather Flying and two mounts as learned spells", () => {
+    for (const l of ALL) {
+      expect([l.id, l.riding]).toEqual([l.id, ridingKit(RAID_LEVEL, l.race)!]);
+      expect([l.id, ridingKitProblems(l.riding, RAID_LEVEL, l.race)]).toEqual([l.id, []]);
+    }
+    expect(kitKeySpells(RAID_LOADOUTS.protwarrior.riding)).toEqual([34091, 54197, 23229, 32242]);
+    expect(kitKeySpells(RAID_LOADOUTS.protpaladin.riding)).toEqual([34091, 54197, 23238, 32242]);
+    const s = partyScenario(RAID_LOADOUTS.frostmage as Loadout, [], SCENARIOS["dustwallow-lair"], RAID_LEVEL, 0);
+    validateScenario(s);
+    expect(s.riding).toBe(300);
+    const rendered = buildStatements(7, s).map(renderStatement);
+    for (const spell of [33388, 33391, 34090, 34091, 54197, 23229, 32242]) expect(rendered).toContain(`INSERT IGNORE INTO character_spell (guid, spell, specMask) VALUES (7, ${spell}, 255)`);
+    const row = rendered.indexOf(`REPLACE INTO character_skills (guid, skill, value, max) VALUES (7, ${SKILL_RIDING}, 300, 300)`);
+    expect(row).toBeGreaterThan(rendered.findIndex((x) => x.startsWith("UPDATE character_skills")));
+    // A loadout whose kit drops Cold Weather Flying's level or a mount's riding is refused.
+    const frost = RAID_LOADOUTS.frostmage as Loadout;
+    expect(validateLoadout({ ...frost, riding: undefined }, RAID_LEVEL).join()).toMatch(/carries no riding kit/);
+    expect(ridingKitProblems(ridingKit(RAID_LEVEL, 1), 75, 1).join()).toMatch(/Cold Weather Flying \(54197\) needs level 77/);
+    expect(validateLoadout({ ...frost, riding: { ...frost.riding!, ground: { spell: 23238, name: "Swift Brown Ram" } } }, RAID_LEVEL).join()).toMatch(/mount 23238 is not race 1's ground mount/);
   });
 
   test("its spellbook talents are also written as the character_spell rows LearnTalent leaves, at the active spec's mask", () => {

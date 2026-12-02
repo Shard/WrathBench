@@ -146,6 +146,13 @@ export type Scenario = {
    */
   skills?: number[];
   /**
+   * The riding skill (SkillLine.dbc 762), value and max, as its top trained
+   * rank leaves it (75 a rank: 225 Expert, 300 Artisan): a `character_skills`
+   * row written after the `maxSkills` cap, which would raise a row below 300
+   * to the level's. Its rank spells go in `spells` (`riding.ts`).
+   */
+  riding?: number;
+  /**
    * Item ids the party's leader carries in, one each: a key a door on a
    * dungeon's route asks for, as a player who had been there holds it
    * (`infra/dungeons/overrides.ts` says which and why). The party stager
@@ -1061,6 +1068,7 @@ export function validateScenario(scenario: Scenario): void {
     `glyphs must be ${GLYPH_SLOTS} GlyphProperties.dbc ids (0 for an empty slot)`,
   );
   assert(scenario.skills === undefined || (isIdList(scenario.skills) && new Set(scenario.skills).size === scenario.skills.length), "skills must be distinct positive SkillLine.dbc ids");
+  assert(scenario.riding === undefined || [75, 150, 225, 300].includes(scenario.riding), "riding must be a trained rank's value: 75, 150, 225 or 300");
   assert(scenario.keys === undefined || (isIdList(scenario.keys) && new Set(scenario.keys).size === scenario.keys.length), "keys must be distinct positive item ids");
 }
 
