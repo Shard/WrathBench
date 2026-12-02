@@ -28,6 +28,7 @@ import {
   bagsFirst,
   checkStageRequest,
   convertToRaid,
+  deathOf,
   defaultStageRequest,
   groupKind,
   maxMembers,
@@ -503,5 +504,14 @@ describe("raid staging's own steps", () => {
   test("a module without the opcode on its allowlist ends the step with the reason; a convert the server ignores times out naming why", async () => {
     await expect(convertToRaid(fakeLeader("refused"), { timeoutMs: 100, pollMs: 5 })).rejects.toThrow(/the module refused CMSG_GROUP_RAID_CONVERT \(not on its raw allowlist\)/);
     await expect(convertToRaid(fakeLeader("ignored"), { timeoutMs: 50, pollMs: 5 })).rejects.toThrow(/still not a raid/);
+  });
+});
+
+describe("a member that died while staged", () => {
+  test("is a ghost, a body at no health, or a corpse; a living member with none is alive", () => {
+    expect(deathOf({ playerFlags: 0, health: 1200 }, null)).toBeNull();
+    expect(deathOf({ playerFlags: 0x10 | 0x8, health: 1 }, { posX: -5166.31, posY: 924.6, posZ: 257.6, mapId: 0 })).toBe("a ghost, its corpse on map 0 at (-5166.3, 924.6, 257.6)");
+    expect(deathOf({ playerFlags: 0, health: 0 }, null)).toBe("dead");
+    expect(deathOf({ playerFlags: 0, health: 900 }, { posX: 1, posY: 2, posZ: 3, mapId: 1 })).toBe("alive with a corpse, its corpse on map 1 at (1.0, 2.0, 3.0)");
   });
 });

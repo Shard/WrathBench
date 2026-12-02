@@ -70,6 +70,11 @@ export type DungeonOverride = {
    * the instance lands near its door: a point on the door's map the floor
    * search starts from, and the trigger that leads out (`exit`).
    */
+  /**
+   * Why the staging spots may stand within reach of a hostile creature (`hostiles.ts`): the generator then places
+   * them without the clearance, and the hostile check lists the scenario as accepted rather than failing it.
+   */
+  hostiles?: string;
   anchor?: { x: number; y: number; z: number; exit: number; why: string };
   /** Items the leader carries in, one each: a key a door on the route asks for, as a player who had been there holds it. */
   keys?: readonly { item: number; why: string }[];
