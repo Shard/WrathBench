@@ -1989,6 +1989,13 @@ An arm that measures the CLI's own window says `--compact-window auto`. An arm
 pinned to an image built before the default runs that image's runner, which
 has none.
 
+An arm that sets `--wake-on-result true` (a wake raised while the model is
+awake rides its next tool result; `runner/README.md`, the program loop) may
+be assigned only roster entries on the claude-code or codex driver, on the
+program loop: any other pair is refused before it launches. Read its runs
+with `bun wb inspect requests`, whose `wakes on results` row counts those
+blocks apart from the sleeps.
+
 Every pair of an assignment whose roster entry the fleet refuses (an unknown
 key, a base no credential provider serves, a pinned credential that cannot
 carry it) is refused too: the campaign sweeps

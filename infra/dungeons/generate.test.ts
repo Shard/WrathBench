@@ -240,6 +240,13 @@ describe("below 80", () => {
     refuses(/key 9002 is not in item_template/, { ...o, keys: [{ item: 9002, why: "x" }] }, far);
   });
 
+  test("a later version where the override names one, its why a sentence of the note", () => {
+    expect(derive(OVERRIDE, tbc(), HOMEBINDS).campaign.version).toBe(1);
+    const d = derive({ ...OVERRIDE, version: { version: 2, why: "test-vault@1's one attempt is spent" } }, tbc(), HOMEBINDS);
+    expect(d.campaign.version).toBe(2);
+    expect(d.campaign.note).toContain(" Version 2: test-vault@1's one attempt is spent. Not published:");
+  });
+
   const refuses = (why: RegExp, o: DungeonOverride, s: Sources) => expect(() => derive(o, s, HOMEBINDS)).toThrow(why);
 });
 
@@ -255,7 +262,8 @@ describe("the committed output is the generator's", () => {
       expect({ map: d.map, staged: d.staged, staged_level: STAGING_LEVELS.includes(d.level) }).toEqual({ map: o.map, staged: o.staged, staged_level: true });
       const scenario = SCENARIOS[o.staged as keyof typeof SCENARIOS] as Scenario;
       expect(scenario.partySpots).toHaveLength(d.kind === "raid" ? 10 : 5);
-      const def = checkedIn(`${o.id}@1`);
+      // The version the override names is the one the generator writes; an earlier one stays as it was written.
+      const def = checkedIn(`${o.id}@${o.version?.version ?? 1}`);
       expect(campaignDefinitionSchema.safeParse(def).success).toBe(true);
       const group = d.kind === "raid" ? "raid" : "party";
       const text = renderText(group, group === "raid" ? RAID10_MEMBERS : d.level === 80 ? PARTY80_MEMBERS : PARTY_MEMBERS, {

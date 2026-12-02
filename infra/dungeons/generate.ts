@@ -3,7 +3,8 @@
  * updates) and the client's DBC and terrain grid, write each instance in
  * `overrides.ts` as a registry entry (`runner/dungeons/<id>.json`), the
  * scenario that stages its party (`infra/fixtures/scenarios/<staged>.json`)
- * and its probe definition from the one template (`runner/campaigns/<id>@1.json`),
+ * and its probe definition from the one template (`runner/campaigns/<id>@<v>.json`,
+ * version 1 unless its override names another),
  * plus the two static indexes that load them (`runner/dungeons/generated.ts`,
  * `infra/fixtures/dungeon-scenarios.ts`). Run by hand, never in the suite:
  *
@@ -18,7 +19,7 @@
  * instance before it writes any file, and an instance it cannot derive fails
  * the whole run with the reason. A campaign file already on disk is never
  * rewritten with other content: a published version is never edited, so a
- * change to one is a new version, which its override would have to name.
+ * change to one is a new version, which its override names (`version`).
  *
  * The entry check (`entry-check.ts`) follows, on the server's navmesh, the one
  * plain move of the entrance trigger's centre each staged member makes (the

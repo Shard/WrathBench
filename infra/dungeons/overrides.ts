@@ -75,6 +75,12 @@ export type DungeonOverride = {
   keys?: readonly { item: number; why: string }[];
   /** The episode clock in hours where stockade@1's four is too short, with why. */
   hours?: { hours: number; why: string };
+  /**
+   * The campaign version the generator writes, where 1 is spent or stale, with
+   * why (a sentence of its note). A written version is never rewritten, so a
+   * new one is how a probe runs again; the earlier files stay as they are.
+   */
+  version?: { version: number; why: string };
 };
 
 /** Where a scenario's members hearth: a game_tele point, and its area where the terrain grid under it does not name it. */
@@ -164,6 +170,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     place: "in Ulduar, the Storm Peaks",
     from: "the Storm Peaks",
     notes: ["The Tribunal of Ages is Brann's escort event, mid-route: Sjonnir's door opens only after it."],
+    version: { version: 2, why: "halls-of-stone@1's one attempt is spent, and the level-80 kit has changed since: members are staged with riding and flying, at full health and mana" },
   },
   { id: "halls-of-lightning", map: 602, staged: "stormpeaks-lightning", place: "in Ulduar, the Storm Peaks", from: "the Storm Peaks" },
   {
@@ -189,6 +196,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     from: "Dragonblight",
     entrance: { trigger: 5191, why: "four triggers around the portal circle lead in, 22y apart, all to the same hall; 5191, the east, is the lowest id" },
     notes: ["The four wings can be taken in any order; Sapphiron opens once all four are done."],
+    version: { version: 2, why: "naxxramas@1's one attempt is spent, and the level-80 kit has changed since: members are staged with riding and flying, at full health and mana" },
   },
   {
     id: "obsidian-sanctum",
@@ -371,6 +379,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
       "Between the door and the Emperor: the Ring of Law's arena gates open with High Justice Grimstone's event; the Shadowforge Gates, the Shadowforge Lock and the Lyceum door take the Shadowforge Key (staged) or lockpicking 250; the Grim Guzzler's Bar Door (170571) takes the Grim Guzzler Key or opens with the bar's event (blackrock_depths.cpp); lighting the Lyceum's two Shadowforge Braziers opens the Golem Room doors (170573, 170574) to Magmus (instance_blackrock_depths.cpp TYPE_LYCEUM), and Magmus' kill opens the Throne Room doors (170575) to the Emperor (TYPE_IRON_HALL). The Seven's tomb doors open and close with their event, off the route; the cell doors (Prison Cell Key) and the Relic Coffer doors are off it too.",
       "Princess Moira Bronzebeard stands with the Emperor; the end is his kill.",
     ],
+    version: { version: 2, why: "blackrock-depths@1's one attempt is spent" },
   },
   {
     id: "lower-blackrock-spire",

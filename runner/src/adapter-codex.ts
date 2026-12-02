@@ -854,6 +854,8 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
           onRoutinesShown: () => programWake.routinesShown(program.routines()),
           // What a result carries of the routines' refusals, and of a death, is delivered (`ProgramWake.hintsDelivered`).
           onHintsDelivered: (hints) => programWake.hintsDelivered(hints),
+          // A probe arm (`RunConfig.wakeOnResult`): a wake raised while the model is awake rides its next tool result.
+          ...(config.wakeOnResult === true ? { resultWake: programWake.resultWakeOf(program, () => turn, () => pendingNotices, () => o.sandbox.drainNotices()) } : {}),
           ...(programPrompt?.yield === true
             ? {
                 // The block is this call's result, in the thread: the next turn's message does not repeat it.
