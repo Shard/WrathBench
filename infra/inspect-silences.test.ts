@@ -54,7 +54,7 @@ const DEAD: Record<string, unknown> = {
   after: "tool_result:run_snippet",
   endedBy: { kind: "tool_call", name: "run_snippet", call: 3 },
   retries: 0,
-  rollout: { counts: 1, firstCountMs: 301_000, resent: 1, outputTokens: 640, reasoningTokens: 512, cliTools: {} },
+  rollout: { counts: 1, firstCountMs: 301_000, resent: 1, resentAtMs: [301_000], compactions: 0, outputTokens: 640, reasoningTokens: 512, cliTools: {} },
 };
 const THOUGHT: Record<string, unknown> = {
   t: "model_silence",
@@ -120,7 +120,7 @@ describe("inspect trajectory", () => {
       const lines = r.out.filter((l) => l.includes("model_silence"));
       expect(lines).toHaveLength(2);
       expect(lines[0]).toContain("t2 6m43s silent from");
-      expect(lines[0]).toContain("after tool_result:run_snippet, ended by tool_call run_snippet #3 · retries 0 · rollout: 1 count(s) in it, 1 resent unchanged, output +640 (reasoning +512)");
+      expect(lines[0]).toContain("after tool_result:run_snippet, ended by tool_call run_snippet #3 · retries 0 · rollout: 1 count(s) in it, 1 resent unchanged (5m01s in), output +640 (reasoning +512)");
       expect(lines[1]).toContain("t3 2m30s silent from");
       expect(lines[1]).toContain("after request, ended by output agent_message · retries 0 · rollout unread: rollout file not found");
     }
@@ -132,7 +132,9 @@ describe("inspect trajectory", () => {
   });
 
   test("the CLI's own tools are named", () => {
-    expect(silenceItemLine({ ...DEAD, rollout: { counts: 0, resent: 0, outputTokens: null, reasoningTokens: null, cliTools: { wait: 2 } } })).toContain("output ? (reasoning ?), CLI tools wait 2");
+    expect(silenceItemLine({ ...DEAD, rollout: { counts: 0, resent: 0, resentAtMs: [], compactions: 1, outputTokens: null, reasoningTokens: null, cliTools: { wait: 2 } } })).toContain(
+      "0 resent unchanged, 1 compaction(s), output ? (reasoning ?), CLI tools wait 2",
+    );
   });
 });
 

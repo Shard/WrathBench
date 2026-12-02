@@ -2707,13 +2707,16 @@ function repeatLine(r: Record<string, unknown>, token: string | null): string {
  * not read.
  */
 export function silenceItemLine(r: Record<string, unknown>): string {
+  const minSec = (ms: number): string => {
+    const sec = Math.round(ms / 1000);
+    return `${Math.floor(sec / 60)}m${String(sec % 60).padStart(2, "0")}s`;
+  };
   const ms = finite(r["durationMs"]);
-  const sec = ms === null ? null : Math.round(ms / 1000);
   const ended = obj(r["endedBy"]);
   const by = [str(ended["kind"]), str(ended["name"]), typeof ended["call"] === "number" ? `#${ended["call"]}` : null].filter((x) => x !== null).join(" ");
   const start = finite(r["start"]);
   const bits = [
-    `t${String(r["turn"] ?? "?")} ${sec === null ? "?" : `${Math.floor(sec / 60)}m${String(sec % 60).padStart(2, "0")}s`} silent${start !== null ? ` from ${clock(start)}` : ""} after ${str(r["after"]) ?? "?"}, ended by ${by || "?"}`,
+    `t${String(r["turn"] ?? "?")} ${ms === null ? "?" : minSec(ms)} silent${start !== null ? ` from ${clock(start)}` : ""} after ${str(r["after"]) ?? "?"}, ended by ${by || "?"}`,
     `retries ${String(r["retries"] ?? "?")}`,
   ];
   const ro = r["rollout"];
@@ -2721,8 +2724,10 @@ export function silenceItemLine(r: Record<string, unknown>): string {
     const o = ro as Record<string, unknown>;
     const signed = (v: unknown): string => (typeof v === "number" ? `${v >= 0 ? "+" : ""}${v}` : "?");
     const tools = Object.entries(obj(o["cliTools"])).map(([k, n]) => `${k} ${String(n)}`).join(", ");
+    const at = Array.isArray(o["resentAtMs"]) ? (o["resentAtMs"] as unknown[]).filter((x): x is number => typeof x === "number").map(minSec) : [];
+    const compactions = typeof o["compactions"] === "number" && o["compactions"] > 0 ? `, ${o["compactions"]} compaction(s)` : "";
     bits.push(
-      `rollout: ${String(o["counts"] ?? "?")} count(s) in it, ${String(o["resent"] ?? "?")} resent unchanged, output ${signed(o["outputTokens"])} (reasoning ${signed(o["reasoningTokens"])})${tools !== "" ? `, CLI tools ${tools}` : ""}`,
+      `rollout: ${String(o["counts"] ?? "?")} count(s) in it, ${String(o["resent"] ?? "?")} resent unchanged${at.length > 0 ? ` (${at.join(", ")} in)` : ""}${compactions}, output ${signed(o["outputTokens"])} (reasoning ${signed(o["reasoningTokens"])})${tools !== "" ? `, CLI tools ${tools}` : ""}`,
     );
   } else if (typeof r["rolloutUnread"] === "string") bits.push(`rollout unread: ${r["rolloutUnread"]}`);
   return bits.join(" · ");

@@ -694,7 +694,12 @@ export class CodexRolloutFollower {
  * - `resent`: how many of them carry the thread's total unchanged from the
  *   count before (`total_token_usage`, whole): a request that added nothing,
  *   which is what a stream the CLI dropped at its idle timeout and retried
- *   leaves behind.
+ *   leaves behind. `resentAtMs` says how far into the gap each was (the first
+ *   `RESENT_KEPT`), so one 300 s in reads as the timeout whatever else the gap
+ *   holds. The count right after a compaction is never one: a compaction
+ *   resets the call's usage, not the thread's total.
+ * - `compactions`: the CLI's compactions stamped inside the gap, which are
+ *   the CLI's own work and can run past the threshold on their own.
  * - `outputTokens`, `reasoningTokens`: what the thread's total grew by from
  *   the last count at or before the gap's start to the last at or before its
  *   end and `settleMs` (the count of the response that ended it lands just
@@ -709,6 +714,8 @@ export interface RolloutSilence {
   counts: number;
   firstCountMs: number | null;
   resent: number;
+  resentAtMs: number[];
+  compactions: number;
   outputTokens: number | null;
   reasoningTokens: number | null;
   cliTools: Record<string, number>;
@@ -731,14 +738,39 @@ function stampedCountOfLine(line: string): { at: number; total: Record<string, u
   return { at, total: total as Record<string, unknown> };
 }
 
+/** How many of a gap's resent counts keep their place in it (`RolloutSilence.resentAtMs`). */
+export const RESENT_KEPT = 8;
+
+/**
+ * A `compacted` line's stamp (NaN when it has none), or undefined for any
+ * other line. The line can pass 1.5 MB, so only its head is looked at: the
+ * top-level `type` and `timestamp`, both before its `payload`.
+ */
+function compactedAtOfLine(line: string): number | undefined {
+  const head = line.slice(0, 400);
+  const p = head.indexOf('"payload"');
+  const top = p < 0 ? head : head.slice(0, p);
+  if (!top.includes('"type":"compacted"')) return undefined;
+  const m = /"timestamp":"([^"]+)"/.exec(top);
+  return m === null ? NaN : Date.parse(m[1]!);
+}
+
 /** A gap's figures off rollout lines in file order (`RolloutSilence`). Pure. */
 export function silenceOfRolloutLines(lines: readonly string[], span: { start: number; end: number }, settleMs = 0): RolloutSilence {
-  const out: RolloutSilence = { counts: 0, firstCountMs: null, resent: 0, outputTokens: null, reasoningTokens: null, cliTools: {} };
+  const out: RolloutSilence = { counts: 0, firstCountMs: null, resent: 0, resentAtMs: [], compactions: 0, outputTokens: null, reasoningTokens: null, cliTools: {} };
   let before: Record<string, unknown> | undefined;
   let prev: string | undefined;
   let after: Record<string, unknown> | undefined;
+  /** A compaction since the last count: the next count's total is not a resend. */
+  let compacted = false;
   const inGap = (at: number): boolean => at > span.start && at <= span.end;
   for (const line of lines) {
+    const compactedAt = compactedAtOfLine(line);
+    if (compactedAt !== undefined) {
+      compacted = true;
+      if (inGap(compactedAt)) out.compactions++;
+      continue;
+    }
     const item = toolItemOfLine(line);
     if (item !== undefined) {
       const p = item.payload;
@@ -759,9 +791,13 @@ export function silenceOfRolloutLines(lines: readonly string[], span: { start: n
     if (inGap(count.at)) {
       out.counts++;
       out.firstCountMs ??= count.at - span.start;
-      if (prev === key) out.resent++;
+      if (prev === key && !compacted) {
+        out.resent++;
+        if (out.resentAtMs.length < RESENT_KEPT) out.resentAtMs.push(count.at - span.start);
+      }
     }
     prev = key;
+    compacted = false;
   }
   const grew = (k: string): number | null => {
     const a = finite(after?.[k]);

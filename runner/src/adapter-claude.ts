@@ -518,9 +518,10 @@ export function finalizeClaudeUsage(base: ClaudeUsage | undefined, delta: Record
  * What a stream-json envelope says of the model, for its silences
  * (`model-silence.ts`): an `assistant` envelope or any stream event but the
  * API's keep-alive `ping` is the model's output (the CLI streams every token),
- * the `result` the turn's end, and a `system` envelope of subtype `api_retry`
- * a retry counted on the open silence (that subtype is assumed from the CLI's
- * documentation; no recorded run has carried one). Every other `system`
+ * the `result` the turn's end, a `compact_boundary` the CLI's own compaction
+ * ending, and a `system` envelope of subtype `api_retry` a retry counted on
+ * the open silence (that subtype is assumed from the CLI's documentation; no
+ * recorded run has carried one). Every other `system`
  * envelope, `rate_limit_event`, the `user` echo of a tool result and the
  * driver's own wake marker are nothing of the model's.
  */
@@ -536,6 +537,8 @@ export function claudeSilenceEvent(msg: Record<string, unknown>): SilenceEnd | "
     case "result":
       return { kind: "turn_end", name: "result" };
     case "system":
+      // A compaction is the CLI's own work, quiet until its boundary: that ends the silence it was, by name.
+      if (msg["subtype"] === "compact_boundary") return { kind: "cli", name: "compact_boundary" };
       return msg["subtype"] === "api_retry" ? "retry" : null;
     default:
       return null;

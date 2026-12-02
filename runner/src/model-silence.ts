@@ -29,9 +29,11 @@
  *
  * What "output" is depends on what each CLI streams, and the record says
  * which: claude-code streams every token (`stream_event`), so a silence there
- * is a stream with no bytes on it; codex exec prints whole items only, so a
- * codex silence also covers reasoning it never prints and the CLI's own tools
- * (code mode's `exec` and `wait`), which the rollout fields tell apart.
+ * is a stream with no bytes on it (or the CLI compacting, which its
+ * `compact_boundary` names as the end); codex exec prints whole items only, so
+ * a codex silence also covers reasoning it never prints, its compactions and
+ * the CLI's own tools (code mode's `exec` and `wait`), which the rollout
+ * fields tell apart.
  *
  * The threshold, 120 s, is a constant and not config. Every request that hit
  * the codex CLI's 300 s timeout is past it whatever the retry did after (the
@@ -69,11 +71,12 @@ export interface ModelSilenceOptions {
   thresholdMs?: number;
   /**
    * A driver's own reading of the gap, merged into the record (codex: the
-   * rollout's). Run `detailDelayMs` after the silence ended, off the path
-   * that handles the model's next event, so the CLI has written what it
-   * writes about the response that ended it; `settle` runs it at once.
+   * rollout's). Called as the silence closes, to fix what it reads (codex: the
+   * thread it was on); the read it returns runs `detailDelayMs` later, off the
+   * path that handles the model's next event, so the CLI has written what it
+   * writes about the response that ended it. `settle` runs it at once.
    */
-  detail?: (span: SilenceSpan) => Promise<Record<string, unknown>>;
+  detail?: (span: SilenceSpan) => () => Promise<Record<string, unknown>>;
   detailDelayMs?: number;
 }
 
@@ -156,11 +159,17 @@ export class ModelSilence {
     const durationMs = at - open.start;
     if (durationMs < this.thresholdMs) return;
     const record = { t: "model_silence", turn: this.turn, start: open.start, end: at, durationMs, after: open.after, endedBy: end, retries: open.retries };
-    const detail = this.o.detail;
-    if (detail === undefined) {
+    let read: (() => Promise<Record<string, unknown>>) | undefined;
+    try {
+      read = this.o.detail?.({ start: open.start, end: at });
+    } catch {
+      read = undefined;
+    }
+    if (read === undefined) {
       this.o.append(record);
       return;
     }
+    const readDetail = read;
     let ran = false;
     const run = (): void => {
       if (ran) return;
@@ -168,7 +177,7 @@ export class ModelSilence {
       clearTimeout(timer);
       this.waiting.delete(run);
       const p = Promise.resolve()
-        .then(() => detail({ start: open.start, end: at }))
+        .then(readDetail)
         .then(
           (d) => this.o.append({ ...record, ...d }),
           () => this.o.append(record),

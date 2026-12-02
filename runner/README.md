@@ -315,15 +315,17 @@ does the same thing to whichever model is given it, and the tuple says so.
   long tail of ordinary ones too (claude-code's reach 210 s), which a dead
   stream is told apart from. What counts as output is what each CLI streams:
   claude-code streams every token, so its silence is a stream with no bytes
-  on it but the API's keep-alive; codex exec prints whole items only, so its
-  silence also covers reasoning it never prints and the CLI's own tools. On
-  codex the record adds `rollout`, what the thread's rollout holds of the gap,
-  read five seconds after it ended and off the turn's path
-  (`silenceOfRollout`): the `token_count` lines inside it (`counts`,
-  `firstCountMs`), how many re-sent the thread's total unchanged (`resent`, a
-  request that added nothing: the dropped stream's mark), the output and
-  reasoning the total grew by, and the CLI's own tool calls by name
-  (`cliTools`); or `rolloutUnread` and why. An operator record only: nothing
+  on it but the API's keep-alive, or the CLI compacting (ended by
+  `cli compact_boundary`); codex exec prints whole items only, so its
+  silence also covers reasoning it never prints, its compactions and the
+  CLI's own tools. On codex the record adds `rollout`, what the thread's
+  rollout holds of the gap, read five seconds after it ended and off the
+  turn's path (`silenceOfRollout`): the `token_count` lines inside it
+  (`counts`, `firstCountMs`), how many re-sent the thread's total unchanged
+  and how far in (`resent`, `resentAtMs`: a request that added nothing, the
+  dropped stream's mark, about 300 s in), the compactions inside it, the
+  output and reasoning the total grew by, and the CLI's own tool calls by
+  name (`cliTools`); or `rolloutUnread` and why. An operator record only: nothing
   of it reaches the model, no timing, wake or hint follows from it
   (`test/codex-driver.test.ts` and `test/claude-driver.test.ts` hold the
   model-visible stream to the same bytes with and without one), and the public

@@ -111,7 +111,7 @@ describe("ModelSilence: the rule", () => {
       detailDelayMs: 60_000,
       detail: (span) => {
         spans.push(span);
-        return Promise.resolve({ rollout: { counts: 1 } });
+        return () => Promise.resolve({ rollout: { counts: 1 } });
       },
     });
     s.requestSent(1);
@@ -126,7 +126,7 @@ describe("ModelSilence: the rule", () => {
   });
 
   test("a detail that fails still writes the record", async () => {
-    const { s, records, wait } = tracker({ detail: () => Promise.reject(new Error("gone")) });
+    const { s, records, wait } = tracker({ detail: () => () => Promise.reject(new Error("gone")) });
     s.requestSent(1);
     wait(200_000);
     s.heard({ kind: "output", name: "agent_message" });
@@ -152,6 +152,7 @@ describe("what each CLI's events say of the model", () => {
     expect(claudeSilenceEvent({ type: "stream_event", event: { type: "ping" } })).toBeNull();
     expect(claudeSilenceEvent({ type: "result" })).toEqual({ kind: "turn_end", name: "result" });
     expect(claudeSilenceEvent({ type: "system", subtype: "api_retry" })).toBe("retry");
+    expect(claudeSilenceEvent({ type: "system", subtype: "compact_boundary" })).toEqual({ kind: "cli", name: "compact_boundary" });
     for (const m of [{ type: "system", subtype: "init" }, { type: "rate_limit_event" }, { type: "user" }, { type: "__wrathbench_wake" }]) expect(claudeSilenceEvent(m)).toBeNull();
   });
 });
@@ -169,14 +170,14 @@ describe("silenceOfRolloutLines", () => {
   test("a dead stream: the total resent unchanged at the idle timeout, then the retried response's", () => {
     const lines = [count(0, total(100, 50)), count(310_000, total(100, 50)), count(401_000, total(700, 500))];
     // The retried response's count lands a second after the gap's end: in the growth, inside the settle, not among the gap's counts.
-    expect(silenceOfRolloutLines(lines, GAP, 5_000)).toEqual({ counts: 1, firstCountMs: 300_000, resent: 1, outputTokens: 600, reasoningTokens: 450, cliTools: {} });
+    expect(silenceOfRolloutLines(lines, GAP, 5_000)).toEqual({ counts: 1, firstCountMs: 300_000, resent: 1, resentAtMs: [300_000], compactions: 0, outputTokens: 600, reasoningTokens: 450, cliTools: {} });
     // Without the settle it is not read at all.
     expect(silenceOfRolloutLines(lines, GAP)).toMatchObject({ outputTokens: 0, reasoningTokens: 0 });
   });
 
   test("silent reasoning: no count inside the gap until the response that ended it, which added the reasoning", () => {
     const lines = [count(0, total(100, 50)), count(400_000, total(30_100, 29_000))];
-    expect(silenceOfRolloutLines(lines, GAP)).toEqual({ counts: 1, firstCountMs: 390_000, resent: 0, outputTokens: 30_000, reasoningTokens: 28_950, cliTools: {} });
+    expect(silenceOfRolloutLines(lines, GAP)).toEqual({ counts: 1, firstCountMs: 390_000, resent: 0, resentAtMs: [], compactions: 0, outputTokens: 30_000, reasoningTokens: 28_950, cliTools: {} });
   });
 
   test("the CLI's own tools inside the gap are counted by name; ours, and anything outside the gap, are not", () => {
@@ -191,9 +192,20 @@ describe("silenceOfRolloutLines", () => {
     expect(silenceOfRolloutLines(lines, GAP).cliTools).toEqual({ exec: 1, wait: 1 });
   });
 
+  test("each resend keeps its place in the gap, whatever came before it", () => {
+    const lines = [count(0, total(100, 50)), count(20_000, total(100, 50)), count(60_000, total(200, 120)), count(360_000, total(200, 120))];
+    expect(silenceOfRolloutLines(lines, GAP)).toMatchObject({ counts: 3, firstCountMs: 10_000, resent: 2, resentAtMs: [10_000, 350_000] });
+  });
+
+  test("a compaction inside the gap is counted, and the count after it is never a resend", () => {
+    const compacted = (at: number): string => JSON.stringify({ timestamp: iso(at), type: "compacted", payload: { message: "", replacement_history: [{ type: "compaction", encrypted_content: "x".repeat(1_000) }] } });
+    const lines = [count(0, total(100, 50)), count(150_000, total(400, 300)), compacted(151_000), count(152_000, total(400, 300)), count(300_000, total(900, 600))];
+    expect(silenceOfRolloutLines(lines, GAP)).toMatchObject({ counts: 3, resent: 0, resentAtMs: [], compactions: 1, outputTokens: 800 });
+  });
+
   test("no count before the gap: the growth is unknown, not zero; unstamped and malformed lines are passed over", () => {
     const lines = ['{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"output_tokens":1}}}}', "{not json", count(200_000, total(100, 50))];
-    expect(silenceOfRolloutLines(lines, GAP)).toEqual({ counts: 1, firstCountMs: 190_000, resent: 0, outputTokens: null, reasoningTokens: null, cliTools: {} });
+    expect(silenceOfRolloutLines(lines, GAP)).toEqual({ counts: 1, firstCountMs: 190_000, resent: 0, resentAtMs: [], compactions: 0, outputTokens: null, reasoningTokens: null, cliTools: {} });
   });
 
   test("off a file: the tail, widened once when it holds no count from before the gap", async () => {
@@ -203,6 +215,6 @@ describe("silenceOfRolloutLines", () => {
     const filler = JSON.stringify({ type: "response_item", payload: { type: "message", text: "x".repeat(2_000) } });
     writeFileSync(path, `${[count(0, total(100, 50)), filler, filler, count(310_000, total(100, 50)), count(401_000, total(700, 500))].join("\n")}\n`);
     const narrow = await silenceOfRollout(path, GAP, { settleMs: 5_000, tailBytes: 1_000, wideBytes: 1 << 20 });
-    expect(narrow).toEqual({ counts: 1, firstCountMs: 300_000, resent: 1, outputTokens: 600, reasoningTokens: 450, cliTools: {} });
+    expect(narrow).toEqual({ counts: 1, firstCountMs: 300_000, resent: 1, resentAtMs: [300_000], compactions: 0, outputTokens: 600, reasoningTokens: 450, cliTools: {} });
   });
 });

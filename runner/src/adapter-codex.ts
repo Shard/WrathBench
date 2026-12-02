@@ -904,19 +904,22 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
     append: (r) => trajectory.append(r),
     ...(o.silenceMs !== undefined ? { thresholdMs: o.silenceMs } : {}),
     detailDelayMs: o.silenceSettleMs ?? SILENCE_ROLLOUT_SETTLE_MS,
-    detail: async (span) => {
+    // The thread the silence was on, fixed as it closes: the read comes later, when the episode may have moved on.
+    detail: (span) => {
       const id = silenceThread;
-      const home = env["CODEX_HOME"];
-      const path = home === undefined || id === undefined ? undefined : findRollout(home, id);
-      if (path === undefined) return { rolloutUnread: id === undefined ? "no thread id" : "rollout file not found" };
-      try {
-        return { rollout: await silenceOfRollout(path, span, { settleMs: o.silenceSettleMs ?? SILENCE_ROLLOUT_SETTLE_MS }) };
-      } catch (err) {
-        return { rolloutUnread: (err instanceof Error ? err.message : String(err)).slice(0, 200) };
-      }
+      return async () => {
+        const home = env["CODEX_HOME"];
+        const path = home === undefined || id === undefined ? undefined : findRollout(home, id);
+        if (path === undefined) return { rolloutUnread: id === undefined ? "no thread id" : "rollout file not found" };
+        try {
+          return { rollout: await silenceOfRollout(path, span, { settleMs: o.silenceSettleMs ?? SILENCE_ROLLOUT_SETTLE_MS }) };
+        } catch (err) {
+          return { rolloutUnread: (err instanceof Error ? err.message : String(err)).slice(0, 200) };
+        }
+      };
     },
   });
-  /** The thread the episode is on, for a silence's rollout read; `threadId` below, kept here because the read outlives the turn. */
+  /** The thread the episode is on, for a silence's rollout read: `threadId` below, declared here because the tracker is. */
   let silenceThread: string | undefined;
 
   const server = new McpServer(toolCtx, {
@@ -1641,7 +1644,9 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
         observedLimits = followed.rateLimits;
         usage.observe(followed.rateLimits, Date.now());
       }
-      // A thread this turn moved off was read to its end after the turn before.
+      // A thread this turn moved off was read to its end after the turn before;
+      // a silence's read of it still waiting runs first (a few ms, and only then).
+      if (leftThreads.length > 0) await silence.settle();
       dropRollouts(leftThreads.splice(0), "thread-change");
 
       if (done()) return finish();

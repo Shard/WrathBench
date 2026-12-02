@@ -101,13 +101,16 @@ minutes or more with a turn in flight, no tool call in flight and nothing from
 the model, written on claude-code and codex. `run` counts them on its
 `silences` line, `requests` per window, and `trajectory` shows each (how
 long, after what, what ended it, the CLI's retry notices in it). Read a codex
-one by its `rollout` fields: a count `resent unchanged` inside the gap, about
-300 s in, is a stream the CLI dropped at its idle timeout and retried (its
-first retry prints no `codex_retry`); a large output and reasoning growth with
-no count inside is the model thinking; `CLI tools` is code mode's own `exec`
-or `wait`. A claude-code silence is a stream with no bytes on it. A run
-recorded before the record has none and no line, which says nothing about
-its waits.
+one by its `rollout` fields: a count `resent unchanged` about 300 s in (the
+line says how far in) is a stream the CLI dropped at its idle timeout and
+retried (its first retry prints no `codex_retry`); a large output and
+reasoning growth with no count inside is the model thinking; a compaction
+or `CLI tools` (code mode's own `exec` or `wait`) is the CLI's own work. A
+claude-code silence is a stream with no bytes on it, or a compaction when it
+ended by `cli compact_boundary`. These readings are untested against a live
+codex silence: check the first ones against the `codex_retry` records around
+them. A run recorded before the record has none and no line, which says
+nothing about its waits.
 
 `stuck`'s verdict is the progress line alone; the other lines are evidence,
 and `asks` is a phrase heuristic. On a v1 run the progress line counts the
