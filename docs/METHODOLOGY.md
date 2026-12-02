@@ -224,8 +224,8 @@ two or more, refuse and say what is in view — the harness never picks between
 plausible referents. Several stacks of one identical item are one referent to
 `useItem` and `equipItem`, and the first in bag order acts, since nothing
 distinguishes them and a player is not expected to track which bag holds which
-stack; a helper where the stack chosen sets a quantity (destroy, mail, bank),
-or copies that differ, still refuse (operator, 2026-12-02). Guids are opaque
+stack; helpers where the stack chosen sets a quantity (destroy, mail, bank),
+or where the copies differ, still refuse (operator, 2026-12-02). Guids are opaque
 strings, never fuzzed or aliased: a stale alias silently naming the wrong unit
 is the forbidden class.
 
