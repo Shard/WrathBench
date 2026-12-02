@@ -31,6 +31,14 @@ export const PARTY80_MEMBERS: readonly TemplateMember[] = [
   { id: "paladin", role: "damage", spec: "retribution", race: 3, class: 2, character: "Palapartyf" },
 ];
 
+/**
+ * The five-member party below 80: stockade@1's members as they stand, naming
+ * no spec, so each wears its class's loadout at the staged level (the
+ * level-20 party's at 20 and 24, `loadouts.ts`; a levelling bracket's at 30
+ * to 75, `bracket-loadouts.ts`, whose build is the spec PARTY80_MEMBERS names).
+ */
+export const PARTY_MEMBERS: readonly TemplateMember[] = PARTY80_MEMBERS.map(({ spec: _, ...m }) => m);
+
 /** The raid of ten: onyxia@2's members as they stand. */
 export const RAID10_MEMBERS: readonly TemplateMember[] = [
   { id: "protwarrior", role: "tank", spec: "protection", race: 1, class: 1, character: "Tankraidb" },
@@ -46,6 +54,7 @@ export const RAID10_MEMBERS: readonly TemplateMember[] = [
 ];
 
 const COUNT_WORD: Readonly<Record<number, string>> = { 5: "five", 10: "ten" };
+const HOUR_WORD: Readonly<Record<number, string>> = { 5: "five", 6: "six", 8: "eight" };
 const ROLES: readonly PartyRole[] = ["tank", "healer", "damage"];
 
 /** "a, b and c". */
@@ -118,32 +127,53 @@ export type CampaignFacts = TemplateFacts & {
   endEntry: number;
   /** Notes on the instance the operator should read before enabling it: spell-credited encounters, gates. */
   flags: readonly string[];
+  /** The keys the leader carries in, by name. */
+  keys?: readonly string[];
+  /** The episode clock where stockade@1's four hours is too short. */
+  hours?: { hours: number; why: string };
 };
+
+/** The level the raid kit and the five-member party on it are staged at. */
+const KIT_LEVEL = 80;
 
 /**
  * A generated probe definition: stockade@1's for a party of five, onyxia@2's
  * for a raid of ten, version 1, one cell and one arm of one agent, the kill of
- * the end boss its end, the four-hour clock, idle 20 minutes, no-XP off, wiki
- * on without coordinates, resume off and one attempt a square. The tool-call
- * guard is stockade@1's 8000 for five characters and onyxia@2's 16000 for ten.
+ * the end boss its end, the four-hour clock (or the facts' longer one), idle
+ * 20 minutes, no-XP off, wiki on without coordinates, resume off and one
+ * attempt a square. The tool-call guard is stockade@1's 8000 for five
+ * characters and onyxia@2's 16000 for ten. A party at 80 wears the raid kit;
+ * below it, the level-20 party's or a levelling bracket's loadouts.
  */
 export function renderCampaign(group: Group, f: CampaignFacts): CampaignDefinition {
-  const members = group === "raid" ? RAID10_MEMBERS : PARTY80_MEMBERS;
+  const kitLevel = f.level === KIT_LEVEL;
+  if (group === "raid" && !kitLevel) throw new Error(`a raid is staged at ${KIT_LEVEL} only, not ${f.level}`);
+  const members = group === "raid" ? RAID10_MEMBERS : kitLevel ? PARTY80_MEMBERS : PARTY_MEMBERS;
   const text = renderText(group, members, f);
   const count = COUNT_WORD[members.length]!;
   const shape = group === "raid" ? "onyxia@2" : "stockade@1";
   const kit =
     group === "raid"
       ? "two tanks, three healers and five damage, each member's loadout picked by its class and spec (infra/fixtures/raid-loadouts.ts)"
-      : "stockade@1's five members, names and roles in its order, each naming the spec whose level-80 raid loadout plays its role (infra/fixtures/raid-loadouts.ts, PARTY80_LOADOUT_IDS)";
+      : kitLevel
+        ? "stockade@1's five members, names and roles in its order, each naming the spec whose level-80 raid loadout plays its role (infra/fixtures/raid-loadouts.ts, PARTY80_LOADOUT_IDS)"
+        : f.level >= 30
+          ? `stockade@1's five members as they stand, each wearing its class's level-${f.level} bracket loadout (infra/fixtures/bracket-loadouts.ts: its raid build cut to the level, the trainer's spells to it, generated greens and blues, the level's money and supplies)`
+          : `stockade@1's five members as they stand, each wearing its class's level-${f.level} loadout (infra/fixtures/loadouts.ts${f.level === 20 ? "" : ", LEVEL_EXTENSIONS"}: quest-level greens, the trainer's spells to the level, the party's money and supplies)`;
+  const gear = kitLevel ? ", item level 226-232 gear with gems, enchants and glyphs, the raid kit's money and supplies" : "";
+  const keys = f.keys?.length ? `, the leader carrying ${list(f.keys.map((k) => `the ${k}`))} (infra/dungeons/overrides.ts says why)` : "";
+  const hours = f.hours?.hours ?? 4;
+  const clock = f.hours ? `a ${HOUR_WORD[hours] ?? hours}-hour clock` : "the four-hour clock";
+  const longer = f.hours ? ` The clock is ${HOUR_WORD[hours] ?? hours} hours where stockade@1's is four: ${f.hours.why}.` : "";
+  const sweep = kitLevel ? "the operator's level-80 dungeon sweep" : "the operator's dungeon sweep below 80, the classic and Burning Crusade five-mans at a levelling bracket";
   const flags = f.flags.length ? ` Read before enabling: ${f.flags.join(" ")}` : "";
   const note =
     `Generated by infra/dungeons/generate.ts from the one dungeon template (infra/dungeons/template.ts) and infra/dungeons/overrides.ts; regenerate rather than edit. ` +
     `A probe of ${shape}'s shape on ${f.dungeon} (runner/dungeons/${f.registry}.json, a ${group === "raid" ? "ten-player raid" : "five-player dungeon"} at ${f.level}, normal difficulty first, operator 2026-12-02): ` +
-    `one arm, agents 1, on the release image with no args, one agent driving ${count} characters in member order: ${kit}, item level 226-232 gear with gems, enchants and glyphs, the raid kit's money and supplies; ` +
+    `one arm, agents 1, on the release image with no args, one agent driving ${count} characters in member order: ${kit}${gear}${keys}; ` +
     `staged on ${f.staged} (infra/fixtures/scenarios/${f.staged}.json) at level ${f.level} and formed into a ${group} at staging, ${group === "raid" ? "ten" : "five"}-player normal; the cell carrying the leader's start; ` +
-    `the end on a kill of ${f.boss} (creature entry ${f.endEntry}) as kill-target, told nothing to the model; ${shape}'s budget (the four-hour clock, idle 20 minutes, the no-XP watchdog off, the ${group === "raid" ? 16000 : 8000}-call guard); wiki on without coordinates, resume false, one attempt a square${group === "raid" ? " where onyxia@2 has three, since the sweep gathers one attempt of each (operator, 2026-12-02)" : ""}. ` +
-    `Unscored: test data for the operator's level-80 dungeon sweep. The objectives are ${shape}'s with only the members and roles, the place, the portal's coordinates (the entrance trigger's centre, rounded), the dungeon and the boss substituted. ` +
+    `the end on a kill of ${f.boss} (creature entry ${f.endEntry}) as kill-target, told nothing to the model; ${shape}'s budget (${clock}, idle 20 minutes, the no-XP watchdog off, the ${group === "raid" ? 16000 : 8000}-call guard); wiki on without coordinates, resume false, one attempt a square${group === "raid" ? " where onyxia@2 has three, since the sweep gathers one attempt of each (operator, 2026-12-02)" : ""}.${longer} ` +
+    `Unscored: test data for ${sweep}. The objectives are ${shape}'s with only the members and roles, the place, the portal's coordinates (the entrance trigger's centre, rounded), the dungeon and the boss substituted. ` +
     `Not published: it reaches the fleet only when the operator publishes it and enables its store row, which names its accounts and assignments.${flags}`;
   const party: PartyMember[] = members.map((m, i) => ({ id: m.id, role: m.role, ...(m.spec ? { spec: m.spec } : {}), race: m.race, class: m.class, character: m.character, objective: text.members[i]! }));
   const leader = members[0]!;
@@ -157,7 +187,7 @@ export function renderCampaign(group: Group, f: CampaignFacts): CampaignDefiniti
     objective: text.objective,
     stopAtLevel: null,
     end: [{ kill: { entry: f.endEntry } }],
-    budget: { episodeMs: 14_400_000, idleMs: 1_200_000, noXpMs: null, maxToolCalls: group === "raid" ? 16_000 : 8000 },
+    budget: { episodeMs: hours * 3_600_000, idleMs: 1_200_000, noXpMs: null, maxToolCalls: group === "raid" ? 16_000 : 8000 },
     wiki: true,
     wikiCoords: false,
     resume: false,

@@ -8,6 +8,8 @@
  */
 import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { LOADOUTS, loadoutAt, partySpot, type LOADOUT_IDS } from "./fixtures/loadouts";
+import { BRACKET_LOADOUTS } from "./fixtures/bracket-loadouts";
+import { isBracketLevel } from "./fixtures/brackets";
 import { RAID_LOADOUTS, type RaidLoadoutId } from "./fixtures/raid-loadouts";
 import { SCENARIOS, type Scenario } from "./fixtures/scenarios";
 import { openEventStream, waitForEvent } from "./smoke/lib/events";
@@ -155,7 +157,9 @@ describe("the party smokes' members", () => {
       expect(party).toHaveLength(d.raid ? 10 : 5);
       for (const [i, m] of party.entries()) {
         expect(m.level).toBe(d.level);
-        expect(m.loadout).toEqual(d.level === 80 ? RAID_LOADOUTS[m.loadout.id as RaidLoadoutId] : loadoutAt(LOADOUTS[m.loadout.id as (typeof LOADOUT_IDS)[number]], d.level));
+        const member = m.member as (typeof LOADOUT_IDS)[number];
+        const want = d.level === 80 ? RAID_LOADOUTS[m.loadout.id as RaidLoadoutId] : isBracketLevel(d.level) ? BRACKET_LOADOUTS[d.level][member] : loadoutAt(LOADOUTS[member], d.level);
+        expect(m.loadout).toEqual(want);
         expect(m.spot).toEqual(partySpot(SCENARIOS[d.scenario] as Scenario, i));
       }
     });

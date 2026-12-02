@@ -191,12 +191,17 @@ moves no schema, no hash and no scored group. The board finds its dungeon
 from the scenario its task definition's `start.staged` names. Everything else
 needs no lookup: boss entries are creature entries, one creature each, so no
 entry is two instances' and a kill's entry alone says it was a boss, and in
-which instance.
+which instance. A map can hold several entries, one a wing (the Scarlet
+Monastery's four, Dire Maul's three, Blackrock Spire's lower and upper
+halves, Stratholme's two), each with its own door or end and its own
+bosses, so the instance map alone names a dungeon only where one entry is on
+it (`dungeonByMap` gives none on a shared map); a reader takes the run's
+staged scenario, and the map only as a fallback.
 
 An instance below 80 and above 24 stages the level-20 party's five at a
 levelling bracket, 30 to 75 in steps of five
 (`infra/fixtures/bracket-loadouts.ts`), so such an entry's `level` is one of
-those. A bracket member is keyed by class at that level: its class's raid
+those (or 20 or 24, the level-20 party's own). A bracket member is keyed by class at that level: its class's raid
 build cut to `level - 9` points, the trainer's spells to the level, and
 generated greens and blues a player three to eight levels below would wear
 (`infra/fixtures/bracket-data.ts`). The level-20, level-24 and level-80
@@ -260,18 +265,59 @@ onyxia@2's for a raid of ten. Only the members, the place, the portal, the
 dungeon and the boss are substituted. A test renders stockade@1 and onyxia@2
 from it byte for byte. Each probe allows one attempt a square.
 
+The same generator covers the classic and Burning Crusade five-mans
+(operator, 2026-12-02: a probe for every dungeon), with the five-member party
+at a level picked per instance rather than at 80. The level is the highest
+staging level (20, 24, 30 to 75 by fives) at most two above the end boss's
+`creature_template` level, so the party meets the end at about its level and
+never far above it; it must also sit inside the dungeon finder's range for
+the instance (`LFGDungeons.dbc`) and above the door's minimum, or the
+generator stops and an override names the level with its reason. A Wrath
+instance stays at 80 on the raid kit. Below 80 the probe's members are
+stockade@1's as they stand, naming no spec, so each wears its class's
+level-20 or bracket loadout. A wing is the finder's dungeon of the same name
+(`lfg` in its override): its end is the encounter `instance_encounters`
+marks as that dungeon's last, its bosses the encounters after the previous
+wing's last, and its door the trigger that lands a party where
+`lfg_dungeon_template` puts the finder's group; the same rule picks the
+front door of a two-door instance (Gnomeregan, Uldaman). The members hearth
+to the Alliance city of the continent the door is on (Stormwind, Theramore,
+Shattrath, Dalaran for Northrend).
+
+A door on the route that asks for a key the party would otherwise lack is
+met by staging the key: the override names the item and why, the scenario
+carries it (`keys`), and the stager gives it to the leader with its supplies
+and reads it back off the saved inventory. A real player who has been there
+holds the same key. Which keys are staged, and the doors each one opens, are
+in each entry's note.
+
 Run it by hand from a checkout with the pinned core and the server data
 directory: `bun infra/dungeons/generate.ts` for every instance,
 `bun infra/dungeons/generate.ts <id>` for one, `--check` to change nothing
-and fail if anything would change. Adding an instance is one override plus a
-run. A campaign file it already wrote is never rewritten, because a
-published version is never edited. The hand-written four (the Deadmines,
-Shadowfang Keep, the Stockade, Onyxia's Lair) stay as they are.
+and fail if anything would change (`--core` and `--client` point elsewhere).
+Adding an instance is one override plus a run. A campaign file it already
+wrote is never rewritten, because a published version is never edited. The
+hand-written four (the Deadmines, Shadowfang Keep, the Stockade, Onyxia's
+Lair) stay as they are.
+
+What stays by hand, in the overrides with a reason each: the ids, scenario
+names and place phrases; a wing's or a Burning Crusade instance's short name
+where `Map.dbc`'s is not it; the door where the finder does not decide it;
+the creature for an encounter credited by spell; skipped, extra and optional
+bosses (one an event or an unstaged item summons, or another wing's met on
+the way); the keys; a staging anchor and way out where no trigger out lands
+near the door (Stratholme's main gate); a longer clock (Blackrock Depths,
+six hours); and Blackrock Spire's party of five where `MapDifficulty.dbc`
+caps it at fifteen. Which bosses are on the route is coarse below 80 (every
+encounter of the wing unless an override says otherwise): no board reads a
+probe's route yet.
 
 Left out for now: the Culling of Stratholme, Halls of Reflection, the Oculus,
 Trial of the Champion, Pit of Saron, the Eye of Eternity, Ulduar and the
-Vault of Archavon, plus everything below 80. Heroic modes come later as
-their own versions.
+Vault of Archavon; below 80, Ragefire Chasm (its door is inside Orgrimmar),
+and the Escape from Durnholde and the Black Morass (a quest gates their
+normal mode, and each ends on an event rather than a walk to a kill). Heroic
+modes come later as their own versions.
 
 ## `probing` — the probe-campaign episode
 

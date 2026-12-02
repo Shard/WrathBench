@@ -18,6 +18,42 @@ import wyrmrestObsidian from "./scenarios/wyrmrest-obsidian.json";
 import icecrownCrusader from "./scenarios/icecrown-crusader.json";
 import wyrmrestRuby from "./scenarios/wyrmrest-ruby.json";
 import icecrownSteps from "./scenarios/icecrown-steps.json";
+import barrensWailing from "./scenarios/barrens-wailing.json";
+import darkshoreBlackfathom from "./scenarios/darkshore-blackfathom.json";
+import dunmoroghGnomeregan from "./scenarios/dunmorogh-gnomeregan.json";
+import barrensKraul from "./scenarios/barrens-kraul.json";
+import tirisfalGraveyard from "./scenarios/tirisfal-graveyard.json";
+import tirisfalLibrary from "./scenarios/tirisfal-library.json";
+import tirisfalArmory from "./scenarios/tirisfal-armory.json";
+import tirisfalCathedral from "./scenarios/tirisfal-cathedral.json";
+import barrensDowns from "./scenarios/barrens-downs.json";
+import lochmodanUldaman from "./scenarios/lochmodan-uldaman.json";
+import tanarisZulfarrak from "./scenarios/tanaris-zulfarrak.json";
+import desolaceMaraudon from "./scenarios/desolace-maraudon.json";
+import swampSunken from "./scenarios/swamp-sunken.json";
+import blackrockMountainDepths from "./scenarios/blackrock-mountain-depths.json";
+import blackrockMountainLower from "./scenarios/blackrock-mountain-lower.json";
+import blackrockMountainUpper from "./scenarios/blackrock-mountain-upper.json";
+import feralasEast from "./scenarios/feralas-east.json";
+import feralasWest from "./scenarios/feralas-west.json";
+import feralasNorth from "./scenarios/feralas-north.json";
+import caerdarrowScholomance from "./scenarios/caerdarrow-scholomance.json";
+import plaguelandsMainGate from "./scenarios/plaguelands-main-gate.json";
+import plaguelandsService from "./scenarios/plaguelands-service.json";
+import hellfireRamparts from "./scenarios/hellfire-ramparts.json";
+import hellfireFurnace from "./scenarios/hellfire-furnace.json";
+import hellfireHalls from "./scenarios/hellfire-halls.json";
+import zangarmarshPens from "./scenarios/zangarmarsh-pens.json";
+import zangarmarshUnderbog from "./scenarios/zangarmarsh-underbog.json";
+import zangarmarshSteamvault from "./scenarios/zangarmarsh-steamvault.json";
+import terokkarManaTombs from "./scenarios/terokkar-mana-tombs.json";
+import terokkarCrypts from "./scenarios/terokkar-crypts.json";
+import terokkarSethekk from "./scenarios/terokkar-sethekk.json";
+import terokkarLabyrinth from "./scenarios/terokkar-labyrinth.json";
+import netherstormMechanar from "./scenarios/netherstorm-mechanar.json";
+import netherstormBotanica from "./scenarios/netherstorm-botanica.json";
+import netherstormArcatraz from "./scenarios/netherstorm-arcatraz.json";
+import queldanasTerrace from "./scenarios/queldanas-terrace.json";
 
 export const DUNGEON_SCENARIOS = {
   "howling-fjord-keep": howlingFjordKeep as Scenario,
@@ -36,4 +72,40 @@ export const DUNGEON_SCENARIOS = {
   "icecrown-crusader": icecrownCrusader as Scenario,
   "wyrmrest-ruby": wyrmrestRuby as Scenario,
   "icecrown-steps": icecrownSteps as Scenario,
+  "barrens-wailing": barrensWailing as Scenario,
+  "darkshore-blackfathom": darkshoreBlackfathom as Scenario,
+  "dunmorogh-gnomeregan": dunmoroghGnomeregan as Scenario,
+  "barrens-kraul": barrensKraul as Scenario,
+  "tirisfal-graveyard": tirisfalGraveyard as Scenario,
+  "tirisfal-library": tirisfalLibrary as Scenario,
+  "tirisfal-armory": tirisfalArmory as Scenario,
+  "tirisfal-cathedral": tirisfalCathedral as Scenario,
+  "barrens-downs": barrensDowns as Scenario,
+  "lochmodan-uldaman": lochmodanUldaman as Scenario,
+  "tanaris-zulfarrak": tanarisZulfarrak as Scenario,
+  "desolace-maraudon": desolaceMaraudon as Scenario,
+  "swamp-sunken": swampSunken as Scenario,
+  "blackrock-mountain-depths": blackrockMountainDepths as Scenario,
+  "blackrock-mountain-lower": blackrockMountainLower as Scenario,
+  "blackrock-mountain-upper": blackrockMountainUpper as Scenario,
+  "feralas-east": feralasEast as Scenario,
+  "feralas-west": feralasWest as Scenario,
+  "feralas-north": feralasNorth as Scenario,
+  "caerdarrow-scholomance": caerdarrowScholomance as Scenario,
+  "plaguelands-main-gate": plaguelandsMainGate as Scenario,
+  "plaguelands-service": plaguelandsService as Scenario,
+  "hellfire-ramparts": hellfireRamparts as Scenario,
+  "hellfire-furnace": hellfireFurnace as Scenario,
+  "hellfire-halls": hellfireHalls as Scenario,
+  "zangarmarsh-pens": zangarmarshPens as Scenario,
+  "zangarmarsh-underbog": zangarmarshUnderbog as Scenario,
+  "zangarmarsh-steamvault": zangarmarshSteamvault as Scenario,
+  "terokkar-mana-tombs": terokkarManaTombs as Scenario,
+  "terokkar-crypts": terokkarCrypts as Scenario,
+  "terokkar-sethekk": terokkarSethekk as Scenario,
+  "terokkar-labyrinth": terokkarLabyrinth as Scenario,
+  "netherstorm-mechanar": netherstormMechanar as Scenario,
+  "netherstorm-botanica": netherstormBotanica as Scenario,
+  "netherstorm-arcatraz": netherstormArcatraz as Scenario,
+  "queldanas-terrace": queldanasTerrace as Scenario,
 } as const satisfies Record<string, Scenario>;

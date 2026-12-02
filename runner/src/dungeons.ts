@@ -7,10 +7,11 @@
  *
  * A run's dungeon follows from what it already carries: its definition's
  * `start.staged` (the scenario the stager applied, `dungeonByStaged`, which
- * the board reads) or the instance map its characters entered
- * (`dungeonByMap`); a boss kill needs neither, its entry alone says which
- * (`BOSS_ENTRIES`). Neither the campaign definition nor the episode JSON
- * names a dungeon, so neither schema nor any hash moves for it.
+ * the board reads), or, only as a fallback, the instance map its characters
+ * entered (`dungeonByMap`, which names none on a map several wings share);
+ * a boss kill needs neither, its entry alone says which (`BOSS_ENTRIES`).
+ * Neither the campaign definition nor the episode JSON names a dungeon, so
+ * neither schema nor any hash moves for it.
  *
  * Kept free of the runner's heavier modules, like `task-episodes.ts`: the
  * timeline (a viewer-only process), the board, the camera and the tests all
@@ -129,9 +130,24 @@ export function dungeonById(id: string): Dungeon | null {
   return DUNGEONS.find((d) => d.id === id) ?? null;
 }
 
-/** The instance on a map, or null for a map that is none of them. */
+/**
+ * Every entry on a map. A map can hold several: the wings of one instance
+ * (the Scarlet Monastery's four, Dire Maul's three, Blackrock Spire's lower
+ * and upper halves, Stratholme's two), each with its own door, bosses and end.
+ */
+export function dungeonsOnMap(map: number): Dungeon[] {
+  return DUNGEONS.filter((d) => d.map === map);
+}
+
+/**
+ * The instance on a map, as a fallback where nothing better says which:
+ * null for a map that is none of them, and null for a map several entries
+ * share, whose entry only a run's staged scenario (`dungeonByStaged`) or id
+ * (`dungeonById`) can name.
+ */
 export function dungeonByMap(map: number): Dungeon | null {
-  return DUNGEONS.find((d) => d.map === map) ?? null;
+  const on = dungeonsOnMap(map);
+  return on.length === 1 ? on[0]! : null;
 }
 
 /** The instance a staged start's scenario is staged for, or null. */

@@ -3111,12 +3111,18 @@ suite touches them.
    - Both take every instance the generator registered
      (docs/EPISODES.md, "Defining a dungeon"). The `--scenario` names are the
      registry entries' `staged`. A five-player one stages the five-member
-     party at 80 on PARTY1..PARTY5 and forms a party. A raid stages ten on
-     EVAL01..EVAL10, as `dustwallow-lair` does. Run both smokes on each
-     scenario before you publish its probe. The generator placed the spots on
-     the navmesh floor where the way out lands a party, but only the smokes
-     show that a member logs in standing there, that one move of the door's
-     centre walks in, and that the door admits the group.
+     party at the entry's level (80, or a classic or Burning Crusade
+     instance's bracket) on PARTY1..PARTY5 and forms a party. A raid stages
+     ten on EVAL01..EVAL10, as `dustwallow-lair` does. Run both smokes on
+     each scenario before you publish its probe. The generator placed the
+     spots on the navmesh floor where the way out lands a party, but only the
+     smokes show that a member logs in standing there, that one move of the
+     door's centre walks in, and that the door admits the group. Where the
+     scenario carries keys the staging fails unless the leader's saved
+     inventory holds them. `plaguelands-main-gate` (Stratholme's main gate)
+     has no way out of its own: its spots stand between the gate's two
+     triggers and its `exit` is the service entrance's, so `party-entry`'s
+     walk out is expected to fail there; check that it walks in.
 5. While a party campaign is enabled, run `deadmines-entry` after any release
    that touches the module, on PROBE with the fleet live.
 
@@ -3148,7 +3154,7 @@ cast. Each member stands on its own
 spot of the scenario (`partySpots`): `moonbrook-mine` for the Deadmines,
 `silverpine-keep` outside Shadowfang Keep and `stormwind-stockade` above the
 Stockade's door, five spots each, and the generated scenarios beside every
-level-80 instance (`infra/fixtures/scenarios/`). A member of any other race
+generated instance (`infra/fixtures/scenarios/`). A member of any other race
 and class, a level other than 20 or 24 (or 80 for a member that names its
 spec), or a party larger than its scenario's spots is refused before
 anything is touched.
@@ -3211,8 +3217,15 @@ bun infra/fixtures/gen-bracket-loadouts.ts --core deps/azerothcore --dbc data/cl
 ```
 
 A second run is a no-op diff. The party smokes stage and check a bracket's
-five as they do any party, once an instance staged at that level is there for
-them to point at.
+five as they do any party, on any classic or Burning Crusade instance's
+scenario (docs/EPISODES.md, "Defining a dungeon"). A scenario's keys
+(`Scenario.keys`, a door on the dungeon's route) go to the leader with its
+supplies and are read back off the saved inventory. The rogue's Lockpicking
+is, by the core's code, not raised with the level: the skill row appears
+only when Pick Lock loads at the next login (`Player::addSpell`), after the
+offline write that raises skills to the level's cap, so it starts low; no
+smoke reads it yet. The staged keys, not lockpicking, open the routes'
+locked doors.
 
 A fresh launch never takes a run id already on disk: its stem is numbered
 (`-a<n>`) past every run there, of any version, and it never resumes the day's
