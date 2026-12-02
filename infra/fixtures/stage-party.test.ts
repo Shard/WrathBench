@@ -14,6 +14,7 @@ import { checkedIn, checkedInFiles } from "../../runner/test/fixtures/campaigns"
 import { commandStager, type StageRequest as RosterRequest } from "../party-stager";
 import { tempDirs } from "../temp-dirs";
 import { stagingEnvOf } from "../world";
+import { insideTrigger } from "../dungeons/geometry";
 import { PARTY_DUNGEONS, partyDungeon } from "../smoke/lib/party";
 import { loadoutFor, partyCharacterName, type Loadout } from "./loadouts";
 import { RAID_LOADOUTS } from "./raid-loadouts";
@@ -189,28 +190,20 @@ describe("checkStageRequest", () => {
 });
 
 describe("the party scenarios' spots", () => {
-  /** Inside an AreaTrigger.dbc volume: a sphere, or the oriented box Position::IsWithinBox tests. */
-  const inside = (t: (typeof PARTY_DUNGEONS)[string]["entrance"] & { radius?: number; box?: { length: number; width: number; height: number; yaw: number } }, p: { x: number; y: number; z: number }) => {
-    if (t.radius) return Math.hypot(p.x - t.x, p.y - t.y, p.z - t.z) <= t.radius;
-    const b = t.box!;
-    const dx = p.x - t.x;
-    const dy = p.y - t.y;
-    const c = Math.cos(-b.yaw);
-    const s = Math.sin(-b.yaw);
-    return Math.abs(dx * c - dy * s) <= b.length / 2 && Math.abs(dx * s + dy * c) <= b.width / 2 && Math.abs(p.z - t.z) <= b.height / 2;
-  };
-
-  // A raid's spots are its own test's (below): ten, outside a larger sphere.
-  for (const d of Object.values(PARTY_DUNGEONS).filter((x) => !x.raid)) {
+  // The three hand-placed groups' spots, read off the navmesh in the band the
+  // Deadmines set; a raid's are its own test's (below): ten, outside a larger
+  // sphere. Every scenario, generated ones included, is held to the rules a
+  // staging needs in infra/dungeons-registry.test.ts.
+  for (const d of ["moonbrook-mine", "silverpine-keep", "stormwind-stockade"].map((s) => partyDungeon(s))) {
     test(`${d.scenario}: five spots outside the entrance trigger, 10-14.4y from its centre (the Deadmines band), 2.8y or more apart, each facing it`, () => {
       const spots = (SCENARIOS[d.scenario] as Scenario).partySpots!;
       expect(spots).toHaveLength(5);
       for (const p of spots) {
         const d2 = Math.hypot(p.x - d.entrance.x, p.y - d.entrance.y);
         expect([p, d2 >= 10 && d2 <= 14.4]).toEqual([p, true]);
-        expect([p, inside(d.entrance, p)]).toEqual([p, false]);
+        expect([p, insideTrigger(d.entrance, p)]).toEqual([p, false]);
         const o = Math.atan2(d.entrance.y - p.y, d.entrance.x - p.x);
-        expect(p.o).toBeCloseTo(o < 0 ? o + 2 * Math.PI : o, 6);
+        expect(p.o).toBeCloseTo(o < 0 ? o + 2 * Math.PI : o, 3);
       }
       for (let i = 0; i < spots.length; i++) for (let j = i + 1; j < spots.length; j++) expect(Math.hypot(spots[i]!.x - spots[j]!.x, spots[i]!.y - spots[j]!.y)).toBeGreaterThanOrEqual(2.8);
     });

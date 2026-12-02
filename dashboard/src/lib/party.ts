@@ -42,8 +42,8 @@ export function bossEntriesOf(details: Iterable<RunDetailResponse | null>): Set<
  */
 export const END_REASONS: ReadonlySet<string> = new Set(["level-target", "kill-target"]);
 
-/** A party's colours: one per member slot, as `--member-<n>` tokens and `member-<n>` classes. */
-export const MEMBER_SLOTS = 5;
+/** A party's colours: one per member slot, as `--member-<n>` tokens and `member-<n>` classes; a ten-player raid's ten each its own. */
+export const MEMBER_SLOTS = 10;
 
 /** The class that colours a member's swatch, by its place in the party (0 is the leader). */
 export function memberClass(index: number): string {

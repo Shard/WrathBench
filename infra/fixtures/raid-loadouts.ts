@@ -159,6 +159,15 @@ export const RAID_LOADOUT_IDS = [
 ] as const;
 export type RaidLoadoutId = (typeof RAID_LOADOUT_IDS)[number];
 
+/**
+ * A five-member party at 80, for a five-player instance: the level-20
+ * party's five classes in its member order (`LOADOUT_IDS`: the warrior tank
+ * leading, the priest healer, then the mage, rogue and paladin as damage),
+ * each in the raid loadout of its class and the spec that plays its role, so
+ * it carries the raid kit's gear, money and supplies.
+ */
+export const PARTY80_LOADOUT_IDS = ["protwarrior", "holypriest", "frostmage", "combatrogue", "retpaladin"] as const satisfies readonly RaidLoadoutId[];
+
 /** A raid loadout: a loadout with its tree and its one level. */
 export type RaidLoadout = Omit<Loadout, "id" | "spec" | "level" | "gear" | "supplies" | "money" | "glyphs"> & {
   id: RaidLoadoutId;

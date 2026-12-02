@@ -124,7 +124,7 @@ import {
   type Loadout,
   type StockLine,
 } from "./loadouts";
-import { RAID_LEVEL, RAID_LOADOUTS, RAID_LOADOUT_IDS, isRaidLoadout, itemEnchantments, raidTrainerSpells, type TrainerRow } from "./raid-loadouts";
+import { PARTY80_LOADOUT_IDS, RAID_LEVEL, RAID_LOADOUTS, RAID_LOADOUT_IDS, isRaidLoadout, itemEnchantments, raidTrainerSpells, type RaidLoadoutId, type TrainerRow } from "./raid-loadouts";
 import { SCENARIOS, isScenarioName, type Scenario } from "./scenarios";
 import { soapFromEnv, type SoapClient } from "./soap";
 
@@ -255,6 +255,16 @@ export function maxMembers(scenario: string): number {
   return d !== null && d.size > PARTY_MAX ? d.size : PARTY_MAX;
 }
 
+/**
+ * The group a request's members are formed into: a raid group outside a raid
+ * (the core admits only one at a raid's door, `MapMgr::PlayerCannotEnter`),
+ * a party everywhere else, whatever the level or the loadouts: a five-member
+ * party at 80 outside a five-player instance is a party.
+ */
+export function groupKind(scenario: string): "party" | "raid" {
+  return dungeonByStaged(scenario)?.kind === "raid" ? "raid" : "party";
+}
+
 /** What a well-shaped request must also be before anything is touched. Pure. */
 export function checkStageRequest(req: StageRequest): string[] {
   const errors: string[] = [];
@@ -293,21 +303,26 @@ export function checkStageRequest(req: StageRequest): string[] {
 /**
  * The default party's request: PARTY1..PARTY5, one of each loadout, in
  * loadout order (the tank first, so it leads), on the Deadmines' scenario at
- * 20 unless told otherwise. At the raid level it is the ten raid loadouts in
- * theirs, each naming its spec, on EVAL01..EVAL10 unless told otherwise.
+ * 20 unless told otherwise. At the raid level outside a raid it is the ten
+ * raid loadouts in theirs, each naming its spec, on EVAL01..EVAL10 unless
+ * told otherwise; outside a five-player instance it is the five-member party
+ * at 80 (`PARTY80_LOADOUT_IDS`), each naming its spec, on PARTY1..PARTY5.
  */
 export function defaultStageRequest(
   over: Partial<Pick<StageRequest, "party" | "campaign" | "scenario" | "level">> & { accounts?: readonly string[] } = {},
 ): StageRequest {
   if (over.level === RAID_LEVEL) {
-    const accounts = over.accounts ?? DEFAULT_RAID_ACCOUNTS;
+    const scenario = over.scenario ?? DEFAULT_PARTY_SCENARIO;
+    const raid = groupKind(scenario) === "raid";
+    const accounts = over.accounts ?? (raid ? DEFAULT_RAID_ACCOUNTS : DEFAULT_PARTY_ACCOUNTS);
+    const ids: readonly RaidLoadoutId[] = raid ? RAID_LOADOUT_IDS : PARTY80_LOADOUT_IDS;
     return {
       party: over.party ?? `manual-${Date.now()}`,
       campaign: over.campaign ?? "manual",
       version: 0,
-      scenario: over.scenario ?? DEFAULT_PARTY_SCENARIO,
+      scenario,
       level: RAID_LEVEL,
-      members: RAID_LOADOUT_IDS.map((id, i) => {
+      members: ids.map((id, i) => {
         const l = RAID_LOADOUTS[id];
         const account = accounts[i]!;
         return { member: id, role: l.partyRole, spec: l.spec, race: l.race, class: l.class, character: accountFixtureName(l.namePrefix, account), account, runId: over.party ?? "manual" };
@@ -680,7 +695,7 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
     // A raid's door admits a raid group only (MapMgr::PlayerCannotEnter), and
     // a group holds five: the leader converts once the first member is in
     // (the core ignores a convert from a group of one), before the sixth.
-    const raidGroup = dungeonByStaged(req.scenario)?.kind === "raid";
+    const raidGroup = groupKind(req.scenario) === "raid";
     for (const [i, m] of members.slice(1).entries()) {
       const c = online.get(m.index)!;
       const invited = await lead.inviteToGroup(m.character, { timeout: 10_000 });

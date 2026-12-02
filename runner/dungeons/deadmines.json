@@ -12,6 +12,7 @@
     "z": 25.8,
     "radius": 7
   },
+  "exit": { "trigger": 119, "x": -14.4, "y": -393.4, "z": 64.6 },
   "level": 20,
   "staged": "moonbrook-mine",
   "bosses": [

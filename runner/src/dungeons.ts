@@ -22,6 +22,7 @@ import deadminesJson from "../dungeons/deadmines.json";
 import onyxiasLairJson from "../dungeons/onyxias-lair.json";
 import shadowfangKeepJson from "../dungeons/shadowfang-keep.json";
 import stockadeJson from "../dungeons/stockade.json";
+import { GENERATED_DUNGEONS } from "./dungeons-generated";
 
 const idSchema = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/);
 const coord = z.number().finite();
@@ -46,6 +47,13 @@ const entranceSchema = z.union([
 ]);
 
 /**
+ * The area trigger inside the instance that sends a party back out to the
+ * entrance's map: the one nearest where the entrance lands it, by its centre.
+ * The party smokes walk out through it (`infra/smoke/lib/party.ts`).
+ */
+const exitSchema = z.object({ trigger: z.number().int().positive(), x: coord, y: coord, z: coord }).strict();
+
+/**
  * A boss by creature entry, with its short name. `optional` marks one off the
  * route to the end, which an attempt is never counted by (the Deadmines'
  * Cookie); absent means on the route.
@@ -60,8 +68,9 @@ const bossSchema = z
 
 /**
  * One instance. Optional fields carry no default, so nothing here grows a
- * value it was not given. A later `staging` block (the spots, the homebind)
- * belongs beside `staged` once a second instance is staged from here.
+ * value it was not given. The staging itself (the spots, the homebind) is the
+ * scenario `staged` names, operator tooling in `infra/fixtures/`, which the
+ * runner never reads.
  */
 export const dungeonSchema = z
   .object({
@@ -72,6 +81,8 @@ export const dungeonSchema = z
     /** The instance map. */
     map: z.number().int().min(0),
     entrance: entranceSchema,
+    /** The way out, on `map`. */
+    exit: exitSchema,
     /** The level a reference party is staged at. */
     level: z.number().int().min(1).max(80),
     /** The fixture scenario a campaign's `start.staged` names to start here. */
@@ -99,12 +110,18 @@ function parse(id: string, raw: unknown): Dungeon {
   return d;
 }
 
-/** Every instance, the Deadmines first. */
+/**
+ * Every instance, the Deadmines first: the four written by hand, then those
+ * `infra/dungeons/generate.ts` derives from the pinned core and the client's
+ * DBC (`dungeons-generated.ts`, its static index, so the dashboard's bundle
+ * holds them as it holds these).
+ */
 export const DUNGEONS: readonly Dungeon[] = [
   parse("deadmines", deadminesJson),
   parse("shadowfang-keep", shadowfangKeepJson),
   parse("stockade", stockadeJson),
   parse("onyxias-lair", onyxiasLairJson),
+  ...GENERATED_DUNGEONS.map(([id, raw]) => parse(id, raw)),
 ];
 
 /** The instance by id. */

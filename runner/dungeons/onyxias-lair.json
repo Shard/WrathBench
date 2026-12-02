@@ -12,6 +12,7 @@
     "z": 53.43,
     "radius": 16
   },
+  "exit": { "trigger": 1064, "x": 29.24, "y": -22.18, "z": 10.53 },
   "level": 80,
   "staged": "dustwallow-lair",
   "bosses": [
