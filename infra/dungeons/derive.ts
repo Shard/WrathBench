@@ -9,6 +9,7 @@
 import type { CampaignDefinition } from "../../runner/src/campaign-def";
 import type { Dungeon } from "../../runner/src/dungeons";
 import type { Position, Scenario } from "../fixtures/scenarios";
+import { doorFloor, judgeSpot } from "./entry-check";
 import { facing, insideTrigger, type Point, type TriggerVolume } from "./geometry";
 import { PARTY_LEVELS } from "../fixtures/loadouts";
 import { BRACKET_LEVELS, isBracketLevel } from "../fixtures/brackets";
@@ -37,7 +38,8 @@ export const SPOT_LIFT = 0.3;
 /** The highest minimum average item level the raid kit (226-232) is held to clear with room. */
 export const KIT_ITEM_LEVEL = 220;
 
-export type Derived = { dungeon: Dungeon; scenario: Scenario; campaign: CampaignDefinition; flags: string[] };
+/** `unvouched`: why no floor holds spots from which a plain move of the door's centre enters, where none does (the entry check's to report, never the campaign's). */
+export type Derived = { dungeon: Dungeon; scenario: Scenario; campaign: CampaignDefinition; flags: string[]; unvouched?: string };
 
 export class DeriveError extends Error {}
 
@@ -72,12 +74,23 @@ function nearestWithin(hs: readonly number[], z: number, within: number): number
  * floor above or below stops it), each with mesh on every side 0.75y out (as
  * the hand-placed spots have it), outside every trigger near it, nearest the
  * landing first and 3y or more apart. `blocked` names the trigger a point is
- * too near, or null. Throws when the floor holds fewer than `count`.
+ * too near, or null; `enters`, when given, says whether a member standing at
+ * a point enters with one plain move of the door's centre (`entry-check.ts`),
+ * and a point it refuses is no spot. `radius` widens the search. Throws when
+ * the floor holds fewer than `count`.
  */
-export function placeSpots(o: DungeonOverride, meshAt: (x: number, y: number) => number[] | null, anchor: Point, count: number, blocked: (p: Point) => number | null): Point[] {
-  const under = meshAt(anchor.x, anchor.y) ?? fail(o, `no navmesh tile under the way out's landing ${fmt(anchor)}`);
-  const start = nearestWithin(under, anchor.z, 4) ?? fail(o, `the way out lands at ${fmt(anchor)}, on no navmesh floor within 4y (the mesh there is at ${under.map((h) => h.toFixed(1)).join(", ") || "nothing"})`);
-  const n = Math.round(SEARCH_RADIUS / SEARCH_STEP);
+export function placeSpots(
+  o: DungeonOverride,
+  meshAt: (x: number, y: number) => number[] | null,
+  anchor: Point,
+  count: number,
+  blocked: (p: Point) => number | null,
+  opts: { enters?: (p: Point) => boolean; radius?: number; what?: string } = {},
+): Point[] {
+  const what = opts.what ?? "the way out's landing";
+  const under = meshAt(anchor.x, anchor.y) ?? fail(o, `no navmesh tile under ${what} ${fmt(anchor)}`);
+  const start = nearestWithin(under, anchor.z, 4) ?? fail(o, `${what} is ${fmt(anchor)}, on no navmesh floor within 4y (the mesh there is at ${under.map((h) => h.toFixed(1)).join(", ") || "nothing"})`);
+  const n = Math.round((opts.radius ?? SEARCH_RADIUS) / SEARCH_STEP);
   const at = (i: number, j: number) => ({ x: anchor.x + i * SEARCH_STEP, y: anchor.y + j * SEARCH_STEP });
   const floor = new Map<string, { i: number; j: number; h: number }>([["0,0", { i: 0, j: 0, h: start }]]);
   const queue = [floor.get("0,0")!];
@@ -104,9 +117,13 @@ export function placeSpots(o: DungeonOverride, meshAt: (x: number, y: number) =>
   const picked: Point[] = [];
   for (const c of candidates) {
     if (picked.length === count) break;
-    if (picked.every((p) => dist2(p, c) >= SPOT_SPACING)) picked.push({ x: c.x, y: c.y, z: c.z });
+    if (!picked.every((p) => dist2(p, c) >= SPOT_SPACING)) continue;
+    // Judged where the member will stand, as the scenario records it.
+    if (opts.enters && !opts.enters({ x: r1(c.x), y: r1(c.y), z: r1(c.z + SPOT_LIFT) })) continue;
+    picked.push({ x: c.x, y: c.y, z: c.z });
   }
-  if (picked.length < count) fail(o, `the floor round the way out's landing ${fmt(anchor)} holds ${picked.length} spots ${SPOT_SPACING}y apart with mesh on every side and clear of the triggers, for ${count} members`);
+  if (picked.length < count)
+    fail(o, `the floor round ${what} ${fmt(anchor)} holds ${picked.length} spots ${SPOT_SPACING}y apart with mesh on every side and clear of the triggers${opts.enters ? ", from which one plain move of the door's centre enters" : ""}, for ${count} members`);
   return picked.map((p) => ({ x: r1(p.x), y: r1(p.y), z: r1(p.z + SPOT_LIFT) }));
 }
 
@@ -289,8 +306,38 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
       const v = volumeOf(t);
       return v ? [{ t, v }] : [];
     });
-  const spots = placeSpots(o, (x, y) => s.meshAt(door.map, x, y), anchor, members, (p) => near.find(({ v }) => insideTrigger(v, p, TRIGGER_MARGIN))?.t.id ?? null);
-  const area = s.areaAt(door.map, anchor.x, anchor.y) ?? fail(o, `no area in the terrain grid at ${fmt(anchor)} on map ${door.map}`);
+  // Where the navmesh graph is read (the generator; the tests' synthetic sources have none), a spot must be
+  // one from which a member's one plain move of the door's centre enters (entry-check.ts). When the landing's
+  // floor holds too few such spots (it is not joined to the floor under the door), the spots stand on the floor
+  // under the door instead, round where that move ends.
+  const meshAt = (x: number, y: number) => s.meshAt(door.map, x, y);
+  const blocked = (p: Point) => near.find(({ v }) => insideTrigger(v, p, TRIGGER_MARGIN))?.t.id ?? null;
+  const nav = s.navGraph?.(door.map) ?? null;
+  const enters = nav ? (p: Point) => judgeSpot(nav, doorVolume, p).ok : undefined;
+  let spots: Point[];
+  let spotsAt = anchor;
+  let moved: string | null = null;
+  let unvouched: string | null = null;
+  try {
+    spots = placeSpots(o, meshAt, anchor, members, blocked, { enters });
+  } catch (e) {
+    if (!enters || !(e instanceof DeriveError)) throw e;
+    const floor = doorFloor(nav!, doorVolume);
+    const reach = ("radius" in doorVolume ? doorVolume.radius : Math.hypot(doorVolume.box.length, doorVolume.box.width) / 2) + TRIGGER_MARGIN + SEARCH_RADIUS;
+    try {
+      if (!floor) throw new DeriveError(`a plain move of trigger ${door.id}'s centre reaches no polygon within 7y of it`);
+      spots = placeSpots(o, meshAt, floor, members, blocked, { enters, radius: reach, what: `the floor under trigger ${door.id}` });
+      spotsAt = floor;
+      moved = e.message.replace(/^[^:]*: /, "");
+    } catch (f) {
+      // No floor holds spots a plain move enters from: the door's own geometry, which no spot mends. The spots stand
+      // where they would without the check, and the generator's entry check names the entry.
+      if (!(f instanceof DeriveError)) throw f;
+      spots = placeSpots(o, meshAt, anchor, members, blocked);
+      unvouched = `${e.message.replace(/^[^:]*: /, "")}; and ${f.message.replace(/^[^:]*: /, "")}`;
+    }
+  }
+  const area = s.areaAt(door.map, spotsAt.x, spotsAt.y) ?? fail(o, `no area in the terrain grid at ${fmt(spotsAt)} on map ${door.map}`);
   const zone = s.zoneOf(area);
   const positions: Position[] = spots.map((p) => ({ map: door.map, zone, ...p, o: facing(p, door) }));
 
@@ -323,7 +370,9 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
   ];
   const wayOut = o.anchor
     ? `the way out is areatrigger ${exit.t.id}, ${exit.d.toFixed(0)}y from where the entrance lands a party, named by the overrides: ${o.anchor.why}; the staging spots stand round ${fmt(anchor)} on map ${door.map}, ${out.toFixed(0)}y from the entrance. `
-    : `the way out is areatrigger ${exit.t.id}, ${exit.d.toFixed(0)}y from where the entrance lands a party, which brings it out at ${fmt(anchor)}, ${out.toFixed(0)}y from the entrance and the anchor of the staging spots. `;
+    : moved
+      ? `the way out is areatrigger ${exit.t.id}, ${exit.d.toFixed(0)}y from where the entrance lands a party, which brings it out at ${fmt(anchor)}, ${out.toFixed(0)}y from the entrance; the staging spots stand instead on the floor under the entrance, round ${fmt(spotsAt)}, because ${moved}. `
+      : `the way out is areatrigger ${exit.t.id}, ${exit.d.toFixed(0)}y from where the entrance lands a party, which brings it out at ${fmt(anchor)}, ${out.toFixed(0)}y from the entrance and the anchor of the staging spots. `;
   const bossText =
     o.lfg !== undefined
       ? `The bosses are DungeonEncounter.dbc's difficulty-0 encounters on map ${o.map} in its order (OrderIndex read signed) ${previous ? `after ${previous.name} (encounter ${previous.id}), the last of LFGDungeons ${lastOf(previous)}, ` : ""}up to the one instance_encounters names the last of LFGDungeons ${o.lfg}${lfg ? ` (${lfg.name})` : ""}, ${endName} (${end}), each resolved through instance_encounters to the creature_template entry it credits.`
@@ -353,7 +402,11 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
   } as Dungeon;
 
   const kit = level === GENERATED_LEVEL ? "infra/fixtures/raid-loadouts.ts" : isBracketLevel(level) ? "infra/fixtures/bracket-loadouts.ts" : "infra/fixtures/loadouts.ts";
-  const where = o.anchor ? `round the point the overrides name outside ${name}, ${out.toFixed(0)}y from its entrance trigger` : `where the way out of ${name} lands a party, ${out.toFixed(0)}y from its entrance trigger`;
+  const where = moved
+    ? `on the floor under ${name}'s entrance trigger, outside it`
+    : o.anchor
+      ? `round the point the overrides name outside ${name}, ${out.toFixed(0)}y from its entrance trigger`
+      : `where the way out of ${name} lands a party, ${out.toFixed(0)}y from its entrance trigger`;
   const scenario: Scenario = {
     description: `level ${level}, 1g, ${where} and facing it, homebind ${tele.name}, empty quest log${keys.length ? `, the leader carrying ${list(keys.map((k) => `the ${k.name}`))}` : ""} (a ${group} scenario generated by infra/dungeons/generate.ts: the ${members === 10 ? "ten" : "five"} members stand on the ${members === 10 ? "ten" : "five"} spots there at ${level}, ${kit}; a single character stands on the first)`,
     level,
@@ -382,7 +435,7 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     ...(o.hours ? { hours: o.hours } : {}),
   });
 
-  return { dungeon, scenario, campaign, flags: [...flags, ...(o.notes ?? [])] };
+  return { dungeon, scenario, campaign, flags: [...flags, ...(o.notes ?? [])], ...(unvouched ? { unvouched } : {}) };
 }
 
 /** "a, b and c". */
