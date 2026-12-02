@@ -26,6 +26,7 @@ import {
   CLICKHOUSE_SETTINGS,
   clickhouseConfigOf,
   clickhouseStore,
+  compact,
   extentSql,
   FIRST_PAGE_LINES,
   freshness,
@@ -364,6 +365,20 @@ describe("inspect trajectory", () => {
     expect(r.out.some((l) => /request {2}\(\d+\.\d KB\)/.test(l))).toBe(true);
     expect(r.out.some((l) => /snippet_result {2}\(\d+\.\d KB\)/.test(l))).toBe(true);
     for (const l of r.out) expect(l.length).toBeLessThanOrEqual(DEFAULT_WIDTH);
+  });
+
+  test("--all --grep shows a long value from just before its match, at the long length", () => {
+    // A codex `exec` call's input: the match sits far past the 80 characters a value is otherwise cut to.
+    const input = `await eval(load("helper"))(\`${"x".repeat(600)}\`); for (let i = 0; i < 12; i++) await tools.mcp__wrathbench__yield({ seconds: 260 });`;
+    const rec = { t: "codex_tool_call", turn: 1, name: "exec", input, output: "Script completed" };
+    const plain = compact(rec, 4000, null);
+    expect(plain).not.toContain("mcp__wrathbench__yield");
+    const matched = compact(rec, 4000, null, /yield\(/i);
+    expect(matched).toContain("mcp__wrathbench__yield({ seconds: 260 })");
+    // A value the grep does not match keeps its short cut.
+    expect(compact({ t: "x", a: "y".repeat(200), b: "yield(" }, 4000, null, /yield\(/i)).toContain(`"a":"${"y".repeat(79)}…"`);
+    // The token is struck before the match is looked for, so it never leads a shown window.
+    expect(compact({ t: "x", input: `${"z".repeat(600)} ${TOKEN} yield(` }, 4000, TOKEN, /yield\(/i)).not.toContain(TOKEN.slice(0, MIN_TOKEN_LENGTH));
   });
 
   test("the token is struck from every view, a cut one included", async () => {
