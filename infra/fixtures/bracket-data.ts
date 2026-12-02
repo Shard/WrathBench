@@ -8,7 +8,7 @@
  *   30: 27-32, 35: 32-37, 40: 37-42, 45: 42-47, 50: 47-52, 55: 52-57, 60: 57-62, 65: 62-91, 70: 91-106, 75: 106-150
  * Stat weights per point (a percent counts as its points; spell damage of the role's school only):
  *   tank: sta 1, armor 0.07, defR 1, defSkill 1.5, dodgeR 0.8, parryR 0.7, blockR 0.5, blockValue 0.3, dodgePct 12, parryPct 10, blockPct 5, str 0.5, agi 0.6, hitR 0.4, hitPct 4, expertiseR 0.4, ap 0.15, critR 0.2, health 0.1, weaponSkill 1; weapon DPS 1
- *   healer: int 1, spi 0.7, healing 0.8, spellPower 1, mp5 2, sta 0.3, spellCritR 0.5, spellCritPct 7, hasteR 0.4, armor 0.005
+ *   healer: int 1, spi 0.7, healing 0.8, spellPower 1, mp5 2, sta 0.5, spellCritR 0.5, spellCritPct 7, hasteR 0.4, armor 0.005
  *   mage: spellDmg 1, spellPower 1, int 0.5, spellHitR 0.9, spellHitPct 9, spellCritR 0.6, spellCritPct 8, hasteR 0.6, sta 0.3, spi 0.1, mp5 0.5, armor 0.005
  *   rogue: agi 1, str 0.5, ap 0.5, hitR 0.9, hitPct 9, critR 0.7, critPct 10, hasteR 0.6, expertiseR 0.8, arpR 0.3, sta 0.3, weaponSkill 3, armor 0.01; weapon DPS 4 main, 2 off
  *   paladin: str 1, agi 0.5, ap 0.5, hitR 0.8, hitPct 8, critR 0.7, critPct 10, hasteR 0.5, expertiseR 0.8, sta 0.3, int 0.2, spellDmg 0.1, spellPower 0.2, mp5 0.3, weaponSkill 3, armor 0.01; weapon DPS 4
@@ -568,7 +568,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       supplies: [{ item: 1707, name: "Stormwind Brie", count: 20 }, { item: 1710, name: "Greater Healing Potion", count: 5 }],
       estimate: { health: 1684, mana: 0, armor: 2118 },
     },
-    // healer: 14 pieces, average item level 30.2; about 692 health, 2477 mana, 346 armour; weakest: trinket1, trinket2 empty
+    // healer: 14 pieces, average item level 30.3; about 722 health, 2507 mana, 352 armour; weakest: trinket1, trinket2 empty
     healer: {
       gear: [
         { item: 2721, name: "Holy Shroud", slot: 0, itemClass: 4, subclass: 1, inv: 1, ilvl: 32, req: 27, classes: -1, races: -1, source: { creature: 315 } },
@@ -581,7 +581,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
         { item: 13106, name: "Glowing Magical Bracelets", slot: 8, itemClass: 4, subclass: 1, inv: 9, ilvl: 31, req: 26, classes: -1, races: -1, source: { creature: 206 } },
         { item: 9491, name: "Hotshot Pilot's Gloves", slot: 9, itemClass: 4, subclass: 1, inv: 10, ilvl: 32, req: 27, classes: -1, races: -1, source: { creature: 6206 } },
         { item: 24120, name: "Seal of Argas", slot: 10, itemClass: 4, subclass: 0, inv: 11, ilvl: 32, req: 0, classes: -1, races: -1, source: { quest: 9522 } },
-        { item: 13094, name: "The Queen's Jewel", slot: 11, itemClass: 4, subclass: 0, inv: 11, ilvl: 30, req: 25, classes: -1, races: -1, source: { creature: 205 } },
+        { item: 2933, name: "Seal of Wrynn", slot: 11, itemClass: 4, subclass: 0, inv: 11, ilvl: 31, req: 0, classes: -1, races: -1, source: { quest: 396 } },
         { item: 6901, name: "Glowing Thresher Cape", slot: 14, itemClass: 4, subclass: 1, inv: 16, ilvl: 29, req: 24, classes: -1, races: -1, source: { creature: 4830 } },
         { item: 2280, name: "Kam's Walking Stick", slot: 15, twoHand: true, itemClass: 2, subclass: 10, inv: 17, ilvl: 27, req: 22, classes: -1, races: -1, source: { creature: 1666 } },
         { item: 7001, name: "Gravestone Scepter", slot: 17, itemClass: 2, subclass: 19, inv: 26, ilvl: 29, req: 0, classes: -1, races: -1, source: { quest: 1200 } },
@@ -590,7 +590,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       keySpells: [6063, 6076, 6065, 1245, 2010],
       bags: [{ item: 10050, name: "Mageweave Bag", count: 1 }, { item: 10050, name: "Mageweave Bag", count: 1 }, { item: 10050, name: "Mageweave Bag", count: 1 }, { item: 10050, name: "Mageweave Bag", count: 1 }],
       supplies: [{ item: 1707, name: "Stormwind Brie", count: 20 }, { item: 1708, name: "Sweet Nectar", count: 40 }, { item: 1710, name: "Greater Healing Potion", count: 5 }, { item: 3827, name: "Mana Potion", count: 5 }],
-      estimate: { health: 692, mana: 2477, armor: 346 },
+      estimate: { health: 722, mana: 2507, armor: 352 },
     },
     // mage: 14 pieces, average item level 30.1; about 745 health, 2193 mana, 345 armour; weakest: trinket1, trinket2 empty
     mage: {
@@ -689,12 +689,12 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       supplies: [{ item: 3927, name: "Fine Aged Cheddar", count: 20 }, { item: 3928, name: "Superior Healing Potion", count: 5 }],
       estimate: { health: 2049, mana: 0, armor: 2581 },
     },
-    // healer: 13 pieces, average item level 34.6; about 1307 health, 3061 mana, 375 armour; weakest: trinket1, trinket2, ranged empty
+    // healer: 13 pieces, average item level 34.9; about 1357 health, 3061 mana, 377 armour; weakest: trinket1, trinket2, ranged empty
     healer: {
       gear: [
         { item: 7691, name: "Embalmed Shroud", slot: 0, itemClass: 4, subclass: 1, inv: 1, ilvl: 35, req: 30, classes: -1, races: -1, source: { creature: 6488 } },
         { item: 13084, name: "Kaleidoscope Chain", slot: 1, itemClass: 4, subclass: 0, inv: 2, ilvl: 35, req: 30, classes: -1, races: -1, source: { creature: 412 } },
-        { item: 6697, name: "Batwing Mantle", slot: 2, itemClass: 4, subclass: 1, inv: 3, ilvl: 32, req: 27, classes: -1, races: -1, source: { creature: 4425 } },
+        { item: 4197, name: "Berylline Pads", slot: 2, itemClass: 4, subclass: 1, inv: 3, ilvl: 36, req: 0, classes: -1, races: -1, source: { quest: 1101 } },
         { item: 7728, name: "Beguiler Robes", slot: 4, itemClass: 4, subclass: 1, inv: 20, ilvl: 34, req: 29, classes: -1, races: -1, source: { creature: 4283 } },
         { item: 13105, name: "Sutarn's Ring", slot: 5, itemClass: 4, subclass: 1, inv: 6, ilvl: 37, req: 32, classes: -1, races: -1, source: { creature: 92 } },
         { item: 2277, name: "Necromancer Leggings", slot: 6, itemClass: 4, subclass: 1, inv: 7, ilvl: 35, req: 30, classes: -1, races: -1, source: { creature: 412 } },
@@ -710,7 +710,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       keySpells: [6064, 6077, 6065, 1245, 10880],
       bags: [{ item: 10050, name: "Mageweave Bag", count: 1 }, { item: 10050, name: "Mageweave Bag", count: 1 }, { item: 10050, name: "Mageweave Bag", count: 1 }, { item: 10050, name: "Mageweave Bag", count: 1 }],
       supplies: [{ item: 3927, name: "Fine Aged Cheddar", count: 20 }, { item: 1645, name: "Moonberry Juice", count: 40 }, { item: 3928, name: "Superior Healing Potion", count: 5 }, { item: 6149, name: "Greater Mana Potion", count: 5 }],
-      estimate: { health: 1307, mana: 3061, armor: 375 },
+      estimate: { health: 1357, mana: 3061, armor: 377 },
     },
     // mage: 13 pieces, average item level 34.5; about 1200 health, 2748 mana, 365 armour; weakest: trinket1, trinket2, ranged empty
     mage: {
@@ -929,7 +929,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       supplies: [{ item: 8932, name: "Alterac Swiss", count: 20 }, { item: 13446, name: "Major Healing Potion", count: 5 }],
       estimate: { health: 2609, mana: 0, armor: 4317 },
     },
-    // healer: 14 pieces, average item level 45.2; about 1612 health, 3901 mana, 458 armour; weakest: trinket1, trinket2 empty
+    // healer: 14 pieces, average item level 45.5; about 1732 health, 3781 mana, 463 armour; weakest: trinket1, trinket2 empty
     healer: {
       gear: [
         { item: 9431, name: "Papal Fez", slot: 0, itemClass: 4, subclass: 1, inv: 1, ilvl: 43, req: 38, classes: -1, races: -1, source: { creature: 4848 } },
@@ -943,7 +943,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
         { item: 34416, name: "Gloves of the Dune", slot: 9, itemClass: 4, subclass: 1, inv: 10, ilvl: 46, req: 0, classes: -1, races: -1, source: { quest: 4267 } },
         { item: 10634, name: "Mindseye Circle", slot: 10, itemClass: 4, subclass: 0, inv: 11, ilvl: 46, req: 41, classes: -1, races: -1, source: { creature: 5224 } },
         { item: 17768, name: "Woodseed Hoop", slot: 11, itemClass: 4, subclass: 0, inv: 11, ilvl: 47, req: 0, classes: -1, races: -1, source: { quest: 7041 } },
-        { item: 6424, name: "Blackforge Cape", slot: 14, itemClass: 4, subclass: 1, inv: 16, ilvl: 42, req: 37, classes: -1, races: -1, source: { creature: 92 } },
+        { item: 11311, name: "Emberscale Cape", slot: 14, itemClass: 4, subclass: 1, inv: 16, ilvl: 46, req: 40, classes: -1, races: -1, source: { creature: 7291 } },
         { item: 18082, name: "Zum'rah's Vexing Cane", slot: 15, twoHand: true, itemClass: 2, subclass: 10, inv: 17, ilvl: 47, req: 42, classes: -1, races: -1, source: { creature: 7271 } },
         { item: 13064, name: "Jaina's Firestarter", slot: 17, itemClass: 2, subclass: 19, inv: 26, ilvl: 42, req: 37, classes: -1, races: -1, source: { creature: 669 } },
       ],
@@ -951,7 +951,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       keySpells: [6064, 2060, 10927, 10898, 2791, 10880],
       bags: [{ item: 10050, name: "Mageweave Bag", count: 1 }, { item: 10050, name: "Mageweave Bag", count: 1 }, { item: 10050, name: "Mageweave Bag", count: 1 }, { item: 10050, name: "Mageweave Bag", count: 1 }],
       supplies: [{ item: 8932, name: "Alterac Swiss", count: 20 }, { item: 8766, name: "Morning Glory Dew", count: 40 }, { item: 13446, name: "Major Healing Potion", count: 5 }, { item: 13443, name: "Superior Mana Potion", count: 5 }],
-      estimate: { health: 1612, mana: 3901, armor: 458 },
+      estimate: { health: 1732, mana: 3781, armor: 463 },
     },
     // mage: 14 pieces, average item level 45.2; about 1685 health, 3633 mana, 456 armour; weakest: trinket1, trinket2 empty
     mage: {
@@ -977,10 +977,10 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       supplies: [{ item: 8932, name: "Alterac Swiss", count: 20 }, { item: 8766, name: "Morning Glory Dew", count: 40 }, { item: 13446, name: "Major Healing Potion", count: 5 }, { item: 13443, name: "Superior Mana Potion", count: 5 }],
       estimate: { health: 1685, mana: 3633, armor: 456 },
     },
-    // rogue: 14 pieces, average item level 45.0; about 2228 health, 0 mana, 1213 armour; weakest: trinket1, trinket2, ranged empty
+    // rogue: 14 pieces, average item level 45.0; about 2228 health, 0 mana, 1221 armour; weakest: trinket1, trinket2, ranged empty
     rogue: {
       gear: [
-        { item: 20643, name: "Undercity Reservist's Cap", slot: 0, itemClass: 4, subclass: 2, inv: 1, ilvl: 47, req: 0, classes: -1, races: -1, source: { quest: 8273 } },
+        { item: 17776, name: "Sprightring Helm", slot: 0, itemClass: 4, subclass: 2, inv: 1, ilvl: 47, req: 0, classes: -1, races: -1, source: { quest: 7028 } },
         { item: 6723, name: "Medal of Courage", slot: 1, itemClass: 4, subclass: 0, inv: 2, ilvl: 45, req: 0, classes: -1, races: -1, source: { quest: 1139 } },
         { item: 10774, name: "Fleshhide Shoulders", slot: 2, itemClass: 4, subclass: 2, inv: 3, ilvl: 42, req: 37, classes: -1, races: -1, source: { creature: 8567 } },
         { item: 14601, name: "Warden's Wraps", slot: 4, itemClass: 4, subclass: 2, inv: 5, ilvl: 44, req: 39, classes: -1, races: -1, source: { creature: 669 } },
@@ -999,7 +999,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       keySpells: [8621, 8624, 6774, 1766, 1784, 5277],
       bags: [{ item: 10050, name: "Mageweave Bag", count: 1 }, { item: 10050, name: "Mageweave Bag", count: 1 }, { item: 10050, name: "Mageweave Bag", count: 1 }, { item: 10050, name: "Mageweave Bag", count: 1 }],
       supplies: [{ item: 8932, name: "Alterac Swiss", count: 20 }, { item: 13446, name: "Major Healing Potion", count: 5 }, { item: 8926, name: "Instant Poison IV", count: 20 }, { item: 2893, name: "Deadly Poison II", count: 20 }],
-      estimate: { health: 2228, mana: 0, armor: 1213 },
+      estimate: { health: 2228, mana: 0, armor: 1221 },
     },
     // paladin: 13 pieces, average item level 44.6; about 2386 health, 1637 mana, 2720 armour; weakest: trinket1, trinket2, ranged empty
     paladin: {
@@ -1026,7 +1026,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
     },
   },
   50: {
-    // tank: 16 pieces, average item level 50.1; about 2959 health, 0 mana, 5255 armour; weakest: trinket2 empty
+    // tank: 16 pieces, average item level 50.0; about 2989 health, 0 mana, 5249 armour; weakest: trinket2 empty
     tank: {
       gear: [
         { item: 13073, name: "Mugthol's Helm", slot: 0, itemClass: 4, subclass: 4, inv: 1, ilvl: 52, req: 47, classes: -1, races: -1, source: { creature: 863 } },
@@ -1035,7 +1035,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
         { item: 14835, name: "Tyrant's Chestpiece", slot: 4, itemClass: 4, subclass: 4, inv: 5, ilvl: 48, req: 43, classes: -1, races: -1, source: { creature: 680 } },
         { item: 10798, name: "Atal'alarion's Tusk Ring", slot: 5, itemClass: 4, subclass: 4, inv: 6, ilvl: 51, req: 46, classes: -1, races: -1, source: { creature: 8580 } },
         { item: 10633, name: "Silvershell Leggings", slot: 6, itemClass: 4, subclass: 4, inv: 7, ilvl: 51, req: 46, classes: -1, races: -1, source: { creature: 5226 } },
-        { item: 10707, name: "Steelsmith Greaves", slot: 7, itemClass: 4, subclass: 4, inv: 8, ilvl: 52, req: 0, classes: -1, races: -1, source: { quest: 3461 } },
+        { item: 14848, name: "Sunscale Sabatons", slot: 7, itemClass: 4, subclass: 4, inv: 8, ilvl: 50, req: 45, classes: -1, races: -1, source: { creature: 863 } },
         { item: 13076, name: "Giantslayer Bracers", slot: 8, itemClass: 4, subclass: 4, inv: 9, ilvl: 48, req: 43, classes: -1, races: -1, source: { creature: 863 } },
         { item: 14846, name: "Sunscale Gauntlets", slot: 9, itemClass: 4, subclass: 4, inv: 10, ilvl: 50, req: 45, classes: -1, races: -1, source: { creature: 863 } },
         { item: 9533, name: "Masons Fraternity Ring", slot: 10, itemClass: 4, subclass: 0, inv: 11, ilvl: 47, req: 0, classes: -1, races: -1, source: { quest: 2768 } },
@@ -1050,7 +1050,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       keySpells: [71, 355, 7386, 11600, 2565, 11580],
       bags: [{ item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }],
       supplies: [{ item: 8932, name: "Alterac Swiss", count: 20 }, { item: 13446, name: "Major Healing Potion", count: 5 }],
-      estimate: { health: 2959, mana: 0, armor: 5255 },
+      estimate: { health: 2989, mana: 0, armor: 5249 },
     },
     // healer: 14 pieces, average item level 49.9; about 1832 health, 4441 mana, 511 armour; weakest: trinket1, trinket2 empty
     healer: {
@@ -1100,7 +1100,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       supplies: [{ item: 8932, name: "Alterac Swiss", count: 20 }, { item: 8766, name: "Morning Glory Dew", count: 40 }, { item: 13446, name: "Major Healing Potion", count: 5 }, { item: 13444, name: "Major Mana Potion", count: 5 }],
       estimate: { health: 1595, mana: 3798, armor: 508 },
     },
-    // rogue: 15 pieces, average item level 50.0; about 2058 health, 0 mana, 1368 armour; weakest: trinket1, trinket2 empty
+    // rogue: 15 pieces, average item level 49.9; about 2058 health, 0 mana, 1368 armour; weakest: trinket1, trinket2 empty
     rogue: {
       gear: [
         { item: 19984, name: "Ebon Mask", slot: 0, itemClass: 4, subclass: 2, inv: 1, ilvl: 52, req: 0, classes: -1, races: -1, source: { quest: 8236 } },
@@ -1113,7 +1113,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
         { item: 8257, name: "Serpentskin Bracers", slot: 8, itemClass: 4, subclass: 2, inv: 9, ilvl: 50, req: 45, classes: -1, races: -1, source: { creature: 863 } },
         { item: 8260, name: "Serpentskin Gloves", slot: 9, itemClass: 4, subclass: 2, inv: 10, ilvl: 52, req: 47, classes: -1, races: -1, source: { creature: 193 } },
         { item: 9533, name: "Masons Fraternity Ring", slot: 10, itemClass: 4, subclass: 0, inv: 11, ilvl: 47, req: 0, classes: -1, races: -1, source: { quest: 2768 } },
-        { item: 11862, name: "White Bone Band", slot: 11, itemClass: 4, subclass: 0, inv: 11, ilvl: 52, req: 0, classes: -1, races: -1, source: { quest: 4300 } },
+        { item: 9655, name: "Seedtime Hoop", slot: 11, itemClass: 4, subclass: 0, inv: 11, ilvl: 50, req: 0, classes: -1, races: -1, source: { quest: 2942 } },
         { item: 19982, name: "Duskbat Drape", slot: 14, itemClass: 4, subclass: 1, inv: 16, ilvl: 52, req: 0, classes: 1535, races: -1, source: { quest: 8236 } },
         { item: 4091, name: "Widowmaker", slot: 15, itemClass: 2, subclass: 15, inv: 13, ilvl: 47, req: 42, classes: -1, races: -1, source: { creature: 1060 } },
         { item: 12531, name: "Searing Needle", slot: 16, itemClass: 2, subclass: 15, inv: 13, ilvl: 51, req: 46, classes: -1, races: -1, source: { creature: 8889 } },
@@ -1125,7 +1125,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       supplies: [{ item: 8932, name: "Alterac Swiss", count: 20 }, { item: 13446, name: "Major Healing Potion", count: 5 }, { item: 8926, name: "Instant Poison IV", count: 20 }, { item: 8984, name: "Deadly Poison III", count: 20 }],
       estimate: { health: 2058, mana: 0, armor: 1368 },
     },
-    // paladin: 13 pieces, average item level 51.3; about 2426 health, 1952 mana, 3181 armour; weakest: trinket1, trinket2, ranged empty
+    // paladin: 13 pieces, average item level 50.8; about 2506 health, 1952 mana, 3201 armour; weakest: trinket1, trinket2, ranged empty
     paladin: {
       gear: [
         { item: 13073, name: "Mugthol's Helm", slot: 0, itemClass: 4, subclass: 4, inv: 1, ilvl: 52, req: 47, classes: -1, races: -1, source: { creature: 863 } },
@@ -1134,11 +1134,11 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
         { item: 8274, name: "Valorous Chestguard", slot: 4, itemClass: 4, subclass: 4, inv: 5, ilvl: 51, req: 46, classes: -1, races: -1, source: { creature: 863 } },
         { item: 10798, name: "Atal'alarion's Tusk Ring", slot: 5, itemClass: 4, subclass: 4, inv: 6, ilvl: 51, req: 46, classes: -1, races: -1, source: { creature: 8580 } },
         { item: 10633, name: "Silvershell Leggings", slot: 6, itemClass: 4, subclass: 4, inv: 7, ilvl: 51, req: 46, classes: -1, races: -1, source: { creature: 5226 } },
-        { item: 10707, name: "Steelsmith Greaves", slot: 7, itemClass: 4, subclass: 4, inv: 8, ilvl: 52, req: 0, classes: -1, races: -1, source: { quest: 3461 } },
+        { item: 14848, name: "Sunscale Sabatons", slot: 7, itemClass: 4, subclass: 4, inv: 8, ilvl: 50, req: 45, classes: -1, races: -1, source: { creature: 863 } },
         { item: 17746, name: "Noxxion's Shackles", slot: 8, itemClass: 4, subclass: 4, inv: 9, ilvl: 51, req: 46, classes: -1, races: -1, source: { creature: 13282 } },
         { item: 14846, name: "Sunscale Gauntlets", slot: 9, itemClass: 4, subclass: 4, inv: 10, ilvl: 50, req: 45, classes: -1, races: -1, source: { creature: 863 } },
-        { item: 11862, name: "White Bone Band", slot: 10, itemClass: 4, subclass: 0, inv: 11, ilvl: 52, req: 0, classes: -1, races: -1, source: { quest: 4300 } },
-        { item: 20505, name: "Chivalrous Signet", slot: 11, itemClass: 4, subclass: 0, inv: 11, ilvl: 52, req: 0, classes: -1, races: -1, source: { quest: 8418 } },
+        { item: 20505, name: "Chivalrous Signet", slot: 10, itemClass: 4, subclass: 0, inv: 11, ilvl: 52, req: 0, classes: -1, races: -1, source: { quest: 8418 } },
+        { item: 9533, name: "Masons Fraternity Ring", slot: 11, itemClass: 4, subclass: 0, inv: 11, ilvl: 47, req: 0, classes: -1, races: -1, source: { quest: 2768 } },
         { item: 14801, name: "Bloodlust Cape", slot: 14, itemClass: 4, subclass: 1, inv: 16, ilvl: 52, req: 47, classes: -1, races: -1, source: { creature: 193 } },
         { item: 13052, name: "Warmonger", slot: 15, twoHand: true, itemClass: 2, subclass: 8, inv: 17, ilvl: 52, req: 47, classes: -1, races: -1, source: { creature: 863 } },
       ],
@@ -1146,7 +1146,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       keySpells: [21084, 19837, 10292, 10328, 5589, 20772],
       bags: [{ item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }],
       supplies: [{ item: 8932, name: "Alterac Swiss", count: 20 }, { item: 8766, name: "Morning Glory Dew", count: 20 }, { item: 13446, name: "Major Healing Potion", count: 5 }, { item: 13444, name: "Major Mana Potion", count: 5 }, { item: 17033, name: "Symbol of Divinity", count: 5 }],
-      estimate: { health: 2426, mana: 1952, armor: 3181 },
+      estimate: { health: 2506, mana: 1952, armor: 3201 },
     },
   },
   55: {
@@ -1175,7 +1175,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       supplies: [{ item: 27854, name: "Smoked Talbuk Venison", count: 20 }, { item: 22829, name: "Super Healing Potion", count: 5 }],
       estimate: { health: 3889, mana: 0, armor: 5682 },
     },
-    // healer: 16 pieces, average item level 55.1; about 2357 health, 4951 mana, 554 armour; weakest: back (item level 52)
+    // healer: 16 pieces, average item level 55.1; about 2457 health, 4876 mana, 554 armour; weakest: back (item level 52)
     healer: {
       gear: [
         { item: 10751, name: "Gemburst Circlet", slot: 0, itemClass: 4, subclass: 1, inv: 1, ilvl: 54, req: 0, classes: -1, races: -1, source: { quest: 3528 } },
@@ -1192,14 +1192,14 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
         { item: 10659, name: "Shard of Afrasa", slot: 12, itemClass: 4, subclass: 0, inv: 12, ilvl: 57, req: 0, classes: -1, races: -1, source: { quest: 2701 } },
         { item: 19024, name: "Arena Grand Master", slot: 13, itemClass: 4, subclass: 0, inv: 12, ilvl: 55, req: 0, classes: -1, races: -1, source: { quest: 7838 } },
         { item: 11623, name: "Spritecaster Cape", slot: 14, itemClass: 4, subclass: 1, inv: 16, ilvl: 52, req: 47, classes: -1, races: -1, source: { creature: 9319 } },
-        { item: 17191, name: "Scepter of Celebras", slot: 15, twoHand: true, itemClass: 2, subclass: 10, inv: 17, ilvl: 53, req: 0, classes: -1, races: -1, source: { quest: 7046 } },
+        { item: 11750, name: "Kindling Stave", slot: 15, twoHand: true, itemClass: 2, subclass: 10, inv: 17, ilvl: 53, req: 48, classes: -1, races: -1, source: { creature: 9024 } },
         { item: 22254, name: "Wand of Eternal Light", slot: 17, itemClass: 2, subclass: 19, inv: 26, ilvl: 57, req: 52, classes: 32767, races: -1, source: { creature: 8905 } },
       ],
       empty: [],
       keySpells: [6064, 10964, 10928, 10900, 10937, 10881],
       bags: [{ item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }],
       supplies: [{ item: 27854, name: "Smoked Talbuk Venison", count: 20 }, { item: 8766, name: "Morning Glory Dew", count: 40 }, { item: 22829, name: "Super Healing Potion", count: 5 }, { item: 22832, name: "Super Mana Potion", count: 5 }, { item: 17028, name: "Holy Candle", count: 20 }],
-      estimate: { health: 2357, mana: 4951, armor: 554 },
+      estimate: { health: 2457, mana: 4876, armor: 554 },
     },
     // mage: 16 pieces, average item level 55.1; about 2210 health, 4398 mana, 550 armour; weakest: back (item level 52)
     mage: {
@@ -1306,7 +1306,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       supplies: [{ item: 27854, name: "Smoked Talbuk Venison", count: 20 }, { item: 22829, name: "Super Healing Potion", count: 5 }],
       estimate: { health: 4719, mana: 0, armor: 6899 },
     },
-    // healer: 16 pieces, average item level 60.1; about 2277 health, 5476 mana, 608 armour; weakest: ranged (item level 57)
+    // healer: 16 pieces, average item level 60.3; about 2327 health, 5401 mana, 609 armour; weakest: ranged (item level 57)
     healer: {
       gear: [
         { item: 12604, name: "Starfire Tiara", slot: 0, itemClass: 4, subclass: 1, inv: 1, ilvl: 60, req: 55, classes: -1, races: -1, source: { creature: 10509 } },
@@ -1316,7 +1316,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
         { item: 18327, name: "Whipvine Cord", slot: 5, itemClass: 4, subclass: 1, inv: 6, ilvl: 59, req: 54, classes: -1, races: -1, source: { creature: 11492 } },
         { item: 18386, name: "Padre's Trousers", slot: 6, itemClass: 4, subclass: 1, inv: 7, ilvl: 61, req: 56, classes: -1, races: -1, source: { creature: 11488 } },
         { item: 18507, name: "Boots of the Full Moon", slot: 7, itemClass: 4, subclass: 1, inv: 8, ilvl: 62, req: 57, classes: -1, races: -1, source: { creature: 14325 } },
-        { item: 12626, name: "Funeral Cuffs", slot: 8, itemClass: 4, subclass: 1, inv: 9, ilvl: 59, req: 54, classes: -1, races: -1, source: { creature: 9236 } },
+        { item: 23129, name: "Bracers of Mending", slot: 8, itemClass: 4, subclass: 1, inv: 9, ilvl: 62, req: 57, classes: -1, races: -1, source: { creature: 14690 } },
         { item: 12554, name: "Hands of the Exalted Herald", slot: 9, itemClass: 4, subclass: 1, inv: 10, ilvl: 59, req: 54, classes: -1, races: -1, source: { creature: 8929 } },
         { item: 18395, name: "Emerald Flame Ring", slot: 10, itemClass: 4, subclass: 0, inv: 11, ilvl: 62, req: 57, classes: -1, races: -1, source: { creature: 11486 } },
         { item: 18314, name: "Ring of Demonic Guile", slot: 11, itemClass: 4, subclass: 0, inv: 11, ilvl: 59, req: 54, classes: -1, races: -1, source: { creature: 11492 } },
@@ -1330,9 +1330,9 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       keySpells: [6064, 25314, 25315, 10901, 10938, 20770],
       bags: [{ item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }],
       supplies: [{ item: 27854, name: "Smoked Talbuk Venison", count: 20 }, { item: 28399, name: "Filtered Draenic Water", count: 40 }, { item: 22829, name: "Super Healing Potion", count: 5 }, { item: 22832, name: "Super Mana Potion", count: 5 }, { item: 17028, name: "Holy Candle", count: 20 }, { item: 17029, name: "Sacred Candle", count: 20 }],
-      estimate: { health: 2277, mana: 5476, armor: 608 },
+      estimate: { health: 2327, mana: 5401, armor: 609 },
     },
-    // mage: 16 pieces, average item level 60.3; about 2450 health, 4518 mana, 604 armour; weakest: shoulders (item level 57)
+    // mage: 16 pieces, average item level 60.3; about 2450 health, 4563 mana, 604 armour; weakest: shoulders (item level 57)
     mage: {
       gear: [
         { item: 18727, name: "Crimson Felt Hat", slot: 0, itemClass: 4, subclass: 1, inv: 1, ilvl: 59, req: 54, classes: -1, races: -1, source: { creature: 10435 } },
@@ -1345,7 +1345,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
         { item: 12626, name: "Funeral Cuffs", slot: 8, itemClass: 4, subclass: 1, inv: 9, ilvl: 59, req: 54, classes: -1, races: -1, source: { creature: 9236 } },
         { item: 13253, name: "Hands of Power", slot: 9, itemClass: 4, subclass: 1, inv: 10, ilvl: 60, req: 55, classes: -1, races: -1, source: { creature: 9736 } },
         { item: 13001, name: "Maiden's Circle", slot: 10, itemClass: 4, subclass: 0, inv: 11, ilvl: 61, req: 55, classes: -1, races: -1, source: { creature: 1047 } },
-        { item: 12543, name: "Songstone of Ironforge", slot: 11, itemClass: 4, subclass: 0, inv: 11, ilvl: 60, req: 0, classes: -1, races: -1, source: { quest: 4363 } },
+        { item: 18679, name: "Frigid Ring", slot: 11, itemClass: 4, subclass: 0, inv: 11, ilvl: 61, req: 56, classes: -1, races: -1, source: { creature: 1805 } },
         { item: 12930, name: "Briarwood Reed", slot: 12, itemClass: 4, subclass: 0, inv: 12, ilvl: 60, req: 55, classes: -1, races: -1, source: { creature: 10509 } },
         { item: 34424, name: "Power of the High Chief", slot: 13, itemClass: 4, subclass: 0, inv: 12, ilvl: 59, req: 0, classes: -1, races: -1, source: { quest: 5128 } },
         { item: 18389, name: "Cloak of the Cosmos", slot: 14, itemClass: 4, subclass: 1, inv: 16, ilvl: 62, req: 57, classes: -1, races: -1, source: { creature: 11496 } },
@@ -1356,9 +1356,9 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       keySpells: [25304, 10230, 10157, 10187, 12826, 10161],
       bags: [{ item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }],
       supplies: [{ item: 27854, name: "Smoked Talbuk Venison", count: 20 }, { item: 28399, name: "Filtered Draenic Water", count: 40 }, { item: 22829, name: "Super Healing Potion", count: 5 }, { item: 22832, name: "Super Mana Potion", count: 5 }, { item: 17020, name: "Arcane Powder", count: 20 }],
-      estimate: { health: 2450, mana: 4518, armor: 604 },
+      estimate: { health: 2450, mana: 4563, armor: 604 },
     },
-    // rogue: 17 pieces, average item level 60.5; about 3023 health, 0 mana, 1593 armour; weakest: waist (item level 58)
+    // rogue: 17 pieces, average item level 60.3; about 2973 health, 0 mana, 1617 armour; weakest: finger2 (item level 57)
     rogue: {
       gear: [
         { item: 16707, name: "Shadowcraft Cap", slot: 0, itemClass: 4, subclass: 2, inv: 1, ilvl: 62, req: 57, classes: -1, races: -1, source: { creature: 1853 } },
@@ -1370,8 +1370,8 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
         { item: 12553, name: "Swiftwalker Boots", slot: 7, itemClass: 4, subclass: 2, inv: 8, ilvl: 59, req: 54, classes: -1, races: -1, source: { creature: 8929 } },
         { item: 18375, name: "Bracers of the Eclipse", slot: 8, itemClass: 4, subclass: 2, inv: 9, ilvl: 62, req: 57, classes: -1, races: -1, source: { creature: 11486 } },
         { item: 16712, name: "Shadowcraft Gloves", slot: 9, itemClass: 4, subclass: 2, inv: 10, ilvl: 59, req: 54, classes: -1, races: -1, source: { creature: 9236 } },
-        { item: 12344, name: "Seal of Ascension", slot: 10, itemClass: 4, subclass: 0, inv: 11, ilvl: 61, req: 0, classes: -1, races: -1, source: { quest: 4743 } },
-        { item: 18701, name: "Innervating Band", slot: 11, itemClass: 4, subclass: 0, inv: 11, ilvl: 59, req: 54, classes: -1, races: -1, source: { creature: 10469 } },
+        { item: 18701, name: "Innervating Band", slot: 10, itemClass: 4, subclass: 0, inv: 11, ilvl: 59, req: 54, classes: -1, races: -1, source: { creature: 10469 } },
+        { item: 22255, name: "Magma Forged Band", slot: 11, itemClass: 4, subclass: 0, inv: 11, ilvl: 57, req: 52, classes: 32767, races: -1, source: { creature: 8905 } },
         { item: 34423, name: "Strength of the High Chief", slot: 12, itemClass: 4, subclass: 0, inv: 12, ilvl: 59, req: 0, classes: -1, races: -1, source: { quest: 5128 } },
         { item: 17759, name: "Mark of Resolution", slot: 13, itemClass: 4, subclass: 0, inv: 12, ilvl: 60, req: 0, classes: -1, races: -1, source: { quest: 211 } },
         { item: 21187, name: "Earthweave Cloak", slot: 14, itemClass: 4, subclass: 1, inv: 16, ilvl: 62, req: 0, classes: -1, races: -1, source: { quest: 8548 } },
@@ -1383,9 +1383,9 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       keySpells: [11294, 31016, 6774, 1766, 1784, 26669],
       bags: [{ item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }],
       supplies: [{ item: 27854, name: "Smoked Talbuk Venison", count: 20 }, { item: 22829, name: "Super Healing Potion", count: 5 }, { item: 8928, name: "Instant Poison VI", count: 20 }, { item: 20844, name: "Deadly Poison V", count: 20 }],
-      estimate: { health: 3023, mana: 0, armor: 1593 },
+      estimate: { health: 2973, mana: 0, armor: 1617 },
     },
-    // paladin: 15 pieces, average item level 60.3; about 3921 health, 2267 mana, 3935 armour; weakest: ranged empty
+    // paladin: 15 pieces, average item level 59.9; about 3871 health, 2267 mana, 3973 armour; weakest: ranged empty
     paladin: {
       gear: [
         { item: 16731, name: "Helm of Valor", slot: 0, itemClass: 4, subclass: 4, inv: 1, ilvl: 62, req: 57, classes: -1, races: -1, source: { creature: 1853 } },
@@ -1397,8 +1397,8 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
         { item: 13070, name: "Sapphiron's Scale Boots", slot: 7, itemClass: 4, subclass: 4, inv: 8, ilvl: 58, req: 53, classes: -1, races: -1, source: { creature: 1047 } },
         { item: 13400, name: "Vambraces of the Sadist", slot: 8, itemClass: 4, subclass: 4, inv: 9, ilvl: 59, req: 54, classes: -1, races: -1, source: { creature: 10808 } },
         { item: 12637, name: "Backusarian Gauntlets", slot: 9, itemClass: 4, subclass: 4, inv: 10, ilvl: 60, req: 55, classes: -1, races: -1, source: { creature: 9596 } },
-        { item: 12548, name: "Magni's Will", slot: 10, itemClass: 4, subclass: 0, inv: 11, ilvl: 60, req: 0, classes: -1, races: -1, source: { quest: 4363 } },
-        { item: 12344, name: "Seal of Ascension", slot: 11, itemClass: 4, subclass: 0, inv: 11, ilvl: 61, req: 0, classes: -1, races: -1, source: { quest: 4743 } },
+        { item: 22255, name: "Magma Forged Band", slot: 10, itemClass: 4, subclass: 0, inv: 11, ilvl: 57, req: 52, classes: 32767, races: -1, source: { creature: 8905 } },
+        { item: 18302, name: "Band of Vigor", slot: 11, itemClass: 4, subclass: 0, inv: 11, ilvl: 58, req: 53, classes: -1, races: -1, source: { creature: 14327 } },
         { item: 34423, name: "Strength of the High Chief", slot: 12, itemClass: 4, subclass: 0, inv: 12, ilvl: 59, req: 0, classes: -1, races: -1, source: { quest: 5128 } },
         { item: 17759, name: "Mark of Resolution", slot: 13, itemClass: 4, subclass: 0, inv: 12, ilvl: 60, req: 0, classes: -1, races: -1, source: { quest: 211 } },
         { item: 18689, name: "Phantasmal Cloak", slot: 14, itemClass: 4, subclass: 1, inv: 16, ilvl: 62, req: 57, classes: -1, races: -1, source: { creature: 10503 } },
@@ -1408,7 +1408,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       keySpells: [21084, 25291, 10293, 25292, 10308, 20773],
       bags: [{ item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }, { item: 14046, name: "Runecloth Bag", count: 1 }],
       supplies: [{ item: 27854, name: "Smoked Talbuk Venison", count: 20 }, { item: 28399, name: "Filtered Draenic Water", count: 20 }, { item: 22829, name: "Super Healing Potion", count: 5 }, { item: 22832, name: "Super Mana Potion", count: 5 }, { item: 17033, name: "Symbol of Divinity", count: 5 }, { item: 21177, name: "Symbol of Kings", count: 20 }],
-      estimate: { health: 3921, mana: 2267, armor: 3935 },
+      estimate: { health: 3871, mana: 2267, armor: 3973 },
     },
   },
   65: {
@@ -1438,16 +1438,16 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       supplies: [{ item: 33443, name: "Sour Goat Cheese", count: 20 }, { item: 39671, name: "Resurgent Healing Potion", count: 5 }],
       estimate: { health: 7013, mana: 0, armor: 8211 },
     },
-    // healer: 17 pieces, average item level 86.7; about 3865 health, 6893 mana, 825 armour; weakest: trinket2 (item level 63)
+    // healer: 17 pieces, average item level 86.7; about 4245 health, 7058 mana, 825 armour; weakest: trinket2 (item level 63)
     healer: {
       gear: [
         { item: 23587, name: "Mirren's Drinking Hat", slot: 0, itemClass: 4, subclass: 1, inv: 1, ilvl: 90, req: 0, classes: -1, races: -1, source: { quest: 9420 } },
         { item: 25714, name: "Crimson Pendant of Clarity", slot: 1, itemClass: 4, subclass: 0, inv: 2, ilvl: 88, req: 0, classes: -1, races: -1, source: { quest: 9607 } },
-        { item: 28075, name: "Destroyers' Mantle", slot: 2, itemClass: 4, subclass: 1, inv: 3, ilvl: 91, req: 0, classes: 32767, races: -1, source: { quest: 10351 } },
-        { item: 28052, name: "Goldweave Tunic", slot: 4, itemClass: 4, subclass: 1, inv: 5, ilvl: 85, req: 0, classes: -1, races: -1, source: { quest: 10895 } },
+        { item: 24024, name: "Pauldrons of Arcane Rage", slot: 2, itemClass: 4, subclass: 1, inv: 3, ilvl: 85, req: 60, classes: -1, races: -1, source: { creature: 17306 } },
+        { item: 31717, name: "Shadowcast Tunic", slot: 4, itemClass: 4, subclass: 1, inv: 5, ilvl: 88, req: 0, classes: -1, races: -1, source: { quest: 10937 } },
         { item: 24395, name: "Mindfire Waistband", slot: 5, itemClass: 4, subclass: 1, inv: 6, ilvl: 88, req: 61, classes: -1, races: -1, source: { creature: 17377 } },
         { item: 25711, name: "Deadly Borer Leggings", slot: 6, itemClass: 4, subclass: 1, inv: 7, ilvl: 88, req: 0, classes: -1, races: -1, source: { quest: 9589 } },
-        { item: 25516, name: "Ikeyen's Boots", slot: 7, itemClass: 4, subclass: 1, inv: 8, ilvl: 87, req: 0, classes: -1, races: -1, source: { quest: 9788 } },
+        { item: 31789, name: "Marshfang Boots", slot: 7, itemClass: 4, subclass: 1, inv: 8, ilvl: 90, req: 0, classes: -1, races: -1, source: { quest: 9896 } },
         { item: 24392, name: "Arcing Bracers", slot: 8, itemClass: 4, subclass: 1, inv: 9, ilvl: 88, req: 61, classes: -1, races: -1, source: { creature: 17380 } },
         { item: 31150, name: "Gloves of Piety", slot: 9, itemClass: 4, subclass: 1, inv: 10, ilvl: 91, req: 62, classes: -1, races: -1, source: { creature: 1410 } },
         { item: 25713, name: "Holy Healing Band", slot: 10, itemClass: 4, subclass: 0, inv: 11, ilvl: 88, req: 0, classes: -1, races: -1, source: { quest: 9607 } },
@@ -1463,7 +1463,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       keySpells: [6064, 25210, 25221, 25217, 10938, 20770],
       bags: [{ item: 21841, name: "Netherweave Bag", count: 1 }, { item: 21841, name: "Netherweave Bag", count: 1 }, { item: 21841, name: "Netherweave Bag", count: 1 }, { item: 21841, name: "Netherweave Bag", count: 1 }],
       supplies: [{ item: 33443, name: "Sour Goat Cheese", count: 20 }, { item: 27860, name: "Purified Draenic Water", count: 40 }, { item: 39671, name: "Resurgent Healing Potion", count: 5 }, { item: 40067, name: "Icy Mana Potion", count: 5 }, { item: 17028, name: "Holy Candle", count: 20 }, { item: 17029, name: "Sacred Candle", count: 20 }],
-      estimate: { health: 3865, mana: 6893, armor: 825 },
+      estimate: { health: 4245, mana: 7058, armor: 825 },
     },
     // mage: 16 pieces, average item level 85.0; about 3971 health, 6757 mana, 808 armour; weakest: head (item level 63)
     mage: {
@@ -1544,7 +1544,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
     },
   },
   70: {
-    // tank: 17 pieces, average item level 100.1; about 9474 health, 0 mana, 10001 armour; weakest: back (item level 91)
+    // tank: 17 pieces, average item level 100.6; about 9504 health, 0 mana, 9988 armour; weakest: back (item level 91)
     tank: {
       gear: [
         { item: 30016, name: "X-52 Technician's Helm", slot: 0, itemClass: 4, subclass: 4, inv: 1, ilvl: 106, req: 0, classes: -1, races: -1, source: { quest: 10249 } },
@@ -1553,7 +1553,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
         { item: 25819, name: "Breastplate of the Warbringer", slot: 4, itemClass: 4, subclass: 4, inv: 5, ilvl: 103, req: 0, classes: -1, races: -1, source: { quest: 10011 } },
         { item: 25922, name: "Fearless Girdle", slot: 5, itemClass: 4, subclass: 4, inv: 6, ilvl: 99, req: 0, classes: -1, races: -1, source: { quest: 9902 } },
         { item: 29783, name: "Legguards of the Resolute Defender", slot: 6, itemClass: 4, subclass: 4, inv: 7, ilvl: 106, req: 0, classes: -1, races: -1, source: { quest: 10320 } },
-        { item: 29325, name: "Flesh Beast's Metal Greaves", slot: 7, itemClass: 4, subclass: 4, inv: 8, ilvl: 97, req: 0, classes: -1, races: -1, source: { quest: 10218 } },
+        { item: 25593, name: "Windroc Greaves", slot: 7, itemClass: 4, subclass: 4, inv: 8, ilvl: 105, req: 0, classes: -1, races: -1, source: { quest: 9856 } },
         { item: 25956, name: "Nexus-Bracers of Vigor", slot: 8, itemClass: 4, subclass: 4, inv: 9, ilvl: 97, req: 64, classes: -1, races: -1, source: { creature: 18344 } },
         { item: 25478, name: "Defender's Gauntlets", slot: 9, itemClass: 4, subclass: 4, inv: 10, ilvl: 93, req: 0, classes: -1, races: -1, source: { quest: 9490 } },
         { item: 25775, name: "Ogre Slayer's Band", slot: 10, itemClass: 4, subclass: 0, inv: 11, ilvl: 100, req: 0, classes: -1, races: -1, source: { quest: 9955 } },
@@ -1569,7 +1569,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       keySpells: [71, 355, 7386, 30357, 2565, 25264],
       bags: [{ item: 21841, name: "Netherweave Bag", count: 1 }, { item: 21841, name: "Netherweave Bag", count: 1 }, { item: 21841, name: "Netherweave Bag", count: 1 }, { item: 21841, name: "Netherweave Bag", count: 1 }],
       supplies: [{ item: 42428, name: "Carrot Cupcake", count: 20 }, { item: 33447, name: "Runic Healing Potion", count: 5 }],
-      estimate: { health: 9474, mana: 0, armor: 10001 },
+      estimate: { health: 9504, mana: 0, armor: 9988 },
     },
     // healer: 17 pieces, average item level 101.1; about 5051 health, 8280 mana, 934 armour; weakest: shoulders (item level 91)
     healer: {
@@ -1659,7 +1659,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
         { item: 27725, name: "Expedition Mantle", slot: 2, itemClass: 4, subclass: 4, inv: 3, ilvl: 93, req: 0, classes: -1, races: -1, source: { quest: 9730 } },
         { item: 31152, name: "Chestguard of Illumination", slot: 4, itemClass: 4, subclass: 4, inv: 5, ilvl: 94, req: 63, classes: -1, races: -1, source: { creature: 1410 } },
         { item: 31151, name: "Girdle of Siege", slot: 5, itemClass: 4, subclass: 4, inv: 6, ilvl: 94, req: 63, classes: -1, races: -1, source: { creature: 1410 } },
-        { item: 25585, name: "Murkblood Avenger's Legplates", slot: 6, itemClass: 4, subclass: 4, inv: 7, ilvl: 105, req: 0, classes: -1, races: -1, source: { quest: 9867 } },
+        { item: 25585, name: "Murkblood Avenger's Legplates", slot: 6, itemClass: 4, subclass: 4, inv: 7, ilvl: 105, req: 0, classes: -1, races: -1, source: { quest: 9873 } },
         { item: 31276, name: "Boots of Zealotry", slot: 7, itemClass: 4, subclass: 4, inv: 8, ilvl: 106, req: 67, classes: 32767, races: -1, source: { creature: 7370 } },
         { item: 31540, name: "Fairweather's Wristguards", slot: 8, itemClass: 4, subclass: 4, inv: 9, ilvl: 105, req: 0, classes: -1, races: -1, source: { quest: 10796 } },
         { item: 31180, name: "Gauntlets of the Skullsplitter", slot: 9, itemClass: 4, subclass: 4, inv: 10, ilvl: 97, req: 64, classes: -1, races: -1, source: { creature: 1410 } },
@@ -1705,22 +1705,22 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       supplies: [{ item: 35947, name: "Sparkling Frostcap", count: 20 }, { item: 33447, name: "Runic Healing Potion", count: 5 }],
       estimate: { health: 13978, mana: 0, armor: 13480 },
     },
-    // healer: 16 pieces, average item level 140.8; about 6649 health, 11122 mana, 1355 armour; weakest: hands (item level 115)
+    // healer: 16 pieces, average item level 141.3; about 7539 health, 10987 mana, 1359 armour; weakest: hands (item level 115)
     healer: {
       gear: [
         { item: 37754, name: "Shimmersteel Hood", slot: 0, itemClass: 4, subclass: 1, inv: 1, ilvl: 142, req: 72, classes: 32767, races: -1, source: { creature: 5936 } },
         { item: 37548, name: "Iceflow Collar", slot: 1, itemClass: 4, subclass: 0, inv: 2, ilvl: 138, req: 0, classes: -1, races: -1, source: { quest: 11610 } },
-        { item: 37940, name: "Mantle of Itharius", slot: 2, itemClass: 4, subclass: 1, inv: 3, ilvl: 146, req: 0, classes: -1, races: -1, source: { quest: 12459 } },
+        { item: 37948, name: "Refractive Shoulderpads", slot: 2, itemClass: 4, subclass: 1, inv: 3, ilvl: 146, req: 0, classes: -1, races: -1, source: { quest: 12047 } },
         { item: 37753, name: "Mendicant's Robe of Mendacity", slot: 4, itemClass: 4, subclass: 1, inv: 20, ilvl: 138, req: 71, classes: -1, races: -1, source: { creature: 5936 } },
         { item: 38530, name: "Wrap of Vigorous Destruction", slot: 5, itemClass: 4, subclass: 1, inv: 6, ilvl: 146, req: 0, classes: -1, races: -1, source: { quest: 12478 } },
-        { item: 37755, name: "Leggings of the Icy Heart", slot: 6, itemClass: 4, subclass: 1, inv: 7, ilvl: 146, req: 73, classes: -1, races: -1, source: { creature: 23809 } },
+        { item: 44593, name: "Wrynn's Leggings of Wisdom", slot: 6, itemClass: 4, subclass: 1, inv: 7, ilvl: 146, req: 0, classes: -1, races: -1, source: { quest: 13377 } },
         { item: 38540, name: "Sandals of Chaos Resolution", slot: 7, itemClass: 4, subclass: 1, inv: 8, ilvl: 146, req: 0, classes: -1, races: -1, source: { quest: 12474 } },
-        { item: 37213, name: "Iceflow Wristwraps", slot: 8, itemClass: 4, subclass: 1, inv: 9, ilvl: 138, req: 0, classes: -1, races: -1, source: { quest: 11626 } },
+        { item: 37957, name: "Wastewind Bracers", slot: 8, itemClass: 4, subclass: 1, inv: 9, ilvl: 146, req: 0, classes: -1, races: -1, source: { quest: 12438 } },
         { item: 28304, name: "Prismatic Mittens of Mending", slot: 9, itemClass: 4, subclass: 1, inv: 10, ilvl: 115, req: 70, classes: -1, races: -1, source: { creature: 17976 } },
         { item: 37821, name: "Raine's Signet of Blasting", slot: 10, itemClass: 4, subclass: 0, inv: 11, ilvl: 150, req: 74, classes: -1, races: -1, source: { creature: 16570 } },
         { item: 38252, name: "Band of Wholesome Preservation", slot: 11, itemClass: 4, subclass: 0, inv: 11, ilvl: 138, req: 0, classes: -1, races: -1, source: { quest: 11892 } },
-        { item: 38258, name: "Sailor's Knotted Charm", slot: 12, itemClass: 4, subclass: 0, inv: 12, ilvl: 138, req: 0, classes: -1, races: -1, source: { quest: 11471 } },
-        { item: 38073, name: "Will of the Red Dragonflight", slot: 13, itemClass: 4, subclass: 0, inv: 12, ilvl: 146, req: 0, classes: -1, races: -1, source: { quest: 12498 } },
+        { item: 38073, name: "Will of the Red Dragonflight", slot: 12, itemClass: 4, subclass: 0, inv: 12, ilvl: 146, req: 0, classes: -1, races: -1, source: { quest: 12498 } },
+        { item: 36872, name: "Mender of the Oncoming Dawn", slot: 13, itemClass: 4, subclass: 0, inv: 12, ilvl: 138, req: 0, classes: -1, races: -1, source: { quest: 11572 } },
         { item: 37756, name: "Zoe's Comforting Cape", slot: 14, itemClass: 4, subclass: 1, inv: 16, ilvl: 150, req: 74, classes: -1, races: -1, source: { creature: 16570 } },
         { item: 37803, name: "Lola's Lifegiving Branch", slot: 15, twoHand: true, itemClass: 2, subclass: 10, inv: 17, ilvl: 138, req: 71, classes: -1, races: -1, source: { creature: 5936 } },
         { item: 39073, name: "Root of the Everlasting", slot: 17, itemClass: 2, subclass: 19, inv: 26, ilvl: 138, req: 0, classes: -1, races: -1, source: { quest: 11319 } },
@@ -1729,7 +1729,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       keySpells: [6064, 48062, 48067, 48065, 25389, 25435],
       bags: [{ item: 21841, name: "Netherweave Bag", count: 1 }, { item: 21841, name: "Netherweave Bag", count: 1 }, { item: 21841, name: "Netherweave Bag", count: 1 }, { item: 21841, name: "Netherweave Bag", count: 1 }],
       supplies: [{ item: 35947, name: "Sparkling Frostcap", count: 20 }, { item: 33445, name: "Honeymint Tea", count: 40 }, { item: 33447, name: "Runic Healing Potion", count: 5 }, { item: 33448, name: "Runic Mana Potion", count: 5 }, { item: 17028, name: "Holy Candle", count: 20 }, { item: 17029, name: "Sacred Candle", count: 20 }],
-      estimate: { health: 6649, mana: 11122, armor: 1355 },
+      estimate: { health: 7539, mana: 10987, armor: 1359 },
     },
     // mage: 16 pieces, average item level 141.1; about 8311 health, 9299 mana, 1286 armour; weakest: hands (item level 115)
     mage: {
@@ -1757,7 +1757,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       supplies: [{ item: 35947, name: "Sparkling Frostcap", count: 20 }, { item: 33445, name: "Honeymint Tea", count: 40 }, { item: 33447, name: "Runic Healing Potion", count: 5 }, { item: 33448, name: "Runic Mana Potion", count: 5 }, { item: 17020, name: "Arcane Powder", count: 20 }],
       estimate: { health: 8311, mana: 9299, armor: 1286 },
     },
-    // rogue: 17 pieces, average item level 140.5; about 10127 health, 0 mana, 2916 armour; weakest: ranged (item level 112)
+    // rogue: 17 pieces, average item level 139.1; about 10127 health, 0 mana, 2916 armour; weakest: ranged (item level 112)
     rogue: {
       gear: [
         { item: 37986, name: "Hood of the Forgotten Rifleman", slot: 0, itemClass: 4, subclass: 2, inv: 1, ilvl: 146, req: 0, classes: -1, races: -1, source: { quest: 12305 } },
@@ -1771,8 +1771,8 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
         { item: 37983, name: "Gloves of the Emerald Stalker", slot: 9, itemClass: 4, subclass: 2, inv: 10, ilvl: 146, req: 0, classes: -1, races: -1, source: { quest: 12459 } },
         { item: 38251, name: "Ring of Indignant Rage", slot: 10, itemClass: 4, subclass: 0, inv: 11, ilvl: 138, req: 0, classes: -1, races: -1, source: { quest: 11892 } },
         { item: 37819, name: "Milan's Mastercraft Band", slot: 11, itemClass: 4, subclass: 0, inv: 11, ilvl: 138, req: 71, classes: -1, races: -1, source: { creature: 5936 } },
-        { item: 38259, name: "First Mate's Pocketwatch", slot: 12, itemClass: 4, subclass: 0, inv: 12, ilvl: 138, req: 0, classes: -1, races: -1, source: { quest: 11471 } },
-        { item: 44597, name: "Medallion of Heroism", slot: 13, itemClass: 4, subclass: 0, inv: 12, ilvl: 146, req: 0, classes: -1, races: -1, source: { quest: 13377 } },
+        { item: 44597, name: "Medallion of Heroism", slot: 12, itemClass: 4, subclass: 0, inv: 12, ilvl: 146, req: 0, classes: -1, races: -1, source: { quest: 13377 } },
+        { item: 28288, name: "Abacus of Violent Odds", slot: 13, itemClass: 4, subclass: 0, inv: 12, ilvl: 115, req: 70, classes: -1, races: -1, source: { creature: 19220 } },
         { item: 37566, name: "Durable Worghide Cape", slot: 14, itemClass: 4, subclass: 1, inv: 16, ilvl: 138, req: 0, classes: -1, races: -1, source: { quest: 12117 } },
         { item: 37802, name: "Elanor's Edge", slot: 15, itemClass: 2, subclass: 15, inv: 13, ilvl: 146, req: 73, classes: -1, races: -1, source: { creature: 23809 } },
         { item: 38242, name: "Fang of the Desolate Soul", slot: 16, itemClass: 2, subclass: 15, inv: 13, ilvl: 138, req: 0, classes: -1, races: -1, source: { quest: 12019 } },
@@ -1784,13 +1784,13 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       supplies: [{ item: 35947, name: "Sparkling Frostcap", count: 20 }, { item: 33447, name: "Runic Healing Potion", count: 5 }, { item: 43230, name: "Instant Poison VIII", count: 20 }, { item: 22054, name: "Deadly Poison VII", count: 20 }],
       estimate: { health: 10127, mana: 0, armor: 2916 },
     },
-    // paladin: 15 pieces, average item level 142.3; about 9319 health, 4728 mana, 8488 armour; weakest: ranged empty
+    // paladin: 15 pieces, average item level 140.7; about 8899 health, 4728 mana, 8532 armour; weakest: ranged empty
     paladin: {
       gear: [
         { item: 38094, name: "Dalaran Sentry Headguard", slot: 0, itemClass: 4, subclass: 4, inv: 1, ilvl: 146, req: 0, classes: -1, races: -1, source: { quest: 12004 } },
         { item: 38226, name: "Chain of the Tolling Bell", slot: 1, itemClass: 4, subclass: 0, inv: 2, ilvl: 138, req: 0, classes: -1, races: -1, source: { quest: 11965 } },
         { item: 37783, name: "Blood-Tempered Spaulders", slot: 2, itemClass: 4, subclass: 4, inv: 3, ilvl: 138, req: 71, classes: 32767, races: -1, source: { creature: 5936 } },
-        { item: 35916, name: "Worgblood Berserker's Hauberk", slot: 4, itemClass: 4, subclass: 4, inv: 5, ilvl: 138, req: 0, classes: -1, races: -1, source: { quest: 11326 } },
+        { item: 37505, name: "Battle Leader's Breastplate", slot: 4, itemClass: 4, subclass: 4, inv: 5, ilvl: 138, req: 0, classes: -1, races: -1, source: { quest: 11944 } },
         { item: 38533, name: "Girdle of Forceful Annihilation", slot: 5, itemClass: 4, subclass: 4, inv: 6, ilvl: 146, req: 0, classes: -1, races: -1, source: { quest: 12478 } },
         { item: 44596, name: "Wrynn's Legplates of Carnage", slot: 6, itemClass: 4, subclass: 4, inv: 7, ilvl: 146, req: 0, classes: -1, races: -1, source: { quest: 13377 } },
         { item: 38084, name: "Crustacean Stompers", slot: 7, itemClass: 4, subclass: 4, inv: 8, ilvl: 146, req: 0, classes: 32767, races: -1, source: { quest: 12017 } },
@@ -1798,8 +1798,8 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
         { item: 38102, name: "Stonepath Gauntlets", slot: 9, itemClass: 4, subclass: 4, inv: 10, ilvl: 146, req: 0, classes: 262143, races: 2147483647, source: { quest: 12251 } },
         { item: 38251, name: "Ring of Indignant Rage", slot: 10, itemClass: 4, subclass: 0, inv: 11, ilvl: 138, req: 0, classes: -1, races: -1, source: { quest: 11892 } },
         { item: 37819, name: "Milan's Mastercraft Band", slot: 11, itemClass: 4, subclass: 0, inv: 11, ilvl: 138, req: 71, classes: -1, races: -1, source: { creature: 5936 } },
-        { item: 38259, name: "First Mate's Pocketwatch", slot: 12, itemClass: 4, subclass: 0, inv: 12, ilvl: 138, req: 0, classes: -1, races: -1, source: { quest: 11471 } },
-        { item: 44597, name: "Medallion of Heroism", slot: 13, itemClass: 4, subclass: 0, inv: 12, ilvl: 146, req: 0, classes: -1, races: -1, source: { quest: 13377 } },
+        { item: 44597, name: "Medallion of Heroism", slot: 12, itemClass: 4, subclass: 0, inv: 12, ilvl: 146, req: 0, classes: -1, races: -1, source: { quest: 13377 } },
+        { item: 28288, name: "Abacus of Violent Odds", slot: 13, itemClass: 4, subclass: 0, inv: 12, ilvl: 115, req: 70, classes: -1, races: -1, source: { creature: 19220 } },
         { item: 37566, name: "Durable Worghide Cape", slot: 14, itemClass: 4, subclass: 1, inv: 16, ilvl: 138, req: 0, classes: -1, races: -1, source: { quest: 12117 } },
         { item: 38148, name: "Chilled Headsmasher", slot: 15, twoHand: true, itemClass: 2, subclass: 5, inv: 17, ilvl: 146, req: 0, classes: -1, races: -1, source: { quest: 12032 } },
       ],
@@ -1807,7 +1807,7 @@ export const BRACKET_SETS: Readonly<Record<number, Readonly<Record<string, Brack
       keySpells: [21084, 48931, 48941, 48781, 10308, 48949],
       bags: [{ item: 21841, name: "Netherweave Bag", count: 1 }, { item: 21841, name: "Netherweave Bag", count: 1 }, { item: 21841, name: "Netherweave Bag", count: 1 }, { item: 21841, name: "Netherweave Bag", count: 1 }],
       supplies: [{ item: 35947, name: "Sparkling Frostcap", count: 20 }, { item: 33445, name: "Honeymint Tea", count: 20 }, { item: 33447, name: "Runic Healing Potion", count: 5 }, { item: 33448, name: "Runic Mana Potion", count: 5 }, { item: 17033, name: "Symbol of Divinity", count: 5 }, { item: 21177, name: "Symbol of Kings", count: 20 }],
-      estimate: { health: 9319, mana: 4728, armor: 8488 },
+      estimate: { health: 8899, mana: 4728, armor: 8532 },
     },
   },
 };

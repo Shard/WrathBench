@@ -51,7 +51,9 @@
  *   libram, the rogue two one-handers of daggers or swords, the mage a
  *   staff, the priest a staff or a mace with a held off-hand item;
  * - obtainable by an Alliance player of that race and class: a reward of a
- *   quest it can take that has a starter and is not disabled, or a drop of a
+ *   quest it can take by the bracket (race, class and minimum level, not
+ *   disabled, offered by an object or by a spawned creature that is neither
+ *   hostile to the Alliance nor of the Horde alone), or a drop of a
  *   creature or a chest spawned outside a raid, battleground or arena, loot
  *   references followed; never one needing a profession, a spell, honor,
  *   reputation, a map, an area, a holiday, a duration or a limit category.

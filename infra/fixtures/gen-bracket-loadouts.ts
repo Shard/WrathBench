@@ -226,11 +226,37 @@ const items = await table("item_template", ITEM_COLS);
 const item = new Map(items.map((r) => [n(r, "entry"), r]));
 const quests = await table("quest_template", ["ID", "QuestLevel", "MinLevel", "AllowableRaces", "RewardSpell", "RewardDisplaySpell", "RewardItem1", "RewardItem2", "RewardItem3", "RewardItem4", ...[1, 2, 3, 4, 5, 6].map((k) => `RewardChoiceItemID${k}`)]);
 const questAddon = new Map((await table("quest_template_addon", ["ID", "AllowableClasses"])).map((r) => [n(r, "ID"), n(r, "AllowableClasses")]));
-const started = new Set([...(await table("creature_queststarter")), ...(await table("gameobject_queststarter"))].map((r) => n(r, "quest")));
+// FactionTemplate.dbc (DBCStructure.h FactionTemplateEntry): ourMask 3, hostileMask 5; masks player 1, Alliance 2, Horde 4.
+const factionDbc = await dbc("FactionTemplate");
+const factionMasks = new Map<number, { our: number; hostile: number }>();
+for (let r = 0; r < factionDbc.recordCount; r++) factionMasks.set(factionDbc.u32(r, 0), { our: factionDbc.u32(r, 3), hostile: factionDbc.u32(r, 5) });
+/** A creature an Alliance player can talk to: not hostile to players or the Alliance, and not of the Horde alone. */
+const allianceCanTalkTo = (faction: number) => {
+  const f = factionMasks.get(faction);
+  return f !== undefined && (f.hostile & 3) === 0 && !((f.our & 4) !== 0 && (f.our & 2) === 0);
+};
 const disabledQuests = new Set((await table("disables")).filter((r) => n(r, "sourceType") === 1).map((r) => n(r, "entry")));
-const creatureTemplate = await table("creature_template", ["entry", "lootid"]);
+const creatureTemplate = await table("creature_template", ["entry", "lootid", "faction"]);
+const creatureFaction = new Map(creatureTemplate.map((r) => [n(r, "entry"), n(r, "faction")]));
 const spawnedCreatures = new Set<number>();
 for (const r of await table("creature", ["id1", "id2", "id3", "map"])) if (openMap(n(r, "map"))) for (const c of ["id1", "id2", "id3"]) if (n(r, c) > 0) spawnedCreatures.add(n(r, c));
+/**
+ * Quests an Alliance player can be offered: started by a chest or object, or
+ * by a creature spawned outside a raid that it can talk to (a quest open to
+ * every race whose only giver is a Horde NPC is not).
+ */
+const started = new Set<number>();
+let untakeable = 0;
+{
+  const byQuest = new Map<number, number[]>();
+  for (const r of await table("creature_queststarter")) (byQuest.get(n(r, "quest")) ?? byQuest.set(n(r, "quest"), []).get(n(r, "quest"))!).push(n(r, "id"));
+  for (const [quest, givers] of byQuest) {
+    if (givers.some((c) => spawnedCreatures.has(c) && allianceCanTalkTo(creatureFaction.get(c) ?? 0))) started.add(quest);
+    else untakeable++;
+  }
+  for (const r of await table("gameobject_queststarter")) started.add(n(r, "quest"));
+}
+console.log(`${untakeable} quests have no giver an Alliance player can reach (unspawned, or Horde or hostile only); their rewards are not sources`);
 const goTemplate = await table("gameobject_template", ["entry", "type", "Data1"]);
 const spawnedObjects = new Set((await table("gameobject", ["id", "map"])).filter((r) => openMap(n(r, "map"))).map((r) => n(r, "id")));
 type LootRow = { item: number; reference: number; mode: number };
@@ -276,11 +302,11 @@ for (const r of trainerSpell) for (const e of effects(n(r, "SpellId"))) if (e.ef
 const learnt = (spell: number) => effects(spell).filter((e) => e.effect === 36 && e.trigger > 0).map((e) => e.trigger);
 
 /** Item -> the lowest quest id a member of this race and class can take that rewards it. */
-function questRewards(race: number, cls: number): Map<number, number> {
+function questRewards(race: number, cls: number, level: number): Map<number, number> {
   const out = new Map<number, number>();
   for (const q of quests) {
     const id = n(q, "ID");
-    if (!started.has(id) || disabledQuests.has(id)) continue;
+    if (!started.has(id) || disabledQuests.has(id) || n(q, "MinLevel") > level) continue;
     const races = n(q, "AllowableRaces");
     if (races !== 0 && (races & (1 << (race - 1))) === 0) continue;
     const classes = questAddon.get(id) ?? 0;
@@ -322,7 +348,7 @@ const DEFENSE_SKILL = 95;
 type Role = { weights: Stats; school: number; mhDps: number; ohDps: number };
 const ROLES: Readonly<Record<LoadoutId, Role>> = {
   tank: { weights: { sta: 1, armor: 0.07, defR: 1, defSkill: 1.5, dodgeR: 0.8, parryR: 0.7, blockR: 0.5, blockValue: 0.3, dodgePct: 12, parryPct: 10, blockPct: 5, str: 0.5, agi: 0.6, hitR: 0.4, hitPct: 4, expertiseR: 0.4, ap: 0.15, critR: 0.2, health: 0.1, weaponSkill: 1 }, school: 0, mhDps: 1, ohDps: 0 },
-  healer: { weights: { int: 1, spi: 0.7, healing: 0.8, spellPower: 1, mp5: 2, sta: 0.3, spellCritR: 0.5, spellCritPct: 7, hasteR: 0.4, armor: 0.005 }, school: 0, mhDps: 0, ohDps: 0 },
+  healer: { weights: { int: 1, spi: 0.7, healing: 0.8, spellPower: 1, mp5: 2, sta: 0.5, spellCritR: 0.5, spellCritPct: 7, hasteR: 0.4, armor: 0.005 }, school: 0, mhDps: 0, ohDps: 0 },
   mage: { weights: { spellDmg: 1, spellPower: 1, int: 0.5, spellHitR: 0.9, spellHitPct: 9, spellCritR: 0.6, spellCritPct: 8, hasteR: 0.6, sta: 0.3, spi: 0.1, mp5: 0.5, armor: 0.005 }, school: 16, mhDps: 0, ohDps: 0 },
   rogue: { weights: { agi: 1, str: 0.5, ap: 0.5, hitR: 0.9, hitPct: 9, critR: 0.7, critPct: 10, hasteR: 0.6, expertiseR: 0.8, arpR: 0.3, sta: 0.3, weaponSkill: 3, armor: 0.01 }, school: 0, mhDps: 4, ohDps: 2 },
   paladin: { weights: { str: 1, agi: 0.5, ap: 0.5, hitR: 0.8, hitPct: 8, critR: 0.7, critPct: 10, hasteR: 0.5, expertiseR: 0.8, sta: 0.3, int: 0.2, spellDmg: 0.1, spellPower: 0.2, mp5: 0.3, weaponSkill: 3, armor: 0.01 }, school: 2, mhDps: 4, ohDps: 0 },
@@ -431,7 +457,7 @@ function choose(member: LoadoutId, level: BracketLevel): { gear: Chosen[]; empty
   const prof = PROFICIENCY[raid.class]!;
   const weapons = [...prof.weapons, ...(raid.weaponSkills ?? []).map((w) => w.subclass)];
   const window = windowOf(level);
-  const rewards = questRewards(raid.race, raid.class);
+  const rewards = questRewards(raid.race, raid.class, level);
   const pool: Candidate[] = [];
   for (const r of items) {
     const id = n(r, "entry");
@@ -529,6 +555,11 @@ function questSpellLevels(): Record<number, number> {
   return out;
 }
 const QUEST_SPELL_LEVELS = questSpellLevels();
+
+// Plate from 40 rests on the warrior and paladin trainers' Plate Mail (750): a plate piece without it is mailed back at login.
+for (const raid of [RAID_LOADOUTS.protwarrior, RAID_LOADOUTS.retpaladin]) {
+  if (!trainerSpell.some((r) => n(r, "TrainerId") === raid.trainerId && n(r, "SpellId") === 750 && n(r, "ReqLevel") <= 40)) throw new Error(`trainer ${raid.trainerId} does not teach Plate Mail (750) by 40`);
+}
 
 function trainerRows(member: LoadoutId, level: number): (TrainerRow & { level: number })[] {
   const raid = RAID_LOADOUTS[BRACKET_BUILDS[member]];
