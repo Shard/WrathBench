@@ -11,16 +11,9 @@ import { connect, type MoveResult, type WrathClient } from "@wrathbench/sdk";
 import { LOADOUT_IDS, loadoutAt, loadoutFor, loadoutMoney, partySpot, type Loadout } from "../../fixtures/loadouts";
 import { isRaidLoadout, itemEnchantments } from "../../fixtures/raid-loadouts";
 import { DEFAULT_PARTY_ACCOUNTS, DEFAULT_PARTY_SCENARIO, DEFAULT_RAID_ACCOUNTS, defaultStageRequest, maxMembers, type StageRequest } from "../../fixtures/stage-party";
-import {
-  DEADMINES_ENTRANCE_TRIGGER,
-  ONYXIA_ENTRANCE_TRIGGER,
-  SCENARIOS,
-  SHADOWFANG_ENTRANCE_TRIGGER,
-  STOCKADE_ENTRANCE_TRIGGER,
-  type Position,
-  type Scenario,
-  type ScenarioName,
-} from "../../fixtures/scenarios";
+import { DUNGEONS, type Dungeon } from "../../../runner/src/dungeons";
+import type { TriggerVolume } from "../../dungeons/geometry";
+import { SCENARIOS, isScenarioName, type Position, type Scenario, type ScenarioName } from "../../fixtures/scenarios";
 import { smokeToken } from "./session";
 import { dist2d, fmt } from "./geo";
 
@@ -32,25 +25,35 @@ type Point = { x: number; y: number; z: number };
  * A dungeon a party can be staged outside of, for the party smokes: the
  * scenario its party stands in, the level it is staged at (the one its probe
  * campaign states), the entrance trigger each member makes its one move of,
- * the instance map that lands it on, and the exit trigger inside, which an
- * AreaTrigger.dbc record on that map sends back to the entrance's map (map 0,
- * or map 1 for Onyxia's Lair). `raid` marks a raid's: the map a member reads
- * inside is a raid, and its party is the raid's size. Smoke data only:
- * nothing here is on a scenario object, which the staging hash covers.
+ * the instance map that lands it on, and the exit trigger inside, which sends
+ * a party back to the entrance's map. `raid` marks a raid's: the map a member
+ * reads inside is a raid, and its party is the raid's size. Read from the
+ * dungeon registry (`runner/dungeons/`), one per staged instance: nothing
+ * here is on a scenario object, which the staging hash covers.
  */
-export type PartyDungeon = { scenario: ScenarioName; level: number; entrance: Point & { id: number; map: number }; instanceMap: number; exit: Point & { id: number }; raid?: true };
+export type PartyDungeon = { scenario: ScenarioName; level: number; entrance: TriggerVolume; instanceMap: number; exit: Point & { id: number }; raid?: true };
 
-export const PARTY_DUNGEONS: Readonly<Record<string, PartyDungeon>> = {
-  // The Deadmines (map 36): exit trigger 119.
-  "moonbrook-mine": { scenario: "moonbrook-mine", level: 20, entrance: DEADMINES_ENTRANCE_TRIGGER, instanceMap: 36, exit: { id: 119, x: -14.4, y: -393.4, z: 64.6 } },
-  // Shadowfang Keep (map 33): exit trigger 194, 5.3y from where the entrance lands.
-  "silverpine-keep": { scenario: "silverpine-keep", level: 20, entrance: SHADOWFANG_ENTRANCE_TRIGGER, instanceMap: 33, exit: { id: 194, x: -230.95, y: 2105.06, z: 79.75 } },
-  // The Stockade (map 34): exit trigger 503, 15y from where the entrance lands.
-  "stormwind-stockade": { scenario: "stormwind-stockade", level: 24, entrance: STOCKADE_ENTRANCE_TRIGGER, instanceMap: 34, exit: { id: 503, x: 39.37, y: 0.8, z: -12.79 } },
-  // Onyxia's Lair (map 249), a ten-player raid at 80: exit trigger 1064, a
-  // radius-30 sphere at the lair's mouth, back to map 1 among the spots.
-  "dustwallow-lair": { scenario: "dustwallow-lair", level: 80, entrance: ONYXIA_ENTRANCE_TRIGGER, instanceMap: 249, exit: { id: 1064, x: 29.24, y: -22.18, z: 10.53 }, raid: true },
-};
+/** The registry's entrance as the smokes and the spot checks take it. */
+export function triggerVolume(e: Dungeon["entrance"]): TriggerVolume {
+  const at = { id: e.trigger, map: e.map, x: e.x, y: e.y, z: e.z };
+  return "radius" in e ? { ...at, radius: e.radius } : { ...at, box: { length: e.box.length, width: e.box.width, height: e.box.height, yaw: e.box.orientation } };
+}
+
+/** A registry entry as a party smoke's dungeon; throws when its scenario is none of the fixtures'. */
+export function partyDungeonOf(d: Dungeon): PartyDungeon {
+  if (!isScenarioName(d.staged)) throw new Error(`runner/dungeons/${d.id}.json stages on '${d.staged}', which is no fixture scenario`);
+  return {
+    scenario: d.staged,
+    level: d.level,
+    entrance: triggerVolume(d.entrance),
+    instanceMap: d.map,
+    exit: { id: d.exit.trigger, x: d.exit.x, y: d.exit.y, z: d.exit.z },
+    ...(d.kind === "raid" ? { raid: true as const } : {}),
+  };
+}
+
+/** Every registered instance's, by its scenario. */
+export const PARTY_DUNGEONS: Readonly<Record<string, PartyDungeon>> = Object.fromEntries(DUNGEONS.map((d) => [d.staged, partyDungeonOf(d)]));
 
 /** The dungeon a party smoke is pointed at (`--scenario <name>`), the Deadmines' when none is named. */
 export function partyDungeon(name: string = DEFAULT_PARTY_SCENARIO): PartyDungeon {

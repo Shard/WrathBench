@@ -11,6 +11,8 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { AgentPosition, TrackResponse } from "../../viewer/api-types";
 import { LOD_MAX, TILE_PX, worldToPixel } from "../../viewer/worldmap";
 import {
@@ -238,15 +240,26 @@ describe("a fan-out run's replay", () => {
     expect(t.points.map((p) => p.ts)).toEqual([1, 2, 3]);
   });
 
-  test("ten characters, a raid's, merge onto one clock, and every one gets a member colour (the five tokens, by index modulo five)", () => {
+  test("ten characters, a raid's, merge onto one clock, and every one gets a member colour of its own (ten tokens, by index)", () => {
     const point = (ts: number) => ({ ts, map: 1, x: 0, y: 0, level: 80, xp: 0, money: null, questsCompleted: null, turn: null });
     const tracks = Array.from({ length: 10 }, (_, i): TrackResponse => ({ runId: `raid~C${i}`, characterName: null, model: "m", harnessVersion: null, points: [point(10 - i), point(20 + i)] }));
     const t = fanoutTrack("raid", tracks);
     expect(t.points).toHaveLength(20);
     expect(t.points.map((p) => p.ts)).toEqual([...t.points.map((p) => p.ts)].sort((a, b) => a - b));
     const classes = Array.from({ length: 10 }, (_, i) => memberClass(i));
-    expect(classes.every((c) => /^member-[1-5]$/.test(c))).toBe(true);
-    expect(classes.slice(5)).toEqual(classes.slice(0, 5));
-    expect(new Set(Array.from({ length: 10 }, (_, i) => memberToken(i))).size).toBe(MEMBER_SLOTS);
+    expect(classes).toEqual(Array.from({ length: 10 }, (_, i) => `member-${i + 1}`));
+    expect(MEMBER_SLOTS).toBe(10);
+    expect(new Set(Array.from({ length: 10 }, (_, i) => memberToken(i))).size).toBe(10);
+    // A slot past the tenth wraps, so no member is ever left without a colour.
+    expect(memberClass(10)).toBe("member-1");
+  });
+
+  test("every member slot has its token in both themes and its swatch class in the stylesheet", () => {
+    const css = readFileSync(join(import.meta.dir, "..", "src", "styles.css"), "utf8");
+    for (let i = 0; i < MEMBER_SLOTS; i++) {
+      const token = memberToken(i);
+      expect({ token, defined: css.split(`${token}:`).length - 1 }).toEqual({ token, defined: 2 });
+      expect(css.includes(`.swatch.${memberClass(i)} { background: var(${token}); }`)).toBe(true);
+    }
   });
 });

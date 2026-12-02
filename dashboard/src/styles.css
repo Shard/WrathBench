@@ -32,13 +32,19 @@
   /* The pi harness tag: a violet no other tag or run line uses (pi has no house colour). */
   --pi: #a78bfa;
   /* A party's members by their place in it, the leader first (`lib/party.ts`):
-     five members of one model share one logo, so the colour is what tells them
-     apart on the map, in its legend and on the party page. Okabe–Ito hues. */
+     every member of one model shares one logo, so the colour is what tells them
+     apart on the map, in its legend and on the party page. Okabe–Ito hues for a
+     group's five; a raid's ten add vermillion, lavender, grey, olive and blue. */
   --member-1: #e69f00;
   --member-2: #56b4e9;
   --member-3: #cc79a7;
   --member-4: #f0e442;
   --member-5: #009e73;
+  --member-6: #d55e00;
+  --member-7: #b39ddb;
+  --member-8: #e0e0e0;
+  --member-9: #a6a63a;
+  --member-10: #3f6fe0;
   /* The feed's code (`lib/syntax.ts`) and diffs, on colours the page already
      has, so both themes follow without a second palette. */
   --syn-kw: var(--pi);
@@ -114,6 +120,11 @@
     --member-3: #a8487f;
     --member-4: #857800;
     --member-5: #00795a;
+    --member-6: #b04a00;
+    --member-7: #6a4fb3;
+    --member-8: #4d4d4d;
+    --member-9: #6b6b1f;
+    --member-10: #1f45b0;
   }
 }
 
@@ -396,6 +407,11 @@ tr.character td:nth-child(2) { box-shadow: inset 2px 0 0 var(--accent); padding-
 .swatch.member-3 { background: var(--member-3); }
 .swatch.member-4 { background: var(--member-4); }
 .swatch.member-5 { background: var(--member-5); }
+.swatch.member-6 { background: var(--member-6); }
+.swatch.member-7 { background: var(--member-7); }
+.swatch.member-8 { background: var(--member-8); }
+.swatch.member-9 { background: var(--member-9); }
+.swatch.member-10 { background: var(--member-10); }
 
 /* A model's logo beside its name; the fallback is a monogram disc.
    The box is 1em so the mark rides the text it labels at any font size, and the

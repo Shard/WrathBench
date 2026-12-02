@@ -12,6 +12,7 @@
     "z": 78.89,
     "radius": 7
   },
+  "exit": { "trigger": 194, "x": -230.95, "y": 2105.06, "z": 79.75 },
   "level": 20,
   "staged": "silverpine-keep",
   "bosses": [

@@ -14,8 +14,10 @@ import { BOSS_ENTRIES, DUNGEONS, bossName, dungeonById, dungeonByMap, dungeonByS
 import { TASK_EPISODE_IDS } from "../runner/src/episodes";
 import { taskDefinition } from "../runner/src/task-episodes";
 import { checkedIn, checkedInFiles } from "../runner/test/fixtures/campaigns";
+import { facing, insideTrigger } from "./dungeons/geometry";
+import { checkStageRequest, groupKind } from "./fixtures/stage-party";
 import { DEADMINES_ENTRANCE_TRIGGER, ONYXIA_ENTRANCE_TRIGGER, SCENARIOS, isScenarioName, type Scenario } from "./fixtures/scenarios";
-import { PARTY_DUNGEONS } from "./smoke/lib/party";
+import { PARTY_DUNGEONS, partyDungeon, smokeRequest, triggerVolume } from "./smoke/lib/party";
 
 const DIR = join(import.meta.dir, "..", "runner", "dungeons");
 
@@ -82,18 +84,43 @@ describe("the Deadmines entry is today's facts", () => {
 });
 
 describe("every entry is staged", () => {
+  const defs = checkedInFiles().map((f) => checkedIn(f.replace(/\.json$/, "")));
+
   // An instance is registered with the scenario that stages its party: the
-  // stager can put a full party outside it, at the entry's level, which is
-  // the level the party smokes and every checked-in definition staged there use.
-  test("its scenario exists, with a spot for every member of a full party", () => {
+  // stager can put the party it stages there outside it, at the entry's
+  // level, which is the level the party smokes and every checked-in
+  // definition staged there use. The party is the smokes' request on it (five,
+  // or a raid's size) and every checked-in definition's party staged there.
+  test("its scenario exists, with a spot for every member of the party staged on it, and the stager takes that party", () => {
     for (const d of DUNGEONS) {
-      const spots = isScenarioName(d.staged) ? ((SCENARIOS[d.staged] as Scenario).partySpots?.length ?? 0) : null;
-      expect({ id: d.id, staged: d.staged, spots: spots !== null && spots >= d.size }).toEqual({ id: d.id, staged: d.staged, spots: true });
+      const spots = isScenarioName(d.staged) ? ((SCENARIOS[d.staged] as Scenario).partySpots?.length ?? 0) : -1;
+      const smoke = smokeRequest("registry", {}, partyDungeon(d.staged));
+      const sizes = [smoke.members.length, ...defs.flatMap((def) => (typeof def.start === "object" && def.start.staged === d.staged && def.party ? [def.party.size] : []))];
+      expect({ id: d.id, staged: d.staged, spots: spots >= Math.max(...sizes) }).toEqual({ id: d.id, staged: d.staged, spots: true });
+      expect({ id: d.id, refused: checkStageRequest(smoke) }).toEqual({ id: d.id, refused: [] });
+      expect({ id: d.id, group: groupKind(d.staged), members: smoke.members.length }).toEqual({ id: d.id, group: d.kind === "raid" ? "raid" : "party", members: d.kind === "raid" ? d.size : 5 });
+    }
+  });
+
+  // Every party scenario's spots, hand-placed or generated, by the rules a
+  // staging needs: on the entrance's map, outside its trigger (a member logs
+  // in standing where it was put, never transferred; the generator also holds
+  // a generated scenario's spots outside every other trigger into the same
+  // instance), 2.8y or more apart so no two stand in one another, each facing
+  // the entrance, and well within one move of it (moves reach 250y).
+  test("its spots are on the entrance's map, outside its trigger, 2.8y apart, facing the entrance and within one move of it", () => {
+    for (const d of DUNGEONS) {
+      const spots = (SCENARIOS[d.staged as keyof typeof SCENARIOS] as Scenario).partySpots!;
+      const t = triggerVolume(d.entrance);
+      for (const p of spots) {
+        expect({ id: d.id, p, map: p.map, inside: insideTrigger(t, p), near: Math.hypot(p.x - t.x, p.y - t.y) <= 60 }).toEqual({ id: d.id, p, map: d.entrance.map, inside: false, near: true });
+        expect(p.o).toBeCloseTo(facing(p, t), 3);
+      }
+      for (let i = 0; i < spots.length; i++) for (let j = i + 1; j < spots.length; j++) expect({ id: d.id, i, j, apart: Math.hypot(spots[i]!.x - spots[j]!.x, spots[i]!.y - spots[j]!.y) >= 2.8 }).toEqual({ id: d.id, i, j, apart: true });
     }
   });
 
   test("its level is the party smokes' and every checked-in definition's staged on its scenario", () => {
-    const defs = checkedInFiles().map((f) => checkedIn(f.replace(/\.json$/, "")));
     for (const d of DUNGEONS) {
       expect({ id: d.id, smoke: PARTY_DUNGEONS[d.staged]?.level }).toEqual({ id: d.id, smoke: d.level });
       for (const def of defs) {

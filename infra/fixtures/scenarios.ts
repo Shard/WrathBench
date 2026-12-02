@@ -33,6 +33,8 @@
  * would have left on it, never a guid either.
  */
 
+import { DUNGEON_SCENARIOS } from "./dungeon-scenarios";
+
 /** A map position with a facing. */
 export type Position = {
   map: number;
@@ -945,6 +947,10 @@ export const SCENARIOS = {
     money: 0,
     position: { map: 530, zone: 3519, ...EDGE_SKETTIS_RIM, o: facing(EDGE_SKETTIS_RIM, EDGE_SKETTIS_BELOW) },
   },
+  // The generated dungeons' staging scenarios (infra/dungeons/generate.ts):
+  // a party or raid at 80 where the instance's way out lands it, facing the
+  // door. Data files, never edited by hand.
+  ...DUNGEON_SCENARIOS,
 } as const satisfies Record<string, Scenario>;
 
 export type ScenarioName = keyof typeof SCENARIOS;

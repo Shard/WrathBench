@@ -10,8 +10,10 @@
  *
  * The Deadmines by default (the mine's last tunnel, map 36); `--scenario`
  * points it at another party dungeon's staging (lib/party.ts
- * `PARTY_DUNGEONS`: `silverpine-keep`, Shadowfang Keep at 20, and
- * `stormwind-stockade`, the Stockade at 24), on demand and never in the suite.
+ * `PARTY_DUNGEONS`, every registered instance's: `silverpine-keep`,
+ * Shadowfang Keep at 20, `stormwind-stockade`, the Stockade at 24, and the
+ * generated level-80 ones), on demand and never in the suite. A raid's or a
+ * group's, the exit it walks out through is the registry's `exit`.
  *
  *   bun wb smoke party-entry                                # stage first, then the entry
  *   bun wb smoke party-entry --staged                       # use the party a --keep staging left

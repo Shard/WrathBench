@@ -12,6 +12,7 @@
     "z": 87.81,
     "box": { "length": 4.972, "width": 9.694, "height": 7.444, "orientation": 0.6632 }
   },
+  "exit": { "trigger": 503, "x": 39.37, "y": 0.8, "z": -12.79 },
   "level": 24,
   "staged": "stormwind-stockade",
   "bosses": [

@@ -17,9 +17,11 @@
  *
  * The Deadmines' party by default (`moonbrook-mine`, level 20); `--scenario`
  * stages and checks another party dungeon's (lib/party.ts `PARTY_DUNGEONS`:
+ * every registered instance's scenario, read from runner/dungeons/:
  * `silverpine-keep` at 20, `stormwind-stockade` at 24, the level its probe
  * campaign's `start.level` states, with the loadouts' `LEVEL_EXTENSIONS`
- * applied), on demand and never in the suite.
+ * applied; the generated level-80 ones with the raid loadouts), on demand and
+ * never in the suite.
  *
  *   bun wb smoke party-staging                                # the Deadmines' party at 20
  *   bun wb smoke party-staging --scenario stormwind-stockade  # the Stockade's at 24

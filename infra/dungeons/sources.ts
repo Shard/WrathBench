@@ -1,0 +1,166 @@
+/**
+ * What the dungeon generator reads, loaded once: the pinned core's world
+ * tables (its base dump with its updates applied, `updates.ts`), the client's
+ * DBC files, the server's area grid (`data/client/maps`, the extracted
+ * `.map` files: which area each 33-yard cell is in) and its navmesh (`data/client/mmaps`).
+ * `derive.ts` takes the `Sources` shape and never a path, so the tests hand it
+ * small synthetic ones.
+ */
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseWdbc, type Wdbc } from "../../minimap/src/dbc";
+import { mapFileName } from "../../minimap/src/mapfile";
+import { meshReader } from "./navmesh";
+import { num, readTable, str, type SqlRow } from "./sql";
+import { applyUpdates, type UsedColumns } from "./updates";
+
+export type TriggerRow = { id: number; map: number; x: number; y: number; z: number; radius: number; length: number; width: number; height: number; orientation: number };
+export type TeleportRow = { id: number; map: number; x: number; y: number; z: number; o: number };
+/** A DungeonEncounter.dbc record; `order` is OrderIndex read signed (Ruby Sanctum's first three are negative). */
+export type EncounterRow = { id: number; map: number; difficulty: number; order: number; name: string };
+export type CreditRow = { entry: number; creditType: number; creditEntry: number; lastEncounterDungeon: number };
+export type AccessRow = { id: number; map: number; difficulty: number; minLevel: number; minAvgItemLevel: number };
+export type AccessReqRow = { access: number; type: number; id: number; faction: number; leaderOnly: number };
+export type MapRow = { id: number; name: string; instanceType: number; expansion: number };
+export type TeleRow = { id: number; name: string; map: number; x: number; y: number; z: number };
+
+export interface Sources {
+  triggers: readonly TriggerRow[];
+  teleports: readonly TeleportRow[];
+  encounters: readonly EncounterRow[];
+  credits: readonly CreditRow[];
+  access: readonly AccessRow[];
+  accessReqs: readonly AccessReqRow[];
+  maps: ReadonlyMap<number, MapRow>;
+  /** MapDifficulty.dbc's MaxPlayers for a map and difficulty, or null. */
+  maxPlayers(map: number, difficulty: number): number | null;
+  tele: readonly TeleRow[];
+  /** creature_template's name for an entry, or null for none. */
+  creatureName(entry: number): string | null;
+  /** creature_template's rank for an entry (0 normal, 1 elite, 3 boss), or null for none: a kill end needs a victim above 0. */
+  creatureRank(entry: number): number | null;
+  /** The AreaTable id of the terrain cell at a point, or null where the grid has none. */
+  areaAt(map: number, x: number, y: number): number | null;
+  /** The zone an area is in: its top ParentAreaID. */
+  zoneOf(area: number): number;
+  /** Every navmesh floor's height under a point (`navmesh.ts`), or null where no tile was built. */
+  meshAt(map: number, x: number, y: number): number[] | null;
+}
+
+/** The columns the generator uses: an update that sets none of them is skipped. */
+const USED: UsedColumns = {
+  areatrigger: "all",
+  areatrigger_teleport: "all",
+  instance_encounters: "all",
+  dungeon_access_template: "all",
+  dungeon_access_requirements: "all",
+  game_tele: "all",
+  creature_template: ["entry", "name", "rank"],
+};
+
+const int32 = (u: number) => u | 0;
+
+function dbc(dir: string, name: string): Wdbc {
+  return parseWdbc(new Uint8Array(readFileSync(join(dir, `${name}.dbc`))));
+}
+
+/** One `.map` file's area grid (the layout `minimap/src/mapfile.ts` documents; the header's area offset is its fourth word). */
+type Grid = { area: Uint16Array; uniformArea: number | null };
+
+function parseGrid(data: Uint8Array): Grid {
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  if (v.getUint32(0, true) !== 0x5350414d) throw new Error("not a .map file");
+  const areaAt = v.getUint32(12, true);
+  // AREA: fourcc, u16 flags (1 = one area for the whole tile), u16 area, then u16[256] unless uniform.
+  const flags = v.getUint16(areaAt + 4, true);
+  const uniformArea = flags & 1 ? v.getUint16(areaAt + 6, true) : null;
+  const area = new Uint16Array(256);
+  if (uniformArea === null) for (let i = 0; i < 256; i++) area[i] = v.getUint16(areaAt + 8 + i * 2, true);
+  return { area, uniformArea };
+}
+
+/** Grid coordinates as the core takes them (`Map::GetGrid`, `GridTerrainData::getArea`): x picks the row, y the column. */
+function gridPos(x: number, y: number): { gx: number; gy: number; fx: number; fy: number } {
+  const X = 32 - x / (1600 / 3);
+  const Y = 32 - y / (1600 / 3);
+  const gx = Math.floor(X);
+  const gy = Math.floor(Y);
+  return { gx, gy, fx: X - gx, fy: Y - gy };
+}
+
+/** Everything the generator reads, from a core checkout and a client data directory. */
+export function loadSources(core: string, client: string): Sources {
+  const tables: Record<string, { columns: string[]; rows: SqlRow[] }> = {};
+  for (const t of Object.keys(USED)) tables[t] = readTable(core, t);
+  applyUpdates(core, tables, USED);
+  const rows = (t: string) => tables[t]!.rows;
+
+  const dbcDir = join(client, "dbc");
+  const enc = dbc(dbcDir, "DungeonEncounter");
+  const mapDbc = dbc(dbcDir, "Map");
+  const md = dbc(dbcDir, "MapDifficulty");
+  const at = dbc(dbcDir, "AreaTable");
+  const records = (d: Wdbc) => Array.from({ length: d.recordCount }, (_, r) => r);
+
+  const parents = new Map(records(at).map((r) => [at.u32(r, 0), at.u32(r, 2)]));
+  const players = new Map(records(md).map((r) => [`${md.u32(r, 1)}:${md.u32(r, 2)}`, md.u32(r, 21)]));
+  const names = new Map(rows("creature_template").map((r) => [num(r, "entry"), str(r, "name")]));
+  const ranks = new Map(rows("creature_template").map((r) => [num(r, "entry"), num(r, "rank")]));
+
+  const grids = new Map<string, Grid | null>();
+  const grid = (map: number, x: number, y: number) => {
+    const { gx, gy, fx, fy } = gridPos(x, y);
+    const file = join(client, "maps", mapFileName(map, gx, gy));
+    if (!grids.has(file)) grids.set(file, existsSync(file) ? parseGrid(new Uint8Array(readFileSync(file))) : null);
+    return { g: grids.get(file)!, fx, fy };
+  };
+
+  return {
+    triggers: rows("areatrigger").map((r) => ({
+      id: num(r, "entry"),
+      map: num(r, "map"),
+      x: num(r, "x"),
+      y: num(r, "y"),
+      z: num(r, "z"),
+      radius: num(r, "radius"),
+      length: num(r, "length"),
+      width: num(r, "width"),
+      height: num(r, "height"),
+      orientation: num(r, "orientation"),
+    })),
+    teleports: rows("areatrigger_teleport").map((r) => ({
+      id: num(r, "ID"),
+      map: num(r, "target_map"),
+      x: num(r, "target_position_x"),
+      y: num(r, "target_position_y"),
+      z: num(r, "target_position_z"),
+      o: num(r, "target_orientation"),
+    })),
+    encounters: records(enc).map((r) => ({ id: enc.u32(r, 0), map: enc.u32(r, 1), difficulty: enc.u32(r, 2), order: int32(enc.u32(r, 3)), name: enc.str(r, 5) })),
+    credits: rows("instance_encounters").map((r) => ({ entry: num(r, "entry"), creditType: num(r, "creditType"), creditEntry: num(r, "creditEntry"), lastEncounterDungeon: num(r, "lastEncounterDungeon") })),
+    access: rows("dungeon_access_template").map((r) => ({ id: num(r, "id"), map: num(r, "map_id"), difficulty: num(r, "difficulty"), minLevel: num(r, "min_level"), minAvgItemLevel: num(r, "min_avg_item_level") })),
+    accessReqs: rows("dungeon_access_requirements").map((r) => ({ access: num(r, "dungeon_access_id"), type: num(r, "requirement_type"), id: num(r, "requirement_id"), faction: num(r, "faction"), leaderOnly: num(r, "leader_only") })),
+    maps: new Map(records(mapDbc).map((r) => [mapDbc.u32(r, 0), { id: mapDbc.u32(r, 0), name: mapDbc.str(r, 5), instanceType: mapDbc.u32(r, 2), expansion: mapDbc.u32(r, 63) }])),
+    maxPlayers: (map, difficulty) => players.get(`${map}:${difficulty}`) ?? null,
+    tele: rows("game_tele").map((r) => ({ id: num(r, "id"), name: str(r, "name"), map: num(r, "map"), x: num(r, "position_x"), y: num(r, "position_y"), z: num(r, "position_z") })),
+    creatureName: (entry) => names.get(entry) ?? null,
+    creatureRank: (entry) => ranks.get(entry) ?? null,
+    areaAt: (map, x, y) => {
+      const { g, fx, fy } = grid(map, x, y);
+      if (!g) return null;
+      const a = g.uniformArea ?? g.area[Math.floor(fx * 16) * 16 + Math.floor(fy * 16)]!;
+      return a === 0 ? null : a;
+    },
+    zoneOf: (area) => {
+      let a = area;
+      for (let i = 0; i < 8; i++) {
+        const p = parents.get(a);
+        if (p === undefined || p === 0) return a;
+        a = p;
+      }
+      return a;
+    },
+    meshAt: meshReader(client),
+  };
+}

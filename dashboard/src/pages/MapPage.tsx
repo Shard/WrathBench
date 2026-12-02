@@ -285,11 +285,11 @@ let REST_TINT = "#7b3fd6";
 let FLIGHT = "#bfe6ff";
 /**
  * A party's member colours, the stylesheet's `--member-<n>` (`memberToken`),
- * read with the rest of the theme. Five members of one model share one logo,
+ * read with the rest of the theme. A party's members of one model share one logo,
  * so in a party's replay the colour is each member's identity: the ring round
  * its puck, its route, its legend row.
  */
-let MEMBER_COLORS: string[] = ["#e69f00", "#56b4e9", "#cc79a7", "#f0e442", "#009e73"];
+let MEMBER_COLORS: string[] = ["#e69f00", "#56b4e9", "#cc79a7", "#f0e442", "#009e73", "#d55e00", "#b39ddb", "#e0e0e0", "#a6a63a", "#3f6fe0"];
 /** Whether the viewer asked for less motion; the glyph is drawn either way. */
 let reduceMotion = false;
 
