@@ -44,8 +44,8 @@ export function ringKey(r: HealthRing): string {
 export interface BossBar {
   entry: number;
   name: string;
-  /** Health in percent, 0 to 100. */
-  hp: number;
+  /** Health in percent, 0 to 100; null where no reading says (a boss nobody's target read, killed or not yet). */
+  hp: number | null;
   /** "pull 3", where the boss has been pulled more than once so far; else null. */
   pull: string | null;
   /** Since the pull, in ms; frozen at the end once it is over. */

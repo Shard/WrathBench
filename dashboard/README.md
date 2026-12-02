@@ -93,7 +93,8 @@ sheet), `map-live-nearby` (then zoomed in on it), `map-replay`, and a party
 inside an instance: `map-party-fight` (mid-fight, with the health rings and the
 boss bar), `map-party-wipe` (just after its wipe) and `map-party-second` (the
 pull after it), and on the private site a ten-character fan-out raid stacked
-on one spot (`map-raid-fight`, `map-raid-wipe`). The fixture
+on one spot (`map-raid-fight`, `map-raid-wipe`) and a party that never targets
+its boss (`map-untargeted-fight`, `map-untargeted-kill`). The fixture
 has four live characters at different levels, one of them on Kalimdor and one in
 the Deadmines, so the list has an order to show and a pick a map to cross to, and
 a live fan-out run whose three characters are a pip each on the private map,
@@ -579,8 +580,13 @@ and the page merges the members' into encounters. A pull is the first reading
 of a boss below full health while someone is alive and in combat; a kill is
 the boss's kill line; otherwise the attempt ends when nobody is alive and in
 combat, a wipe when at least half the party was down and a reset when it
-walked away. A mark's hover says which pull it was, how low the boss got and
-how many were down. No phases: those are thresholds the record does not state.
+walked away. A kill nobody's target read (a program that casts by guid sets
+none) was pulled where the party's combat that it ended began, so its strip
+and its bar still span the fight; the bar then has no health to show and
+reads as unobserved until the kill line. A wipe at such a boss is only a party
+wipe: the record says the party fell, not to whom. A mark's hover says which
+pull it was, how low the boss got and how many were down. No phases: those are
+thresholds the record does not state.
 
 **Inside an instance the map draws more** (`lib/encounters.ts`): a health
 ring round every pip on a registered dungeon's map, the warning colour once

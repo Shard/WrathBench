@@ -842,6 +842,8 @@ export interface Fixture {
   party: { id: string; fight: number; wiped: number; second: number };
   /** The ten-character raid (a fan-out run, private only), and the same moments of its fight. */
   raid: { id: string; fight: number; wiped: number; second: number };
+  /** A five-character fan-out party (private only) whose characters never target the boss: the same fight, read from combat and the kill line alone. */
+  untargeted: { id: string; fight: number; wiped: number; second: number };
   /** An ended run of more than three days, for the timeline's zoom. */
   long: string;
   /** Resolves once the ended run's session record is closed; the live runs' rings are on disk before `writeFixture` returns. */
@@ -958,6 +960,8 @@ export const DUNGEON_SOLO_CLEARED_RUN = "fixture-dm-solo-cleared";
 export const DUNGEON_PARTY = "fixture-dm-party";
 /** A ten-character raid, one agent: a fan-out probe, so private only. */
 export const RAID_RUN = "fixture-raid";
+/** Five characters, one agent, whose program casts by guid and never sets a target: a fan-out probe, so private only. */
+export const UNTARGETED_RUN = "fixture-dm-untargeted";
 const RAID_CHARACTERS = ["Tankraida", "Healraidb", "Healraidc", "Healraidd", "Mageraide", "Mageraidf", "Rogueraidg", "Rogueraidh", "Huntraidi", "Lockraidj"];
 /** Each raid character's class, after its name: warrior, priest, paladin, druid, two mages, two rogues, hunter, warlock. */
 const RAID_CLASSES = [1, 5, 2, 11, 8, 8, 4, 4, 3, 9];
@@ -988,6 +992,8 @@ interface FightScene {
 const PARTY_SCENE: FightScene = { boss: FIGHT_BOSS, map: FIGHT_MAP, members: 5, healers: [1], stacked: false };
 /** A ten-character raid on its one boss, stacked behind it: the registry's Onyxia's Lair by map and entry. */
 const RAID_SCENE: FightScene = { boss: 10184, map: 249, members: 10, healers: [1, 2, 3], stacked: true };
+/** The party's fight with nobody's target on the boss: no target rows, so no health reading and no place for it. */
+const UNTARGETED_SCENE: FightScene = { ...PARTY_SCENE, healers: [0, 1, 2, 3, 4] };
 const FIGHT = { enter: 360, pull: 780, wipe: 960, release: 1020, back: 1140, pull2: 1420, kill: 1500, end: 1800 };
 const FIGHT_DOOR = { x: -16, y: -383 };
 const FIGHT_ROOM = { x: -190, y: -440 };
@@ -1197,6 +1203,16 @@ function writeDungeonRuns(runsDir: string, now: number): Promise<void> {
       { startedAt: now - 3 * 3_600_000, minutes: 40, reason: "episode-limit", fanout: true },
     ),
   );
+  // The party's fight again, with no target rows: the wipe a party wipe, the kill pulled where the combat began.
+  writes.push(
+    writeDungeonRun(
+      runsDir,
+      UNTARGETED_RUN,
+      { model: "fixture/fanout-model", fanout: { characters: DM_CHARACTERS.length, accounts } },
+      DM_CHARACTERS.map((name, i) => ({ name, fight: i, scene: UNTARGETED_SCENE, enter: 6, kills: [[UNTARGETED_SCENE.boss, 25]] as [number, number][] })),
+      { startedAt: now - 2 * 3_600_000, minutes: 40, reason: "episode-limit", fanout: true },
+    ),
+  );
   return Promise.all(writes).then(() => undefined);
 }
 
@@ -1338,6 +1354,7 @@ export function writeFixture(runsDir: string, now = Date.now()): Fixture {
     ended: ENDED_RUN,
     party: { id: DUNGEON_PARTY, ...partyFightMoments(at(now) - 6 * 3_600_000) },
     raid: { id: RAID_RUN, ...partyFightMoments(at(now) - 3 * 3_600_000) },
+    untargeted: { id: UNTARGETED_RUN, ...partyFightMoments(at(now) - 2 * 3_600_000) },
     long: LONG_RUN,
     ready,
     tick(t = Date.now()) {

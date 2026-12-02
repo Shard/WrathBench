@@ -1,6 +1,7 @@
 /**
  * The boss encounters the run view derives (`viewer/encounters.ts`): a pull,
- * a wipe, a kill, a wipe and the pull after it, and a run with no boss, each
+ * a wipe, a kill, a wipe and the pull after it, a run with no boss, and a run
+ * whose characters never targeted the boss (a kill, a wipe), each
  * from invented trace and event rows, and the marks a timeline draws them as.
  */
 
@@ -15,6 +16,7 @@ import {
   encounterAt,
   encountersOf,
   fightOf,
+  healthRead,
   lastEndedAt,
   partyWipesOf,
   type FightEventRow,
@@ -22,7 +24,7 @@ import {
   type FightTraceRow,
 } from "../encounters";
 import { PUBLISH_FIGHT, projectFight, projectTrack } from "../public-projection";
-import { runMarks, withEncounters } from "../timeline-marks";
+import { bossLessWipes, runMarks, withEncounters } from "../timeline-marks";
 import { BOSS_ENTRIES } from "../../runner/src/dungeons";
 
 const BOSS = 644;
@@ -198,6 +200,55 @@ describe("encountersOf", () => {
     expect(lone[0]).toMatchObject({ entry: OTHER, pull: at(500), end: at(500), outcome: "kill" });
     // A kill alone is no stretch of a fight: nothing is under way at its instant.
     expect(encounterAt(lone, at(500))).toBeNull();
+  });
+
+  test("target rows present: the pull is the first reading below full, not the combat before it", () => {
+    // Trash from 0, the boss read from 11 in the same unbroken combat.
+    const tank = member({ flags: [[0, "c"], [42, "u"]], sights: falling(11, 40), kills: [[40]] });
+    const [e] = encountersOf([tank, member({ flags: [[0, "c"], [42, "u"]], kills: [[40]] })]);
+    expect(e).toMatchObject({ pull: at(11), end: at(40), outcome: "kill", low: 0 });
+    expect(healthRead(e!)).toBe(true);
+    expect(bossHealthAt(e!, at(20))).toBe(90);
+  });
+
+  test("no target rows, a kill: pulled where the party's combat began, with no health but the kill's", () => {
+    // A program that casts by guid: in combat from 10, the kill line at 65, told to both.
+    const a = member({ flags: [[0, "u"], [10, "c"], [66, "u"]], kills: [[65]] });
+    const b = member({ flags: [[0, "u"], [12, "c"], [30, "u"], [35, "c"], [66, "u"]], kills: [[65]] });
+    const list = encountersOf([a, b]);
+    expect(list).toHaveLength(1);
+    const [e] = list;
+    expect(e).toMatchObject({ entry: BOSS, attempt: 1, pull: at(10), end: at(65), outcome: "kill", low: 0, hp: [[at(65), 0]] });
+    expect(healthRead(e!)).toBe(false);
+    // Under way between pull and kill, with no reading until the kill.
+    expect(encounterAt(list, at(30))?.entry).toBe(BOSS);
+    expect(bossHealthAt(e!, at(30))).toBeNull();
+    expect(bossHealthAt(e!, at(65))).toBe(0);
+    // A kill line landing a moment after the last member left combat is the same fight.
+    expect(encountersOf([member({ flags: [[10, "c"], [60, "u"]], kills: [[70]] })])[0]).toMatchObject({ pull: at(10), end: at(70) });
+  });
+
+  test("no target rows: a drop out of combat shorter than the quiet is one fight; a longer one starts another", () => {
+    const flicker = member({ flags: [[10, "c"], [30, "u"], [30 + QUIET_MS / S - 1, "c"], [80, "u"]], kills: [[79]] });
+    expect(encountersOf([flicker])[0]).toMatchObject({ pull: at(10), end: at(79) });
+    const twoFights = member({ flags: [[10, "c"], [30, "u"], [30 + QUIET_MS / S, "c"], [80, "u"]], kills: [[79]] });
+    expect(encountersOf([twoFights])[0]).toMatchObject({ pull: at(30 + QUIET_MS / S), end: at(79) });
+    // Two bosses killed in one combat: the second pulled no earlier than the first's kill.
+    const both = member({ flags: [[10, "c"], [90, "u"]], kills: [[50, OTHER], [89]] });
+    expect(encountersOf([both]).map((e) => [e.entry, e.pull, e.end])).toEqual([
+      [OTHER, at(10), at(50)],
+      [BOSS, at(50), at(89)],
+    ]);
+  });
+
+  test("no target rows, a wipe: no encounter, since nothing says which boss; a party wipe all the same", () => {
+    const tracks = [member({ flags: [[0, "u"], [10, "c"], [40, "d"]] }), member({ flags: [[0, "u"], [10, "c"], [45, "d"]] }), member({ flags: [[0, "u"], [11, "c"], [52, "d"]] })];
+    const list = encountersOf(tracks);
+    expect(list).toEqual([]);
+    const wipes = partyWipesOf(tracks);
+    expect(wipes).toEqual([at(52)]);
+    expect(bossLessWipes(list, wipes)).toEqual([at(52)]);
+    expect(withEncounters([], list, wipes, () => null).marks.map((m) => [m.kind, m.ts, m.label])).toEqual([["wipe", at(52), "party wipe"]]);
   });
 
   test("two bosses are two encounters, each counted by its own pulls", () => {
