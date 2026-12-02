@@ -12,7 +12,7 @@
  *
  * - Its class and role's raid loadout (`BRACKET_BUILDS`: Protection warrior,
  *   Holy priest, Frost mage, Combat rogue, Retribution paladin): the class
- *   trainer, the paladin's learn-effect and mount exclusions, the rogue's
+ *   trainer, the paladin's learn-effect and class-mount exclusions, the rogue's
  *   One-Handed Swords (a weapon master's, staged at the level's cap), and
  *   the talents: the first `level - 9` points of the 71-point build, main
  *   tree first, in an order legal at every step (`brackets.ts`, proved
@@ -65,6 +65,13 @@
  * them, and a glyph slot's level and the raid glyphs' would need their own
  * rules.
  *
+ * From 70 a member also rides and flies as a character of its level does
+ * (`riding.ts`): Expert Riding (riding 225) with the ranks before it, a 150%
+ * gryphon and its race's epic ground mount, at 70 and 75 alike. The Tempest
+ * Keep doors at 70 float over Netherstorm, and a wipe sends the party to a
+ * graveyard below. No Cold Weather Flying (the trainer's at 77), so a member
+ * at 75 flies in Outland only, as a real one does.
+ *
  * Money and supplies, scaled to the level: `bracketMoney` (enough for many
  * repairs), four bags of the level's tailored cloth, food and (for the mana
  * users) drink of the best level a vendor sells at the bracket, five healing
@@ -78,6 +85,7 @@ import type { PartySpec } from "../../runner/src/party";
 import { BRACKET_BUILDS, BRACKET_LEVELS, isBracketLevel, picksAt, talentOrder, type BracketLevel } from "./brackets";
 import { BRACKET_SETS, QUEST_SPELL_LEVELS, TALENT_TREES } from "./bracket-data";
 import { EQUIP, PROFICIENCY, RAID_LOADOUTS, type RaidGearLine } from "./raid-loadouts";
+import { ridingKit } from "./riding";
 
 /** A bracket piece: the raid piece's `item_template` facts, and one place it comes from. */
 export type BracketGearLine = Pick<RaidGearLine, "item" | "name" | "slot" | "twoHand" | "itemClass" | "subclass" | "inv" | "ilvl" | "req" | "classes" | "races" | "flags2"> & {
@@ -121,6 +129,8 @@ function build(member: LoadoutId, level: BracketLevel): BracketLoadout {
   if (!tree) throw new Error(`no talent rules for class ${raid.class}`);
   const talents: TalentPick[] = picksAt(raid.talents, tree, talentOrder(raid.talents, tree), level - 9);
   const weaponSkills: readonly WeaponSkill[] = raid.weaponSkills ?? [];
+  // From 70 the level's riding kit (riding 225 and a 150% gryphon at 70 and 75), not the raid's level-80 one.
+  const riding = ridingKit(level, raid.race);
   return {
     id: `${member}-${level}`,
     spec: raid.spec,
@@ -141,6 +151,7 @@ function build(member: LoadoutId, level: BracketLevel): BracketLoadout {
     supplies: set.supplies,
     money: bracketMoney(level),
     ...(weaponSkills.length ? { weaponSkills } : {}),
+    ...(riding ? { riding } : {}),
   };
 }
 

@@ -11,10 +11,12 @@ import { canonicalJson } from "../../runner/src/campaign-def";
 import { BRACKET_SETS, BRACKET_WINDOWS, QUEST_SPELL_LEVELS, TALENT_TREES } from "./bracket-data";
 import { BRACKET_LOADOUTS, bracketGearProblems, bracketLoadoutFor, bracketMoney, bracketSupplyStacks, isBracketLoadout, PLATE_LEVEL, type BracketLoadout } from "./bracket-loadouts";
 import { BRACKET_BUILDS, BRACKET_LEVELS, frameOf, isBracketLevel, picksAt, ruleOf, talentOrder, walkTalentOrder, type TalentTree } from "./brackets";
-import { LOADOUTS, LOADOUT_IDS, PARTY_LEVELS, checkTalentsAgainstFrame, loadoutAt, loadoutFor, partyScenario, talentPointsAt, validateLoadout, type LoadoutId } from "./loadouts";
+import { LOADOUTS, LOADOUT_IDS, PARTY_LEVELS, checkTalentsAgainstFrame, loadoutAt, loadoutFor, partyScenario, talentPointsAt, validateLoadout, type Loadout, type LoadoutId } from "./loadouts";
 import { EQUIP, RAID_LOADOUTS, RAID_LOADOUT_IDS, isRaidLoadout, raidTrainerSpells } from "./raid-loadouts";
+import { RIDING_KIT_LEVEL, kitKeySpells, kitSpells, ridingKit } from "./riding";
+import { buildStatements, renderStatement } from "./apply";
 import { checkStageRequest, defaultStageRequest } from "./stage-party";
-import type { Scenario } from "./scenarios";
+import { validateScenario, type Scenario } from "./scenarios";
 import { membersOf, partyDungeon, smokeRequest } from "../smoke/lib/party";
 
 const tree = (cls: number): TalentTree => TALENT_TREES[cls]!;
@@ -174,6 +176,38 @@ describe("every bracket member", () => {
     expect(s.talentSpells).toContain(13877); // Blade Flurry, 20 points into Combat by 55
   });
 
+  test("rides from 70 as a character of its level does: riding 225, a 150% gryphon and its race's ground mount, no Cold Weather Flying; nothing below 70", () => {
+    const spot = (i: number) => ({ map: 0, zone: 1, x: i, y: i, z: 0, o: 0 });
+    const base: Scenario = { description: "test", level: 1, position: spot(0), partySpots: Array.from({ length: 5 }, (_, i) => spot(i)) };
+    for (const [m, l] of all()) {
+      if (l.level < RIDING_KIT_LEVEL) expect([l.id, l.riding]).toEqual([l.id, undefined]);
+      else expect([l.id, l.riding]).toEqual([l.id, ridingKit(l.level, l.race)!]);
+      expect([l.id, validateLoadout(l, l.level)]).toEqual([l.id, []]);
+      const s = partyScenario(l, [], base, l.level, LOADOUT_IDS.indexOf(m));
+      validateScenario(s);
+      expect([l.id, s.riding]).toEqual([l.id, l.level >= RIDING_KIT_LEVEL ? 225 : undefined]);
+    }
+    expect(BRACKET_LOADOUTS[70].tank.riding).toEqual({
+      skill: 225,
+      ranks: [
+        { spell: 33388, name: "Apprentice Riding" },
+        { spell: 33391, name: "Journeyman Riding" },
+        { spell: 34090, name: "Expert Riding" },
+      ],
+      ground: { spell: 23229, name: "Swift Brown Steed" },
+      flying: { spell: 32235, name: "Golden Gryphon" },
+    });
+    expect(kitKeySpells(BRACKET_LOADOUTS[75].healer.riding!)).toEqual([34090, 23238, 32235]);
+    const rendered = buildStatements(7, partyScenario(BRACKET_LOADOUTS[70].paladin, [], base, 70, 4)).map(renderStatement);
+    // After the cap UPDATE, which would raise a 225 row to 350; and the class mount stays excluded.
+    const cap = rendered.indexOf("UPDATE character_skills SET value = 350, max = 350 WHERE guid = 7 AND max > 1 AND max < 300");
+    expect(cap).toBeGreaterThan(0);
+    expect(rendered.indexOf("REPLACE INTO character_skills (guid, skill, value, max) VALUES (7, 762, 225, 225)")).toBeGreaterThan(cap);
+    expect(rendered.join("\n")).not.toMatch(/VALUES \(7, (34091|54197|13820), /);
+    // Below 70 nothing is written for riding.
+    expect(buildStatements(7, partyScenario(BRACKET_LOADOUTS[65].tank, [], base, 65, 0)).map(renderStatement).join("\n")).not.toMatch(/762|33388/);
+  });
+
   test("never learns a trainer rank past a talent the bracket does not take", () => {
     // The frost mage at 40 holds no Fire talent: Pyroblast rank 2 (12505, needs the talent's 11366) is dropped.
     const mage = BRACKET_LOADOUTS[40].mage;
@@ -227,16 +261,31 @@ describe("the loadouts that were there before the brackets", () => {
   const spot = (i: number) => ({ map: 0, zone: 1, x: i, y: i, z: 0, o: 0 });
   const BASE: Scenario = { description: "pin", level: 1, position: spot(0), partySpots: Array.from({ length: 10 }, (_, i) => spot(i)), homebind: { map: 0, zone: 1, x: 0, y: 0, z: 0 } };
 
+  // The raid's ten have since gained the riding kit (`riding.ts`) and nothing else: without it they are the objects they were.
+  const withoutRiding = (l: Loadout): Loadout => {
+    const { riding: _riding, ...rest } = l;
+    return rest;
+  };
+
   test("are unchanged, object for object", () => {
     expect(h(LOADOUT_IDS.map((id) => LOADOUTS[id]))).toBe("13684c307c4a818d");
     expect(h(LOADOUT_IDS.map((id) => loadoutAt(LOADOUTS[id], 24)))).toBe("ad5e00fa83fc17a0");
-    expect(h(RAID_LOADOUT_IDS.map((id) => RAID_LOADOUTS[id]))).toBe("69642582525dc4c7");
+    expect(h(RAID_LOADOUT_IDS.map((id) => withoutRiding(RAID_LOADOUTS[id])))).toBe("69642582525dc4c7");
+    for (const id of RAID_LOADOUT_IDS) expect([id, RAID_LOADOUTS[id].riding]).toEqual([id, ridingKit(80, RAID_LOADOUTS[id].race)!]);
   });
 
   test("stage the same scenarios they always did", () => {
     expect(h(LOADOUT_IDS.map((id, i) => partyScenario(LOADOUTS[id], SYN, BASE, 20, i)))).toBe("84218c16b23bfcbf");
     expect(h(LOADOUT_IDS.map((id, i) => partyScenario(loadoutAt(LOADOUTS[id], 24), SYN, BASE, 24, i)))).toBe("c443e306331b7a5b");
-    expect(h(RAID_LOADOUT_IDS.map((id, i) => partyScenario(RAID_LOADOUTS[id], SYN, BASE, 80, i)))).toBe("d422a225b87eb2db");
+    expect(h(RAID_LOADOUT_IDS.map((id, i) => partyScenario(withoutRiding(RAID_LOADOUTS[id]), SYN, BASE, 80, i)))).toBe("d422a225b87eb2db");
+    // With the kit: the same scenario, its spells added and the riding skill set, nothing else.
+    for (const [i, id] of RAID_LOADOUT_IDS.entries()) {
+      const l = RAID_LOADOUTS[id];
+      const { description: _a, spells, riding, ...was } = partyScenario(withoutRiding(l), SYN, BASE, 80, i);
+      const { description: _b, spells: now, riding: skill, ...is } = partyScenario(l, SYN, BASE, 80, i);
+      expect([id, is, skill, riding]).toEqual([id, was, 300, undefined]);
+      expect([id, now]).toEqual([id, [...new Set([...spells!, ...kitSpells(l.riding)])].sort((a, b) => a - b)]);
+    }
   });
 
   test("are still what loadoutFor answers at 20, 24 and 80", () => {

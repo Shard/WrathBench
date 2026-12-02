@@ -14,6 +14,10 @@
  *   - the preset talents at that level, rank for rank, in SMSG_TALENTS_INFO,
  *     no point unspent, and each talent's spell in the login spellbook (a
  *     talent row alone loads the points but not an active talent's ability);
+ *   - from level 70, the riding kit: the riding skill (762) at the kit's
+ *     value and max (225 at 70 and 75, 300 at 80), and the top riding rank,
+ *     Cold Weather Flying at 80, the ground mount and the flying mount in
+ *     the login spellbook (it casts no mount: a --keep party stays as staged);
  *   - the money;
  *   - the group at login (SMSG_GROUP_LIST): the other four, the tank leading.
  *

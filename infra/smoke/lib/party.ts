@@ -10,6 +10,7 @@
 import { connect, type MoveResult, type WrathClient } from "@wrathbench/sdk";
 import { LOADOUT_IDS, loadoutAt, loadoutFor, loadoutMoney, partySpot, type Loadout } from "../../fixtures/loadouts";
 import { isRaidLoadout, itemEnchantments } from "../../fixtures/raid-loadouts";
+import { SKILL_RIDING, kitKeySpells } from "../../fixtures/riding";
 import { DEFAULT_PARTY_ACCOUNTS, DEFAULT_PARTY_SCENARIO, DEFAULT_RAID_ACCOUNTS, defaultStageRequest, maxMembers, type StageRequest } from "../../fixtures/stage-party";
 import { DUNGEONS, type Dungeon } from "../../../runner/src/dungeons";
 import type { TriggerVolume } from "../../dungeons/geometry";
@@ -168,12 +169,30 @@ export async function assertRestedAtLogin(c: WrathClient, m: PartyMember): Promi
 }
 
 /**
+ * What a member's login shows short of its loadout's riding kit, or nothing
+ * (and nothing for a loadout without one): the riding skill (SkillLine 762)
+ * at the kit's value and max, and the kit's key spells (`kitKeySpells`) in
+ * the spellbook. Pure: the skill reader and the known spells are the client's.
+ */
+export function ridingProblems(l: Pick<Loadout, "riding">, skill: (id: number) => { value: number; max: number } | undefined, known: ReadonlySet<number>): string[] {
+  const k = l.riding;
+  if (!k) return [];
+  const out: string[] = [];
+  const s = skill(SKILL_RIDING);
+  if (s?.value !== k.skill || s.max !== k.skill) out.push(`riding (skill ${SKILL_RIDING}) is ${s ? `${s.value}/${s.max}` : "missing"}, expected ${k.skill}/${k.skill}`);
+  const missing = kitKeySpells(k).filter((id) => !known.has(id));
+  if (missing.length) out.push(`spells ${missing.join(", ")} are not in the spellbook`);
+  return out;
+}
+
+/**
  * The staging smoke's assertions for one logged-in member, each read off the
  * state cache the way a run's own client sees it at login: level, position,
  * the loadout's items in their equipment slots, the role's key spells, the
  * preset talents in SMSG_TALENTS_INFO, a raid set's glyphs, staged weapon
- * skills, enchants and gems, the money, the supplies in the bags, and the group listing the other
- * members with the first one leading.
+ * skills, the riding kit from 70 (`ridingProblems`), enchants and gems, the
+ * money, the supplies in the bags, and the group listing the other members
+ * with the first one leading.
  */
 export async function assertStagedMember(c: WrathClient, m: PartyMember, party: readonly PartyMember[], log: (s: string) => void): Promise<void> {
   const l = m.loadout;
@@ -227,6 +246,11 @@ export async function assertStagedMember(c: WrathClient, m: PartyMember, party: 
     if (s?.value !== m.level * 5) throw new Error(`${who}'s ${w.name} (skill ${w.skill}) is at ${s ? `${s.value}/${s.max}` : "nothing"}, expected ${m.level * 5}`);
   }
 
+  // The riding kit, from 70 (`riding.ts`): the riding skill at its rank's value, and the top rank, Cold
+  // Weather Flying at 80 and both mounts in the login spellbook (the lower ranks load superseded and are not sent).
+  const riding = ridingProblems(l, (id) => c.state.skill(id), known);
+  if (riding.length) throw new Error(`${who} is not staged to ride: ${riding.join("; ")}`);
+
   // A raid set's enchants and gems: each worn piece shows a green line for every enchantment slot the stager wrote.
   if (isRaidLoadout(l)) {
     const bare = l.gear.flatMap((g) => {
@@ -260,7 +284,7 @@ export async function assertStagedMember(c: WrathClient, m: PartyMember, party: 
     });
     if (m === leader ? !g.leader : g.leaderName !== leader.character) throw new Error(`${who} sees leader ${g.leaderName} (self leader ${g.leader}), expected ${leader.character}`);
   }
-  log(`  PASS ${who}: level ${level} at ${fmt(pos)}, ${l.gear.length} items worn, ${l.keySpells.length} key spells, ${l.talents.length} talents, ${money}c, supplies, group`);
+  log(`  PASS ${who}: level ${level} at ${fmt(pos)}, ${l.gear.length} items worn, ${l.keySpells.length} key spells, ${l.talents.length} talents, ${l.riding ? `riding ${l.riding.skill} and two mounts, ` : ""}${money}c, supplies, group`);
 }
 
 /**

@@ -3165,7 +3165,13 @@ talent tree (`spec` in the definition and the request), which picks its
 loadout with its class (`infra/fixtures/raid-loadouts.ts`: two tanks, three
 healers, five damage in item level 226-232 gear, the tier Onyxia is tuned
 for, enchanted, gemmed and glyphed, with 1000 gold and reagents, food,
-potions and flasks for many wipes). A party of five at 80, which a
+potions and flasks for many wipes). Each also rides and flies as a level-80
+character does, because some doors stand off the ground (Naxxramas over
+Dragonblight) and a wipe sends everyone to a graveyard below
+(`infra/fixtures/riding.ts`): Artisan Riding with the ranks before it,
+riding 300, Cold Weather Flying, a Swift Blue Gryphon and the race's epic
+ground mount, each a learned spell, the riding skill its own row written
+after the level cap. A party of five at 80, which a
 five-player instance's probe stages, wears the raid loadouts of the level-20
 party's five classes (protection warrior leading, holy priest, frost mage,
 combat rogue, retribution paladin; `PARTY80_LOADOUT_IDS`) with the same kit,
@@ -3207,7 +3213,10 @@ points in an order legal at every point), the trainer's spells to the level
 with ranks past an untaken talent dropped as a raid's are, the class quests'
 spells from their quest's level, and greens and blues a player a few levels
 below would wear, with food, drink, potions, poisons and reagents of the
-level and `100 × level²` copper. Bags go on in a round of their own as a
+level and `100 × level²` copper. At 70 and 75 a member also rides, for the
+Tempest Keep doors floating over Netherstorm: Expert Riding (riding 225), a
+Golden Gryphon and its race's epic ground mount, and no Cold Weather Flying,
+which the trainer teaches at 77. Bags go on in a round of their own as a
 raid's do. The gear, key spells and supplies are generated offline and
 committed (`infra/fixtures/bracket-data.ts`); regenerate them, after a core
 pin change for instance, from the repository root with the core and client

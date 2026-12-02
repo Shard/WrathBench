@@ -35,8 +35,9 @@
  *   (`raidTrainerSpells`), so the Holy priest never learns Mind Flay rank 2
  *   and the Frost mage never learns Pyroblast. Of the five trainers up to 80
  *   only the paladin's has learn-effect entries (Spell.dbc effect 36): the
- *   level-20 Judgement, and the mounts, which are left out with the Charger
- *   (no member rides). The class quests' spells no trainer lists
+ *   level-20 Judgement, and the class mounts (Summon Warhorse and Summon
+ *   Charger, each also teaching a riding rank), which are left out: every
+ *   member rides the same plain vendor mounts instead (below). The class quests' spells no trainer lists
  *   (`quest_template` RewardSpell for the class, resolved through Spell.dbc):
  *   the warrior's Defensive Stance, Taunt and Sunder Armor (quest spell
  *   8121) and Berserker Stance (8616, which also teaches Intercept, which the
@@ -86,10 +87,18 @@
  *   reagents, food, drink, potions, flasks and poisons for many wipes
  *   (hundreds of buff reagents, twenty flasks), every stack sized from
  *   `item_template` so the set fits the four bags (`supplySlots`).
+ * - Riding: what a level-80 character flies with (`riding.ts`, `ridingKit`),
+ *   because some doors a raid or a party at 80 is staged at stand off the
+ *   ground (Naxxramas over Dragonblight) and a wipe sends everyone to a
+ *   graveyard below: Artisan Riding (riding 300) with the ranks before it,
+ *   Cold Weather Flying, the Swift Blue Gryphon, and the race's epic ground
+ *   mount (a Human's Swift Brown Steed, a Dwarf's Swift Brown Ram), each a
+ *   learned spell.
  */
 
 import type { PartySpec } from "../../runner/src/party";
 import type { GearLine, GlyphPick, Loadout, PartyRoleWord, StockLine, TalentFrame, TalentPick, WeaponSkill } from "./loadouts";
+import { ridingKit, type RidingKit } from "./riding";
 
 /** The level a raid party is staged at, and the only level a raid loadout is built for. */
 export const RAID_LEVEL = 80;
@@ -169,7 +178,7 @@ export type RaidLoadoutId = (typeof RAID_LOADOUT_IDS)[number];
 export const PARTY80_LOADOUT_IDS = ["protwarrior", "holypriest", "frostmage", "combatrogue", "retpaladin"] as const satisfies readonly RaidLoadoutId[];
 
 /** A raid loadout: a loadout with its tree and its one level. */
-export type RaidLoadout = Omit<Loadout, "id" | "spec" | "level" | "gear" | "supplies" | "money" | "glyphs"> & {
+export type RaidLoadout = Omit<Loadout, "id" | "spec" | "level" | "gear" | "supplies" | "money" | "glyphs" | "riding"> & {
   id: RaidLoadoutId;
   spec: PartySpec;
   level: typeof RAID_LEVEL;
@@ -177,6 +186,7 @@ export type RaidLoadout = Omit<Loadout, "id" | "spec" | "level" | "gear" | "supp
   supplies: readonly RaidStockLine[];
   money: number;
   glyphs: readonly GlyphPick[];
+  riding: RidingKit;
 };
 
 /** A raid supply line with its `item_template.stackable`, so the set can be checked against the bags (`supplySlots`). */
@@ -248,7 +258,7 @@ const PALADIN_QUEST = [
 ] as const;
 /** Judgement teaches Judgement of Light and Seal of Righteousness (as at 20). */
 const PALADIN_LEARNS = { 10321: [20271, 21084] } as const;
-/** Summon Warhorse (13820, the Draenei trainer's 34768) and Summon Charger (23214, 34767): mounts and riding, which no member has. */
+/** Summon Warhorse (13820, the Draenei trainer's 34768) and Summon Charger (23214, 34767), class mounts that also teach riding ranks: left out, since every member rides the riding kit's vendor mounts (`riding.ts`). */
 const PALADIN_EXCLUDE = [13820, 34768, 23214, 34767] as const;
 
 // protwarrior: 17 pieces, average item level 229.9, defense rating 689, hit rating 194, expertise rating 221
@@ -763,7 +773,14 @@ const SHADOWPRIEST_GLYPHS = glyphRow([{ glyph: 262, name: "Shadow" }, { glyph: 2
 /** One-Handed Swords (spell 201, skill 43, item subclass 7), which a Human rogue does not start with: a weapon master's. */
 const ONE_HANDED_SWORDS: WeaponSkill = { spell: 201, skill: 43, subclass: 7, name: "One-Handed Swords" };
 
-const raid = (l: Omit<RaidLoadout, "level" | "bags" | "money"> & { bags?: readonly StockLine[] }): RaidLoadout => ({ ...l, level: RAID_LEVEL, bags: l.bags ?? BAGS, money: RAID_MONEY });
+/** Every raid member also rides and flies as a level-80 character does (`riding.ts`): Artisan Riding, Cold Weather Flying, its race's epic ground mount and a 280% gryphon. */
+const raid = (l: Omit<RaidLoadout, "level" | "bags" | "money" | "riding"> & { bags?: readonly StockLine[] }): RaidLoadout => ({
+  ...l,
+  level: RAID_LEVEL,
+  bags: l.bags ?? BAGS,
+  money: RAID_MONEY,
+  riding: ridingKit(RAID_LEVEL, l.race)!,
+});
 
 /**
  * The ten, by id. `keySpells` are what the staging smoke can look for in the

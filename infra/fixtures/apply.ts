@@ -45,6 +45,7 @@ import {
   type ScenarioName,
 } from "./scenarios";
 import { dbPassword } from "../db-env";
+import { SKILL_RIDING } from "./riding";
 
 // ------------------------------------------------------------------ constants
 
@@ -349,6 +350,16 @@ export function buildStatements(guid: number, scenario: Scenario): Statement[] {
     statements.push({
       sql: `UPDATE character_skills SET value = ?, max = ? WHERE guid = ? AND max > 1 AND max < 300`,
       params: [cap, cap, guid],
+    });
+  }
+
+  // The riding skill as its top trained rank leaves it, after the cap above,
+  // which would raise a 225 row to the level's. The rank spells loading after
+  // it only ever raise it, to their own value.
+  if (scenario.riding !== undefined) {
+    statements.push({
+      sql: `REPLACE INTO character_skills (guid, skill, value, max) VALUES (?, ?, ?, ?)`,
+      params: [guid, SKILL_RIDING, scenario.riding, scenario.riding],
     });
   }
 

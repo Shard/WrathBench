@@ -53,7 +53,8 @@
  *      `Player::_LoadTalents` at the next login and takes the world down.
  *   2. After the logout save, one transaction writes the scenario: level,
  *      position, homebind, quest log, the trainer's spells read from the
- *      world DB's `trainer_spell`, talents, skills (apply.ts).
+ *      world DB's `trainer_spell`, talents, skills, and from 70 the riding
+ *      kit's spells and skill (riding.ts, apply.ts).
  *   3. The member logs in again and STAGER's SOAP `.additem` stores the
  *      gear and two bags while it is online, so the running server's own
  *      generator allocates every item guid on the world thread and the

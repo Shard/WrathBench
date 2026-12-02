@@ -14,7 +14,7 @@ import { RAID_LOADOUTS, type RaidLoadoutId } from "./fixtures/raid-loadouts";
 import { SCENARIOS, type Scenario } from "./fixtures/scenarios";
 import { openEventStream, waitForEvent } from "./smoke/lib/events";
 import { moduleAction, moduleRequest, moduleSession } from "./smoke/lib/module";
-import { PARTY_DUNGEONS, membersOf, notRested, partyDungeon, partySmokeArgs, smokeRequest } from "./smoke/lib/party";
+import { PARTY_DUNGEONS, membersOf, notRested, partyDungeon, partySmokeArgs, ridingProblems, smokeRequest } from "./smoke/lib/party";
 import { checks, stampedLog, taggedLog } from "./smoke/lib/report";
 
 let printed: string[] = [];
@@ -202,5 +202,21 @@ describe("a staged member at rest at login", () => {
     expect(notRested(hp(18324), { current: 60, max: 100 }, 3)).toEqual(["energy 60/100"]);
     expect(notRested(hp(12742, 33551), { current: 950, max: 1000 }, 1)).toEqual(["health 12742/33551", "rage 950/1000, expected 0"]);
     expect(notRested(hp(18324), { current: 300, max: 1000 }, 6)).toEqual(["runic power 300/1000, expected 0"]);
+  });
+});
+
+describe("a staged member's riding at login", () => {
+  const skills = (value: number, max = value) => (id: number) => (id === 762 ? { value, max } : undefined);
+  test("at 80: riding 300 and the top rank, Cold Weather Flying and both mounts in the spellbook; the lower ranks are not asked for", () => {
+    const tank = RAID_LOADOUTS.protwarrior;
+    expect(ridingProblems(tank, skills(300), new Set([34091, 54197, 23229, 32242]))).toEqual([]);
+    expect(ridingProblems(tank, skills(150, 300), new Set([34091, 23229, 32242]))).toEqual(["riding (skill 762) is 150/300, expected 300/300", "spells 54197 are not in the spellbook"]);
+    expect(ridingProblems(tank, () => undefined, new Set())).toEqual(["riding (skill 762) is missing, expected 300/300", "spells 34091, 54197, 23229, 32242 are not in the spellbook"]);
+  });
+
+  test("at 70 riding 225 with no Cold Weather Flying, and nothing at all below 70 or at 20", () => {
+    expect(ridingProblems(BRACKET_LOADOUTS[70].paladin, skills(225), new Set([34090, 23238, 32235]))).toEqual([]);
+    expect(ridingProblems(BRACKET_LOADOUTS[65].paladin, () => undefined, new Set())).toEqual([]);
+    expect(ridingProblems(LOADOUTS.tank, () => undefined, new Set())).toEqual([]);
   });
 });
