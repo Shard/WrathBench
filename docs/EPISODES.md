@@ -208,8 +208,8 @@ what a player three to eight levels below would wear, a few item levels
 under the classic dungeons' blues; from 65 what a player zero to five levels
 below would wear, which ends at the Burning Crusade dungeons' normal blues
 (item level 115 at 70), because there item levels climb three a level and
-the classic lag left a level-70 party a tier under them. Its stocks are the
-raid kit's (40 food, 60 drink, 40 healing and mana potions, up to a
+the classic lag left a level-70 party a tier under them. Its stocks follow
+the raid kit's (40 food, 60 drink, 40 healing and mana potions, up to a
 hundred of each class reagent) and its money ten full repairs of its set, so a long run
 with wipes does not run dry, and the stager clears what character creation
 left in its bags, the Hearthstone kept. The level-20, level-24 and level-80

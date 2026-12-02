@@ -71,7 +71,8 @@
  *   5. All members log in together: a bracket member's leftovers from
  *      character creation (the starter pieces step 4 swapped out, the starter
  *      bread and water; never the Hearthstone) are cleared with SOAP's
- *      subtract (`starterLeftovers`), supplies go into the now-worn bags, the
+ *      subtract (`starterLeftovers`; best effort, one that stays is logged),
+ *      supplies go into the now-worn bags, the
  *      worn gear is checked, the first member invites the others and each
  *      accepts through the SDK — the client path, so the group's guid comes
  *      from the server's generator — and everyone logs out. Outside a raid
@@ -624,14 +625,13 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
         await sleep(250);
       }
     };
-    /** Wait until the bag view holds none of `lines`' entries: the subtract landed. */
-    const waitForGone = async (c: WrathClient, lines: readonly StockLine[], what: string): Promise<void> => {
+    /** Wait until the bag view holds none of `lines`' entries, and answer what it still holds after 15 s: the subtract's lines that did not land. */
+    const waitForGone = async (c: WrathClient, lines: readonly StockLine[]): Promise<string[]> => {
       const deadline = Date.now() + 15_000;
       for (;;) {
         const have = countByItem(c.state.bag().items);
         const left = lines.filter((l) => (have.get(l.item) ?? 0) > 0);
-        if (left.length === 0) return;
-        if (Date.now() > deadline) throw new Error(`${what}: still carried after the subtract: ${left.map((l) => `${l.item} x${have.get(l.item)}`).join(", ")}`);
+        if (left.length === 0 || Date.now() > deadline) return left.map((l) => `${l.item} x${have.get(l.item)}`);
         await sleep(250);
       }
     };
@@ -736,13 +736,16 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
       online.set(m.index, c);
       await c.createSession({ account: m.account, character: m.character });
       await sleep(1000);
-      // A bracket member's starter leftovers go first, read back off the bag view until gone.
+      // A bracket member's starter leftovers go first, read back off the bag view. Best effort: one that
+      // stays is logged and the staging goes on, as it did before the clearing.
       const worn = new Set((await readInventory(sql!, m.guid!)).filter((r) => r.bag === 0 && r.slot < EQUIPMENT_END).map((r) => r.entry));
       const leftovers = starterLeftovers(m.loadout, countByItem(c.state.bag().items), worn, m.index === 0 ? keys : []);
       if (leftovers.length) {
-        for (const l of leftovers) await soap.removeItem(m.character, l.item, l.count);
-        await waitForGone(c, leftovers, `${m.character} starter items`);
-        log(`  ${m.character}: cleared ${leftovers.map((l) => `${l.item} x${l.count}`).join(", ")} left by character creation`);
+        for (const l of leftovers) {
+          await soap.removeItem(m.character, l.item, l.count).catch((e: unknown) => log(`  ${m.character}: could not clear ${l.item} x${l.count}: ${e instanceof Error ? e.message : String(e)}`));
+        }
+        const stayed = await waitForGone(c, leftovers);
+        log(`  ${m.character}: cleared ${leftovers.map((l) => `${l.item} x${l.count}`).join(", ")} left by character creation${stayed.length ? `; still carried: ${stayed.join(", ")}` : ""}`);
       }
       const baseline = countByItem(c.state.bag().items);
       for (const l of m.loadout.supplies) await soap.addItem(m.character, l.item, l.count);
