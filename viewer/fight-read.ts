@@ -1,6 +1,6 @@
 /**
  * One session's `FightTrack` (`encounters.ts`), read off its record: the
- * trace's `key` and `state` rows and the `kill`, `instance` and `key` events,
+ * trace's `key`, `state` and `pos` rows and the `kill`, `instance` and `key` events,
  * against the dungeon registry's boss entries. A session that recorded
  * neither stream, or never met a boss or entered an instance, has none.
  *
@@ -36,7 +36,7 @@ export async function fightTrackOf(key: string, handle: SessionHandle, settled: 
     return held;
   }
   const [trace, events] = await Promise.all([
-    rowsOf<FightTraceRow>(handle, "trace", ["key", "state"]),
+    rowsOf<FightTraceRow>(handle, "trace", ["key", "state", "pos"]),
     rowsOf<FightEventRow>(handle, "events", ["kill", "instance", "key"]),
   ]);
   const fight = fightOf(trace, events, BOSS_ENTRIES);

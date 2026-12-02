@@ -618,7 +618,9 @@ copy-and-delete projection is not statically bounded. The rules, mapped to
   trace's `hp`, `hpMax`, `dead` and `ghost`, which were public already. What
   the switch would publish (`projectFight`), for the replay's boss bar and the
   timeline's pulls and wipes: a boss of the dungeon registry by its entry and its health
-  in percent while it was the character's target, when the character was down
+  in percent while it was the character's target (and, where the record has
+  it, the map and whole-yard place the boss stood at, for the replay's boss
+  pin), when the character was down
   or in combat, and the boss kills it was told of. The trace's `target` stays
   withheld; this is one reading derived from it at the source, and a target
   that is no registered boss never reaches the field. The entry is the one a

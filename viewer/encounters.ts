@@ -56,13 +56,24 @@ const SAME_KILL_MS = 120_000;
  * (`TrackResponse.fight`). Numbers only, oldest first in each list.
  */
 export interface FightTrack {
-  /** `[ts, entry, health %]`: a registered boss's health as this character's target, at each change. */
-  sights: [number, number, number][];
+  /**
+   * `[ts, entry, health %]`: a registered boss's health as this character's
+   * target, at each change; and `map, x, y` after them where the record says
+   * where the boss was (the trace's `target.at`, whole yards; a record from
+   * before it carries none, and its replay draws no boss).
+   */
+  sights: Sight[];
   /** `[ts, bits]`: `FIGHT_DOWN`, `FIGHT_COMBAT`, at each change. */
   flags: [number, number][];
   /** `[ts, entry]`: the boss kills this character's client was told of. */
   kills: [number, number][];
 }
+
+/** One reading of a boss: its health, and where it was when the record says. */
+export type Sight = [ts: number, entry: number, hp: number] | [ts: number, entry: number, hp: number, map: number, x: number, y: number];
+
+/** A boss moved this far, in yards, is drawn somewhere new: the members' own readings of one spot differ by less. */
+export const BOSS_STEP = 4;
 
 export type EncounterOutcome = "kill" | "wipe" | "reset";
 
@@ -82,6 +93,8 @@ export interface Encounter {
   /** How many members were down when it ended, of how many whose state was known. */
   down: number;
   members: number;
+  /** `[ts, map, x, y]`: where the boss was, at each move of `BOSS_STEP` yards; absent where no reading said. */
+  where?: [number, number, number, number][];
 }
 
 /** A lost attempt is a wipe when at least half the party was down: the few who ran out or outlived it do not make it a reset. */
@@ -93,6 +106,8 @@ function wiped(t: { down: number; known: number }): boolean {
 export interface FightTraceRow {
   ts: number;
   kind: string;
+  /** The character's map, on the rows that carry a position (`key`, `pos`). */
+  map?: unknown;
   data?: Record<string, unknown> | null;
 }
 
@@ -107,8 +122,8 @@ export interface FightEventRow {
 }
 
 /**
- * One character's `FightTrack` off its trace rows (`key` and `state`, in file
- * order) and its `kill`, `instance` and `key` events; null when it never read
+ * One character's `FightTrack` off its trace rows (`key`, `state`, and `pos`
+ * for the map the character is on, in file order) and its `kill`, `instance` and `key` events; null when it never read
  * a boss, was told of no boss kill and was never inside an instance, so a run
  * in the open world carries nothing. A member who never targets the boss (a
  * healer) still says when it was down, which is what a wipe is counted by.
@@ -120,7 +135,9 @@ export function fightOf(trace: Iterable<FightTraceRow>, events: Iterable<FightEv
   let ghost = false;
   let combat = false;
   let bits = -1;
+  let map: number | null = null;
   for (const row of trace) {
+    if (typeof row.map === "number") map = row.map;
     if (row.kind !== "key" && row.kind !== "state") continue;
     const d = row.data;
     if (d === null || d === undefined) continue;
@@ -134,12 +151,13 @@ export function fightOf(trace: Iterable<FightTraceRow>, events: Iterable<FightEv
     }
     // A change only: a segment's head restates a target nobody has looked at since.
     if (row.kind !== "state") continue;
-    const t = d["target"] as { kind?: unknown; entry?: unknown; hpPct?: unknown } | null | undefined;
+    const t = d["target"] as { kind?: unknown; entry?: unknown; hpPct?: unknown; at?: unknown } | null | undefined;
     if (t === null || t === undefined || t.kind !== "creature") continue;
     if (typeof t.entry !== "number" || !bosses.has(t.entry) || typeof t.hpPct !== "number") continue;
+    const at = Array.isArray(t.at) && typeof t.at[0] === "number" && typeof t.at[1] === "number" && map !== null ? ([map, t.at[0], t.at[1]] as const) : null;
     const last = sights[sights.length - 1];
-    if (last !== undefined && last[1] === t.entry && last[2] === t.hpPct) continue;
-    sights.push([row.ts, t.entry, t.hpPct]);
+    if (last !== undefined && last[1] === t.entry && last[2] === t.hpPct && last[3] === at?.[0] && last[4] === at?.[1] && last[5] === at?.[2]) continue;
+    sights.push(at === null ? [row.ts, t.entry, t.hpPct] : [row.ts, t.entry, t.hpPct, ...at]);
   }
   const kills: FightTrack["kills"] = [];
   let instanced = false;
@@ -155,7 +173,7 @@ export function fightOf(trace: Iterable<FightTraceRow>, events: Iterable<FightEv
 
 type Merged =
   | { ts: number; order: 0; member: number; bits: number }
-  | { ts: number; order: 1; member: number; entry: number; hp: number }
+  | { ts: number; order: 1; member: number; entry: number; hp: number; at: [number, number, number] | null }
   | { ts: number; order: 2; entry: number };
 
 /**
@@ -168,7 +186,7 @@ export function encountersOf(tracks: readonly (FightTrack | null | undefined)[])
   tracks.forEach((t, member) => {
     if (t === null || t === undefined) return;
     for (const [ts, bits] of t.flags) merged.push({ ts, order: 0, member, bits });
-    for (const [ts, entry, hp] of t.sights) merged.push({ ts, order: 1, member, entry, hp });
+    for (const [ts, entry, hp, map, x, y] of t.sights) merged.push({ ts, order: 1, member, entry, hp, at: map === undefined || x === undefined || y === undefined ? null : [map, x, y] });
     for (const [ts, entry] of t.kills) merged.push({ ts, order: 2, entry });
   });
   merged.sort((a, b) => a.ts - b.ts || a.order - b.order);
@@ -233,10 +251,11 @@ export function encountersOf(tracks: readonly (FightTrack | null | undefined)[])
       continue;
     }
     if (m.order === 1) {
-      const e = open.get(m.entry);
-      if (e === undefined) {
-        if (m.hp < 100 && m.hp > 0 && engaged()) begin(m.entry, m.ts, m.hp);
-        continue;
+      const e = open.get(m.entry) ?? (m.hp < 100 && m.hp > 0 && engaged() ? begin(m.entry, m.ts, m.hp) : undefined);
+      if (e === undefined) continue;
+      if (m.at !== null) {
+        const last = e.where?.[e.where.length - 1];
+        if (last === undefined || last[1] !== m.at[0] || Math.hypot(last[2] - m.at[1], last[3] - m.at[2]) >= BOSS_STEP) (e.where ??= []).push([m.ts, ...m.at]);
       }
       if (m.hp >= 100) {
         // Full health again: the boss let go, whatever anyone's combat flag still says. Not
@@ -346,4 +365,15 @@ export function partyWipesOf(tracks: readonly (FightTrack | null | undefined)[])
     all = now;
   }
   return out;
+}
+
+/** Where the boss of an encounter was at `ts`: its last reading by then, or its first where `ts` is before it; null where the record never said. */
+export function bossPlaceAt(e: Encounter, ts: number): { map: number; x: number; y: number } | null {
+  let at = e.where?.[0];
+  if (at === undefined) return null;
+  for (const w of e.where!) {
+    if (w[0] > ts) break;
+    at = w;
+  }
+  return { map: at[1], x: at[2], y: at[3] };
 }

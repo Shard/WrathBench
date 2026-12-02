@@ -10,6 +10,7 @@ import {
   FIGHT_DOWN,
   QUIET_MS,
   attemptStartAt,
+  bossPlaceAt,
   bossHealthAt,
   encounterAt,
   encountersOf,
@@ -281,5 +282,57 @@ describe("the public projection of a fight track", () => {
     expect("fight" in projectTrack(base)).toBe(false);
     expect("fight" in projectTrack({ ...base, fight })).toBe(false);
     expect(projectTrack({ ...base, fight })).toEqual(projectTrack(base));
+  });
+});
+
+describe("where the boss was (the trace's target.at)", () => {
+  const state = (s: number, data: Record<string, unknown>): FightTraceRow => ({ ts: at(s), kind: "state", data });
+  const boss = (hpPct: number, where?: [number, number]): Record<string, unknown> => ({ target: { kind: "creature", entry: BOSS, hpPct, ...(where === undefined ? {} : { at: where }) } });
+  const trace: FightTraceRow[] = [
+    { ts: at(0), kind: "key", map: 36, data: { dead: false, ghost: false, combat: false, target: null } },
+    state(10, { combat: true, ...boss(99, [-190, -440]) }),
+    state(11, boss(98, [-190, -440])),
+    // The boss moves with no change of health: a reading all the same.
+    state(12, boss(98, [-184, -440])),
+    { ts: at(13), kind: "pos", map: 36 },
+    state(14, boss(97, [-183, -440])),
+    state(20, boss(90, [-170, -430])),
+  ];
+
+  test("a sight carries the character's map and the target's place where the record has one", () => {
+    expect(fightOf(trace, [], BOSSES)?.sights).toEqual([
+      [at(10), BOSS, 99, 36, -190, -440],
+      [at(11), BOSS, 98, 36, -190, -440],
+      [at(12), BOSS, 98, 36, -184, -440],
+      [at(14), BOSS, 97, 36, -183, -440],
+      [at(20), BOSS, 90, 36, -170, -430],
+    ]);
+    // A record from before it: the reading as it always was.
+    expect(fightOf([trace[0]!, state(10, { combat: true, ...boss(99) })], [], BOSSES)?.sights).toEqual([[at(10), BOSS, 99]]);
+    // No map known yet: no place either.
+    expect(fightOf([state(10, boss(99, [1, 2]))], [], BOSSES)?.sights).toEqual([[at(10), BOSS, 99]]);
+  });
+
+  test("an encounter keeps the boss's moves of a few yards, and answers where it was", () => {
+    const [e] = encountersOf([fightOf(trace, [], BOSSES)]);
+    expect(e!.where).toEqual([
+      [at(10), 36, -190, -440],
+      [at(12), 36, -184, -440],
+      [at(20), 36, -170, -430],
+    ]);
+    expect(bossPlaceAt(e!, at(5))).toEqual({ map: 36, x: -190, y: -440 });
+    expect(bossPlaceAt(e!, at(15))).toEqual({ map: 36, x: -184, y: -440 });
+    expect(bossPlaceAt(e!, at(900))).toEqual({ map: 36, x: -170, y: -430 });
+    // An old record: an encounter all the same, with no place.
+    const [old] = encountersOf([fightOf([trace[0]!, state(10, { combat: true, ...boss(99) })], [], BOSSES)]);
+    expect(old!.where).toBeUndefined();
+    expect(bossPlaceAt(old!, at(15))).toBeNull();
+  });
+
+  test("the public projection passes a registered boss's place as whole numbers", () => {
+    const entry = [...BOSS_ENTRIES][0]!;
+    const pub = projectFight({ sights: [[at(1), entry, 99, 36, -190.4, -440], [at(2), 90001, 50, 36, 1, 2], [at(3), entry, 98]], flags: [], kills: [] });
+    expect(pub.sights).toEqual([[at(1), entry, 99, 36, -190, -440], [at(3), entry, 98]]);
+    expect(projectFight(pub)).toEqual(pub);
   });
 });

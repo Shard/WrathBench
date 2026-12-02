@@ -61,7 +61,7 @@ import { createUrlSync, parseT, withT, type Origin } from "../lib/timeline";
 import { runMarks, startLevelOf, withEncounters } from "@viewer/timeline-marks";
 import { attemptStartAt, encountersOf, partyWipesOf } from "@viewer/encounters";
 import { bossName } from "@runner/dungeons";
-import { RING_LOW, spreadStacked, bossBarAt, fightClock, healthRing, isBossGuid, isInstanceMap, liveBossBar, ringKey, sameBossBar, type BossBar, type HealthRing } from "../lib/encounters";
+import { RING_LOW, spreadStacked, bossPinAt, bossBarAt, fightClock, healthRing, isBossGuid, isInstanceMap, liveBossBar, ringKey, sameBossBar, type BossBar, type HealthRing } from "../lib/encounters";
 import { UnitFrame } from "@wrathbench/inspector/views";
 import { InventoryPanel } from "@wrathbench/inspector/views";
 import { LiveList } from "../components/LiveList";
@@ -1576,6 +1576,45 @@ export default function MapPage() {
     ctx.restore();
   }
 
+  /**
+   * The boss being fought, in a replay: where the record placed it (the
+   * trace's `target.at`), drawn as a boss among the live units is, larger than
+   * a pip's dot and named, with its health as an arc round it; hollow once
+   * killed. A record from before `target.at` places none.
+   */
+  function drawBossPin(ctx: CanvasRenderingContext2D, map: number, t: number, part: "dot" | "name"): void {
+    const pin = bossPinAt(encounters(), t);
+    if (pin === null || pin.map !== map) return;
+    const p = project(view, pin.x, pin.y);
+    if (p.sx < -40 || p.sy < -40 || p.sx > W + 40 || p.sy > H + 40) return;
+    const r = NEARBY_DOT_R + BOSS_DOT_EXTRA + 4;
+    ctx.save();
+    if (part === "dot") {
+      const bar = bossBarAt(encounters(), t);
+      ctx.beginPath();
+      ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2);
+      ctx.fillStyle = pin.dead ? theme.bg : theme.warn;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = pin.dead ? theme.dim : theme.fg;
+      ctx.stroke();
+      if (bar !== null) drawRing(ctx, p.sx, p.sy, r - 1, { f: bar.hp / 100, down: false });
+    } else {
+      // Over the pips and above the dot: the tank stands on the boss, and its name goes to the right.
+      ctx.font = NEARBY_MARK_FONT;
+      ctx.textBaseline = "middle";
+      const w = ctx.measureText(pin.name).width + 6;
+      const y = p.sy - r - RING_GAP - RING_W - 12;
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = theme.bg;
+      ctx.fillRect(p.sx - w / 2, y - 8, w, 16);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = theme.warn;
+      ctx.fillText(pin.name, p.sx - w / 2 + 3, y + 0.5);
+    }
+    ctx.restore();
+  }
+
   /** Where each pip was last drawn, for the tap that picks one: a stacked pip is drawn beside where it stands. */
   const pipsDrawn = new Map<string, { sx: number; sy: number }>();
 
@@ -1829,6 +1868,11 @@ export default function MapPage() {
           const r = ringOf(pip, t);
           if (r !== null) rings += `${ringKey(r)}|`;
         }
+        // The boss's pin moves and drains with the cursor, whatever the pips do.
+        if (t !== null && track() !== undefined) {
+          const pin = bossPinAt(encounters(), t);
+          if (pin !== null) rings += `b${pin.x},${pin.y},${pin.dead ? "x" : (bossBarAt(encounters(), t)?.hp ?? "")}`;
+        }
         if (needsDraw || moved || fading || nearbyDue || restDue || heartbeat || rings !== ringsDrawn) {
           ringsDrawn = rings;
           needsDraw = false;
@@ -1866,7 +1910,10 @@ export default function MapPage() {
             lastNearbyDraw = p;
             drawNearby(ctx, map, t, selected(), list);
           } else nearbyDrawn = [];
+          const replaying = t !== null && track() !== undefined;
+          if (replaying) drawBossPin(ctx, map, t, "dot");
           drawPips(ctx, list, selected(), t);
+          if (replaying) drawBossPin(ctx, map, t, "name");
           if (nearbyOn) drawNearbyHover(ctx);
         }
       }

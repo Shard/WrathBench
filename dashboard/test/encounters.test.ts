@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { BOSS_ENTRIES, DUNGEONS, bossName } from "@runner/dungeons";
 import type { Encounter } from "@viewer/encounters";
-import { RESULT_MS, spreadStacked, bossBarAt, creatureEntryOfGuid, fightClock, healthRing, isBossGuid, isInstanceMap, liveBossBar, ringKey, sameBossBar, type LiveFighter } from "../src/lib/encounters";
+import { RESULT_MS, spreadStacked, bossPinAt, bossBarAt, creatureEntryOfGuid, fightClock, healthRing, isBossGuid, isInstanceMap, liveBossBar, ringKey, sameBossBar, type LiveFighter } from "../src/lib/encounters";
 
 const BOSS = DUNGEONS[0]!.bosses[0]!.entry;
 const NAME = bossName(BOSS)!;
@@ -162,5 +162,25 @@ describe("spreadStacked", () => {
     expect([a!.side, b!.side]).toEqual([1, -1]);
     const chain = spreadStacked([{ sx: 0, sy: 0 }, { sx: 40, sy: 0 }, { sx: 80, sy: 0 }], gap);
     expect(chain.every((p) => p.moved)).toBe(true);
+  });
+});
+
+describe("bossPinAt", () => {
+  const where: [number, number, number, number][] = [[at(10), 36, -190, -440], [at(40), 36, -180, -436]];
+  const wipe: Encounter = { entry: BOSS, attempt: 1, pull: at(10), end: at(60), outcome: "wipe", low: 58, hp: [[at(10), 99]], down: 5, members: 5, where };
+  const kill: Encounter = { entry: BOSS, attempt: 2, pull: at(300), end: at(340), outcome: "kill", low: 0, hp: [[at(300), 99], [at(340), 0]], down: 0, members: 5, where: [[at(300), 36, -188, -441]] };
+
+  test("the boss of the fight under way, where its last reading placed it; hollow for a few seconds once killed", () => {
+    expect(bossPinAt([wipe, kill], at(20))).toEqual({ entry: BOSS, name: NAME, map: 36, x: -190, y: -440, dead: false });
+    expect(bossPinAt([wipe, kill], at(50))).toMatchObject({ x: -180, y: -436, dead: false });
+    expect(bossPinAt([wipe, kill], at(65))).toMatchObject({ x: -180, dead: false });
+    expect(bossPinAt([wipe, kill], at(345))).toMatchObject({ x: -188, dead: true });
+  });
+
+  test("none between fights, and none for a record that never said where its target was", () => {
+    expect(bossPinAt([wipe, kill], at(5))).toBeNull();
+    expect(bossPinAt([wipe, kill], at(200))).toBeNull();
+    const { where: _where, ...old } = wipe;
+    expect(bossPinAt([old], at(20))).toBeNull();
   });
 });

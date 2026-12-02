@@ -7,7 +7,7 @@
  */
 
 import { BOSS_ENTRIES, bossName, dungeonsOnMap } from "@runner/dungeons";
-import { bossHealthAt, encounterAt, lastEndedAt, type Encounter } from "@viewer/encounters";
+import { bossHealthAt, bossPlaceAt, encounterAt, lastEndedAt, type Encounter } from "@viewer/encounters";
 import { lostLabel } from "@viewer/timeline-marks";
 
 /** Whether a map is an instance of the dungeon registry: where the rings and the boss bar are drawn. */
@@ -184,4 +184,28 @@ export function spreadStacked(points: readonly { sx: number; sy: number }[], gap
     });
   }
   return out;
+}
+
+/** The boss's pin on a replay's map: where the record placed it, and whether it has been killed. */
+export interface BossPin {
+  entry: number;
+  name: string;
+  map: number;
+  x: number;
+  y: number;
+  dead: boolean;
+}
+
+/**
+ * A replay's boss pin at `ts`: the boss of the encounter the bar shows (under
+ * way, or ended within `RESULT_MS`), where its last reading placed it. Null
+ * between fights, and for a record that never said where its target was.
+ */
+export function bossPinAt(encounters: readonly Encounter[], ts: number): BossPin | null {
+  const open = encounterAt(encounters, ts);
+  const e = open ?? lastEndedAt(encounters, ts);
+  if (e === null || e.pull === e.end) return null;
+  if (open === null && ts - e.end! > RESULT_MS) return null;
+  const at = bossPlaceAt(e, ts);
+  return at === null ? null : { entry: e.entry, name: nameOf(e.entry), ...at, dead: open === null && e.outcome === "kill" };
 }

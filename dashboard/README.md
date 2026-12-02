@@ -600,7 +600,13 @@ outward, because a raid stacks ten characters on a yard and ten rings on one
 point read as none; a tap picks a pip where it was drawn. And a resize keeps
 what was at the stage's centre there: a fit made before a phone's sidebar
 filled in used to leave the party behind the play strip. A replay has no
-units, so it has no boss pin: the ring is live-only by the session format.
+units (the ring is live-only by the session format), so its boss pin is drawn
+from the record instead: the trace's `target.at`, where a character's
+creature target was, rides each reading of a boss into the track's `fight`,
+and the boss of the fight under way is drawn there as it is live, larger than
+any unit, named, with its health as an arc round it, hollow for a few seconds
+once killed (`bossPinAt`). A record from before `target.at` places none and
+draws as it did.
 
 **A run of more than a day can be zoomed**: the wheel or a pinch over the bar,
 or the two buttons, about the time under the pointer, down to ten minutes

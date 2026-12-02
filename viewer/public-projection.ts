@@ -59,7 +59,7 @@ import type { ArmSummary, CampaignView, CampaignsResponse, DungeonsResponse, Epi
 import type { FleetAccountView, FleetEndedView, FleetJobView, FleetPausedView, ResumeHoldCode, FleetRunFacts, FleetPreflightView, FleetResponse, FleetServerView, ModelEpisodeView, ModelRowView, ModelRunView, ModelsResponse, TierView, ToolsResponse } from "./api-types-runner";
 import { EPISODE_IDS, hasBoard, isTaskEpisode } from "../runner/src/episodes";
 import { BOSS_ENTRIES, bossName } from "../runner/src/dungeons";
-import { FIGHT_COMBAT, FIGHT_DOWN, type FightTrack } from "./encounters";
+import { FIGHT_COMBAT, FIGHT_DOWN, type FightTrack, type Sight } from "./encounters";
 import { STALL_PAUSE } from "../runner/src/lapse";
 import { THEME_TOKENS } from "../runner/src/site-settings";
 import { redactGameProse, redactProseText } from "./redact-prose";
@@ -1630,7 +1630,12 @@ export function projectFight(f: FightTrack): FightTrack {
     return out;
   };
   return {
-    sights: rows<[number, number, number]>(f.sights, (r) => (BOSS_ENTRIES.has(int(r[1])) ? [int(r[0]), int(r[1]), Math.min(100, Math.max(0, int(r[2])))] : null)),
+    // Where the boss stood rides its reading (`target.at`): a registered boss's place, as the public nearby layer draws a unit's.
+    sights: rows<Sight>(f.sights, (r) => {
+      if (!BOSS_ENTRIES.has(int(r[1]))) return null;
+      const core: [number, number, number] = [int(r[0]), int(r[1]), Math.min(100, Math.max(0, int(r[2])))];
+      return r.length >= 6 && typeof r[3] === "number" && typeof r[4] === "number" && typeof r[5] === "number" ? [...core, int(r[3]), int(r[4]), int(r[5])] : core;
+    }),
     flags: rows<[number, number]>(f.flags, (r) => [int(r[0]), int(r[1]) & (FIGHT_DOWN | FIGHT_COMBAT)]),
     kills: rows<[number, number]>(f.kills, (r) => (BOSS_ENTRIES.has(int(r[1])) ? [int(r[0]), int(r[1])] : null)),
   };
