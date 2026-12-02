@@ -433,6 +433,7 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     flags: [...flags, ...(o.notes ?? [])],
     keys: keys.map((k) => k.name),
     ...(o.hours ? { hours: o.hours } : {}),
+    ...(o.version ? { version: o.version } : {}),
   });
 
   return { dungeon, scenario, campaign, flags: [...flags, ...(o.notes ?? [])], ...(unvouched ? { unvouched } : {}) };
