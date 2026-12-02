@@ -216,6 +216,8 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
     const core = await trackCoreOf(id, isSettled(run));
     const trace = await closedWindows(`${runsDir}\0${id}`, session, Date.now());
     const fight = await fightTrackOf(`${runsDir}\0${id}`, session, isSettled(run));
+    // The character's own class, off its sheet: the run's row is the launch's first character's.
+    const klass = (await session.session().catch(() => null))?.character?.class;
     const body: TrackResponse = {
       runId: id,
       characterName: character,
@@ -225,6 +227,7 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
       inv: core.inv,
       moves: core.moves,
       travel: [],
+      ...(typeof klass === "number" ? { class: klass } : {}),
       ...(trace === null ? {} : { trace }),
       ...(fight === null ? {} : { fight }),
     };

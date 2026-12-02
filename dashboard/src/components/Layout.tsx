@@ -21,6 +21,7 @@ import { FeedsContext, createFeeds } from "../lib/feeds";
 import { REPO_URL, repoLabel } from "../lib/repo";
 import { applySite, homeTarget, pageSiteOf, siteName } from "../lib/site";
 import { SeriesSelect } from "./SeriesSelect";
+import { SettingsButton } from "./SettingsButton";
 import { StatusBadge } from "./StatusBadge";
 
 /**
@@ -186,6 +187,8 @@ export function Layout(props: ParentProps) {
         <Show when={groups().runner}>
           <StatusBadge />
         </Show>
+        {/* The reader's own settings, beside the badge: on every build, whatever the deployment's groups. */}
+        <SettingsButton />
       </header>
       {/*
         * The footer rides INSIDE the scroll container on every page that

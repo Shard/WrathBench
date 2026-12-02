@@ -13,7 +13,9 @@ import { createApi } from "../viewer/api";
 import { renderSnapshot } from "../viewer/snapshot";
 import { verifyPublication } from "./publish-accept";
 import type { DungeonsResponse, EpisodesResponse } from "../viewer/api-types-evals";
-import { DUNGEON_SOLO_CLEARED_RUN, DUNGEON_SOLO_RUN, FANOUT_LIVE_RUN, FANOUT_RUN, writeFixture } from "./shots/fixture";
+import { DUNGEON_SOLO_CLEARED_RUN, DUNGEON_SOLO_RUN, FANOUT_LIVE_RUN, FANOUT_RUN, RAID_RUN, writeFixture } from "./shots/fixture";
+import { projectTrack } from "../viewer/public-projection";
+import type { TrackResponse } from "../viewer/api-types";
 import { tempDirs } from "./temp-dirs";
 
 const tempDir = tempDirs();
@@ -117,4 +119,14 @@ describe("a publisher pass over the fixture", () => {
     const drifted = await verifyPublication({ get: async (k) => (k === key ? JSON.stringify(smuggled) : (objects.get(k) ?? (media.has(k) ? "" : null))) });
     expect(drifted.findings.some((f) => f.kind === "projection-drift" && f.key === key)).toBe(true);
   }, 120_000);
+});
+
+describe("a fan-out character's class", () => {
+  test("rides its own track on the private handle, and no public body", async () => {
+    const id = `${RAID_RUN}~Healraidb`;
+    const track = (await (await get(false, `/api/run/${id}/track`)).json()) as TrackResponse;
+    expect(track.class).toBe(5);
+    expect((await get(true, `/api/run/${id}/track`)).status).toBe(404);
+    expect("class" in projectTrack(track)).toBe(false);
+  }, 60_000);
 });

@@ -49,6 +49,8 @@ export function positionsAt(track: TrackResponse, ts: number): AgentPosition[] {
       powerType: p.powerType ?? null,
       nextLevelXp: p.nextLevelXp ?? null,
       harnessVersion: track.harnessVersion,
+      // A fan-out character's class, where its track carries one (the private viewer's).
+      ...(typeof track.class === "number" ? { class: track.class } : {}),
       // The intention standing at the cursor. Its own cadence, so it is looked
       // up by time rather than taken from the track point beside it.
       move: intentAt(track.moves, ts),

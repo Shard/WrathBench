@@ -959,6 +959,8 @@ export const DUNGEON_PARTY = "fixture-dm-party";
 /** A ten-character raid, one agent: a fan-out probe, so private only. */
 export const RAID_RUN = "fixture-raid";
 const RAID_CHARACTERS = ["Tankraida", "Healraidb", "Healraidc", "Healraidd", "Mageraide", "Mageraidf", "Rogueraidg", "Rogueraidh", "Huntraidi", "Lockraidj"];
+/** Each raid character's class, after its name: warrior, priest, paladin, druid, two mages, two rogues, hunter, warlock. */
+const RAID_CLASSES = [1, 5, 2, 11, 8, 8, 4, 4, 3, 9];
 
 const DM_CHARACTERS = ["Tankpartyb", "Healpartyc", "Magepartyd", "Roguepartye", "Palapartyf"];
 const DM_MEMBERS = ["tank", "healer", "mage", "rogue", "paladin"];
@@ -1070,6 +1072,8 @@ interface DungeonCharacter {
   kills?: [entry: number, minute: number][];
   deaths?: number[];
   resurrects?: number[];
+  /** The class on its session record's character sheet; a warrior when left out. */
+  class?: number;
 }
 
 function dungeonEvents(c: DungeonCharacter, startedAt: number): EventRow[] {
@@ -1113,7 +1117,7 @@ function writeDungeonRun(
       events: { rows: dungeonEvents(c, o.startedAt), dropped: 0 },
       nearby: { rows: [], dropped: 0, through: 0 },
       moves: [],
-      character: { guid: String(100 + i), name: c.name, race: 1, class: 1 },
+      character: { guid: String(100 + i), name: c.name, race: 1, class: c.class ?? 1 },
       stream: { connected: true, events: 0, seq: 0 },
     });
     return writer;
@@ -1177,7 +1181,7 @@ function writeDungeonRuns(runsDir: string, now: number): Promise<void> {
           watchdogs: { episodeMs: 14_400_000, idleMs: 1_200_000, noXpMs: null },
           maxToolCallsPerEpisode: 8000,
         },
-        [{ name: DM_CHARACTERS[i]!, fight: i, enter: 6, ...(i === 0 ? { kills: [[644, 25], [643, 50], [642, 49], [1763, 66], [645, 90]] as [number, number][] } : {}), deaths: [110 + i] }],
+        [{ name: DM_CHARACTERS[i]!, class: m.class, fight: i, enter: 6, ...(i === 0 ? { kills: [[644, 25], [643, 50], [642, 49], [1763, 66], [645, 90]] as [number, number][] } : {}), deaths: [110 + i] }],
         { startedAt: now - 6 * 3_600_000, minutes: 240, reason: i === 0 ? "episode-limit" : "party-ended", fanout: false },
       ),
     );
@@ -1189,7 +1193,7 @@ function writeDungeonRuns(runsDir: string, now: number): Promise<void> {
       runsDir,
       RAID_RUN,
       { model: "fixture/fanout-model", fanout: { characters: RAID_CHARACTERS.length, accounts: raidAccounts } },
-      RAID_CHARACTERS.map((name, i) => ({ name, fight: i, scene: RAID_SCENE, enter: 6, ...(i === 0 ? { kills: [[RAID_SCENE.boss, 25]] as [number, number][] } : {}) })),
+      RAID_CHARACTERS.map((name, i) => ({ name, class: RAID_CLASSES[i]!, fight: i, scene: RAID_SCENE, enter: 6, ...(i === 0 ? { kills: [[RAID_SCENE.boss, 25]] as [number, number][] } : {}) })),
       { startedAt: now - 3 * 3_600_000, minutes: 40, reason: "episode-limit", fanout: true },
     ),
   );

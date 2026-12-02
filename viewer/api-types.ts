@@ -1427,6 +1427,14 @@ export interface TrackResponse extends SnapshotEnvelope, SessionTrack<TrackPoint
    */
   fanout?: FanoutSessionView[];
   /**
+   * A fan-out character's class, off its session record's character sheet:
+   * the one fact its run's row cannot give, since the row is the launch's
+   * first character. On a fan-out character's own track (`<run-id>~<Character>`)
+   * and absent everywhere else, so private as that track is: a public handle
+   * answers no such id, and `projectTrack` names no such field.
+   */
+  class?: number;
+  /**
    * The character's part in the boss fights (`encounters.ts`): a registered
    * boss's health while it was the character's target, when the character
    * was down or in combat, the boss kills it was told of. Derived at read

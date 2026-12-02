@@ -45,6 +45,19 @@
   --member-8: #e0e0e0;
   --member-9: #a6a63a;
   --member-10: #3f6fe0;
+  /* The client's own class colours by class id (`lib/settings.ts`, `classToken`),
+     for the class-colour health setting. One set for both themes: they are
+     drawn on the bar's track, which is dark in both. */
+  --class-1: #c79c6e;
+  --class-2: #f58cba;
+  --class-3: #abd473;
+  --class-4: #fff569;
+  --class-5: #ffffff;
+  --class-6: #c41f3b;
+  --class-7: #0070de;
+  --class-8: #69ccf0;
+  --class-9: #9482c9;
+  --class-11: #ff7d0a;
   /* The feed's code (`lib/syntax.ts`) and diffs, on colours the page already
      has, so both themes follow without a second palette. */
   --syn-kw: var(--pi);
@@ -251,6 +264,16 @@ header.top .spacer { flex: 1; }
 .status-popout dd, .entry-card dd { margin: 0; overflow-wrap: anywhere; }
 /* The one action in the popout: the ops page the badge is about. */
 .status-popout-link { display: block; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+
+/*
+ * The settings gear beside the badge, and its panel (`components/SettingsButton.tsx`):
+ * the badge's own button and popout, the toggles stacked.
+ */
+.status-badge > svg { display: block; }
+.settings-popout { display: flex; flex-direction: column; gap: 6px; }
+.settings-popout > .section { margin: 0 0 2px; }
+/* The class-colour health setting: the character's own health bar, never its target's. */
+.class-hp .unit-frame > .bar.hp:not(.target) .bar-fill { background-color: var(--class-hp); }
 
 /* Public build only: how long ago the lab last pushed a snapshot. */
 .snapshot-age { align-self: center; font-size: var(--fs-sm); }
