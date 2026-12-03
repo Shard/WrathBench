@@ -268,7 +268,9 @@ character keeps meeting, a route that ends (`path_incomplete`) and a step
 that cannot be climbed (a climb's `drop`), name it (operator decision,
 2026-11-12), once per stretch of these refusals: the first carries the
 sentence and the later ones leave it off until a move arrives (operator
-decision, 2026-11-15). The system prompt does not.
+decision, 2026-11-15). A route that ends at a door the server holds shut is
+not one of them: its hint names the door and says to open it or find what
+opens it (operator decision, 2026-12-03). The system prompt does not.
 
 ## Context policy
 
