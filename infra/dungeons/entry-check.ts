@@ -18,10 +18,18 @@
  * surface at most 2y over it; the server reads it off its terrain and models,
  * which a mesh only approximates, so this check is a floor, never a proof:
  * the smoke after a release is.
+ *
+ * Where the drop guard is compiled (`route-guard.ts`, the generator's run),
+ * the route the module would walk is judged by it too: a move that ends
+ * inside the door is still refused, whole, when its route climbs or falls a
+ * ledge no client walks (Razorfen Kraul's thorn tunnel, joined to the door's
+ * floor only over the canopy above it), and one the guard passes by under
+ * `GUARD_MARGIN` is `steep`, a smoke's to vouch for.
  */
 
 import { insideTrigger, type Point, type TriggerVolume } from "./geometry";
 import { closestOnPoly, type NavGraph } from "./navgraph";
+import { describeGuard, nearGuard, type GuardVerdict } from "./route-guard";
 
 /** The core's far-from-polygon distance (`PathGenerator`, 7y), the module's END_REACHABLE_RADIUS. */
 export const FAR_FROM_POLY = 7;
@@ -52,7 +60,7 @@ function groundUnder(nav: NavGraph, p: Point): number | undefined {
 export type MoveEnd =
   | { status: "start_off_mesh" | "target_off_mesh"; why: string }
   | { status: "path_incomplete"; why: string; end?: Point }
-  | { status: "arrived"; end: Point; hops: number; why: string };
+  | { status: "arrived"; end: Point; hops: number; why: string; req: Point };
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const fmt = (p: Point) => `(${r1(p.x)}, ${r1(p.y)}, ${r1(p.z)})`;
@@ -77,7 +85,7 @@ export function plainMove(nav: NavGraph, from: Point, to: Point): MoveEnd {
     const hops = nav.hops(start.poly, end.poly);
     if (hops === null) return { status: "path_incomplete", why: `${detour}the start's floor ${fmt(start.pt)} is not joined to the end's ${fmt(end.pt)}`, end: end.pt };
     if (hops >= MAX_PATH_POLYS) return { status: "path_incomplete", why: `${detour}the route crosses ${hops + 1} polygons, past the core's ${MAX_PATH_POLYS}`, end: end.pt };
-    return { status: "arrived", end: end.pt, hops, why: `${detour}ends at ${fmt(end.pt)} after ${hops + 1} polygons` };
+    return { status: "arrived", end: end.pt, hops, why: `${detour}ends at ${fmt(end.pt)} after ${hops + 1} polygons`, req: target };
   };
   const r = at(to);
   if (r.status !== "target_off_mesh") return r;
@@ -93,13 +101,27 @@ export function plainMove(nav: NavGraph, from: Point, to: Point): MoveEnd {
  * there), so the client's `CMSG_AREATRIGGER` goes out; `sure` when it does so
  * by `INSIDE_MARGIN` every way, which the mesh's detail can be trusted to
  * (an end nearer the edge than that is the server's floor to settle, and only
- * a smoke can).
+ * a smoke can). `steep` when the module's drop guard passes the route there
+ * by less than `GUARD_MARGIN` (`route-guard.ts`): also a smoke's to vouch for.
  */
-export type SpotVerdict = { ok: boolean; sure: boolean; why: string };
+export type SpotVerdict = { ok: boolean; sure: boolean; why: string; steep?: true };
 
-export function judgeSpot(nav: NavGraph, door: TriggerVolume, spot: Point, target: Point = door): SpotVerdict {
+/**
+ * `guard`, where given (`route-guard.ts`, the module's drop guard over the
+ * route the mesh gives the move), refuses a move whose route the module would
+ * refuse as `drop` however it ends: the module walks none of it.
+ */
+export function judgeSpot(nav: NavGraph, door: TriggerVolume, spot: Point, target: Point = door, guard?: (from: Point, to: Point) => GuardVerdict): SpotVerdict {
   const m = plainMove(nav, spot, target);
   if (m.status !== "arrived") return { ok: false, sure: false, why: `${m.status}: ${m.why}` };
+  const g = guard?.(spot, m.req);
+  if (g && g.status !== "ok") return { ok: false, sure: false, why: `${g.status === "drop" ? "drop" : "path_incomplete"}: ${m.why}, but ${describeGuard(g)}` };
+  const v = enters(nav, door, spot, m);
+  if (!v.ok || !g || !nearGuard(g)) return v;
+  return { ok: true, sure: false, steep: true, why: `${v.why}; ${describeGuard(g)}` };
+}
+
+function enters(nav: NavGraph, door: TriggerVolume, spot: Point, m: Extract<MoveEnd, { status: "arrived" }>): SpotVerdict {
   if (insideTrigger(door, m.end, -INSIDE_MARGIN)) return { ok: true, sure: true, why: `enters: ${m.why}, inside trigger ${door.id}` };
   const on = walkInside(nav, door, spot, m.end);
   if (on) return { ok: true, sure: true, why: `enters: ${m.why}, outside trigger ${door.id}, but the straight walk there stands inside it at ${fmt(on)}` };
