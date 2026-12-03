@@ -78,6 +78,8 @@ export type DungeonOverride = {
    * starts from, and the trigger that leads out (`exit`).
    */
   anchor?: { x: number; y: number; z: number; exit: number; why: string };
+  /** How far from the door the anchor may stand, where no floor within the generator's 60y (`ANCHOR_MAX`) holds the spots, with why. */
+  anchorMax?: { yards: number; why: string };
   /** Items the leader carries in, one each: a key a door on the route asks for, as a player who had been there holds it. */
   keys?: readonly { item: number; why: string }[];
   /** The episode clock in hours where stockade@1's four is too short, with why. */
@@ -281,12 +283,13 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     place: "in the Barrens",
     from: "the Barrens",
     anchor: {
-      x: -4453,
-      y: -1632,
-      z: 83,
+      x: -4460,
+      y: -1741,
+      z: 102,
       exit: 242,
-      why: "the floor round where it lands a party, and under the door, is on a Razorfen Servitor's patrol (creature 20952, its path ending 5y from the landing), so no spot there is clear of it at 24; the spots stand instead in the thorn tunnel on the door's other side, 24y north, outdoor floor the navmesh joins to the Barrens without passing the door, from which one plain move enters",
+      why: "the floor round where it lands a party, and under the door, is on a Razorfen Servitor's patrol (creature 20952, its path ending 5y from the landing), so no spot there is clear of it at 24, and the thorn tunnel beside the door is joined to the door's floor only over the canopy above it, a route the module's drop guard refuses; the spots stand instead on the rise 85y east of the door, clear of the patrol, from which each member's route down to the door passes the guard by more than a yard",
     },
+    anchorMax: { yards: 95, why: "the tunnel floor is cut from the door's floor by a gap in the navmesh, and the door's floor is on a Razorfen Servitor's patrol" },
   },
   {
     id: "scarlet-monastery-graveyard",

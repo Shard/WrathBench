@@ -310,7 +310,11 @@ Run it by hand from a checkout with the pinned core and the server data
 directory: `bun infra/dungeons/generate.ts` for every instance,
 `bun infra/dungeons/generate.ts <id>` for one, `--check` to change nothing
 and fail if anything would change (`--core` and `--client` point elsewhere).
-Adding an instance is one override plus a run. A campaign file it already
+It also needs a C++ compiler: the spots are held to the module's drop guard
+over the route each member's move of the door would walk, compiled from the
+stack's own module sources and the core's Detour (`infra/dungeons/route-guard.ts`),
+because a move that ends in the door is still refused when its route climbs
+a ledge no client walks. Adding an instance is one override plus a run. A campaign file it already
 wrote is never rewritten, because a published version is never edited. The
 hand-written four (the Deadmines, Shadowfang Keep, the Stockade, Onyxia's
 Lair) stay as they are.

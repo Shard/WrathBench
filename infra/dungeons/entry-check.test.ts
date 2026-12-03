@@ -18,6 +18,7 @@ import { AREA_FLAG_NEED_FLY, corpseRun, ghostGraveyard, type GraveyardLink, type
 import { NavGraph, closestOnPoly, type NavPoly, type P3 } from "./navgraph";
 import { mmtile as tile, type Rect } from "./mesh-fixture";
 import { HOMEBINDS, type DungeonOverride } from "./overrides";
+import { GUARD_MARGIN, nearGuard, type GuardVerdict } from "./route-guard";
 import type { Sources } from "./sources";
 
 const dirs: string[] = [];
@@ -112,6 +113,42 @@ describe("one plain move of the door's centre", () => {
   });
 });
 
+/** The drop guard's verdicts, as route-guard.cpp prints them. */
+const refused: GuardVerdict = { status: "drop", rounds: 3, replan: "drop", drop: { x: -4441.5, y: -1629.7, z: 97.6, dz: 5.3 }, points: [[0, 0, 82], [1, 1, 114.7]] };
+const passes = (slack: number): GuardVerdict => ({ status: "ok", rounds: 0, closest: { x: 110, y: 100, z: 100, dz: 2.5, slack } });
+
+describe("one plain move of the door's centre, under the module's drop guard", () => {
+  const spot = { x: 120, y: 100, z: 100.3 };
+
+  test("fails however it ends when the guard refuses its route, and asks the guard about the request the walk is planned to", () => {
+    const nav = new NavGraph(client(joined), 571);
+    const asked: unknown[] = [];
+    const v = judgeSpot(nav, DOOR, spot, DOOR, (from, to) => (asked.push([from, to]), refused));
+    expect(v).toMatchObject({ ok: false, sure: false });
+    expect(v.why).toStartWith("drop: ");
+    expect(v.why).toContain("a climb of 5.3y in one step from (-4441.5, -1629.7, 97.6), the route rising to z 114.7");
+    expect(asked).toEqual([[spot, DOOR]]);
+  });
+
+  test("a route the module has none for is path_incomplete", () => {
+    const nav = new NavGraph(client(joined), 571);
+    const v = judgeSpot(nav, DOOR, spot, DOOR, () => ({ status: "no_route", why: "no_route" }));
+    expect(v).toMatchObject({ ok: false });
+    expect(v.why).toStartWith("path_incomplete: ");
+  });
+
+  test("a route the guard passes by under its margin enters, steep, for a smoke to vouch for; by more, it enters sure", () => {
+    const nav = new NavGraph(client(joined), 571);
+    expect(nearGuard(passes(-(GUARD_MARGIN - 0.1)))).toBe(true);
+    const steep = judgeSpot(nav, DOOR, spot, DOOR, () => passes(-0.4));
+    expect(steep).toMatchObject({ ok: true, sure: false, steep: true });
+    expect(steep.why).toContain(`passes the drop guard by under ${GUARD_MARGIN}y`);
+    const sure = judgeSpot(nav, DOOR, spot, DOOR, () => passes(-GUARD_MARGIN - 0.5));
+    expect(sure).toMatchObject({ ok: true, sure: true });
+    expect(sure.steep).toBeUndefined();
+  });
+});
+
 /** The derivation's synthetic instance (generate.test.ts's), its door and landing moved onto the tile, with the graph. */
 function sources(rects: readonly Rect[]): Sources {
   return {
@@ -166,6 +203,19 @@ describe("the generator's spots", () => {
     expect(d.dungeon.note).toContain("the staging spots stand instead on the floor under the entrance");
     expect(d.scenario.description).toContain("on the floor under The Test Vault's entrance trigger");
     expect(d.campaign).toEqual(derive(OVERRIDE, sources(joined), HOMEBINDS).campaign);
+  });
+
+  test("stand on the floor under the door when the guard refuses, or passes only by under its margin, every route from the landing's", () => {
+    const nav = sources(joined).navGraph!(571);
+    for (const fromLanding of [refused, passes(-0.2)]) {
+      const s: Sources = { ...sources(joined), routeGuard: () => (from) => (from.x > 107 ? fromLanding : passes(-3)) };
+      const d = derive(OVERRIDE, s, HOMEBINDS);
+      for (const p of d.scenario.partySpots!) {
+        expect(p.x).toBeLessThan(107);
+        expect(judgeSpot(nav, DOOR, p).ok).toBe(true);
+      }
+      expect(d.dungeon.note).toContain("the staging spots stand instead on the floor under the entrance");
+    }
   });
 
   test("stand round the landing, unvouched, when no floor holds spots a plain move enters from", () => {

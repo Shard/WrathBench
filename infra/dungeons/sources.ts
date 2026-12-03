@@ -15,6 +15,7 @@ import type { CorpsePoint, GraveyardLink, GraveyardRow } from "./corpse-run";
 import type { Point } from "./geometry";
 import { hostileSpawns, threatsAt, type Spawn, type Threat } from "./hostiles";
 import { NavGraph } from "./navgraph";
+import { routeGuard, type GuardVerdict } from "./route-guard";
 import { loadSpawns, type SpawnSource } from "./spawns";
 import { meshReader } from "./navmesh";
 import { num, readTable, str, type SqlRow } from "./sql";
@@ -66,6 +67,11 @@ export interface Sources {
   meshAt(map: number, x: number, y: number): number[] | null;
   /** A map's navmesh as a graph (`navgraph.ts`), for the entry check; absent from synthetic sources, which then skip it. */
   navGraph?(map: number): NavGraph;
+  /**
+   * The module's drop guard over a plain move's route on a map's navmesh (`route-guard.ts`), for the entry check and
+   * the spots the generator places; absent from synthetic sources, which then skip it.
+   */
+  routeGuard?(map: number): (from: Point, to: Point) => GuardVerdict;
   /**
    * The creatures on a map that would attack a member of `level` and one of `races` standing at a point
    * (`hostiles.ts`), nearest past its clearance first; absent from synthetic sources, which then skip the check.
@@ -154,6 +160,8 @@ export function loadSources(core: string, client: string): Sources {
 
   const grids = new Map<string, Grid | null>();
   const graphs = new Map<number, NavGraph>();
+  // Compiled on first use: a run that never judges a route needs no compiler.
+  let guard: ReturnType<typeof routeGuard> | undefined;
   let spawns: SpawnSource | null = null;
   const hostile = new Map<string, Spawn[]>();
   const hostilesOn = (map: number, races: readonly number[]): Spawn[] => {
@@ -230,6 +238,11 @@ export function loadSources(core: string, client: string): Sources {
     navGraph: (map) => {
       if (!graphs.has(map)) graphs.set(map, new NavGraph(client, map));
       return graphs.get(map)!;
+    },
+    routeGuard: (map) => {
+      guard ??= routeGuard(core, client);
+      const g = guard;
+      return (from, to) => g(map, from, to);
     },
     threats: (map, level, races, p) => threatsAt(hostilesOn(map, races), p, level),
     graveyards: new Map(rows("game_graveyard").map((r) => [num(r, "ID"), { id: num(r, "ID"), map: num(r, "Map"), x: num(r, "x"), y: num(r, "y"), z: num(r, "z") }])),

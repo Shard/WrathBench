@@ -294,7 +294,8 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     anchor = { x: anchorRow.x, y: anchorRow.y, z: anchorRow.z };
   }
   const out = dist2(anchor, door);
-  if (out > ANCHOR_MAX) fail(o, `${o.anchor ? "the overrides' anchor is" : `trigger ${exit.t.id} lands a party`} ${out.toFixed(0)}y from the door, past ${ANCHOR_MAX}y`);
+  const anchorMax = o.anchorMax?.yards ?? ANCHOR_MAX;
+  if (out > anchorMax) fail(o, `${o.anchor ? "the overrides' anchor is" : `trigger ${exit.t.id} lands a party`} ${out.toFixed(0)}y from the door, past ${anchorMax}y`);
 
   // The difficulty a fresh leader's group gets, and what it asks at the door.
   const access = s.access.filter((a) => a.map === o.map && a.difficulty === 0);
@@ -346,7 +347,15 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
   const meshAt = (x: number, y: number) => s.meshAt(door.map, x, y);
   const blocked = (p: Point) => near.find(({ v }) => insideTrigger(v, p, TRIGGER_MARGIN))?.t.id ?? null;
   const nav = s.navGraph?.(door.map) ?? null;
-  const enters = nav ? (p: Point) => judgeSpot(nav, doorVolume, p).ok : undefined;
+  // Where the module's drop guard is compiled (route-guard.ts), the move's route must also pass it, by a margin the
+  // mesh's reading of the floor can be trusted to: a spot whose route the guard refuses never enters.
+  const guard = nav ? s.routeGuard?.(door.map) : undefined;
+  const enters = nav
+    ? (p: Point) => {
+        const v = judgeSpot(nav, doorVolume, p, doorVolume, guard);
+        return v.ok && !v.steep;
+      }
+    : undefined;
   // Where the world's spawns are read (the generator), a spot must also stand clear of every creature that would
   // attack a member there while the party is staged (hostiles.ts), unless the overrides accept the door as it is.
   const threats = s.threats ? (p: Point) => s.threats!(door.map, level, STAGED_RACES, p) : undefined;

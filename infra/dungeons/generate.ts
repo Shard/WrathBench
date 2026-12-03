@@ -33,6 +33,12 @@
  * move enters, standing them on the floor under the door when the way out's
  * landing is not joined to it, so a generated entry that still fails is the
  * door's own (its run says so); a smoke after a release is the proof.
+ * The route each move would walk is also held to the module's drop guard
+ * (`route-guard.ts`), which the run compiles from the stack's module sources
+ * and the core's Detour on first use (so it needs a C++ compiler): a route the
+ * guard refuses fails the entry however it ends, one it passes by under a
+ * yard is listed as `steep`, and the generator places spots only where the
+ * guard passes the route by more.
  *
  * The hostile check (`hostiles.ts`, the world's spawns read by `spawns.ts`)
  * holds every registry entry's spots against the creatures that would attack
@@ -57,6 +63,7 @@ import { DUNGEONS, dungeonByStaged, dungeonSchema, type Dungeon } from "../../ru
 import { SCENARIOS, validateScenario, type Scenario } from "../fixtures/scenarios";
 import { DeriveError, STAGED_RACES, derive, type Derived } from "./derive";
 import { judgeSpot } from "./entry-check";
+import { GUARD_MARGIN } from "./route-guard";
 import { describeCorpseRun } from "./corpse-run";
 import { describeThreat } from "./hostiles";
 import type { Point, TriggerVolume } from "./geometry";
@@ -126,7 +133,8 @@ function doorOf(e: Dungeon["entrance"]): TriggerVolume {
   return "radius" in e ? { ...at, radius: e.radius } : { ...at, box: { length: e.box.length, width: e.box.width, height: e.box.height, yaw: e.box.orientation } };
 }
 
-export type EntryReport = { id: string; staged: string; failed: string[]; edge: string[]; spots: number };
+/** `steep`: moves whose route the module's drop guard passes by under `GUARD_MARGIN` (`route-guard.ts`), a smoke's to vouch for. */
+export type EntryReport = { id: string; staged: string; failed: string[]; edge: string[]; steep: string[]; spots: number };
 
 /**
  * The entry check over registry entries: from each of the scenario's spots,
@@ -137,17 +145,19 @@ export function checkEntries(sources: Sources, entries: readonly { dungeon: Dung
   if (!sources.navGraph) throw new Error("the entry check needs the navmesh graph (loadSources)");
   return entries.map(({ dungeon: d, scenario }) => {
     const nav = sources.navGraph!(d.entrance.map);
+    const guard = sources.routeGuard?.(d.entrance.map);
     const exact = doorOf(d.entrance);
     const rounded = { ...exact, x: Math.round(exact.x), y: Math.round(exact.y), z: Math.round(exact.z) };
     const spots: Point[] = scenario.partySpots ?? [scenario.position];
-    const report: EntryReport = { id: d.id, staged: d.staged, failed: [], edge: [], spots: spots.length };
+    const report: EntryReport = { id: d.id, staged: d.staged, failed: [], edge: [], steep: [], spots: spots.length };
     for (const [i, spot] of spots.entries()) {
       for (const [what, door] of [["centre", exact], ["rounded centre", rounded]] as const) {
         if (what === "rounded centre" && rounded.x === exact.x && rounded.y === exact.y && rounded.z === exact.z) continue;
         // The volume is the trigger's own; only the point moved to is rounded.
-        const verdict = judgeSpot(nav, exact, spot, door);
+        const verdict = judgeSpot(nav, exact, spot, door, guard);
         const line = `spot ${i} (${spot.x}, ${spot.y}, ${spot.z}) to the ${what} (${r1(door.x)}, ${r1(door.y)}, ${r1(door.z)}): ${verdict.why}`;
         if (!verdict.ok) report.failed.push(line);
+        else if (verdict.steep) report.steep.push(line);
         else if (!verdict.sure) report.edge.push(line);
       }
     }
@@ -200,13 +210,19 @@ function scenarioOf(name: string): Scenario {
 function printEntries(reports: readonly EntryReport[]): boolean {
   const reasons = (lines: readonly string[]) => [...new Map(lines.map((l) => [l.replace(/\([^)]*\)/g, "()"), l])).values()];
   for (const r of reports) {
-    const verdict = r.failed.length ? "FAIL" : r.edge.length ? "edge" : "ok";
-    console.log(`entry ${verdict.padEnd(4)} ${r.id} (${r.staged}, ${r.spots} spots)${r.failed.length ? `: ${r.failed.length} move(s) never stand inside the door` : r.edge.length ? `: ${r.edge.length} move(s) end inside the door by under half a yard, for a smoke to vouch for` : ""}`);
-    for (const l of reasons([...r.failed, ...r.edge])) console.log(`    ${l}`);
+    const verdict = r.failed.length ? "FAIL" : r.steep.length ? "steep" : r.edge.length ? "edge" : "ok";
+    const unsure = [
+      ...(r.steep.length ? [`${r.steep.length} move(s) whose route the drop guard passes by under ${GUARD_MARGIN}y`] : []),
+      ...(r.edge.length ? [`${r.edge.length} move(s) end inside the door by under half a yard`] : []),
+    ];
+    console.log(`entry ${verdict.padEnd(5)} ${r.id} (${r.staged}, ${r.spots} spots)${r.failed.length ? `: ${r.failed.length} move(s) never stand inside the door` : unsure.length ? `: ${unsure.join("; ")}, for a smoke to vouch for` : ""}`);
+    for (const l of reasons([...r.failed, ...r.steep, ...r.edge])) console.log(`    ${l}`);
   }
   const failed = reports.filter((r) => r.failed.length);
-  const edge = reports.filter((r) => !r.failed.length && r.edge.length);
-  console.log(`entry check: ${reports.length - failed.length - edge.length} of ${reports.length} enter, ${edge.length} at the edge${edge.length ? ` (${edge.map((r) => r.id).join(", ")})` : ""}, ${failed.length} fail${failed.length ? ` (${failed.map((r) => r.id).join(", ")})` : ""}`);
+  const steep = reports.filter((r) => !r.failed.length && r.steep.length);
+  const edge = reports.filter((r) => !r.failed.length && !r.steep.length && r.edge.length);
+  const ids = (rs: readonly EntryReport[]) => (rs.length ? ` (${rs.map((r) => r.id).join(", ")})` : "");
+  console.log(`entry check: ${reports.length - failed.length - steep.length - edge.length} of ${reports.length} enter, ${steep.length} near the drop guard${ids(steep)}, ${edge.length} at the edge${ids(edge)}, ${failed.length} fail${ids(failed)}`);
   return failed.length > 0;
 }
 
