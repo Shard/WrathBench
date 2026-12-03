@@ -294,7 +294,8 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     anchor = { x: anchorRow.x, y: anchorRow.y, z: anchorRow.z };
   }
   const out = dist2(anchor, door);
-  if (out > ANCHOR_MAX) fail(o, `${o.anchor ? "the overrides' anchor is" : `trigger ${exit.t.id} lands a party`} ${out.toFixed(0)}y from the door, past ${ANCHOR_MAX}y`);
+  const anchorMax = o.anchorMax?.yards ?? ANCHOR_MAX;
+  if (out > anchorMax) fail(o, `${o.anchor ? "the overrides' anchor is" : `trigger ${exit.t.id} lands a party`} ${out.toFixed(0)}y from the door, past ${anchorMax}y`);
 
   // The difficulty a fresh leader's group gets, and what it asks at the door.
   const access = s.access.filter((a) => a.map === o.map && a.difficulty === 0);

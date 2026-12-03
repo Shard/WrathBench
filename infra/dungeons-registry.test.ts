@@ -14,7 +14,9 @@ import { BOSS_ENTRIES, DUNGEONS, bossName, dungeonById, dungeonByMap, dungeonByS
 import { TASK_EPISODE_IDS } from "../runner/src/episodes";
 import { taskDefinition } from "../runner/src/task-episodes";
 import { checkedIn, checkedInFiles } from "../runner/test/fixtures/campaigns";
+import { ANCHOR_MAX } from "./dungeons/derive";
 import { facing, insideTrigger } from "./dungeons/geometry";
+import { OVERRIDES } from "./dungeons/overrides";
 import { isBracketLevel } from "./fixtures/brackets";
 import { isPartyLevel } from "./fixtures/loadouts";
 import { checkStageRequest, groupKind } from "./fixtures/stage-party";
@@ -114,13 +116,15 @@ describe("every entry is staged", () => {
   // in standing where it was put, never transferred; the generator also holds
   // a generated scenario's spots outside every other trigger into the same
   // instance), 2.8y or more apart so no two stand in one another, each facing
-  // the entrance, and well within one move of it (moves reach 250y).
+  // the entrance, and well within one move of it (moves reach 250y): within
+  // the generator's 60y, or the farther limit an override names with its why.
   test("its spots are on the entrance's map, outside its trigger, 2.8y apart, facing the entrance and within one move of it", () => {
     for (const d of DUNGEONS) {
       const spots = (SCENARIOS[d.staged as keyof typeof SCENARIOS] as Scenario).partySpots!;
       const t = triggerVolume(d.entrance);
+      const reach = OVERRIDES.find((o) => o.id === d.id)?.anchorMax?.yards ?? ANCHOR_MAX;
       for (const p of spots) {
-        expect({ id: d.id, p, map: p.map, inside: insideTrigger(t, p), near: Math.hypot(p.x - t.x, p.y - t.y) <= 60 }).toEqual({ id: d.id, p, map: d.entrance.map, inside: false, near: true });
+        expect({ id: d.id, p, map: p.map, inside: insideTrigger(t, p), near: Math.hypot(p.x - t.x, p.y - t.y) <= reach }).toEqual({ id: d.id, p, map: d.entrance.map, inside: false, near: true });
         expect(p.o).toBeCloseTo(facing(p, t), 3);
       }
       for (let i = 0; i < spots.length; i++) for (let j = i + 1; j < spots.length; j++) expect({ id: d.id, i, j, apart: Math.hypot(spots[i]!.x - spots[j]!.x, spots[i]!.y - spots[j]!.y) >= 2.8 }).toEqual({ id: d.id, i, j, apart: true });
