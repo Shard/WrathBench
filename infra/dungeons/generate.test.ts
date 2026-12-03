@@ -82,6 +82,14 @@ describe("the update applier", () => {
     expect(tables.t.rows).toEqual([{ id: 2, name: "b", x: 7 }, { id: 3, name: "Gundrak (North Entrance)", x: 5.5 }]);
   });
 
+  test("reads double-quoted strings as MySQL's default mode does (the Deadmines doors' sniffed update writes its script names so)", () => {
+    const tables = fresh();
+    for (const s of ['INSERT INTO `t` (`id`, `name`, `x`) VALUES (3, "", 1), (4, "a ""b"", c", 2)', 'UPDATE `t` SET `name` = "z" WHERE `name` IN ("a", "q")']) {
+      expect(applyStatement(s, tables, { t: "all" }, "test")).toBe(true);
+    }
+    expect(tables.t.rows).toEqual([{ id: 1, name: "z", x: 1 }, { id: 2, name: "b", x: 2 }, { id: 3, name: "", x: 1 }, { id: 4, name: 'a "b", c', x: 2 }]);
+  });
+
   test("an UPDATE of columns it does not read is skipped; one it cannot read on a column it does is refused; another table's is not its business", () => {
     const tables = fresh();
     expect(applyStatement("UPDATE `t` SET `flags` = `flags` | 8 WHERE `id` = 1", tables, { t: ["id", "name"] }, "test")).toBe(true);

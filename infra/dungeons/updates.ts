@@ -71,6 +71,8 @@ function literal(raw: string): { ok: true; v: SqlValue } | { ok: false } {
   if (/^-?\d+(\.\d+)?([eE][-+]?\d+)?$/.test(s)) return { ok: true, v: Number(s) };
   const q = /^'((?:[^'\\]|\\.|'')*)'$/.exec(s);
   if (q) return { ok: true, v: q[1]!.replace(/''/g, "'").replace(/\\(.)/g, "$1") };
+  const dq = /^"((?:[^"\\]|\\.|"")*)"$/.exec(s);
+  if (dq) return { ok: true, v: dq[1]!.replace(/""/g, '"').replace(/\\(.)/g, "$1") };
   return { ok: false };
 }
 
@@ -81,11 +83,11 @@ function splitTop(s: string, sep: RegExp): string[] {
   let cur = "";
   for (let i = 0; i < s.length; i++) {
     const c = s[i]!;
-    if (c === "'") {
+    if (c === "'" || c === '"') {
       let j = i + 1;
       while (j < s.length) {
-        if (s[j] === "\\" || (s[j] === "'" && s[j + 1] === "'")) j += 2;
-        else if (s[j] === "'") break;
+        if (s[j] === "\\" || (s[j] === c && s[j + 1] === c)) j += 2;
+        else if (s[j] === c) break;
         else j++;
       }
       cur += s.slice(i, j + 1);
