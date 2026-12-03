@@ -22,11 +22,14 @@
  *
  * The verdict weighs every door on those routes against the keys the
  * staged party carries (its scenario's `keys`) and the keys it can take on
- * the way: an item a creature inside drops or has picked from its pocket
- * (`creature_loot_template`, `pickpocketing_loot_template`, not following
- * reference tables), where a route reaches that creature without a door
- * whose key the party lacks. Whether a staged member has the lockpicking a
- * lock asks is not judged: the verdict names the skill.
+ * the way: an item a creature inside always drops or has picked from its
+ * pocket (`creature_loot_template`, `pickpocketing_loot_template` at chance
+ * 100 and no quest, not following reference tables), where a route reaches
+ * that creature without a door whose key the party lacks. Whether a staged
+ * member has the lockpicking a lock asks is not judged: the verdict names
+ * the skill. The walk back is judged again for a ghost, which opens no lock
+ * (an opening is a spell, and no opening spell is castable while dead) and
+ * starts no script.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -52,8 +55,8 @@ const USED: UsedColumns = {
   disables: "all",
   smart_scripts: ["entryorguid", "source_type", "action_type", "action_param1", "target_type", "target_param1", "target_param2"],
   creature_template: ["entry", "lootid", "pickpocketloot"],
-  creature_loot_template: ["Entry", "Item"],
-  pickpocketing_loot_template: ["Entry", "Item"],
+  creature_loot_template: ["Entry", "Item", "Chance", "QuestRequired"],
+  pickpocketing_loot_template: ["Entry", "Item", "Chance", "QuestRequired"],
 };
 
 /** `smart_scripts` actions that open a game object: activate it (9), take a flag off it (106), set its state (118, to 0 or 2: open). */
@@ -67,7 +70,10 @@ export type DoorSources = {
   doorsOn(map: number): { doors: Door[]; passed: { spawn: GoSpawn; why: string }[] };
   /** A creature entry's spawn points on a map. */
   spawnsOf(map: number, entry: number): Point[];
-  /** The creatures an item drops from or is picked from a pocket of, by their own loot tables (a reference table is not followed). */
+  /**
+   * The creatures an item always drops from or is picked from a pocket of (chance 100, not a quest item), by their own
+   * loot tables (a reference table is not followed).
+   */
   droppers(item: number): { entry: number; by: "loot" | "pickpocket" }[];
   skipped: number;
 };
@@ -151,6 +157,8 @@ export function loadDoorSources(core: string, client: string): DoorSources {
       holders.get(id)!.push(n(r, "entry"));
     }
     for (const r of rows(table)) {
+      // A key that only sometimes drops, or only for a quest holder, is no way through.
+      if (n(r, "Chance") < 100 || n(r, "QuestRequired")) continue;
       const item = n(r, "Item");
       for (const entry of holders.get(n(r, "Entry")) ?? []) {
         if (!droppers.has(item)) droppers.set(item, []);
@@ -206,8 +214,14 @@ export type DungeonReport = {
   /** Keys a creature inside gives up before the door that asks them. */
   found: { item: number; entry: number; by: "loot" | "pickpocket" }[];
   verdict: string;
-  /** The doors that ask a key or lockpicking the party has not got, the keys found inside counted. */
-  needs: { guid: number; entry: number; keys: number[]; lockpick: number | null }[];
+  /**
+   * The doors on the walk back from the graveyard a ghost cannot open: any with a lock (an opening is a spell, and
+   * `Spell::CheckCast` refuses a dead caster one not flagged castable while dead, which no opening spell is) or opened
+   * only by a script or an event. A living member has to open them, or the ghost takes the spirit healer's resurrection.
+   */
+  ghost: { guid: number; entry: number; how: string }[];
+  /** The doors that ask a key or lockpicking the party has not got, the keys found inside counted; `openers` the scripts that also open one. */
+  needs: { guid: number; entry: number; keys: number[]; lockpick: number | null; openers: string[] }[];
 };
 
 /** An outdoor route is searched, and its doors taken, only within its bounding box grown by this much. */
@@ -267,6 +281,8 @@ export function auditDungeon(d: Dungeon, scenario: Scenario, s: Sources, ds: Doo
     else routes.push({ what, map: door.map, box: margin, route: outdoor(outside, outdoorDoors, g, door, margin).route(g, goal) });
   }
   const crossed = routes.flatMap((r) => (r.route.verdict === "path" ? r.route.crossed.map((c) => c.door) : []));
+  const walkBack = routes.find((r) => r.what.startsWith("graveyard"))?.route;
+  const ghost = [...new Map((walkBack?.verdict === "path" ? walkBack.crossed.map((c) => c.door) : []).filter((x) => x.cls.how !== "hand" || x.cls.lockId).map((x) => [x.spawn.guid, x])).values()];
   const keys = scenario.keys ?? [];
   let v = verdictOf(crossed, keys);
   // A key a creature inside drops, or has picked from its pocket, where a route reaches it without a door that asks a
@@ -286,7 +302,17 @@ export function auditDungeon(d: Dungeon, scenario: Scenario, s: Sources, ds: Doo
     if (found.length) v = verdictOf(crossed, keys, found.map((f) => f.item));
   }
   const foundText = found.length ? ` (${found.map((f) => `${f.item} ${f.by === "loot" ? "drops from" : "is picked from the pocket of"} creature ${f.entry}`).join("; ")})` : "";
-  return { id: d.id, map: d.map, keys, routes, found, verdict: `${v.verdict}${foundText}`, needs: v.needs.map((n) => ({ guid: n.door.spawn.guid, entry: n.door.spawn.entry, keys: n.keys, lockpick: n.lockpick })) };
+  const ghostText = ghost.length ? `; walking back, a ghost cannot open ${ghost.map((x) => `${x.spawn.entry} (${x.cls.how === "key" ? x.cls.why.replace(/^lock \d+: /, "") : x.cls.how})`).join(", ")}` : "";
+  return {
+    id: d.id,
+    map: d.map,
+    keys,
+    routes,
+    found,
+    verdict: `${v.verdict}${foundText}${ghostText}`,
+    ghost: ghost.map((x) => ({ guid: x.spawn.guid, entry: x.spawn.entry, how: x.cls.how })),
+    needs: v.needs.map((n) => ({ guid: n.door.spawn.guid, entry: n.door.spawn.entry, keys: n.keys, lockpick: n.lockpick, openers: n.door.cls.openers })),
+  };
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -366,8 +392,13 @@ function main(argv: readonly string[]): number {
     return 0;
   }
   const by = (p: (r: DungeonReport) => boolean) => reports.filter(p).map((r) => r.id);
-  const needs = by((r) => r.verdict.startsWith("needs"));
-  console.log(`door audit: ${reports.length} entries; ${by((r) => r.verdict === "open route").length} open, ${needs.length} need a key or lockpicking${needs.length ? ` (${needs.join(", ")})` : ""}${ds.skipped ? `; ${ds.skipped} update statement(s) on the game object tables passed over` : ""}`);
+  const needs = by((r) => r.needs.some((n) => !n.openers.length));
+  const orScript = by((r) => r.needs.length > 0 && r.needs.every((n) => n.openers.length > 0));
+  const ghost = by((r) => r.ghost.length > 0);
+  const list = (ids: string[]) => (ids.length ? ` (${ids.join(", ")})` : "");
+  console.log(
+    `door audit: ${reports.length} entries; ${by((r) => r.verdict === "open route").length} open; ${needs.length} need a key or lockpicking the party lacks${list(needs)}; ${orScript.length} need one or the script that also opens the door${list(orScript)}; ${ghost.length} with a door a ghost cannot open on the walk back${list(ghost)}${ds.skipped ? `; ${ds.skipped} update statement(s) on the game object tables passed over` : ""}`,
+  );
   return 0;
 }
 
