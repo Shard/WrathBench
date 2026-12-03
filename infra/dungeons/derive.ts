@@ -9,7 +9,8 @@
 import type { CampaignDefinition } from "../../runner/src/campaign-def";
 import type { Dungeon } from "../../runner/src/dungeons";
 import type { Position, Scenario } from "../fixtures/scenarios";
-import { corpseRun, describeCorpseRun, ghostGraveyard, type CorpseRun, type GraveyardRow } from "./corpse-run";
+import { AREA_FLAG_NEED_FLY, corpseRun, describeCorpseRun, ghostGraveyard, type CorpseRun, type GraveyardRow, type Returner } from "./corpse-run";
+import { ridingKit } from "../fixtures/riding";
 import { doorFloor, judgeSpot } from "./entry-check";
 import { facing, insideTrigger, type Point, type TriggerVolume } from "./geometry";
 import { LOADOUTS, PARTY_LEVELS } from "../fixtures/loadouts";
@@ -56,7 +57,15 @@ export const STAGED_RACES: readonly number[] = [
  * entry check's to report, never the campaign's). `hostile`: why no floor within reach holds spots clear of the
  * creatures that would attack a staged member (the hostile check's to report).
  */
-export type Derived = { dungeon: Dungeon; scenario: Scenario; campaign: CampaignDefinition; flags: string[]; unvouched?: string; hostile?: string; corpse?: { graveyard: GraveyardRow; run: CorpseRun } | string };
+export type Derived = { dungeon: Dungeon; scenario: Scenario; campaign: CampaignDefinition; flags: string[]; unvouched?: string; hostile?: string; corpse?: { graveyard: GraveyardRow; run: CorpseRun; who: Returner } | string };
+
+/** Outland, and Northrend, where a staged member at `level` flies on its riding kit (`riding.ts`: Outland from 70, Northrend with Cold Weather Flying at 80). */
+const OUTLAND = 530;
+const NORTHREND = 571;
+export function kitFlies(level: number, map: number): boolean {
+  const kit = ridingKit(level, STAGED_RACES[0]!);
+  return kit !== undefined && (map === OUTLAND || (map === NORTHREND && kit.coldWeather !== undefined));
+}
 
 export class DeriveError extends Error {}
 
@@ -424,8 +433,11 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     else if (g.map !== door.map) corpse = `its graveyard, ${g.id}, is on map ${g.map}, the door on ${door.map}`;
     else {
       const run = corpseRun(nav, g, doorVolume);
-      corpse = { graveyard: g, run };
-      if (run.verdict !== "reachable") corpseNote = ` ${describeCorpseRun(g, door, run)}`;
+      // The area the core reads at the death (`GetAreaId`): the grid's under where the door lands a party, else the map's own.
+      const deathArea = insideArea ?? map.areaTable ?? 0;
+      const who: Returner = ((s.areaFlags?.(deathArea) ?? 0) & AREA_FLAG_NEED_FLY) !== 0 ? { alive: true, area: deathArea, flies: kitFlies(level, door.map) } : { alive: false };
+      corpse = { graveyard: g, run, who };
+      if (run.verdict !== "reachable") corpseNote = ` ${describeCorpseRun(g, door, run, who)}`;
     }
   }
   const area = s.areaAt(door.map, spotsAt.x, spotsAt.y) ?? fail(o, `no area in the terrain grid at ${fmt(spotsAt)} on map ${door.map}`);

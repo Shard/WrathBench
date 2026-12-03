@@ -60,6 +60,8 @@ export interface Sources {
   areaAt(map: number, x: number, y: number): number | null;
   /** The zone an area is in: its top ParentAreaID. */
   zoneOf(area: number): number;
+  /** AreaTable.dbc's flags for an area (`AREA_FLAG_*`), for the corpse-run note; absent from synthetic sources, which read none. */
+  areaFlags?(area: number): number;
   /** Every navmesh floor's height under a point (`navmesh.ts`), or null where no tile was built. */
   meshAt(map: number, x: number, y: number): number[] | null;
   /** A map's navmesh as a graph (`navgraph.ts`), for the entry check; absent from synthetic sources, which then skip it. */
@@ -142,6 +144,8 @@ export function loadSources(core: string, client: string): Sources {
   const records = (d: Wdbc) => Array.from({ length: d.recordCount }, (_, r) => r);
 
   const parents = new Map(records(at).map((r) => [at.u32(r, 0), at.u32(r, 2)]));
+  // AreaTable: ID, ContinentID, ParentAreaID, AreaBit, Flags.
+  const areaFlags = new Map(records(at).map((r) => [at.u32(r, 0), at.u32(r, 4)]));
   const players = new Map(records(md).map((r) => [`${md.u32(r, 1)}:${md.u32(r, 2)}`, md.u32(r, 21)]));
   const names = new Map(rows("creature_template").map((r) => [num(r, "entry"), str(r, "name")]));
   const ranks = new Map(rows("creature_template").map((r) => [num(r, "entry"), num(r, "rank")]));
@@ -221,6 +225,7 @@ export function loadSources(core: string, client: string): Sources {
       }
       return a;
     },
+    areaFlags: (area) => areaFlags.get(area) ?? 0,
     meshAt: meshReader(client),
     navGraph: (map) => {
       if (!graphs.has(map)) graphs.set(map, new NavGraph(client, map));

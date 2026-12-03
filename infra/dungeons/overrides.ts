@@ -66,15 +66,17 @@ export type DungeonOverride = {
   /** Why a party of five is right where MapDifficulty.dbc's normal mode holds more (Blackrock Spire's fifteen). */
   party?: string;
   /**
-   * Where the spots stand and how the party walks out, where no trigger out of
-   * the instance lands near its door: a point on the door's map the floor
-   * search starts from, and the trigger that leads out (`exit`).
-   */
-  /**
    * Why the staging spots may stand within reach of a hostile creature (`hostiles.ts`): the generator then places
    * them without the clearance, and the hostile check lists the scenario as accepted rather than failing it.
    */
   hostiles?: string;
+  /**
+   * Where the spots stand and how the party walks out, where no trigger out of
+   * the instance lands near its door, or where the floor round its landing
+   * and under the door holds no spot clear of hostile creatures but another
+   * floor beside the door does: a point on the door's map the floor search
+   * starts from, and the trigger that leads out (`exit`).
+   */
   anchor?: { x: number; y: number; z: number; exit: number; why: string };
   /** Items the leader carries in, one each: a key a door on the route asks for, as a player who had been there holds it. */
   keys?: readonly { item: number; why: string }[];
@@ -278,6 +280,13 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "barrens-kraul",
     place: "in the Barrens",
     from: "the Barrens",
+    anchor: {
+      x: -4453,
+      y: -1632,
+      z: 83,
+      exit: 242,
+      why: "the floor round where it lands a party, and under the door, is on a Razorfen Servitor's patrol (creature 20952, its path ending 5y from the landing), so no spot there is clear of it at 24; the spots stand instead in the thorn tunnel on the door's other side, 24y north, outdoor floor the navmesh joins to the Barrens without passing the door, from which one plain move enters",
+    },
   },
   {
     id: "scarlet-monastery-graveyard",
