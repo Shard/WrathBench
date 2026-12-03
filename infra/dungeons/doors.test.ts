@@ -10,8 +10,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Wdbc } from "../../minimap/src/dbc";
 import { DoorGraph, classifyDoor, clipSegment, footprint, notShut, parseLocks, parseModelList, triggerPolys, verdictOf, type Door, type DoorClass, type GoSpawn, type ModelBounds } from "./doors";
+import type { Dungeon } from "../../runner/src/dungeons";
+import type { Scenario } from "../fixtures/scenarios";
+import { auditDungeon, type DoorSources } from "./door-audit";
 import { mmtile, type Rect } from "./mesh-fixture";
 import { NavGraph } from "./navgraph";
+import type { Sources } from "./sources";
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -239,6 +243,26 @@ describe("routes across shut doors", () => {
     expect(new DoorGraph(apart, []).route({ x: 200, y: 200, z: 100 }, { at: EAST })).toMatchObject({ verdict: "off-mesh", which: "start" });
     // A search kept to the west room's neighbourhood does not reach the east.
     expect(new DoorGraph(n, [], (p) => p.maxX <= 30).route(WEST, { at: EAST })).toEqual({ verdict: "unreachable", capped: false });
+  });
+});
+
+describe("the audit's staging spots", () => {
+  test("every member's spot is walked to the entrance, and one standing past a shut door is named", () => {
+    const n = nav(corridor);
+    const shut = door({ x: 25, y: 15 }, cls("key", { keys: [7146], lockpick: 175 }));
+    const dungeon = { id: "test-vault", name: "The Test Vault", kind: "dungeon", size: 5, map: 900, entrance: { trigger: 1, map: 571, x: 38, y: 15, z: 101, radius: 2 }, exit: { trigger: 2, x: 0, y: 0, z: 0 }, level: 80, staged: "test-vault-door", bosses: [], end: 1, note: "" } as unknown as Dungeon;
+    const at = (x: number) => ({ map: 571, zone: 65, x, y: 15, z: 100, o: 0 });
+    const scenario = { partySpots: [at(34), at(12), at(33)], position: at(34), keys: [7146] } as unknown as Scenario;
+    const sources = { teleports: [{ id: 1, map: 900, x: 5, y: 0, z: 0, o: 0 }], navGraph: () => n, maps: new Map() } as unknown as Sources;
+    const doorSources: DoorSources = { doorsOn: () => ({ doors: [shut], passed: [] }), spawnsOn: () => [], spawnsOf: () => [], droppers: () => [], skipped: 0 };
+    const r = auditDungeon(dungeon, scenario, sources, doorSources);
+    expect(r.routes.map((x) => [x.what, x.route.verdict === "path" ? x.route.crossed.length : x.route.verdict])).toEqual([
+      ["staging spot 0 to the entrance", 0],
+      ["staging spot 1 to the entrance", 1],
+      ["staging spot 2 to the entrance", 0],
+    ]);
+    expect(r.pastDoor).toEqual([1]);
+    expect(r.verdict).toBe("key carried (7146); staged past a shut door: member 1 of 3");
   });
 });
 

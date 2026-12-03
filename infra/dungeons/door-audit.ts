@@ -13,7 +13,8 @@
  *
  * The routes: inside, from where the entrance lands a party to each boss's
  * spawn (`creature`, the normal phase); outside, on the entrance's map, from
- * the first staging spot to the entrance trigger, and from the graveyard a
+ * every staging spot to the entrance trigger (a member staged past a shut
+ * door is named: the module stops a living member's ground walk at one), and from the graveyard a
  * ghost of the party lands at (`corpse-run.ts`'s rule) back to it. A boss
  * with no spawn row (a script summons it) or none on the mesh is said so,
  * never judged. An outdoor route is searched only within its bounding box
@@ -29,7 +30,8 @@
  * member has the lockpicking a lock asks is not judged: the verdict names
  * the skill. The walk back is judged again for a ghost, which opens no lock
  * (an opening is a spell, and no opening spell is castable while dead) and
- * starts no script.
+ * starts no script, but passes a shut door in the module (operator,
+ * 2026-12-03): the doors it names stop only a member walking back alive.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -217,9 +219,16 @@ export type DungeonReport = {
   /**
    * The doors on the walk back from the graveyard a ghost cannot open: any with a lock (an opening is a spell, and
    * `Spell::CheckCast` refuses a dead caster one not flagged castable while dead, which no opening spell is) or opened
-   * only by a script or an event. A living member has to open them, or the ghost takes the spirit healer's resurrection.
+   * only by a script or an event. The module lets a ghost pass a shut door (operator, 2026-12-03), so they stop only a
+   * member walking back alive: one the spirit healer raised, or one the core revives at the graveyard
+   * (`corpse-run.ts`, NEED_FLY).
    */
   ghost: { guid: number; entry: number; how: string }[];
+  /**
+   * The staging spots (their index, 0 the leader's) whose walk into the entrance crosses a shut door: the module stops a
+   * living member's ground walk at it, so that member has to open it, or wait for one who can.
+   */
+  pastDoor: number[];
   /** The doors that ask a key or lockpicking the party has not got, the keys found inside counted; `openers` the scripts that also open one. */
   needs: { guid: number; entry: number; keys: number[]; lockpick: number | null; openers: string[] }[];
 };
@@ -268,8 +277,16 @@ export function auditDungeon(d: Dungeon, scenario: Scenario, s: Sources, ds: Doo
   const outside = s.navGraph!(door.map);
   const goal = { polys: triggerPolys(outside, door), toward: door };
   const outdoorDoors = ds.doorsOn(door.map).doors;
-  const spot = scenario.partySpots?.[0] ?? scenario.position;
-  if (spot.map === door.map) routes.push({ what: "staging spot to the entrance", map: door.map, box: margin, route: outdoor(outside, outdoorDoors, spot, door, margin).route(spot, goal) });
+  // Every member's spot: the generator places them on the mesh, which runs through a doorway whatever its door's
+  // state, so one member can stand the far side of a shut door from the rest.
+  const spots = scenario.partySpots ?? [scenario.position];
+  const pastDoor: number[] = [];
+  for (const [i, spot] of spots.entries()) {
+    if (spot.map !== door.map) continue;
+    const route = outdoor(outside, outdoorDoors, spot, door, margin).route(spot, goal);
+    routes.push({ what: spots.length > 1 ? `staging spot ${i} to the entrance` : "staging spot to the entrance", map: door.map, box: margin, route });
+    if (route.verdict === "path" && route.crossed.length) pastDoor.push(i);
+  }
   if (landing && s.graveyards && s.graveyardLinks) {
     const map = s.maps.get(d.map);
     const insideArea = s.areaAt(d.map, landing.x, landing.y);
@@ -302,15 +319,17 @@ export function auditDungeon(d: Dungeon, scenario: Scenario, s: Sources, ds: Doo
     if (found.length) v = verdictOf(crossed, keys, found.map((f) => f.item));
   }
   const foundText = found.length ? ` (${found.map((f) => `${f.item} ${f.by === "loot" ? "drops from" : "is picked from the pocket of"} creature ${f.entry}`).join("; ")})` : "";
-  const ghostText = ghost.length ? `; walking back, a ghost cannot open ${ghost.map((x) => `${x.spawn.entry} (${x.cls.how === "key" ? x.cls.why.replace(/^lock \d+: /, "") : x.cls.how})`).join(", ")}` : "";
+  const ghostText = ghost.length ? `; walking back, a ghost passes but a member alive must open ${ghost.map((x) => `${x.spawn.entry} (${x.cls.how === "key" ? x.cls.why.replace(/^lock \d+: /, "") : x.cls.how})`).join(", ")}` : "";
+  const pastText = pastDoor.length ? `; staged past a shut door: member${pastDoor.length > 1 ? "s" : ""} ${pastDoor.join(", ")} of ${spots.length}` : "";
   return {
     id: d.id,
     map: d.map,
     keys,
     routes,
     found,
-    verdict: `${v.verdict}${foundText}${ghostText}`,
+    verdict: `${v.verdict}${foundText}${pastText}${ghostText}`,
     ghost: ghost.map((x) => ({ guid: x.spawn.guid, entry: x.spawn.entry, how: x.cls.how })),
+    pastDoor,
     needs: v.needs.map((n) => ({ guid: n.door.spawn.guid, entry: n.door.spawn.entry, keys: n.keys, lockpick: n.lockpick, openers: n.door.cls.openers })),
   };
 }
@@ -395,9 +414,10 @@ function main(argv: readonly string[]): number {
   const needs = by((r) => r.needs.some((n) => !n.openers.length));
   const orScript = by((r) => r.needs.length > 0 && r.needs.every((n) => n.openers.length > 0));
   const ghost = by((r) => r.ghost.length > 0);
+  const past = by((r) => r.pastDoor.length > 0);
   const list = (ids: string[]) => (ids.length ? ` (${ids.join(", ")})` : "");
   console.log(
-    `door audit: ${reports.length} entries; ${by((r) => r.verdict === "open route").length} open; ${needs.length} need a key or lockpicking the party lacks${list(needs)}; ${orScript.length} need one or the script that also opens the door${list(orScript)}; ${ghost.length} with a door a ghost cannot open on the walk back${list(ghost)}${ds.skipped ? `; ${ds.skipped} update statement(s) on the game object tables passed over` : ""}`,
+    `door audit: ${reports.length} entries; ${by((r) => r.verdict === "open route").length} open; ${needs.length} need a key or lockpicking the party lacks${list(needs)}; ${orScript.length} need one or the script that also opens the door${list(orScript)}; ${past.length} with a member staged past a shut door${list(past)}; ${ghost.length} with a door on the walk back a ghost passes and a member alive must open${list(ghost)}${ds.skipped ? `; ${ds.skipped} update statement(s) on the game object tables passed over` : ""}`,
   );
   return 0;
 }

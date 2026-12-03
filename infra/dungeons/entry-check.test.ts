@@ -10,11 +10,11 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { derive } from "./derive";
+import { derive, kitFlies } from "./derive";
 import { judgeSpot, plainMove } from "./entry-check";
 import type { TriggerVolume } from "./geometry";
 import { threatsAt, type Spawn } from "./hostiles";
-import { corpseRun, ghostGraveyard, type GraveyardLink, type GraveyardRow } from "./corpse-run";
+import { AREA_FLAG_NEED_FLY, corpseRun, ghostGraveyard, type GraveyardLink, type GraveyardRow } from "./corpse-run";
 import { NavGraph, closestOnPoly, type NavPoly, type P3 } from "./navgraph";
 import { mmtile as tile, type Rect } from "./mesh-fixture";
 import { HOMEBINDS, type DungeonOverride } from "./overrides";
@@ -258,5 +258,28 @@ describe("the walk back after a wipe", () => {
     expect(cut.corpse).toMatchObject({ run: { verdict: "short" } });
     expect(cut.dungeon.note).toContain("no walk on the navmesh reaches the door: the door stands on a piece of the mesh of 1 polygons");
     expect(cut.campaign).toEqual(derive(OVERRIDE, sources(apart), HOMEBINDS).campaign);
+  });
+
+  test("where the area a member dies in carries NEED_FLY, the note says the core revives it and sends it alive, and whether the kit flies there", () => {
+    const needFly = (rects: readonly Rect[], flags: number): Sources => ({
+      ...sources(rects),
+      maps: new Map([[900, { id: 900, name: "The Test Vault", instanceType: 1, expansion: 2, areaTable: 65, corpse: { map: 571, x: 120, y: 100 } }]]),
+      graveyards,
+      graveyardLinks: [{ id: 1, ghostZone: 65, faction: 0 }],
+      areaFlags: (area) => (area === 4000 ? flags : 0),
+    });
+    const alive = derive(OVERRIDE, needFly(apart, AREA_FLAG_NEED_FLY | 0x40), HOMEBINDS);
+    expect(alive.corpse).toMatchObject({ run: { verdict: "short" }, who: { alive: true, area: 4000, flies: true } });
+    expect(alive.dungeon.note).toContain("A member who releases inside is revived where it died and sent alive to the graveyard (area 4000 carries AreaTable's NEED_FLY flag");
+    expect(alive.dungeon.note).toContain("From there no walk on the navmesh reaches the door");
+    expect(alive.dungeon.note).toContain("The staged kit flies there");
+    expect(alive.campaign).toEqual(derive(OVERRIDE, sources(apart), HOMEBINDS).campaign);
+    const ghost = derive(OVERRIDE, needFly(apart, 0x40), HOMEBINDS);
+    expect(ghost.corpse).toMatchObject({ who: { alive: false } });
+    expect(ghost.dungeon.note).toContain("From the graveyard a ghost of the party lands at");
+  });
+
+  test("the staged kit flies in Outland from 70 and in Northrend at 80 only", () => {
+    expect([kitFlies(65, 530), kitFlies(70, 530), kitFlies(75, 571), kitFlies(80, 571), kitFlies(80, 0)]).toEqual([false, true, false, true, false]);
   });
 });

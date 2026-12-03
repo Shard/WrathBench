@@ -282,7 +282,7 @@ function main(argv: readonly string[]): number {
     for (const f of d.flags) console.log(`  - ${f}`);
     if (d.unvouched) console.log(`  ! no floor holds spots one plain move of the door's centre enters from: ${d.unvouched}`);
     if (d.hostile) console.log(`  ! ${d.hostile}`);
-    if (d.corpse) console.log(`  corpse run: ${typeof d.corpse === "string" ? `not judged: ${d.corpse}` : describeCorpseRun(d.corpse.graveyard, d.dungeon.entrance, d.corpse.run)}`);
+    if (d.corpse) console.log(`  corpse run: ${typeof d.corpse === "string" ? `not judged: ${d.corpse}` : describeCorpseRun(d.corpse.graveyard, d.dungeon.entrance, d.corpse.run, d.corpse.who)}`);
   }
   // The entry and hostile checks over what is now the registry: the derived entries as derived, every other as on disk.
   const fresh = new Map(derived.map((d) => [d.dungeon.id, { dungeon: d.dungeon, scenario: d.scenario }]));

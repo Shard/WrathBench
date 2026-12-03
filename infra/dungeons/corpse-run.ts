@@ -21,6 +21,15 @@
  * follows the mesh's links between polygons, judging each link by the rise
  * between their centres, which is coarser than the module's per-segment
  * guard: a reachable verdict is a floor, never a proof.
+ *
+ * Not every wipe walks back as a ghost. Where the area a member dies in
+ * carries AreaTable's `AREA_FLAG_NEED_FLY` (the Tempest Keep satellites,
+ * Naxxramas), the core counts it unreachable as a ghost: releasing there
+ * revives the member where it died and sends it alive to the same graveyard
+ * (`Player::RepopAtGraveyard`), so the way back is a living member's, who
+ * may mount, and fly where the zone allows it and the staged kit carries
+ * flying (`infra/fixtures/riding.ts`: Outland from 70, Northrend at 80). The
+ * walk is judged the same either way; the note says who makes it.
  */
 
 import { insideTrigger, type Point, type TriggerVolume } from "./geometry";
@@ -34,6 +43,11 @@ export type GraveyardLink = { id: number; ghostZone: number; faction: number };
 export type CorpsePoint = { map: number; x: number; y: number };
 
 export const ALLIANCE = 469;
+/** AreaTable.dbc's `AREA_FLAG_NEED_FLY`: a member who releases in the area is revived and sent to the graveyard alive. */
+export const AREA_FLAG_NEED_FLY = 0x1000;
+
+/** Who walks back from the graveyard: a ghost, or (`AREA_FLAG_NEED_FLY`) a member the core revived, and whether its kit flies there. */
+export type Returner = { alive: false } | { alive: true; area: number; flies: boolean };
 /** The module's single-move cap in 2D (`too_far`). */
 export const MOVE_MAX = 250;
 /** The module's long planner's polygon cap (`move_long_plan`). */
@@ -227,9 +241,18 @@ export function corpseRun(nav: NavGraph, from: Point, door: TriggerVolume): Corp
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const fmt = (p: Point) => `(${r1(p.x)}, ${r1(p.y)}, ${r1(p.z)})`;
 
-/** One sentence for the registry's note. */
-export function describeCorpseRun(g: GraveyardRow, door: Point, r: CorpseRun): string {
-  const from = `From the graveyard a ghost of the party lands at, (${r1(g.x)}, ${r1(g.y)}, ${r1(g.z)}) on map ${g.map}, ${Math.round(dist2(g, door))}y from the door,`;
+/** One sentence for the registry's note (two where the member walking back is alive). */
+export function describeCorpseRun(g: GraveyardRow, door: Point, r: CorpseRun, who: Returner = { alive: false }): string {
+  const at = `(${r1(g.x)}, ${r1(g.y)}, ${r1(g.z)}) on map ${g.map}, ${Math.round(dist2(g, door))}y from the door,`;
+  if (who.alive) {
+    const walk = describeWalk(`From there`, r);
+    const fly = who.flies ? " The staged kit flies there (infra/fixtures/riding.ts), so a member mounts and flies back." : "";
+    return `A member who releases inside is revived where it died and sent alive to the graveyard (area ${who.area} carries AreaTable's NEED_FLY flag, Player::RepopAtGraveyard), at ${at} so the way back is a living member's. ${walk}${fly}`;
+  }
+  return describeWalk(`From the graveyard a ghost of the party lands at, ${at}`, r);
+}
+
+function describeWalk(from: string, r: CorpseRun): string {
   switch (r.verdict) {
     case "reachable":
       return `${from} the navmesh walks back into the door, about ${r.length}y${r.moves > 1 ? ` in at least ${r.moves} moves of at most ${MOVE_MAX}y` : " in one move"}.`;

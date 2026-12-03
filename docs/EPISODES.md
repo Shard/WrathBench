@@ -321,7 +321,8 @@ where `Map.dbc`'s is not it; the door where the finder does not decide it;
 the creature for an encounter credited by spell; skipped, extra and optional
 bosses (one an event or an unstaged item summons, or another wing's met on
 the way); the keys; a staging anchor and way out where no trigger out lands
-near the door (Stratholme's main gate); a longer clock (Blackrock Depths,
+near the door (Stratholme's main gate), or where the floor it lands on is on
+a hostile patrol (Razorfen Kraul); a longer clock (Blackrock Depths,
 six hours); and Blackrock Spire's party of five where `MapDifficulty.dbc`
 caps it at fifteen. Which bosses are on the route is coarse below 80 (every
 encounter of the wing unless an override says otherwise): no board reads a
