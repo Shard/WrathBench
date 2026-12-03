@@ -3,7 +3,8 @@
  * base/db_world/<table>.sql`): one mysqldump file a table, a `CREATE TABLE`
  * naming the columns and `INSERT INTO ... VALUES (...),(...);` statements
  * holding the rows. Enough of the dump grammar for those files and nothing
- * more: numbers, NULL and single-quoted strings with backslash escapes.
+ * more: numbers, NULL and quoted strings (single or double, as MySQL's
+ * default mode reads both) with backslash escapes.
  *
  * Offline tooling for the dungeon generator (`generate.ts`). Nothing it reads
  * is committed: the generator writes only ids, coordinates and short names.
@@ -44,7 +45,8 @@ export function tuplesOf(text: string, table: string): SqlValue[][] {
       const row: SqlValue[] = [];
       for (;;) {
         while (text[i] === " " || text[i] === "\n") i++;
-        if (text[i] === "'") {
+        if (text[i] === "'" || text[i] === '"') {
+          const q = text[i]!;
           let s = "";
           i++;
           for (;;) {
@@ -53,9 +55,9 @@ export function tuplesOf(text: string, table: string): SqlValue[][] {
               const n = text[i + 1]!;
               s += n === "n" ? "\n" : n === "r" ? "\r" : n === "t" ? "\t" : n === "0" ? "\0" : n;
               i += 2;
-            } else if (c === "'") {
-              if (text[i + 1] === "'") {
-                s += "'";
+            } else if (c === q) {
+              if (text[i + 1] === q) {
+                s += q;
                 i += 2;
               } else {
                 i++;
