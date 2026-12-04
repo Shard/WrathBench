@@ -41,8 +41,44 @@ export function judgeArrival(r: MoveAnswer, target: Point): Verdict {
   return verdict(problems);
 }
 
-/** A breath, fatigue or fire bar as `state.self.mirrorTimers` holds it. */
-export type Timer = { type?: string; typeId: number; value: number; max: number; scale: number };
+/** How far a refusal's `reachedPos` may lie from the point a live walk of the release read it at. */
+export const REACHED_TOLERANCE = 3;
+
+/**
+ * A move refused `path_incomplete` with its `reachedPos` within `tolerance`
+ * yards (3D) of `want`, and with `swim` when `swim` is asked for: where a
+ * refused line stops is the evidence, so both points are named on a miss.
+ */
+export function judgeRefusedAt(r: MoveAnswer, want: Point, o: { swim?: boolean; tolerance?: number } = {}): Verdict {
+  const tolerance = o.tolerance ?? REACHED_TOLERANCE;
+  if (r.status !== "path_incomplete") {
+    const at = r.reachedPos ?? r.position ?? r.pos;
+    return verdict([`answered ${r.status}${at ? ` at ${fmt(at)}` : ""}, want path_incomplete with reachedPos near ${fmt(want)}`]);
+  }
+  const problems: string[] = [];
+  if (o.swim === true && r.swim !== true) problems.push("refused without swim, want the refused swim line's swim: true");
+  if (!r.reachedPos) problems.push(`no reachedPos, want one near ${fmt(want)}`);
+  else {
+    const off = Math.hypot(r.reachedPos.x - want.x, r.reachedPos.y - want.y, r.reachedPos.z - want.z);
+    if (off > tolerance) problems.push(`reachedPos ${fmt(r.reachedPos)}, ${off.toFixed(1)}y from ${fmt(want)} (tolerance ${tolerance}y)`);
+  }
+  return verdict(problems);
+}
+
+/** A breath, fatigue or fire bar as `state.self.mirrorTimers` holds it, `ts` the epoch ms its `value` was stamped at. */
+export type Timer = { type?: string; typeId: number; value: number; max: number; scale: number; ts?: number };
+
+/**
+ * The breath left at `now`, in ms: the bar's `value` run on at its `scale`
+ * from its `ts`, within 0 and its max; the full 180s when there is no bar (on
+ * land, at the surface), since the server sends none until breath runs.
+ */
+export function breathLeftMs(timers: readonly Timer[], now: number, max = 180_000): number {
+  const b = timers.find((t) => t.typeId === 1);
+  if (!b) return max;
+  const run = b.ts === undefined ? 0 : Math.max(0, now - b.ts) * b.scale;
+  return Math.min(b.max, Math.max(0, b.value + run));
+}
 
 /** The breath bar running down (`SMSG_START_MIRROR_TIMER` type 1, scale -1) at the server's 180s, or why not. */
 export function judgeBreathRunning(timers: readonly Timer[], max = 180_000): Verdict {
@@ -74,6 +110,12 @@ export function judgeSwimJump(r: { ok?: boolean; status?: string; hint?: string 
 export type EnvDamage = { victimGuid: unknown; type: number; amount: number; ts: number };
 export const DAMAGE_DROWNING = 1;
 export const DAMAGE_FALLING = 2;
+
+/** No drowning tick landed: a route under the surface came out with breath to spare. */
+export function judgeNoDrowning(hits: readonly EnvDamage[]): Verdict {
+  const drown = hits.filter((h) => h.type === DAMAGE_DROWNING);
+  return verdict(drown.length > 0 ? [`${drown.length} drowning tick(s) landed (${drown.map((h) => h.amount).join(", ")}): the breath bar emptied on the way`] : []);
+}
 
 /** The fastest a swimmer goes with no speed aura: the 4.72 y/s base swim speed, with slack. */
 export const SWIM_PACE_MAX = 5.5;

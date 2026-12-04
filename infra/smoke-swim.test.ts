@@ -1,11 +1,23 @@
 /**
  * The swim smoke's Coilfang verdicts (infra/smoke/lib/swim.ts), against
  * hand-written results: what an arrival under the surface, the breath bar, a
- * swimmer's jump, a flight into water and a drowning show, and the failures a
- * module before the water change would show.
+ * swimmer's jump, a flight into water and a drowning show, where a refused
+ * line must stop, the breath left on a route, and the failures a module
+ * before the water change would show.
  */
 import { describe, expect, test } from "bun:test";
-import { judgeArrival, judgeBreathRunning, judgeDrowning, judgeFlightIntoWater, judgeNoBreath, judgeSwimJump, type EnvDamage } from "./smoke/lib/swim";
+import {
+  breathLeftMs,
+  judgeArrival,
+  judgeBreathRunning,
+  judgeDrowning,
+  judgeFlightIntoWater,
+  judgeNoBreath,
+  judgeNoDrowning,
+  judgeRefusedAt,
+  judgeSwimJump,
+  type EnvDamage,
+} from "./smoke/lib/swim";
 
 const target = { x: 606, y: 6916, z: -29 };
 
@@ -37,6 +49,31 @@ describe("judgeArrival", () => {
   });
 });
 
+describe("judgeRefusedAt", () => {
+  const tunnel = { x: 608.0, y: 6913.9, z: -31.5 };
+
+  test("a refusal at the direct line's last clear point passes, within a few yards", () => {
+    expect(judgeRefusedAt({ status: "path_incomplete", swim: true, reachedPos: { x: 607.2, y: 6914.6, z: -30.4 } }, tunnel)).toEqual({ ok: true });
+  });
+
+  test("the last leg tried, far from the line toward the request, fails naming both points", () => {
+    expect(judgeRefusedAt({ status: "path_incomplete", reachedPos: { x: 650.3, y: 6869.8, z: -15.4 } }, tunnel)).toEqual({
+      ok: false,
+      problems: ["reachedPos (650.3, 6869.8, -15.4), 63.2y from (608.0, 6913.9, -31.5) (tolerance 3y)"],
+    });
+  });
+
+  test("an arrival, or a refusal with no reachedPos or no swim where swim is asked, fails", () => {
+    const arrived = judgeRefusedAt({ status: "arrived", position: { x: 606, y: 6916, z: -48.5 } }, tunnel);
+    expect(!arrived.ok && arrived.problems).toEqual(["answered arrived at (606.0, 6916.0, -48.5), want path_incomplete with reachedPos near (608.0, 6913.9, -31.5)"]);
+    const deep = { x: 606, y: 6916, z: -29.3 };
+    const bare = judgeRefusedAt({ status: "path_incomplete", reachedPos: { x: 606, y: 6916, z: -29.1 } }, deep, { swim: true });
+    expect(!bare.ok && bare.problems).toEqual(["refused without swim, want the refused swim line's swim: true"]);
+    const none = judgeRefusedAt({ status: "path_incomplete", swim: true }, deep, { swim: true });
+    expect(!none.ok && none.problems).toEqual(["no reachedPos, want one near (606.0, 6916.0, -29.3)"]);
+  });
+});
+
 describe("the breath bar", () => {
   const breath = (scale: number, max = 180_000) => [{ type: "breath", typeId: 1, value: 170_000, max, scale }];
 
@@ -51,6 +88,22 @@ describe("the breath bar", () => {
     expect(judgeNoBreath([])).toEqual({ ok: true });
     expect(judgeNoBreath(breath(10))).toEqual({ ok: true });
     expect(judgeNoBreath(breath(-1))).toEqual({ ok: false, problems: ["a breath bar runs (170s of 180s)"] });
+  });
+});
+
+describe("breathLeftMs", () => {
+  const bar = (value: number, scale: number, ts: number) => [{ type: "breath", typeId: 1, value, max: 180_000, scale, ts }];
+
+  test("a running bar counts down from its stamp, a refilling one up, within 0 and its max", () => {
+    expect(breathLeftMs(bar(170_000, -1, 1_000), 31_000)).toBe(140_000);
+    expect(breathLeftMs(bar(170_000, -1, 1_000), 400_000)).toBe(0);
+    expect(breathLeftMs(bar(100_000, 10, 1_000), 3_000)).toBe(120_000);
+    expect(breathLeftMs(bar(100_000, 10, 1_000), 60_000)).toBe(180_000);
+  });
+
+  test("no bar is full breath; a bar stamped later than now has run none", () => {
+    expect(breathLeftMs([], 5_000)).toBe(180_000);
+    expect(breathLeftMs(bar(90_000, -1, 10_000), 5_000)).toBe(90_000);
   });
 });
 
@@ -114,5 +167,10 @@ describe("judgeDrowning", () => {
     });
     const v = judgeDrowning([tick(0), tick(5000), tick(5100, 0)], true);
     expect(!v.ok && v.problems).toEqual(["drowning ticks 5000ms apart (want about a second)", "other environmental damage: types 0"]);
+  });
+
+  test("a route under the surface with no drowning tick passes judgeNoDrowning; one tick fails it", () => {
+    expect(judgeNoDrowning([tick(0, 2)])).toEqual({ ok: true });
+    expect(judgeNoDrowning([tick(0), tick(1000, 2)])).toEqual({ ok: false, problems: ["1 drowning tick(s) landed (1118): the breath bar emptied on the way"] });
   });
 });
