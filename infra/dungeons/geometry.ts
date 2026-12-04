@@ -5,10 +5,20 @@
  * is in it, and the facing from a spot toward the trigger.
  */
 
+import type { TriggerRow } from "./sources";
+
 export type Point = { x: number; y: number; z: number };
 
 /** An area trigger's volume: a sphere, or the oriented box `Position::IsWithinBox` tests (`yaw` its orientation). */
 export type TriggerVolume = Point & { id: number; map: number } & ({ radius: number } | { box: { length: number; width: number; height: number; yaw: number } });
+
+/** An `areatrigger` row's volume: a sphere when it has a radius, else its box. */
+export function volumeOf(t: TriggerRow): TriggerVolume | null {
+  const at = { id: t.id, map: t.map, x: t.x, y: t.y, z: t.z };
+  if (t.radius > 0) return { ...at, radius: t.radius };
+  if (t.length > 0 && t.width > 0 && t.height > 0) return { ...at, box: { length: t.length, width: t.width, height: t.height, yaw: t.orientation } };
+  return null;
+}
 
 /**
  * Whether `p` is inside the trigger's volume grown by `margin` yards on every

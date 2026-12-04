@@ -286,6 +286,27 @@ describe("the audit's staging spots", () => {
     const before = auditDungeon(dungeon, { partySpots: [at(12), at(14), at(16)], position: at(12), keys: [7146] } as unknown as Scenario, sources, doorSources);
     expect(before.pastDoor).toEqual([]);
   });
+
+  test("a member whose walk into the entrance passes another portal before it is named", () => {
+    const n = nav(corridor);
+    const dungeon = { id: "test-vault", name: "The Test Vault", kind: "dungeon", size: 5, map: 900, entrance: { trigger: 1, map: 571, x: 38, y: 15, z: 101, radius: 2 }, exit: { trigger: 2, x: 0, y: 0, z: 0 }, level: 80, staged: "test-vault-door", bosses: [], end: 1, note: "" } as unknown as Dungeon;
+    const at = (x: number) => ({ map: 571, zone: 65, x, y: 15, z: 100, o: 0 });
+    const trigger = (id: number, x: number, radius: number) => ({ id, map: 571, x, y: 15, z: 100, radius, length: 0, width: 0, height: 0, orientation: 0 });
+    // Another wing's portal in the corridor at x 28, leading to another map: a member west of it walks through it first.
+    const sources = {
+      triggers: [trigger(1, 38, 2), trigger(5, 28, 1)],
+      teleports: [{ id: 1, map: 900, x: 5, y: 0, z: 0, o: 0 }, { id: 5, map: 901, x: 0, y: 0, z: 0, o: 0 }],
+      navGraph: () => n,
+      maps: new Map(),
+    } as unknown as Sources;
+    const doorSources: DoorSources = { doorsOn: () => ({ doors: [], passed: [] }), spawnsOn: () => [], spawnsOf: () => [], droppers: () => [], skipped: 0 };
+    const r = auditDungeon(dungeon, { partySpots: [at(34), at(12), at(33)], position: at(34) } as unknown as Scenario, sources, doorSources);
+    expect(r.otherPortal.map((c) => [c.spot, c.trigger])).toEqual([[1, 5]]);
+    expect(r.verdict).toBe("open route; staged where the walk in passes within 2y of another portal: member 1 (trigger 5, to the centre) of 3");
+    // A trigger into the entrance's own landing is the same way in.
+    const same = { ...sources, teleports: [{ id: 1, map: 900, x: 5, y: 0, z: 0, o: 0 }, { id: 5, map: 900, x: 5, y: 1, z: 0, o: 0 }] } as unknown as Sources;
+    expect(auditDungeon(dungeon, { partySpots: [at(34), at(12), at(33)], position: at(34) } as unknown as Scenario, same, doorSources).otherPortal).toEqual([]);
+  });
 });
 
 describe("the verdict", () => {
