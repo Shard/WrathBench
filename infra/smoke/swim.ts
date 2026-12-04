@@ -42,17 +42,60 @@
  * a FAIL line within seconds naming the account and the variable to set,
  * never a long wait and never a takeover of the other session.
  * SMOKE_CHARACTER / SMOKE_CHARACTER2 name the fixture characters.
+ *
+ * `--coilfang` is the other mode: under the surface, as a client swims it
+ * (wrath-mcp/docs/CONTRACTS.md, "Pathing", the water paragraph), at the
+ * Coilfang Reservoir in Zangarmarsh, the lake over the cavern that holds the
+ * Underbog, the Steamvault and the Slave Pens. One throwaway Human at 70 with
+ * the riding kit (`coilfang-shore`) on MODULE_ACCOUNT (default SMOKE3; never
+ * PROBE, a reference run's), deleted at the end, does in order:
+ *   1. a swim from the shore to the surface, and a jump there refused with
+ *      the way up;
+ *   2. one straight line under the surface to over the hole, the breath bar
+ *      running at 180s;
+ *   3. a dive straight down to where open water ends (z about -29, rock to a
+ *      flown line too), and a dive past it refused `path_incomplete`, `swim`;
+ *   4. up and out to the shore in one move (the recipe's), then in the three
+ *      legs that work: up the hole, under the surface to near the shore,
+ *      ashore;
+ *   5. a flight from a hover into the lake on a flying mount: the mount off,
+ *      canFly and airborne false, no fall, the leg arriving at depth;
+ *      dismount `not_mounted`; a ground move after;
+ *   6. a drowning under the hole: the breath bar empties and
+ *      SMSG_ENVIRONMENTAL_DAMAGE_LOG type 1 lands once a second to death;
+ *   7. the ghost from the graveyard to the lake, the same dive with no breath bar,
+ *      the corpse reclaimed under water, and ashore;
+ *   8. an ordinary flight over land, landed;
+ *   9. the cavern, staged at the Underbog's landing spot
+ *      (`zangarmarsh-underbog`): down to its pool, straight legs down the
+ *      tunnel to its low point and up its far side to where the cavern's
+ *      water ends, and back; then into each of the three portals and out
+ *      again (three of the account's five instances an hour; `--no-portals`
+ *      leaves them out).
+ * Each check is a PASS or FAIL line and the run goes on past a FAIL where it
+ * can. Not asserted: the way from the hole down to the cavern, which this
+ * release's lines do not find (open water ends at the rock under the hole,
+ * and the cavern's water at about z -70.7 up the tunnel), so steps 3 and 9
+ * meet from either end. About 12 minutes, 14 with the portals.
+ *
+ *   bun wb smoke swim --coilfang
+ *
  * Coordinates are harness tooling's, not an agent run's (the observation
- * contract does not apply to this script).
+ * contract does not apply to this script); the Coilfang ones were read off
+ * live walks of the release that swims under the surface.
  */
 
-import { connect, type MovePoint, type MoveResultData, type StreamEvent, type WrathClient } from "@wrathbench/sdk";
-import { SCENARIOS, SWIM_SEA_LEVEL, SWIM_SHORE, type ScenarioName } from "../fixtures/scenarios";
-import { accountFixtureName, applyScenario, characterNames, ensureFixtureCharacter, type FixtureContext } from "./lib/fixture";
+import { connect, type MovePoint, type MoveResult, type MoveResultData, type StreamEvent, type WrathClient } from "@wrathbench/sdk";
+import { COILFANG_LAKE_LEVEL, COILFANG_SHORE, SCENARIOS, SWIM_SEA_LEVEL, SWIM_SHORE, type ScenarioName } from "../fixtures/scenarios";
+import { accountFixtureName, applyScenario, characterNames, deleteFixtureCharacters, ensureFixtureCharacter, type FixtureContext } from "./lib/fixture";
 import { MODULE_SECRET } from "./lib/auth";
 import { moduleBase, moduleHealth } from "./lib/module";
+import { probeName } from "./lib/name";
+import { walkOut, walkTo } from "./lib/party";
+import { createSessionWithBackoff as loginWithBackoff, selfPosition } from "./lib/sdk";
 import { smokeToken } from "./lib/session";
 import { stampedLog } from "./lib/report";
+import { judgeArrival, judgeBreathRunning, judgeDrowning, judgeFlightIntoWater, judgeNoBreath, judgeSwimJump, type EnvDamage, type Verdict } from "./lib/swim";
 
 const BASE = moduleBase();
 const SWIMMER_ACCOUNT = process.env.MODULE_ACCOUNT ?? "PROBE";
@@ -211,6 +254,298 @@ async function walk(client: WrathClient, leg: Leg): Promise<{ data: MoveResultDa
     off();
   }
 }
+
+// ------------------------------------------------------------------ --coilfang
+
+type Pt = { x: number; y: number; z: number };
+/** The lake's surface hold (18.27 less a human's 1.57) and a point under it, over the hole. */
+const CF_SURFACE: Pt = { x: 755, y: 6835, z: 16.7 };
+const CF_OVER_HOLE: Pt = { x: 606, y: 6916, z: 14 };
+/** Where open water ends under the hole: a flown or swum line from above is refused at about z -29 (rock). */
+const CF_STOP: Pt = { x: 606, y: 6916, z: -28 };
+/** The recipe's dive point, the depth an earlier module put a flier at; under rock to this release's lines. */
+const CF_DEEP: Pt = { x: 606, y: 6916, z: -48.5 };
+/** The tunnel's cavern side, where the cavern's water (surface about z -70.7) ends going up toward the hole. */
+const CF_TUNNEL_TOP: Pt = { x: 652.4, y: 6881.3, z: -72.6 };
+/** Under the surface near the shore, the last leg's start ashore (the mesh's route over the deep lake is refused). */
+const CF_NEAR_SHORE: Pt = { x: 760, y: 6832, z: 15 };
+/** The lake's surface on the graveyard's side (the graveyard at about (248, 7085) is 380y from the hole). */
+const CF_GHOST_SURFACE: Pt = { x: 427.7, y: 6996.5, z: 16.7 };
+const CF_HOVER: Pt = { x: 606, y: 6916, z: 60 };
+const CF_INTO_LAKE: Pt = { x: 606, y: 6916, z: -30 };
+/** Over land behind the shore, and the shore again, for a flight that lands. */
+const CF_OVER_LAND: Pt = { x: 800, y: 6790, z: 50 };
+/** From the Underbog's landing spot (`zangarmarsh-underbog`) down to the cavern's pool, swimming from (685, 6841). */
+const CF_TO_POOL: Pt[] = [
+  { x: 766.2, y: 6771.4, z: -68.2 },
+  { x: 754.4, y: 6781.9, z: -61.2 },
+  { x: 742.7, y: 6792.5, z: -61.5 },
+  { x: 731.2, y: 6802.1, z: -63.5 },
+  { x: 719.7, y: 6811.8, z: -65.4 },
+  { x: 708.3, y: 6821.5, z: -67.1 },
+  { x: 696.8, y: 6831.1, z: -69.3 },
+  { x: 685.3, y: 6840.8, z: -72.3 },
+  { x: 673.8, y: 6850.4, z: -72.3 },
+];
+/** Straight legs from the pool down the tunnel to its low point and up its far side to where the water ends. */
+const CF_TUNNEL: Pt[] = [
+  { x: 669.4, y: 6854.0, z: -74.1 },
+  { x: 664.9, y: 6857.6, z: -75.9 },
+  { x: 660.5, y: 6861.3, z: -77.6 },
+  { x: 656.0, y: 6864.9, z: -79.4 },
+  { x: 652.2, y: 6868.0, z: -82.8 },
+  { x: 654.2, y: 6872.6, z: -79.4 },
+  { x: 653.3, y: 6878.2, z: -77.6 },
+  CF_TUNNEL_TOP,
+];
+/** The three instance portals in the cavern (runner/dungeons/*.json): entrance trigger centre, the map, the way out. */
+const CF_PORTALS = [
+  { name: "the Underbog", map: 546, entrance: { x: 782.879, y: 6741.94, z: -72.5406 }, exit: { x: 3.96863, y: -8.23096, z: -2.75157 } },
+  { name: "the Steamvault", map: 545, entrance: { x: 818.487, y: 6951.3, z: -80.5704 }, exit: { x: -29.3038, y: 4.54638, z: -4.30645 } },
+  { name: "the Slave Pens", map: 547, entrance: { x: 745.839, y: 7015.27, z: -72.1185 }, exit: { x: 120.382, y: -144.004, z: -0.315267 } },
+];
+const CF_GOLDEN_GRYPHON = 32235;
+/** The breath bar's 180s, the drowning ticks after it (about a fifth of max health each), and slack. */
+const DROWN_WAIT_MS = 240_000;
+
+/**
+ * The Coilfang mode: one throwaway level-70 character with the riding kit on
+ * MODULE_ACCOUNT (default SMOKE3), deleted at the end. Each check is a PASS or
+ * FAIL line and the run goes on past a FAIL where it can; any FAIL exits 1.
+ */
+async function coilfang(): Promise<number> {
+  const account = process.env.MODULE_ACCOUNT ?? "SMOKE3";
+  const character = process.env.SMOKE_CHARACTER ?? probeName("Sw");
+  const run = crypto.randomUUID();
+  const withPortals = !Bun.argv.includes("--no-portals");
+  const failed: string[] = [];
+  const check = (name: string, v: Verdict, detail = ""): boolean => {
+    if (v.ok) log(`PASS[${name}]${detail ? `: ${detail}` : ""}`);
+    else {
+      failed.push(name);
+      log(`FAIL[${name}]: ${v.problems.join("; ")}`);
+    }
+    return v.ok;
+  };
+  const ctx: FixtureContext = {
+    base: BASE,
+    account,
+    character,
+    token: smokeToken("swim", { role: "coilfang", id: run }),
+    log,
+    fail,
+    createAndLogout: async () => {
+      const c = await connect({ baseUrl: BASE, token: smokeToken("swim", { role: "coilfang", id: run, suffix: "create" }), secret: MODULE_SECRET });
+      try {
+        await loginWithBackoff(c, { account, character, log, fail });
+        await c.logout();
+      } finally {
+        c.close();
+      }
+    },
+  };
+  let c: WrathClient | undefined;
+  const env: EnvDamage[] = [];
+  const play = async (scenario: ScenarioName): Promise<WrathClient> => {
+    if (c) {
+      await c.logout().catch(() => {});
+      c.close();
+    }
+    await applyScenario(ctx, scenario);
+    const client = await connect({ baseUrl: BASE, token: smokeToken("swim", { role: "coilfang", id: run, suffix: scenario }), secret: MODULE_SECRET });
+    await loginWithBackoff(client, { account, character, log, fail });
+    const p = await selfPosition(client, fail);
+    client.events.on("SMSG_ENVIRONMENTAL_DAMAGE_LOG", (e: StreamEvent) => {
+      const d = e.data as { victimGuid?: unknown; type: number; amount: number };
+      if (String(d.victimGuid) === String(client.state.self.guid)) env.push({ victimGuid: d.victimGuid, type: d.type, amount: d.amount, ts: e.ts });
+    });
+    log(`${character} in world at ${fmt(p)} on map ${p.map} (${scenario})`);
+    await Bun.sleep(2000);
+    c = client;
+    return client;
+  };
+  const self = () => c!.state.self;
+  const at = (): Pt => self().position?.value ?? fail("no position");
+  const timers = () => self().mirrorTimers;
+  /** One moveTo, logged with its time, the z it ended at and its hint. */
+  const go = async (label: string, to: Pt, o: { fly?: boolean } = {}): Promise<MoveResult> => {
+    const t = Date.now();
+    const r = await c!.moveTo(to, { ...o, timeout: MOVE_TIMEOUT_MS });
+    const extra = !r.ok && r.reachedPos ? `, reachedPos ${fmt(r.reachedPos)}${r.swim ? " (swim)" : ""}` : "";
+    log(`  ${label}: ${fmt(to)}${o.fly ? " flown" : ""} -> ${r.status} at ${fmt(at())} in ${((Date.now() - t) / 1000).toFixed(1)}s${extra}`);
+    if (!r.ok && r.hint) log(`    hint: ${r.hint}`);
+    return r;
+  };
+  const arrive = async (name: string, label: string, to: Pt, o: { fly?: boolean } = {}): Promise<boolean> =>
+    check(name, judgeArrival(await go(label, to, o), to));
+  /** Up from under the hole and ashore in three legs (the mesh's route over the deep lake is refused as a drop). */
+  const ashore = async (name: string): Promise<boolean> =>
+    (await arrive(`${name}-up`, "up the hole", CF_OVER_HOLE)) &&
+    (await arrive(`${name}-across`, "under the surface to near the shore", CF_NEAR_SHORE)) &&
+    (await arrive(`${name}-ashore`, "ashore", COILFANG_SHORE));
+
+  const health = await moduleHealth(BASE);
+  if (health.ok !== true) {
+    log(`FAIL: module health not ok: ${JSON.stringify(health)}`);
+    return 1;
+  }
+  log(`health ok: build=${health.build ?? "?"}; ${character} on ${account}${withPortals ? "" : " (no portals)"}`);
+  try {
+    await ensureFixtureCharacter(ctx);
+    await play("coilfang-shore");
+
+    // 1. Into the lake at the surface; a swimmer's jump is refused with the way up.
+    await arrive("surface", "to the surface", CF_SURFACE);
+    const jump = await c!.jump();
+    log(`  jump while swimming -> ${JSON.stringify(jump)}`);
+    check("swim-jump", judgeSwimJump(jump));
+
+    // 2. Under the surface to over the hole: one straight line, the breath bar running.
+    const swum = Date.now();
+    await arrive("under", "under the surface to over the hole", CF_OVER_HOLE);
+    check("breath", judgeBreathRunning(timers()), `${((Date.now() - swum) / 1000).toFixed(0)}s from the surface`);
+
+    // 3. The dive: straight down to where open water ends, and a dive past it refused at the rock.
+    await arrive("dive", "dive", CF_STOP);
+    const deep = await go("dive past the rock", CF_DEEP);
+    check(
+      "dive-refused",
+      !deep.ok && deep.status === "path_incomplete" && deep.swim === true && deep.reachedPos !== undefined && deep.reachedPos.z > -40
+        ? { ok: true }
+        : { ok: false, problems: [`answered ${deep.status}${!deep.ok && deep.reachedPos ? ` at ${fmt(deep.reachedPos)}` : ""}, want path_incomplete with swim at the rock under the hole`] },
+    );
+    // Not asserted: the way on toward the cavern, which this release does not find (the PR's notes).
+    await go("toward the tunnel's cavern side (not asserted)", CF_TUNNEL_TOP);
+
+    // 6. Up and out in one move, as the recipe asks, then by the three legs that work.
+    const out = await go("up and out in one move", COILFANG_SHORE);
+    check("out-one-move", judgeArrival(out, COILFANG_SHORE));
+    if (!(out.ok && out.status === "arrived")) await ashore("out");
+
+    // 5. A flight into the lake: the mount comes off, the leg swims on, nothing falls.
+    const cast = await c!.castSpell(CF_GOLDEN_GRYPHON);
+    log(`  castSpell(${CF_GOLDEN_GRYPHON}) -> ${JSON.stringify(cast)}`);
+    await Bun.sleep(3500);
+    log(`  mounted ${String(self().mounted?.value)}, canFly ${String(self().canFly?.value)}`);
+    if (await arrive("hover", "up to a hover over the hole", CF_HOVER, { fly: true })) {
+      const hp = self().health?.value?.current ?? 0;
+      const before = env.length;
+      const flown = Date.now();
+      const r = await go("flight into the lake", CF_INTO_LAKE, { fly: true });
+      const legMs = Date.now() - flown;
+      await Bun.sleep(1500);
+      check(
+        "flight-into-water",
+        judgeFlightIntoWater({
+          result: r,
+          target: CF_INTO_LAKE,
+          mounted: self().mounted?.value,
+          canFly: self().canFly?.value,
+          airborne: self().airborne?.value,
+          damage: env.slice(before),
+          hpBefore: hp,
+          hpAfter: self().health?.value?.current,
+          legMs,
+          underWater: COILFANG_LAKE_LEVEL - CF_INTO_LAKE.z,
+        }),
+      );
+      const dm = await c!.dismount();
+      log(`  dismount -> ${JSON.stringify(dm)}`);
+      check("not-mounted", dm.status === "not_mounted" ? { ok: true } : { ok: false, problems: [`dismount answered ${dm.status}`] });
+      await arrive("after-flight", "a ground move after", CF_STOP);
+    }
+
+    // 3. Drowning, under the hole: the breath bar empties and drowning ticks once a second.
+    log("  waiting under the surface for the breath bar to empty");
+    const drownFrom = env.length;
+    const t0 = Date.now();
+    while (Date.now() - t0 < DROWN_WAIT_MS && (self().health?.value?.current ?? 1) > 0) await Bun.sleep(1000);
+    await Bun.sleep(1500);
+    const hits = env.slice(drownFrom);
+    log(`  ${hits.length} environmental hit(s): ${hits.map((h) => `type ${h.type} ${h.amount} at +${((h.ts - (hits[0]?.ts ?? h.ts)) / 1000).toFixed(1)}s`).join(", ")}; dead after ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+    check("drowning", judgeDrowning(hits, (self().health?.value?.current ?? 1) === 0));
+    if ((self().health?.value?.current ?? 1) === 0 && (await ghost())) await landFlight();
+    await cavern();
+  } catch (e) {
+    failed.push("error");
+    log(`FAIL: ${e instanceof SmokeFailed ? e.message : e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+  } finally {
+    if (c) {
+      await c.logout().catch(() => {});
+      c.close();
+    }
+    await deleteFixtureCharacters(ctx, [character]);
+  }
+  log(failed.length === 0 ? `PASS: swim --coilfang (build=${health.build ?? "?"})` : `FAIL: swim --coilfang: ${failed.join(", ")} (the module's record: bun wb inspect audit --smoke swim-coilfang --op move_swim,move_path,move_flight_leg,move_flight_water --since 1h)`);
+  return failed.length === 0 ? 0 : 1;
+
+  // 4. The ghost: back from the graveyard, the same dive with no breath bar, the corpse reclaimed, and ashore.
+  async function ghost(): Promise<boolean> {
+    const dead = at();
+    const rp = await c!.repop();
+    log(`  repop -> ${JSON.stringify(rp)}`);
+    await waitUntil(() => self().ghost?.value === true && Math.hypot(at().x - dead.x, at().y - dead.y) > 20, 15_000);
+    log(`  a ghost at ${fmt(at())}; corpse ${JSON.stringify(self().corpse?.value)}`);
+    if (!(await arrive("ghost-back", "a ghost from the graveyard to the lake's surface", CF_GHOST_SURFACE))) return false;
+    await arrive("ghost-under", "a ghost under the surface to over the hole", CF_OVER_HOLE);
+    await arrive("ghost-dive", "a ghost's dive", CF_STOP);
+    check("ghost-no-breath", judgeNoBreath(timers()));
+    const rc = await c!.reclaimCorpse(undefined, { timeout: 90_000 });
+    log(`  reclaimCorpse -> ${JSON.stringify(rc)}`);
+    if (!check("reclaim", rc.ok ? { ok: true } : { ok: false, problems: [`reclaimCorpse answered ${rc.status}`] })) return false;
+    await Bun.sleep(2000);
+    check("alive-breath", judgeBreathRunning(timers()));
+    return ashore("revived");
+  }
+
+  // 7. An ordinary flight over land, and its landing.
+  async function landFlight(): Promise<void> {
+    await c!.castSpell(CF_GOLDEN_GRYPHON);
+    await Bun.sleep(3500);
+    if (await arrive("land-flight", "a flight over land", CF_OVER_LAND, { fly: true })) {
+      await arrive("land-landing", "a flight down onto the shore", COILFANG_SHORE, { fly: true });
+      log(`  airborne ${String(self().airborne?.value)}, mounted ${String(self().mounted?.value)}`);
+      check("landed", self().airborne?.value === false ? { ok: true } : { ok: false, problems: ["still airborne after a flight to a ground point"] });
+      const dm = await c!.dismount();
+      log(`  dismount -> ${JSON.stringify(dm)}`);
+    }
+  }
+
+  // 2. The cavern: from the Underbog's landing spot down to the pool, the tunnel to its low point and up its far
+  // side, and back; then through each portal and out again.
+  async function cavern(): Promise<void> {
+    await play("zangarmarsh-underbog");
+    for (const [i, p] of CF_TO_POOL.entries()) {
+      const r = await go(`to the pool, ${i + 1}`, p);
+      if (!r.ok) return void check("cavern-pool", judgeArrival(r, p));
+    }
+    for (const [i, p] of CF_TUNNEL.entries()) if (!(await arrive(`tunnel-${i + 1}`, `tunnel leg ${i + 1}`, p))) return;
+    log(`  breath at the tunnel's top: ${JSON.stringify(timers())}`);
+    for (const p of [...CF_TUNNEL].reverse().slice(1)) await go("back down the tunnel", p);
+    for (const p of [...CF_TO_POOL].reverse()) await go("back to the landing", p);
+    if (!withPortals) return;
+    for (const portal of CF_PORTALS) {
+      const r = await walkTo(c!, portal.entrance, (s) => log(`  ${s}`), 4);
+      const into = r.ok && r.status === "transferred" && r.to.map === portal.map;
+      if (!check(`portal-${portal.map}`, into ? { ok: true } : { ok: false, problems: [`the walk into ${portal.name} ended ${r.status}`] }, `into ${portal.name}`)) continue;
+      await Bun.sleep(2000);
+      const o = await walkOut(c!, portal.exit, (s) => log(`  ${s}`));
+      check(`portal-${portal.map}-out`, o.ok && o.status === "transferred" && o.to.map === 530 ? { ok: true } : { ok: false, problems: [`the walk out of ${portal.name} ended ${o.status}`] });
+      await Bun.sleep(2000);
+    }
+  }
+}
+
+async function waitUntil(pred: () => boolean, ms: number): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (!pred()) {
+    if (Date.now() > deadline) return false;
+    await Bun.sleep(250);
+  }
+  return true;
+}
+
+if (Bun.argv.slice(2).includes("--coilfang")) process.exit(await coilfang());
 
 const health0 = await moduleHealth(BASE);
 if (health0.ok !== true) {
