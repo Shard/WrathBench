@@ -34,10 +34,10 @@ describe("judgeArrival", () => {
   });
 
   test("a refused swim line fails with where it is clear", () => {
-    const r = { status: "path_incomplete", swim: true, reachedPos: { x: 606, y: 6916, z: -29.3 }, position: { x: 606, y: 6916, z: 14 } };
+    const r = { status: "path_incomplete", swim: true, reachedPos: { x: 606, y: 6916, z: -31.4 }, position: { x: 606, y: 6916, z: 14 } };
     expect(judgeArrival(r, { ...target, z: -48.5 })).toEqual({
       ok: false,
-      problems: ["answered path_incomplete (a refused swim line, clear as far as (606.0, 6916.0, -29.3)), want arrived at (606.0, 6916.0, -48.5)"],
+      problems: ["answered path_incomplete (a refused swim line, clear as far as (606.0, 6916.0, -31.4)), want arrived at (606.0, 6916.0, -48.5)"],
     });
   });
 
@@ -50,27 +50,28 @@ describe("judgeArrival", () => {
 });
 
 describe("judgeRefusedAt", () => {
-  const tunnel = { x: 608.0, y: 6913.9, z: -31.5 };
+  // The smoke's points (CF_TUNNEL_REFUSED, CF_DEEP_REFUSED), read off a live run.
+  const tunnel = { x: 613.3, y: 6910.5, z: -35.0 };
 
   test("a refusal at the direct line's last clear point passes, within a few yards", () => {
-    expect(judgeRefusedAt({ status: "path_incomplete", swim: true, reachedPos: { x: 607.2, y: 6914.6, z: -30.4 } }, tunnel)).toEqual({ ok: true });
+    expect(judgeRefusedAt({ status: "path_incomplete", swim: true, reachedPos: { x: 612.8, y: 6910.9, z: -34.4 } }, tunnel)).toEqual({ ok: true });
   });
 
   test("the last leg tried, far from the line toward the request, fails naming both points", () => {
     expect(judgeRefusedAt({ status: "path_incomplete", reachedPos: { x: 650.3, y: 6869.8, z: -15.4 } }, tunnel)).toEqual({
       ok: false,
-      problems: ["reachedPos (650.3, 6869.8, -15.4), 63.2y from (608.0, 6913.9, -31.5) (tolerance 3y)"],
+      problems: ["reachedPos (650.3, 6869.8, -15.4), 58.4y from (613.3, 6910.5, -35.0) (tolerance 3y)"],
     });
   });
 
   test("an arrival, or a refusal with no reachedPos or no swim where swim is asked, fails", () => {
     const arrived = judgeRefusedAt({ status: "arrived", position: { x: 606, y: 6916, z: -48.5 } }, tunnel);
-    expect(!arrived.ok && arrived.problems).toEqual(["answered arrived at (606.0, 6916.0, -48.5), want path_incomplete with reachedPos near (608.0, 6913.9, -31.5)"]);
-    const deep = { x: 606, y: 6916, z: -29.3 };
-    const bare = judgeRefusedAt({ status: "path_incomplete", reachedPos: { x: 606, y: 6916, z: -29.1 } }, deep, { swim: true });
+    expect(!arrived.ok && arrived.problems).toEqual(["answered arrived at (606.0, 6916.0, -48.5), want path_incomplete with reachedPos near (613.3, 6910.5, -35.0)"]);
+    const deep = { x: 606, y: 6916, z: -31.4 };
+    const bare = judgeRefusedAt({ status: "path_incomplete", reachedPos: { x: 606, y: 6916, z: -31.2 } }, deep, { swim: true });
     expect(!bare.ok && bare.problems).toEqual(["refused without swim, want the refused swim line's swim: true"]);
     const none = judgeRefusedAt({ status: "path_incomplete", swim: true }, deep, { swim: true });
-    expect(!none.ok && none.problems).toEqual(["no reachedPos, want one near (606.0, 6916.0, -29.3)"]);
+    expect(!none.ok && none.problems).toEqual(["no reachedPos, want one near (606.0, 6916.0, -31.4)"]);
   });
 });
 
