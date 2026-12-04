@@ -1445,7 +1445,11 @@ only. For a single character:
 a wake that carries a death says `last death: killed by <last hitter>, took
 N in the 10s before: …`, from a latch the child keeps apart from the snippet
 delta's drain (`SnippetDeltaRecorder.takeDeath`, `SandboxHost.deathCause`)
-and worded by the same `damageTaken`; and a block no HUD rides with (a
+and worded by the same `damageTaken`. The world's damage to the character
+(`SMSG_ENVIRONMENTAL_DAMAGE_LOG`, another's ignored) counts in that window
+only, named by its kind (fatigue, drowning, falling, lava, slime, fire), so a
+drowning reads `last death: killed by drowning, took 920 in the 10s before:
+drowning 920 (drowning ×5)`; and a block no HUD rides with (a
 `yield` result on claude-code and codex, `hud: false`) says
 `character: ghost, died 5m10s ago` (or dead) and the HUD's own durability
 line when worn gear is broken or low. A ghost's line, there and on the HUD,

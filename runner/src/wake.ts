@@ -1526,8 +1526,8 @@ const LEVEL_RANK: Readonly<Record<DurabilityLevel, number>> = { ok: 0, low: 1, b
 /**
  * One character's line under a fan-out wake's `deaths:`: "Alfa: killed by
  * Defias Miner, took 355 in the 10s before: Defias Miner 260 (melee ×3), …",
- * "Alfa: no hit in the 10s before" (a fall, a drowning), or "Alfa: cause not
- * seen" when its seat latched none for this death. Cut at
+ * "Alfa: no hit in the 10s before" (nothing landed in the window), or
+ * "Alfa: cause not seen" when its seat latched none for this death. Cut at
  * `FANOUT_DEATH_LINE_CHARS`. Pure.
  */
 function fanoutDeathLine(character: string, cause: DeathCause | null): string {
@@ -1579,8 +1579,9 @@ const DEATH_LINE_CHARS = 240;
 /**
  * "last death: killed by Defias Miner, took 355 in the 10s before: Defias
  * Miner 260 (melee ×3), …", the damage in the snippet delta's
- * own words (`damageTaken`), or undefined when no hit landed in the window
- * (a fall, a drowning). Pure.
+ * own words (`damageTaken`), the world's named by its kind ("killed by
+ * drowning, took 920 in the 10s before: drowning 920 (drowning ×5)"), or
+ * undefined when nothing landed in the window. Pure.
  */
 export function deathLine(cause: DeathCause): string | undefined {
   const taken = damageTaken(cause.damage);

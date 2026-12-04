@@ -33,6 +33,7 @@ import {
 } from "../src/sandbox/snippet-delta";
 import { Scratchpad } from "@wrathbench/mcp";
 import { callTool, renderActionHints, type ToolContext } from "../src/tools";
+import { deathLine } from "../src/wake";
 import { tempDirs } from "./fixtures/temp-dirs";
 
 const tempDir = tempDirs();
@@ -105,6 +106,9 @@ const swing = (attackerGuid: string, damage: number, miss = false) => ({
   miss,
   crit: false,
 });
+
+/** `SMSG_ENVIRONMENTAL_DAMAGE_LOG`: `type` 1 drowning, 2 falling, 3 lava; broadcast to everyone in range. */
+const environment = (type: number, amount: number, victimGuid = ME) => ({ victimGuid, type, amount, resist: 0, absorb: 0 });
 
 /** The party in view, all healthy, read once so every member is seeded. */
 function seededParty() {
@@ -453,6 +457,63 @@ describe("a death's cause, latched apart from the drain", () => {
     // A fall: no hit, and the latch from the first death never taken.
     t.die(60_000);
     expect(t.rec.takeDeath()).toEqual({ ts: t.w.ts, damage: [] });
+  });
+
+  test("a drowning is the world's damage, named by its kind, and stays out of the drain", () => {
+    const t = dying();
+    for (let i = 0; i < 5; i++) t.feed("SMSG_ENVIRONMENTAL_DAMAGE_LOG", environment(1, 184), 2_000);
+    t.die(100);
+    const cause = t.rec.takeDeath()!;
+    expect(cause).toEqual({ ts: t.w.ts, killer: "drowning", damage: [{ name: "drowning", total: 920, hits: [{ what: "drowning", count: 5, total: 920 }] }] });
+    expect(deathLine(cause)).toBe("last death: killed by drowning, took 920 in the 10s before: drowning 920 (drowning ×5)");
+    // The snippet delta's damage is the units that hit us: nothing changes there.
+    expect(t.rec.drain().damage).toEqual([]);
+  });
+
+  test("a fall is named as one; a type past the known kinds is the environment; a fully absorbed tick is nothing", () => {
+    const t = dying();
+    t.feed("SMSG_ENVIRONMENTAL_DAMAGE_LOG", environment(3, 0), 1_000);
+    t.feed("SMSG_ENVIRONMENTAL_DAMAGE_LOG", environment(2, 1350), 1_000);
+    t.die(50);
+    expect(deathLine(t.rec.takeDeath()!)).toBe("last death: killed by falling, took 1350 in the 10s before: falling 1350 (falling)");
+    t.w.health = 300;
+    t.feed("SMSG_UPDATE_OBJECT", {}, 60_000);
+    t.feed("SMSG_ENVIRONMENTAL_DAMAGE_LOG", environment(9, 300), 1_000);
+    t.die(50);
+    expect(deathLine(t.rec.takeDeath()!)).toBe("last death: killed by the environment, took 300 in the 10s before: the environment 300 (the environment)");
+  });
+
+  test("another's environmental damage is not ours", () => {
+    const t = dying();
+    for (let i = 0; i < 3; i++) t.feed("SMSG_ENVIRONMENTAL_DAMAGE_LOG", environment(1, 184, TANK), 2_000);
+    t.die(100);
+    const cause = t.rec.takeDeath()!;
+    expect(cause).toEqual({ ts: t.w.ts, damage: [] });
+    expect(deathLine(cause)).toBeUndefined();
+  });
+
+  test("units and the world in one window: the last hit names the killer, either way", () => {
+    const t = dying();
+    t.feed("SMSG_ATTACKERSTATEUPDATE", swing("98", 40), 1_000);
+    t.feed("SMSG_ATTACKERSTATEUPDATE", swing("98", 40), 1_000);
+    t.feed("SMSG_ENVIRONMENTAL_DAMAGE_LOG", environment(1, 150), 1_000);
+    t.feed("SMSG_ENVIRONMENTAL_DAMAGE_LOG", environment(1, 150), 2_000);
+    t.die(100);
+    expect(deathLine(t.rec.takeDeath()!)).toBe(
+      "last death: killed by drowning, took 380 in the 10s before: drowning 300 (drowning ×2), Defias Miner 80 (melee ×2)",
+    );
+    // Back to life, then lava and a Fireball: the unit's last hit names the killer, in the line's usual grammar.
+    t.w.health = 300;
+    t.feed("SMSG_UPDATE_OBJECT", {}, 60_000);
+    t.feed("SMSG_ENVIRONMENTAL_DAMAGE_LOG", environment(3, 200), 1_000);
+    t.feed("SMSG_SPELLNONMELEEDAMAGELOG", spell("99", "Fireball", 120), 1_000);
+    t.die(100);
+    expect(deathLine(t.rec.takeDeath()!)).toBe("last death: killed by Defias Evoker, took 320 in the 10s before: lava 200 (lava), Defias Evoker 120 (Fireball)");
+    // The drain holds the units' hits only.
+    expect(t.rec.drain().damage).toEqual([
+      { name: "Defias Miner", total: 80, hits: [{ what: "melee", count: 2, total: 80 }] },
+      { name: "Defias Evoker", total: 120, hits: [{ what: "Fireball", count: 1, total: 120 }] },
+    ]);
   });
 
   test("through the real child: the host's death cause is the latch, and the snippet delta still has its damage", async () => {

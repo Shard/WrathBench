@@ -25,7 +25,10 @@
  * The same recorder latches a death's cause apart from the drain: the
  * damage to us in the `DEATH_WINDOW_MS` before our health read zero and who
  * landed the last hit (`takeDeath`), for the program loop's death wake
- * (`wake.ts`), worded by the same `damageTaken`.
+ * (`wake.ts`), worded by the same `damageTaken`. The world's own damage
+ * (`SMSG_ENVIRONMENTAL_DAMAGE_LOG`: drowning, a fall, lava) counts there too,
+ * named by its kind, so a drowning is told as one; it stays out of the drain,
+ * whose words are the units that hit us.
  *
  * Every reading is one the HUD already makes off the cache (a party member
  * through `memberState`, chat through `formatChatLine`, a quest through
@@ -63,12 +66,18 @@ export const SNIPPET_DELTA_HEADER = "--- since your last snippet ---";
 export const DEATH_WINDOW_MS = 10_000;
 /** Hits to us kept for a death's window, at most: a bound, never reached by one fight's ten seconds. */
 const DEATH_HITS_KEPT = 200;
+/**
+ * `SMSG_ENVIRONMENTAL_DAMAGE_LOG`'s `type`, as a death's source: the core's
+ * `EnviromentalDamage` order (a fall into the void is sent as a fall). A type
+ * past it is "the environment".
+ */
+const ENVIRONMENT_SOURCES = ["fatigue", "drowning", "falling", "lava", "slime", "fire"] as const;
 
 /** The damage taken before the last death, latched as it happened (`SnippetDeltaRecorder.takeDeath`). JSON-safe. */
 export interface DeathCause {
   /** The event time of the death, as the session record's `death` row has it. */
   ts: number;
-  /** The source of the last hit before the death, by name; absent when no hit landed in the window. */
+  /** The source of the last hit before the death, by name (a unit's, or the world's kind of damage: "drowning"); absent when no hit landed in the window. */
   killer?: string;
   /** Damage to us in the `DEATH_WINDOW_MS` before it, by source, as a snippet delta carries it. */
   damage: SnippetDelta["damage"];
@@ -182,6 +191,7 @@ export class SnippetDeltaRecorder {
     if (event.opcode === "SMSG_MESSAGECHAT") this.chatLine(event.data);
     else if (event.opcode === "SMSG_SPELLNONMELEEDAMAGELOG") this.spellHit(event.data);
     else if (event.opcode === "SMSG_ATTACKERSTATEUPDATE") this.swing(event.data);
+    else if (event.opcode === "SMSG_ENVIRONMENTAL_DAMAGE_LOG") this.environment(event.data);
     this.readDeath();
     this.readMembers(event.seq);
   }
@@ -312,15 +322,32 @@ export class SnippetDeltaRecorder {
     this.took(d.attackerGuid, "melee", d.damage);
   }
 
+  /**
+   * The world's damage to us, for a death's window only: the core broadcasts
+   * it to everyone in range, so another's is not ours. `amount` is what landed,
+   * after any absorb.
+   */
+  private environment(data: unknown): void {
+    const d = (data ?? {}) as { victimGuid?: unknown; type?: unknown; amount?: unknown };
+    const me = this.state.selfGuid();
+    if (me === undefined || d.victimGuid !== me || typeof d.amount !== "number" || d.amount <= 0) return;
+    const name = (typeof d.type === "number" ? ENVIRONMENT_SOURCES[d.type] : undefined) ?? "the environment";
+    this.remember(name, name, d.amount);
+  }
+
+  /** A hit to us, kept for a death's window. */
+  private remember(name: string, what: string, amount: number): void {
+    if (amount <= 0) return;
+    this.recent.push({ ts: this.at, name, what, amount });
+    const from = this.at - DEATH_WINDOW_MS;
+    let drop = 0;
+    while (drop < this.recent.length && (this.recent[drop]!.ts < from || this.recent.length - drop > DEATH_HITS_KEPT)) drop++;
+    if (drop > 0) this.recent.splice(0, drop);
+  }
+
   private took(source: string, what: string, amount: number): void {
     const name = this.state.nameOf(source) ?? "an unnamed unit";
-    if (amount > 0) {
-      this.recent.push({ ts: this.at, name, what, amount });
-      const from = this.at - DEATH_WINDOW_MS;
-      let drop = 0;
-      while (drop < this.recent.length && (this.recent[drop]!.ts < from || this.recent.length - drop > DEATH_HITS_KEPT)) drop++;
-      if (drop > 0) this.recent.splice(0, drop);
-    }
+    this.remember(name, what, amount);
     let d = this.damage.get(name);
     if (d === undefined) {
       if (this.damage.size >= SNIPPET_DELTA.TRACKED_SOURCES) {
