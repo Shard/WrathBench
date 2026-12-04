@@ -20,14 +20,17 @@
  *      use at the door, which opens it; the time it stands open is logged;
  *   4. where a lever opens the door, a member beside it pulls it (a button
  *      with no lock, the plain use it always was): the door opens;
- *   5. with `--enter`, the door opened once more (key or lever) and every
- *      member's one move of the entrance trigger's centre, at once, as
- *      party-entry moves: who is transferred and who stops at the door. A
- *      member still stopped is tried once more after another opening. This
- *      is the one step that counts toward the core's instances an hour.
+ *   5. with `--enter`, first as staged, the door shut: every member but the
+ *      key's carrier makes party-entry's one move of the entrance trigger's
+ *      centre at once, and a member past the door stops at it, named, with
+ *      nothing moved. Then, while anyone is outside, they wait at the door,
+ *      it is opened (the key while its carrier is outside, else the lever)
+ *      and they move, up to three times. This is the one step that counts
+ *      toward the core's instances an hour (five per account).
  *
  * The hand mode (`--hand`) is one fixture character on MODULE_ACCOUNT
- * (default SMOKE4) at `dustwallow-lair`, level 80: a door whose lock an open
+ * (default SMOKE3; SMOKE4 holds the realm's ten-character cap) at
+ * `dustwallow-lair`, level 80: a door whose lock an open
  * hand works, unflagged (gameobject entry 177928, lock 81), opens to a plain
  * `interact`, the door's state changing.
  *
@@ -319,7 +322,7 @@ async function partyMode(): Promise<void> {
 // ------------------------------------------------------------------ the hand mode
 
 async function handMode(): Promise<void> {
-  const account = process.env.MODULE_ACCOUNT ?? "SMOKE4";
+  const account = process.env.MODULE_ACCOUNT ?? "SMOKE3";
   const character = process.env.SMOKE_CHARACTER ?? accountFixtureName("Lock", account);
   const run = crypto.randomUUID();
   const ctx: FixtureContext = {
