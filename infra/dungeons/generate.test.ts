@@ -252,6 +252,38 @@ describe("the derivation", () => {
     expect(d.campaign.objective).toContain(", about 60 yards from the portal into the Test Vault");
   });
 
+  test("another portal on a member's walk in: no spot stands where its walk into the door passes within 2y of one", () => {
+    // Another wing's portal between the landing (20, 0) and the door (0, 0): with no navmesh the walk is the straight
+    // line, and the nearest spots' lines pass through it.
+    const OTHER = { id: 13, map: 571, x: 10, y: 3, z: 100.5, radius: 2, length: 0, width: 0, height: 0, orientation: 0 };
+    const base = sources();
+    const s = sources({ triggers: [...base.triggers, OTHER], teleports: [...base.teleports, { id: 13, map: 901, x: 0, y: 0, z: 0, o: 0 }] });
+    const before = derive(OVERRIDE, sources(), HOMEBINDS).scenario.partySpots!;
+    const d = derive(OVERRIDE, s, HOMEBINDS);
+    const spots = d.scenario.partySpots!;
+    expect(spots).toHaveLength(5);
+    expect(spots).not.toEqual(before);
+    // Every spot's straight walk to the door's centre keeps 2y off the other portal's sphere.
+    for (const p of spots) {
+      const t = Math.max(0, Math.min(1, ((OTHER.x - p.x) * -p.x + (OTHER.y - p.y) * -p.y) / (p.x * p.x + p.y * p.y)));
+      expect(Math.hypot(p.x + (0 - p.x) * t - OTHER.x, p.y + (0 - p.y) * t - OTHER.y, p.z - OTHER.z)).toBeGreaterThan(OTHER.radius + 2);
+    }
+    // The spots kept are the ones that already stood clear, nearest the landing first; the rest are the next candidates.
+    for (const p of before) {
+      const t = Math.max(0, Math.min(1, ((OTHER.x - p.x) * -p.x + (OTHER.y - p.y) * -p.y) / (p.x * p.x + p.y * p.y)));
+      const clear = Math.hypot(p.x * (1 - t) - OTHER.x, p.y * (1 - t) - OTHER.y, p.z - OTHER.z) > OTHER.radius + 2;
+      expect(spots.some((q) => q.x === p.x && q.y === p.y)).toBe(clear);
+    }
+    expect(d.dungeon.note).toContain("passes within 2y of no other portal before it enters (infra/dungeons/portals.ts): the walk in from floor nearer the landing passes trigger 13, which leads elsewhere.");
+    // A second trigger into the door's own landing is the same way in: it moves no spot.
+    const same = sources({ triggers: [...base.triggers, OTHER], teleports: [...base.teleports, { id: 13, map: 900, x: 6, y: 1, z: 0, o: 0 }] });
+    expect(derive({ ...OVERRIDE, entrance: { trigger: 10, why: "the test's door" } }, same, HOMEBINDS).scenario.partySpots).toEqual(before);
+    // The overrides can accept the door as it is, and the note says why.
+    const accepted = derive({ ...OVERRIDE, portals: "the test accepts it" }, s, HOMEBINDS);
+    expect(accepted.scenario.partySpots).toEqual(before);
+    expect(accepted.dungeon.note).toContain("clear of the other portals near it, by the overrides: the test accepts it.");
+  });
+
   test("a DeriveError names the instance", () => {
     const run = () => derive(OVERRIDE, sources({ accessReqs: [{ access: 5, type: 0, id: 1, faction: 2, leaderOnly: 0 }] }), HOMEBINDS);
     expect(run).toThrow(DeriveError);

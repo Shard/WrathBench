@@ -275,7 +275,15 @@ staged past a door the party has to open on its way to the portal, nor in a
 room behind one off the way. Where the floor round the landing and under
 the entrance holds too few spots on that side, they stand round the walk in
 ten yards before the first such door, and past 40 yards from the portal the
-override names the distance the objective words. The bosses are the normal mode's encounters in `DungeonEncounter.dbc`
+override names the distance the objective words. Where several portals stand
+close together (the Scarlet Monastery's four wings in one hall), a member's
+walk into its own can pass through another's, and the module fires the first
+volume the walk stands in, taking the member into the wrong instance
+(`infra/dungeons/portals.ts`): no spot stands where that walk, the module's
+own route for the move of the portal's centre and of the centre the
+objective rounds, passes within two yards of a trigger that leads anywhere
+else before it enters. The door audit names a staged member whose walk does.
+The bosses are the normal mode's encounters in `DungeonEncounter.dbc`
 order, each named by the creature `instance_encounters` credits.
 
 What the tables cannot say lives in the overrides file, each with its

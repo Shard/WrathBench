@@ -309,6 +309,8 @@ function main(argv: readonly string[]): number {
     if (d.hostile) console.log(`  ! ${d.hostile}`);
     const doors = OVERRIDES.find((o) => o.id === d.dungeon.id)?.doors;
     if (doors) console.log(`  doors accepted: the spots are placed without the approach's side of the shut doors (${doors})`);
+    const portals = OVERRIDES.find((o) => o.id === d.dungeon.id)?.portals;
+    if (portals) console.log(`  portals accepted: the spots are placed without holding the walk in clear of the other portals (${portals})`);
     if (d.corpse) console.log(`  corpse run: ${typeof d.corpse === "string" ? `not judged: ${d.corpse}` : describeCorpseRun(d.corpse.graveyard, d.dungeon.entrance, d.corpse.run, d.corpse.who)}`);
   }
   // The entry and hostile checks over what is now the registry: the derived entries as derived, every other as on disk.

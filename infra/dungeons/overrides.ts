@@ -79,6 +79,11 @@ export type DungeonOverride = {
    */
   doors?: string;
   /**
+   * Why the staging spots may stand where a member's walk into the portal passes another portal near it
+   * (`portals.ts`): the generator then places them without that check, and lists the entry as accepted.
+   */
+  portals?: string;
+  /**
    * Where the spots stand and how the party walks out, where no trigger out of
    * the instance lands near its door, or where the floor round its landing
    * and under the door holds no spot clear of hostile creatures but another
@@ -137,6 +142,10 @@ export const HOMEBINDS: Readonly<Record<number, Homebind>> = {
  */
 const SM_HALL_PATROL =
   "the monastery's hall, on the approach's side of the Armory Door (101851), is in reach of the courtyard's Scarlet Sentry patrol and a Scarlet Disciple at 30 and 35 (the hall's first spots lost members while staged) and holds four spots clear of them beside the Graveyard's portal and one beside the Library's and the Armory's, so the floor clear of them is past the Armory Door";
+
+/** Why a probe runs again where another portal on a member's walk in (`portals.ts`) moved its spots. */
+const CLEAR_OF_OTHER_PORTALS =
+  "no member is staged where its walk into the portal passes another portal near it, as one of the previous version's members was, whose walk in passed through another wing's portal and took it into that wing";
 
 /** Why a probe runs again where the approach (`derive.ts`) moved its spots. */
 const STAGED_BEFORE_THE_DOOR =
@@ -362,7 +371,8 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "tirisfal-cathedral",
     place: "in Tirisfal Glades",
     from: "Tirisfal Glades",
-    version: { version: 2, why: STAGED_BEFORE_THE_DOOR },
+    distance: "about 15 to 40 yards",
+    version: { version: 3, why: CLEAR_OF_OTHER_PORTALS },
     keys: [{ item: 7146, why: "the Chapel Door inside (104591) and the Cathedral Door outside (101850, between the spots and the portal) are locked to The Scarlet Key or lockpicking 175, as a player who has been there holds it" }],
     notes: ["High Inquisitor Whitemane's door (104600) opens when Scarlet Commander Mograine falls (smart_scripts on Whitemane, data 0 1); she then joins and raises him."],
   },

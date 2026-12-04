@@ -15,7 +15,9 @@
  * spawn (`creature`, the normal phase); outside, on the entrance's map, from
  * every staging spot to the entrance trigger (a member staged off the
  * approach's side of a shut door near it is named, `doors.ts` `approachOf`:
- * past one the party opens on its way in, or behind one off the way), and from the graveyard a
+ * past one the party opens on its way in, or behind one off the way; and a
+ * member whose walk into the entrance passes another portal before it, which
+ * would take it elsewhere, `portals.ts`), and from the graveyard a
  * ghost of the party lands at (`corpse-run.ts`'s rule) back to it. A boss
  * with no spawn row (a script summons it) or none on the mesh is said so,
  * never judged. An outdoor route is searched only within its bounding box
@@ -45,6 +47,7 @@ import { DISABLE_GO_LOS, DoorGraph, GO_TYPE_BUTTON, GO_TYPE_DOOR, approachOf, cl
 import type { Point, TriggerVolume } from "./geometry";
 import type { NavGraph } from "./navgraph";
 import { OVERRIDES } from "./overrides";
+import { crossedPortal, moduleWalk, otherPortals, PORTAL_MARGIN } from "./portals";
 import { loadSources, type Sources } from "./sources";
 import { loadSpawns } from "./spawns";
 import { readTable, type SqlRow } from "./sql";
@@ -233,6 +236,12 @@ export type DungeonReport = {
    * spots whose walk into the entrance crosses a shut door.
    */
   pastDoor: number[];
+  /**
+   * The staging spots whose walk into the entrance (the module's route for a plain move of its centre, and of the
+   * centre rounded, where the drop guard is compiled; else the straight line) passes within `PORTAL_MARGIN` of another
+   * portal before it enters (`portals.ts`): the module fires that one first, and the member is taken elsewhere.
+   */
+  otherPortal: { spot: number; trigger: number; target: "centre" | "rounded centre"; at: Point }[];
   /** The doors that ask a key or lockpicking the party has not got, the keys found inside counted; `openers` the scripts that also open one. */
   needs: { guid: number; entry: number; keys: number[]; lockpick: number | null; openers: string[] }[];
 };
@@ -294,8 +303,13 @@ export function auditDungeon(d: Dungeon, scenario: Scenario, s: Sources, ds: Doo
   // state, so one member can stand the far side of a shut door from the rest.
   const spots = scenario.partySpots ?? [scenario.position];
   const pastDoor: number[] = [];
+  const others = otherPortals(s.triggers ?? [], s.teleports, door);
+  const walk = moduleWalk(outside, s.routeGuard?.(door.map));
+  const otherPortal: DungeonReport["otherPortal"] = [];
   for (const [i, spot] of spots.entries()) {
     if (spot.map !== door.map) continue;
+    const crossing = crossedPortal(spot, door, others, walk);
+    if (crossing) otherPortal.push({ spot: i, ...crossing });
     const route = outdoor(outside, outdoorDoors, spot, door, margin).route(spot, goal);
     routes.push({ what: spots.length > 1 ? `staging spot ${i} to the entrance` : "staging spot to the entrance", map: door.map, box: margin, route });
     if (approach && typeof approach !== "string" ? !approach.side(spot) : route.verdict === "path" && route.crossed.length) pastDoor.push(i);
@@ -330,15 +344,19 @@ export function auditDungeon(d: Dungeon, scenario: Scenario, s: Sources, ds: Doo
   const foundText = found.length ? ` (${found.map((f) => `${f.item} ${f.by === "loot" ? "drops from" : "is picked from the pocket of"} creature ${f.entry}`).join("; ")})` : "";
   const ghostText = ghost.length ? `; walking back, a ghost passes but a member alive must open ${ghost.map((x) => `${x.spawn.entry} (${x.cls.how === "key" ? x.cls.why.replace(/^lock \d+: /, "") : x.cls.how})`).join(", ")}` : "";
   const pastText = pastDoor.length ? `; staged off the approach's side of a shut door: member${pastDoor.length > 1 ? "s" : ""} ${pastDoor.join(", ")} of ${spots.length}` : "";
+  const portalText = otherPortal.length
+    ? `; staged where the walk in passes within ${PORTAL_MARGIN}y of another portal: ${otherPortal.map((c) => `member ${c.spot} (trigger ${c.trigger}, to the ${c.target})`).join(", ")} of ${spots.length}`
+    : "";
   return {
     id: d.id,
     map: d.map,
     keys,
     routes,
     found,
-    verdict: `${v.verdict}${foundText}${pastText}${ghostText}`,
+    verdict: `${v.verdict}${foundText}${pastText}${portalText}${ghostText}`,
     ghost: ghost.map((x) => ({ guid: x.spawn.guid, entry: x.spawn.entry, how: x.cls.how })),
     pastDoor,
+    otherPortal,
     needs: v.needs.map((n) => ({ guid: n.door.spawn.guid, entry: n.door.spawn.entry, keys: n.keys, lockpick: n.lockpick, openers: n.door.cls.openers })),
   };
 }
@@ -424,9 +442,10 @@ function main(argv: readonly string[]): number {
   const orScript = by((r) => r.needs.length > 0 && r.needs.every((n) => n.openers.length > 0));
   const ghost = by((r) => r.ghost.length > 0);
   const past = by((r) => r.pastDoor.length > 0);
+  const portal = by((r) => r.otherPortal.length > 0);
   const list = (ids: string[]) => (ids.length ? ` (${ids.join(", ")})` : "");
   console.log(
-    `door audit: ${reports.length} entries; ${by((r) => r.verdict === "open route").length} open; ${needs.length} need a key or lockpicking the party lacks${list(needs)}; ${orScript.length} need one or the script that also opens the door${list(orScript)}; ${past.length} with a member staged off the approach's side of a shut door${list(past)}; ${ghost.length} with a door on the walk back a ghost passes and a member alive must open${list(ghost)}${ds.skipped ? `; ${ds.skipped} update statement(s) on the game object tables passed over` : ""}`,
+    `door audit: ${reports.length} entries; ${by((r) => r.verdict === "open route").length} open; ${needs.length} need a key or lockpicking the party lacks${list(needs)}; ${orScript.length} need one or the script that also opens the door${list(orScript)}; ${past.length} with a member staged off the approach's side of a shut door${list(past)}; ${portal.length} with a member whose walk in passes another portal${list(portal)}; ${ghost.length} with a door on the walk back a ghost passes and a member alive must open${list(ghost)}${ds.skipped ? `; ${ds.skipped} update statement(s) on the game object tables passed over` : ""}`,
   );
   return 0;
 }

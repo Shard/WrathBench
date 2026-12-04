@@ -13,7 +13,9 @@ import { AREA_FLAG_NEED_FLY, corpseRun, describeCorpseRun, ghostGraveyard, type 
 import { ridingKit } from "../fixtures/riding";
 import { APPROACH_NEAR, DOOR_CLEARANCE, GATE_BACK, approachOf } from "./doors";
 import { doorFloor, judgeSpot } from "./entry-check";
-import { facing, insideTrigger, type Point, type TriggerVolume } from "./geometry";
+import { PORTAL_MARGIN, crossedPortal, moduleWalk, otherPortals } from "./portals";
+import { facing, insideTrigger, volumeOf, type Point } from "./geometry";
+export { volumeOf } from "./geometry";
 import { LOADOUTS, PARTY_LEVELS } from "../fixtures/loadouts";
 import { BRACKET_LEVELS, isBracketLevel } from "../fixtures/brackets";
 import { BRACKET_LOADOUTS } from "../fixtures/bracket-loadouts";
@@ -85,14 +87,6 @@ const fmt = (p: Point) => `(${r1(p.x)}, ${r1(p.y)}, ${r1(p.z)})`;
 const dist2 = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
 const dist3 = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
-/** An `areatrigger` row's volume: a sphere when it has a radius, else its box. */
-export function volumeOf(t: TriggerRow): TriggerVolume | null {
-  const at = { id: t.id, map: t.map, x: t.x, y: t.y, z: t.z };
-  if (t.radius > 0) return { ...at, radius: t.radius };
-  if (t.length > 0 && t.width > 0 && t.height > 0) return { ...at, box: { length: t.length, width: t.width, height: t.height, yaw: t.orientation } };
-  return null;
-}
-
 /** The height in `hs` nearest `z` and within `within` of it, or null. */
 function nearestWithin(hs: readonly number[], z: number, within: number): number | null {
   let best: number | null = null;
@@ -113,7 +107,10 @@ function nearestWithin(hs: readonly number[], z: number, within: number): number
  * standing there is out of every hostile creature's reach (`hostiles.ts`), and
  * `turnedAway` counts the points it refused; `side`, when given, says whether a
  * point stands on the approach's side of every shut door (`doors.ts`), and
- * `wrongSide` counts the points it refused. `radius` widens the search.
+ * `wrongSide` counts the points it refused; `apart`, when given, says whether a
+ * member's walk from a point into the door passes no other portal
+ * (`portals.ts`), and `crossing` counts the points it refused. `radius` widens
+ * the search.
  * Throws when the floor holds fewer than `count`.
  */
 export function placeSpots(
@@ -122,7 +119,17 @@ export function placeSpots(
   anchor: Point,
   count: number,
   blocked: (p: Point) => number | null,
-  opts: { enters?: (p: Point) => boolean; clear?: (p: Point) => boolean; side?: (p: Point) => boolean; radius?: number; what?: string; turnedAway?: { count: number }; wrongSide?: { count: number } } = {},
+  opts: {
+    enters?: (p: Point) => boolean;
+    clear?: (p: Point) => boolean;
+    side?: (p: Point) => boolean;
+    apart?: (p: Point) => boolean;
+    radius?: number;
+    what?: string;
+    turnedAway?: { count: number };
+    wrongSide?: { count: number };
+    crossing?: { count: number };
+  } = {},
 ): Point[] {
   const what = opts.what ?? "the way out's landing";
   const under = meshAt(anchor.x, anchor.y) ?? fail(o, `no navmesh tile under ${what} ${fmt(anchor)}`);
@@ -166,10 +173,14 @@ export function placeSpots(
       continue;
     }
     if (opts.enters && !opts.enters(stand)) continue;
+    if (opts.apart && !opts.apart(stand)) {
+      if (opts.crossing) opts.crossing.count++;
+      continue;
+    }
     picked.push({ x: c.x, y: c.y, z: c.z });
   }
   if (picked.length < count)
-    fail(o, `the floor round ${what} ${fmt(anchor)} holds ${picked.length} spots ${SPOT_SPACING}y apart with mesh on every side and clear of the triggers${opts.turnedAway?.count ? " and of hostile creatures" : ""}${opts.side ? ", on the approach's side of every shut door" : ""}${opts.enters ? ", from which one plain move of the door's centre enters" : ""}, for ${count} members`);
+    fail(o, `the floor round ${what} ${fmt(anchor)} holds ${picked.length} spots ${SPOT_SPACING}y apart with mesh on every side and clear of the triggers${opts.turnedAway?.count ? " and of hostile creatures" : ""}${opts.side ? ", on the approach's side of every shut door" : ""}${opts.enters ? ", from which one plain move of the door's centre enters" : ""}${opts.crossing?.count ? ", whose walk into it passes no other portal" : ""}, for ${count} members`);
   return picked.map((p) => ({ x: r1(p.x), y: r1(p.y), z: r1(p.z + SPOT_LIFT) }));
 }
 
@@ -400,9 +411,26 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
       approachNote = ` The staging spots stand on the approach's side of every shut door within ${APPROACH_NEAR}y of the entrance, ${DOOR_CLEARANCE}y or more from one (infra/dungeons/doors.ts): the walk to each from ${o.approach ? `${fmt(o.approach)}, named by the overrides (${o.approach.why}),` : `graveyard ${graveyard!.id}`} crosses none of them${a.onWay.length ? `, and the walk on into the entrance crosses ${list(a.onWay.map(String))}` : ""}.`;
     }
   }
+  // Other portals (portals.ts): where several instance triggers stand close together (the Scarlet Monastery's wings in
+  // one hall), a member's walk into this one can pass through another's, and the module fires the first volume the walk
+  // stands in. A spot stands only where its walk in (the module's route for a plain move of the centre and of the
+  // centre rounded, where the guard is compiled; else the straight line) keeps PORTAL_MARGIN from every other portal,
+  // unless the overrides accept the door as it is.
+  const otherWays = otherPortals(s.triggers, s.teleports, door);
+  const walk = moduleWalk(nav, guard);
+  const crossedBy = new Set<number>();
+  const apart =
+    otherWays.length && !o.portals
+      ? (p: Point) => {
+          const c = crossedPortal(p, doorVolume, otherWays, walk);
+          if (c) crossedBy.add(c.trigger);
+          return c === null;
+        }
+      : undefined;
   const reach = ("radius" in doorVolume ? doorVolume.radius : Math.hypot(doorVolume.box.length, doorVolume.box.width) / 2) + TRIGGER_MARGIN + SEARCH_RADIUS;
   const turnedAway = { count: 0 };
   const wrongSide = { count: 0 };
+  const crossing = { count: 0 };
   type Placed = { spots: Point[]; at: Point; moved: string | null; gated?: string };
   // The landing's floor, else the floor under the door, each searched `widen` yards further than the first try; else,
   // where shut doors turned spots away there, the floor round the approach's gate, before the first door it meets.
@@ -412,7 +440,7 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     } catch (e) {
       if (!gate || !wrongSide.count || !(e instanceof DeriveError)) throw e;
       try {
-        const spots = placeSpots(o, meshAt, gate, members, blocked, { enters, clear: withClear ? clear : undefined, side, turnedAway, wrongSide, ...(widen ? { radius: SEARCH_RADIUS + widen } : {}), what: "the approach's gate" });
+        const spots = placeSpots(o, meshAt, gate, members, blocked, { enters, clear: withClear ? clear : undefined, side, apart, turnedAway, wrongSide, crossing, ...(widen ? { radius: SEARCH_RADIUS + widen } : {}), what: "the approach's gate" });
         return { spots, at: gate, moved: null, gated: e.message.replace(/^[^:]*: /, "") };
       } catch (g) {
         if (!(g instanceof DeriveError)) throw g;
@@ -423,14 +451,14 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
   const attemptNear = (withClear: boolean, widen: number): Placed => {
     const c = withClear ? clear : undefined;
     try {
-      return { spots: placeSpots(o, meshAt, anchor, members, blocked, { enters, clear: c, side, turnedAway, wrongSide, ...(widen ? { radius: SEARCH_RADIUS + widen } : {}) }), at: anchor, moved: null };
+      return { spots: placeSpots(o, meshAt, anchor, members, blocked, { enters, clear: c, side, apart, turnedAway, wrongSide, crossing, ...(widen ? { radius: SEARCH_RADIUS + widen } : {}) }), at: anchor, moved: null };
     } catch (caught) {
       if (!enters || !(caught instanceof DeriveError)) throw caught;
       // Why the landing's floor holds too few: the clearance's, only when the floor holds enough without it.
       let e: DeriveError = caught;
       if (c) {
         try {
-          placeSpots(o, meshAt, anchor, members, blocked, { enters, side, ...(widen ? { radius: SEARCH_RADIUS + widen } : {}) });
+          placeSpots(o, meshAt, anchor, members, blocked, { enters, side, apart, ...(widen ? { radius: SEARCH_RADIUS + widen } : {}) });
         } catch (plain) {
           if (!(plain instanceof DeriveError)) throw plain;
           e = plain;
@@ -439,7 +467,7 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
       const floor = doorFloor(nav!, doorVolume);
       try {
         if (!floor) throw new DeriveError(`a plain move of trigger ${door.id}'s centre reaches no polygon within 7y of it`);
-        const spots = placeSpots(o, meshAt, floor, members, blocked, { enters, clear: c, side, turnedAway, wrongSide, radius: reach + widen, what: `the floor under trigger ${door.id}` });
+        const spots = placeSpots(o, meshAt, floor, members, blocked, { enters, clear: c, side, apart, turnedAway, wrongSide, crossing, radius: reach + widen, what: `the floor under trigger ${door.id}` });
         return { spots, at: floor, moved: e.message.replace(/^[^:]*: /, "") };
       } catch (f) {
         if (!(f instanceof DeriveError)) throw f;
@@ -457,8 +485,8 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
   let placed: Placed | null = null;
   let why = "";
   // What a search turned away before the one that placed the spots: why it widened.
-  let widenedFor = { creatures: false, doors: false };
-  for (const widen of clear || side ? [0, ...HOSTILE_WIDEN] : [0]) {
+  let widenedFor = { creatures: false, doors: false, portals: false };
+  for (const widen of clear || side || apart ? [0, ...HOSTILE_WIDEN] : [0]) {
     try {
       placed = attempt(true, widen);
       widened = widen;
@@ -466,9 +494,10 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     } catch (e) {
       if (!(e instanceof DeriveError)) throw e;
       why = e.message;
-      widenedFor = { creatures: turnedAway.count > 0, doors: wrongSide.count > 0 };
-      // Widen only past spots the hostile clearance or a shut door turned away; a door no spot enters stays the entry check's.
-      if (!turnedAway.count && !wrongSide.count) break;
+      widenedFor = { creatures: turnedAway.count > 0, doors: wrongSide.count > 0, portals: crossing.count > 0 };
+      // Widen only past spots the hostile clearance, a shut door or another portal turned away; a door no spot enters
+      // stays the entry check's.
+      if (!turnedAway.count && !wrongSide.count && !crossing.count) break;
     }
   }
   if (placed) {
@@ -481,19 +510,21 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
       hostile = `no floor within ${SEARCH_RADIUS + HOSTILE_WIDEN.at(-1)!}y of the landing or the door holds ${members} spots clear of the creatures that would attack a member there (${why.replace(/^[^:]*: /, "")})`;
     } catch (e) {
       if (!(e instanceof DeriveError)) throw e;
-      // A shut door is never passed over: the spots stand on the approach's side whatever else they miss.
-      spots = placeSpots(o, meshAt, anchor, members, blocked, { side });
+      // A shut door or another portal is never passed over: the spots stand on the approach's side, their walks in
+      // clear of other portals, whatever else they miss.
+      spots = placeSpots(o, meshAt, anchor, members, blocked, { side, apart });
       unvouched = e.message.replace(/^[^:]*: /, "");
     }
   } else if (enters) {
     // No floor holds spots a plain move enters from: the door's own geometry, which no spot mends. The spots stand
     // where they would without the check, and the generator's entry check names the entry.
-    spots = placeSpots(o, meshAt, anchor, members, blocked, { side });
+    spots = placeSpots(o, meshAt, anchor, members, blocked, { side, apart });
     unvouched = why.replace(/^[^:]*: /, "");
   } else throw new DeriveError(why);
   const widenWhy = [
     ...(widenedFor.creatures ? ["to stand clear of the creatures that would attack a member staged nearer (infra/dungeons/hostiles.ts)"] : []),
     ...(widenedFor.doors ? ["to stand on the approach's side of every shut door"] : []),
+    ...(widenedFor.portals ? ["to stand where a member's walk into the entrance passes no other portal"] : []),
   ];
   const clearNote = widened ? ` The staging spots are searched up to ${widened}y further out than the first try, ${widenWhy.join(" and ")}.` : "";
   // Spots round the gate can stand a walk from the portal, past what the objective calls a few yards: the overrides name how far.
@@ -502,6 +533,9 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
   if (gated && farthest2 > anchorMax) fail(o, `the spots stand round the approach's gate ${fmt(gate!)}, up to ${farthest2.toFixed(0)}y from the entrance across the floor, past ${anchorMax}y: name a farther limit in the overrides (anchorMax)`);
   if (gated && farthest > FEW_YARDS && !o.distance)
     fail(o, `the spots stand round the approach's gate ${fmt(gate!)}, up to ${farthest.toFixed(0)}y from the entrance trigger's centre, past the ${FEW_YARDS}y the objective calls a few yards, because ${gated}: name the distance the objective words in the overrides`);
+  const portalNote = crossing.count
+    ? ` The staging spots stand where a member's walk into the entrance, the module's route for a plain move of its centre and of the centre rounded, passes within ${PORTAL_MARGIN}y of no other portal before it enters (infra/dungeons/portals.ts): the walk in from floor nearer the landing passes ${list([...crossedBy].sort((a, b) => a - b).map((id) => `trigger ${id}`))}, which ${crossedBy.size > 1 ? "lead" : "leads"} elsewhere.`
+    : "";
   const gateText = gate?.door !== undefined ? `before shut door ${gate.door}` : "before the entrance";
   // The walk back after a wipe (corpse-run.ts): from the graveyard to the door. Noted on the registry entry only when it
   // does not path; never a failure.
@@ -551,6 +585,7 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     ...(o.optional ?? []).map((x) => `${x.entry} is optional: ${x.why}.`),
     ...(o.notes ?? []),
     ...(o.doors ? [`The staging spots are placed without the approach's side of the shut doors near the entrance, by the overrides: ${o.doors}.`] : []),
+    ...(o.portals ? [`The staging spots are placed without holding a member's walk into the entrance clear of the other portals near it, by the overrides: ${o.portals}.`] : []),
   ];
   const wayOut = gated
     ? `the way out is areatrigger ${exit.t.id}, ${exit.d.toFixed(0)}y from where the entrance lands a party, which brings it out at ${fmt(anchor)}, ${out.toFixed(0)}y from the entrance; the staging spots stand instead round ${fmt(spotsAt)}, on the walk in ${GATE_BACK}y or more ${gateText}, ${dist2(spotsAt, door).toFixed(0)}y from the entrance, because the floor where the way out lands and under the entrance holds too few spots on the approach's side of the shut doors there. `
@@ -572,6 +607,7 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     spellNote +
     (overrideNotes.length ? ` ${overrideNotes.join(" ")}` : "") +
     approachNote +
+    portalNote +
     clearNote +
     corpseNote;
 
