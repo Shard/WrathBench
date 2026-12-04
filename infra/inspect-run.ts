@@ -5574,6 +5574,8 @@ export interface MessagesOptions extends Ctx, Window {
   last: number;
   /** Print the wake blocks themselves. */
   wakes: boolean;
+  /** Print each of the newest requests' context messages whole: what the model read, HUD and all. */
+  text?: boolean | undefined;
 }
 
 /** One request's message as `messages` reads it. */
@@ -5581,6 +5583,8 @@ interface MessageRow {
   ts: number;
   turn: number | null;
   parts: Record<MessagePart, string>;
+  /** The message as the model read it. */
+  text: string;
 }
 
 /** One wake's block: off its record (`block`) on a run that writes it, else off the yield result that carried it. */
@@ -5601,7 +5605,7 @@ function messagesReducer(o: Window): { fn: RecFn; rows: MessageRow[]; wakes: (Wa
         a.unread++;
         return;
       }
-      a.rows.push({ ts: r.ts, turn: intOf(p!["turn"]), parts: messageParts(text) });
+      a.rows.push({ ts: r.ts, turn: intOf(p!["turn"]), parts: messageParts(text), text });
     } else if (r.t === "wake") {
       const p = r.parse();
       const block = str(p?.["block"]);
@@ -5670,6 +5674,12 @@ export async function inspectMessages(runId: string, opts: MessagesOptions, out:
     say(`share     ${MESSAGE_PARTS.slice(1).map((k) => `${k} ${all > 0 ? Math.round((100 * totals[k]) / all) : 0}%`).join(" · ")}`);
   } else say("(no request with a readable message in the window)");
   if (m.unread > 0) say(`${m.unread} request(s) carried no message this view can read`);
+  if (opts.text === true) {
+    for (const r of rows) {
+      say(`--- ${clock(r.ts)} turn ${r.turn ?? "?"}, the message whole`);
+      for (const l of r.text.split("\n")) say(l);
+    }
+  }
   if (opts.wakes) {
     // A run that writes the block on its records has them all there; an older run's are in the messages and the yield results.
     const blocks: (WakeText & { onResult?: true })[] =
@@ -5692,7 +5702,7 @@ const USAGE = `usage: bun infra/inspect-run.ts live
        bun infra/inspect-run.ts stuck [<run-id>] [--window D] [--until D] [--move N] [--max-gap D] [--deaths N] [--repeat N] [--hints N] [--schema N] [--restarts N] [--asks N]
        bun infra/inspect-run.ts session <run-id> [--stream events|calls] [--character NAME] [--kind K[,K]] [--grep RE] [--last N | --next N] [--since D] [--until D]
        bun infra/inspect-run.ts requests <run-id> [--since D] [--until D] [--at-level N[,N]] [--at-minutes N[,N]] [--stall D] [--price-at DAY] [--catalogue FILE] [--json]
-       bun infra/inspect-run.ts messages <run-id> [--since D] [--until D] [--last N] [--wakes]
+       bun infra/inspect-run.ts messages <run-id> [--since D] [--until D] [--last N] [--wakes] [--text]
 common: [--runs-dir DIR] (else WRATHBENCH_RUNS_DIR, else data/runs) [--width N] [--files]; D is 90s, 30m, 2h, 1d, epoch ms or ISO
 <run-id> may be a fan-out character's session id, <run-id>~<Name>: session reads that character alone (--character), the rest the run
 --next N: the first N items from --since (or the file's start) instead of the last N
@@ -5701,7 +5711,7 @@ stuck: with no run id, every run with a live owner; --window and --max-gap are d
 session: a v1 run's record, events by default; a fan-out run's characters together unless --character; --kind key shows the restating rows
 requests: per request, wake and hour over the run (or --since/--until) and up to each cut from its start: --at-level (the first character to reach it),
   --at-minutes (active minutes, pauses left out); --stall is the shortest stall (default 5m); --price-at re-prices at that day's rates; --json for a script
-messages: each request's context message by part (turn, wake, notices, hud, events, pad) in characters, the last N and their mean; --wakes prints the wake blocks`;
+messages: each request's context message by part (turn, wake, notices, hud, events, pad) in characters, the last N and their mean; --wakes prints the wake blocks, --text each message whole`;
 
 /** `inspect stuck`'s threshold flags, each with the threshold it sets and whether it is a duration. */
 const STUCK_FLAGS: readonly (readonly [string, keyof StuckThresholds, "duration" | "count"])[] = [
@@ -5733,7 +5743,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   stuck: ["--until", ...STUCK_FLAGS.map(([f]) => f)],
   session: ["--stream", "--character", "--kind", "--grep", "--last", "--next", "--since", "--until"],
   requests: ["--since", "--until", "--at-level", "--at-minutes", "--stall", "--price-at", "--catalogue", "--json"],
-  messages: ["--since", "--until", "--last", "--wakes"],
+  messages: ["--since", "--until", "--last", "--wakes", "--text"],
 };
 const COMMON_FLAGS = new Set(["--runs-dir", "--width", "--files"]);
 const VALUED = new Set([
@@ -5931,7 +5941,7 @@ export async function main(
       );
     }
     if (command === "tools") return await inspectTools(runId, { ...base, ...window }, out);
-    if (command === "messages") return await inspectMessages(runId, { ...base, ...window, last: last ?? DEFAULT_LAST, wakes: flags.has("--wakes") }, out);
+    if (command === "messages") return await inspectMessages(runId, { ...base, ...window, last: last ?? DEFAULT_LAST, wakes: flags.has("--wakes"), text: flags.has("--text") }, out);
     if (command === "pad") {
       const at = times["--at"];
       if (at === undefined) return await inspectPad(runId, { ...base, ...window, last: last ?? DEFAULT_LAST }, out);

@@ -353,8 +353,8 @@ export const ENTRIES: readonly Entry[] = [
   {
     group: "inspect",
     command: "messages",
-    takes: "<run-id> [--since D] [--until D] [--last N] [--wakes] [--files]",
-    summary: "each request's context message by part (turn, wake block, notices, HUD, event window, scratchpad) in characters, the last N and their mean; --wakes prints the wake blocks",
+    takes: "<run-id> [--since D] [--until D] [--last N] [--wakes] [--text] [--files]",
+    summary: "each request's context message by part (turn, wake block, notices, HUD, event window, scratchpad) in characters, the last N and their mean; --wakes prints the wake blocks, --text each message whole",
     ...inRunner("bun", INSPECT_RUN, "messages"),
   },
   {
