@@ -262,7 +262,29 @@ describe("the audit's staging spots", () => {
       ["staging spot 2 to the entrance", 0],
     ]);
     expect(r.pastDoor).toEqual([1]);
-    expect(r.verdict).toBe("key carried (7146); staged past a shut door: member 1 of 3");
+    expect(r.verdict).toBe("key carried (7146); staged off the approach's side of a shut door: member 1 of 3");
+  });
+
+  test("with the graveyard's walk in read, a member past the door it meets on the way is named, and none on its side", () => {
+    const n = nav(corridor);
+    const shut = door({ x: 25, y: 15 }, cls("key", { keys: [7146], lockpick: 175 }));
+    const dungeon = { id: "test-vault", name: "The Test Vault", kind: "dungeon", size: 5, map: 900, entrance: { trigger: 1, map: 571, x: 38, y: 15, z: 101, radius: 2 }, exit: { trigger: 2, x: 0, y: 0, z: 0 }, level: 80, staged: "test-vault-door", bosses: [], end: 1, note: "" } as unknown as Dungeon;
+    const at = (x: number) => ({ map: 571, zone: 65, x, y: 15, z: 100, o: 0 });
+    // The graveyard is in the west room: a player arrives through the door, so the spots stand west of it.
+    const sources = {
+      teleports: [{ id: 1, map: 900, x: 5, y: 0, z: 0, o: 0 }],
+      navGraph: () => n,
+      maps: new Map(),
+      areaAt: () => 10,
+      zoneOf: () => 10,
+      graveyards: new Map([[3, { id: 3, map: 571, x: 11, y: 15, z: 100 }]]),
+      graveyardLinks: [{ id: 3, ghostZone: 10, faction: 0 }],
+    } as unknown as Sources;
+    const doorSources: DoorSources = { doorsOn: () => ({ doors: [shut], passed: [] }), spawnsOn: () => [], spawnsOf: () => [], droppers: () => [], skipped: 0 };
+    const past = auditDungeon(dungeon, { partySpots: [at(34), at(12), at(33)], position: at(34), keys: [7146] } as unknown as Scenario, sources, doorSources);
+    expect(past.pastDoor).toEqual([0, 2]);
+    const before = auditDungeon(dungeon, { partySpots: [at(12), at(14), at(16)], position: at(12), keys: [7146] } as unknown as Scenario, sources, doorSources);
+    expect(before.pastDoor).toEqual([]);
   });
 });
 

@@ -73,6 +73,12 @@ export type DungeonOverride = {
    */
   hostiles?: string;
   /**
+   * Why the staging spots may stand past a shut door between the approach and the portal, or behind one off the way
+   * in (`derive.ts`, the approach): the generator then places them without the approach, and lists the entry as
+   * accepted.
+   */
+  doors?: string;
+  /**
    * Where the spots stand and how the party walks out, where no trigger out of
    * the instance lands near its door, or where the floor round its landing
    * and under the door holds no spot clear of hostile creatures but another
@@ -80,6 +86,12 @@ export type DungeonOverride = {
    * starts from, and the trigger that leads out (`exit`).
    */
   anchor?: { x: number; y: number; z: number; exit: number; why: string };
+  /**
+   * Where a player arrives from, where a shut door stands near the door and the walk into it from the graveyard a
+   * ghost is sent to is not on the navmesh (a door reached only in flight): a point on the door's map whose walk into
+   * the door crosses the shut doors a player arriving meets (`derive.ts`, the approach).
+   */
+  approach?: { x: number; y: number; z: number; why: string };
   /** How far from the door the anchor may stand, where no floor within the generator's 60y (`ANCHOR_MAX`) holds the spots, with why. */
   anchorMax?: { yards: number; why: string };
   /** Items the leader carries in, one each: a key a door on the route asks for, as a player who had been there holds it. */
@@ -116,6 +128,20 @@ export const HOMEBINDS: Readonly<Record<number, Homebind>> = {
   530: { tele: "Shattrath" },
 };
 
+/**
+ * Why three Scarlet Monastery wings' spots stand where the approach would not have them: the monastery's hall, on the
+ * approach's side of the Armory Door (101851), is in reach of the courtyard's Scarlet Sentry patrol and a Scarlet
+ * Disciple at 30 and 35 (the hall's first spots lost members while staged, `hostiles.ts`), and holds four spots clear
+ * of them beside the Graveyard's portal and one beside the Library's and the Armory's, so the floor clear of them that
+ * the landing reaches is past the Armory Door.
+ */
+const SM_HALL_PATROL =
+  "the monastery's hall, on the approach's side of the Armory Door (101851), is in reach of the courtyard's Scarlet Sentry patrol and a Scarlet Disciple at 30 and 35 (the hall's first spots lost members while staged) and holds four spots clear of them beside the Graveyard's portal and one beside the Library's and the Armory's, so the floor clear of them is past the Armory Door";
+
+/** Why a probe runs again where the approach (`derive.ts`) moved its spots. */
+const STAGED_BEFORE_THE_DOOR =
+  "the party is staged on the approach's side of the shut door before the portal, where @1 stood some or all of its members past it, so it unlocks the door on its way in as a player arriving does";
+
 export const OVERRIDES: readonly DungeonOverride[] = [
   {
     id: "utgarde-keep",
@@ -151,6 +177,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "dalaran-hold",
     place: "in Dalaran",
     from: "Dalaran",
+    doors: "the Violet Hold's door (193019), between the walk in from Dalaran and the portal, asks the Violet Hold Key (42482) or lockpicking 365, or its button (193020), which side of it the data does not say, and no key is staged for it, so the spots stay where the way out lands a party",
     skip: [
       { encounter: 541, why: "the first prisoner is drawn at random from six (instance_violet_hold.cpp urand(BOSS_MORAGG, BOSS_ZURAMAT)); instance_encounters names only Erekem" },
       { encounter: 543, why: "the second prisoner is drawn from the same six; instance_encounters names only Moragg" },
@@ -198,6 +225,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "icecrown-forge",
     place: "in the Frozen Halls, Icecrown",
     from: "the Frozen Halls",
+    approach: { x: 5667.7, y: 2007.2, z: 798.3, why: "the walk into the Frozen Halls from the graveyard is on no navmesh within reach; the point is where the way out lands a party, from which a party's members have walked into the portal with no door between" },
   },
   {
     id: "naxxramas",
@@ -303,6 +331,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "tirisfal-graveyard",
     place: "in Tirisfal Glades",
     from: "Tirisfal Glades",
+    doors: SM_HALL_PATROL,
   },
   {
     id: "scarlet-monastery-library",
@@ -312,6 +341,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "tirisfal-library",
     place: "in Tirisfal Glades",
     from: "Tirisfal Glades",
+    doors: SM_HALL_PATROL,
   },
   {
     id: "scarlet-monastery-armory",
@@ -321,7 +351,8 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "tirisfal-armory",
     place: "in Tirisfal Glades",
     from: "Tirisfal Glades",
-    keys: [{ item: 7146, why: "Herod's Door inside (101854) and the Armory Door outside (101851, which the spots stand past) are locked to The Scarlet Key or lockpicking 175, as a player who has been there holds it" }],
+    doors: SM_HALL_PATROL,
+    keys: [{ item: 7146, why: "Herod's Door inside (101854) and the Armory Door outside (101851) are locked to The Scarlet Key or lockpicking 175, as a player who has been there holds it" }],
   },
   {
     id: "scarlet-monastery-cathedral",
@@ -331,7 +362,8 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "tirisfal-cathedral",
     place: "in Tirisfal Glades",
     from: "Tirisfal Glades",
-    keys: [{ item: 7146, why: "the Chapel Door inside (104591) and the Cathedral Door outside (101850, which the spots stand past) are locked to The Scarlet Key or lockpicking 175, as a player who has been there holds it" }],
+    version: { version: 2, why: STAGED_BEFORE_THE_DOOR },
+    keys: [{ item: 7146, why: "the Chapel Door inside (104591) and the Cathedral Door outside (101850, between the spots and the portal) are locked to The Scarlet Key or lockpicking 175, as a player who has been there holds it" }],
     notes: ["High Inquisitor Whitemane's door (104600) opens when Scarlet Commander Mograine falls (smart_scripts on Whitemane, data 0 1); she then joins and raises him."],
   },
   {
@@ -445,7 +477,9 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "feralas-west",
     place: "in Feralas",
     from: "Feralas",
-    keys: [{ item: 18249, why: "the doors inside the West (177221, 179550) and those from the courtyard into it (177188, 177189, which the spots stand past) are locked to the Crescent Key or lockpicking 300, as a player who has been there holds it" }],
+    distance: "about 35 yards",
+    version: { version: 2, why: STAGED_BEFORE_THE_DOOR },
+    keys: [{ item: 18249, why: "the doors inside the West (177221, 179550) and those from the courtyard into it (177188, 177189, one of them between the spots and the portal) are locked to the Crescent Key or lockpicking 300, as a player who has been there holds it" }],
     notes: ["Immol'thar's prison stands until its five pylons are shut down (instance_dire_maul.cpp TYPE_PYLONS_STATE)."],
   },
   {
@@ -456,8 +490,10 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "feralas-north",
     place: "in Feralas",
     from: "Feralas",
+    distance: "about 40 yards",
+    version: { version: 2, why: STAGED_BEFORE_THE_DOOR },
     keys: [
-      { item: 18249, why: "the door from the courtyard into the North (177192) and one inside (179549) are locked to the Crescent Key or lockpicking 300; at the courtyard door the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; a player who has been there holds it" },
+      { item: 18249, why: "the door from the courtyard into the North (177192), between the spots and the portal, and one inside (179549) are locked to the Crescent Key or lockpicking 300; a player who has been there holds it" },
       { item: 18266, why: "the Gordok Courtyard Door (177219) takes the Gordok Courtyard Key alone, no lockpicking, and the key drops only by chance from the wing's ogres (creature_loot_template: 22% from a Gordok Brute)" },
     ],
     notes: ["The Gordok Inner Door (177217) takes the Gordok Inner Door Key, which Guard Mol'dar always drops (creature_loot_template 14326), or lockpicking 200; it is not staged. Each Gordok door sets the wing's data as it opens (smart_scripts)."],
@@ -468,7 +504,8 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "caerdarrow-scholomance",
     place: "in Caer Darrow, the Western Plaguelands",
     from: "Caer Darrow",
-    keys: [{ item: 13704, why: "the Scholomance Door outside (174626) is locked to the Skeleton Key or lockpicking 280 (a torch beside it opens it too, smart_scripts 176767); the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; a player who has been there holds it" }],
+    version: { version: 2, why: STAGED_BEFORE_THE_DOOR },
+    keys: [{ item: 13704, why: "the Scholomance Door outside (174626), between the spots and the portal, is locked to the Skeleton Key or lockpicking 280 (a torch beside it opens it too, smart_scripts 176767); a player who has been there holds it" }],
     optional: [{ entry: 10506, why: "Kirtonos the Herald is not spawned: the instance summons him at the Porch when his event starts (instance_scholomance.cpp DATA_KIRTONOS_THE_HERALD), from an item staging does not give" }],
     notes: ["Darkmaster Gandling, the end, is spawned but unseen until six room bosses' deaths are counted (instance_scholomance.cpp DATA_MINI_BOSSES; boss_darkmaster_gandling.cpp SetVisible); his entrance gate (177374) shuts while he fights, and his Shadow Portal sends a member into a side room whose gates close until its guardians die. The Viewing Room Door (175167, the Viewing Room Key) is off the route."],
   },
@@ -499,7 +536,10 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "plaguelands-service",
     place: "in the Eastern Plaguelands",
     from: "the Eastern Plaguelands",
-    keys: [{ item: 12382, why: "the Service Entrance Gate (175368) beside the landing and the Gauntlet Gates (175356, 175357) are locked to the Key to the City or lockpicking 300, as a player who has been there holds it" }],
+    anchorMax: { yards: 70, why: "the Elders' Square Service Entrance (175369) stands about 55 yards from the portal, and the spots stand before it" },
+    distance: "about 60 yards",
+    version: { version: 2, why: STAGED_BEFORE_THE_DOOR },
+    keys: [{ item: 12382, why: "the Elders' Square Service Entrance (175369) between the spots and the portal, the Service Entrance Gate (175368) beside the landing and the Gauntlet Gates (175356, 175357) are locked to the Key to the City or lockpicking 300, as a player who has been there holds it" }],
     notes: ["Baron Rivendare's door opens once the three ziggurat lords (Baroness Anastari, Nerub'enkan, Maleki the Pallid) and Ramstein the Gorger are dead (instance_stratholme.cpp); the Baron's ultimatum is a timer, not an end."],
   },
 
@@ -513,7 +553,8 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "hellfire-halls",
     place: "in Hellfire Peninsula",
     from: "Hellfire Peninsula",
-    keys: [{ item: 28395, why: "the Shattered Halls door outside (184912) is locked to the Shattered Halls Key or lockpicking 350 (a lever, 183517, opens it from the portal's side); the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; a player who has been there holds it" }],
+    version: { version: 2, why: STAGED_BEFORE_THE_DOOR },
+    keys: [{ item: 28395, why: "the Shattered Halls door outside (184912), which stands between the spots and the portal and which a member walking back from the graveyard after a death comes through, is locked to the Shattered Halls Key or lockpicking 350 (a lever, 183517, opens it from the portal's side); a player who has been there holds it" }],
     notes: ["The Grand Warlock Chamber doors (182539, 182540) open with Grand Warlock Nethekurse's death (instance_shattered_halls.cpp DOOR_TYPE_PASSAGE)."],
   },
   { id: "slave-pens", map: 547, name: "The Slave Pens", staged: "zangarmarsh-pens", place: "in the Coilfang Reservoir, Zangarmarsh", from: "the Coilfang Reservoir" },
@@ -525,6 +566,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "zangarmarsh-steamvault",
     place: "in the Coilfang Reservoir, Zangarmarsh",
     from: "the Coilfang Reservoir",
+    approach: { x: 816.6, y: 6937.7, z: -79.9, why: "the reservoir is reached by swimming down, so the walk from the graveyard is on no navmesh; the shut door near it is the reservoir's waterfall (184212), over the way in, and the point is where the way out lands a party, the floor a player swims down to" },
     notes: ["The Main Chambers Door (183049) before Warlord Kalithresh opens once both access panels are used (go_main_chambers_access_panel), each after Hydromancer Thespia's and Mekgineer Steamrigger's deaths."],
   },
   { id: "mana-tombs", map: 557, name: "Mana-Tombs", staged: "terokkar-mana-tombs", place: "in Auchindoun, Terokkar Forest", from: "Auchindoun", notes: ["The stasis chambers (185519, 185522) ask their keys and are off the route."] },
@@ -537,8 +579,11 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "terokkar-labyrinth",
     place: "in Auchindoun, Terokkar Forest",
     from: "Auchindoun",
+    anchorMax: { yards: 120, why: "the shut door stands at the far end of the 100-yard hall that leads to the portal, and the spots stand before it" },
+    distance: "about 110 yards",
+    version: { version: 2, why: STAGED_BEFORE_THE_DOOR },
     notes: ["The Refectory Door (183296) opens with Blackheart the Inciter's death and the Screaming Hall Door (183295) with Grandmaster Vorpil's, the way to Murmur (instance_shadow_labyrinth.cpp)."],
-    keys: [{ item: 27991, why: "the Shadow Labyrinth door outside (183294) is locked to the Shadow Labyrinth Key or lockpicking 350 (a lever, 183518, beside it); the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; a player who has been there holds it" }],
+    keys: [{ item: 27991, why: "the Shadow Labyrinth door outside (183294), between the spots and the portal at the end of the hall beyond it, is locked to the Shadow Labyrinth Key or lockpicking 350 (a lever, 183518, beside it); a player who has been there holds it" }],
   },
   { id: "mechanar", map: 554, name: "The Mechanar", staged: "netherstorm-mechanar", place: "on Tempest Keep's platforms, Netherstorm", from: "Netherstorm" },
   { id: "botanica", map: 553, name: "The Botanica", staged: "netherstorm-botanica", place: "on Tempest Keep's platforms, Netherstorm", from: "Netherstorm" },
@@ -549,7 +594,9 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "netherstorm-arcatraz",
     place: "on Tempest Keep's platforms, Netherstorm",
     from: "Netherstorm",
-    keys: [{ item: 31084, why: "the Arcatraz door outside (184320) is locked to the Key to the Arcatraz or lockpicking 350; the spots stand past it, where the way out lands a party, but a member walking back from the graveyard after a death comes through it; a player who has been there holds it" }],
+    version: { version: 2, why: STAGED_BEFORE_THE_DOOR },
+    approach: { x: 3303.1, y: 1334.9, z: 505.6, why: "Tempest Keep's platforms are reached only in flight, so the walk from the graveyard is on no navmesh; the point is on the platform outside the Arcatraz door, the side a player lands on" },
+    keys: [{ item: 31084, why: "the Arcatraz door outside (184320), which stands between the spots and the portal, is locked to the Key to the Arcatraz or lockpicking 350; a player who has been there holds it" }],
     notes: ["The Containment Core Security Fields open with Dalliah the Doomsayer's death (184319) and Wrath-Scryer Soccothrates' (184318) (arcatraz.h). Harbinger Skyriss (20912), the end, is not spawned: the warden's prison event brings him after five stasis pods' waves (183961-183965); the end is his kill."],
   },
   {

@@ -17,7 +17,7 @@ import { checkedIn } from "../../runner/test/fixtures/campaigns";
 import { SCENARIOS, type Scenario } from "../fixtures/scenarios";
 import { DeriveError, STAGING_LEVELS, derive, stagingLevel } from "./derive";
 import { registryIndex, scenarioIndex } from "./generate";
-import { insideTrigger } from "./geometry";
+import { insideTrigger, type Point } from "./geometry";
 import { HOMEBINDS, OVERRIDES, type DungeonOverride } from "./overrides";
 import type { Sources } from "./sources";
 import { parseDump } from "./sql";
@@ -194,6 +194,62 @@ describe("the derivation", () => {
   test("a spot never stands in a trigger: the floor inside the door's volume and margin is passed over", () => {
     const d = derive(OVERRIDE, sources({ meshAt: (_m, x, y) => (Math.hypot(x, y) <= 30 ? [100] : []) }), HOMEBINDS);
     for (const p of d.scenario.partySpots!) expect(Math.hypot(p.x, p.y, p.z - 101)).toBeGreaterThan(7);
+  });
+
+  test("a shut door near the door: every spot stands on the approach's side of it, 2y or more from its line", () => {
+    // A door's line at x 24, north-south, between the landing (20, 0) and the floor east of it: a walk crosses it when its ends are on either side.
+    const LINE = 24;
+    const shutDoors = () => ({
+      walk: (from: Point, to: Point) => {
+        const length = Math.round(Math.hypot(from.x - to.x, from.y - to.y));
+        const crossed = (from.x - LINE) * (to.x - LINE) < 0 ? [{ guid: 7, entry: 700, along: Math.round(Math.abs(from.x - LINE)) }] : [];
+        return { length, crossed, points: [{ ...from, along: 0 }, { x: to.x, y: to.y, z: to.z, along: length }] };
+      },
+      nearest: (p: Point) => Math.abs(p.x - LINE),
+      near: (p: Point, r: number) => (Math.abs(p.x - LINE) <= r ? [7] : []),
+    });
+    const s = sources({ shutDoors });
+    // Arriving from the entrance's own side, no spot stands past the line, in a room behind a door off the way in.
+    const west = derive({ ...OVERRIDE, approach: { x: 10, y: 0, z: 100, why: "the test approach" } }, s, HOMEBINDS);
+    expect(west.scenario.partySpots).toHaveLength(5);
+    for (const p of west.scenario.partySpots!) expect(p.x).toBeLessThanOrEqual(LINE - 2);
+    expect(west.dungeon.note).toContain("the walk to each from (10, 0, 100), named by the overrides (the test approach), crosses none of them.");
+    // Arriving from beyond the line, every spot stands beyond it too, never past the door between the approach and the portal.
+    const east = derive({ ...OVERRIDE, approach: { x: 40, y: 0, z: 100, why: "the far side" } }, s, HOMEBINDS);
+    expect(east.scenario.partySpots).toHaveLength(5);
+    for (const p of east.scenario.partySpots!) expect(p.x).toBeGreaterThanOrEqual(LINE + 2);
+    expect(east.dungeon.note).toContain("crosses none of them, and the walk on into the entrance crosses 700.");
+    // With no approach to read it off, the generator stops rather than guess a side.
+    refuses(/a shut door stands within 100y of the door, and graveyard_zone links no graveyard to zone 65: name an approach in the overrides/, OVERRIDE, { ...s, graveyards: new Map(), graveyardLinks: [] });
+    // An override that accepts the doors places the spots as if none stood there, and says why.
+    const accepted = derive({ ...OVERRIDE, doors: "the door asks what the party lacks" }, { ...s, graveyards: new Map(), graveyardLinks: [] }, HOMEBINDS);
+    expect(accepted.scenario.partySpots).toEqual(derive(OVERRIDE, sources(), HOMEBINDS).scenario.partySpots);
+    expect(accepted.dungeon.note).toContain("by the overrides: the door asks what the party lacks.");
+    // A door farther off than that asks nothing.
+    expect(derive(OVERRIDE, sources({ shutDoors: () => ({ ...shutDoors(), near: () => [] }) }), HOMEBINDS).scenario.partySpots).toEqual(derive(OVERRIDE, sources(), HOMEBINDS).scenario.partySpots);
+  });
+
+  test("a shut door the landing's floor is past: the spots stand round the walk in before it, and far off, the override names the distance", () => {
+    // The door's line at x 33, the floor running east to x 80; arriving from (60, 0), every floor within reach of the landing is past it.
+    const LINE = 33;
+    const shutDoors = () => ({
+      walk: (from: Point, to: Point) => {
+        const length = Math.round(Math.hypot(from.x - to.x, from.y - to.y));
+        const crossed = (from.x - LINE) * (to.x - LINE) < 0 ? [{ guid: 7, entry: 700, along: Math.round(Math.abs(from.x - LINE)) }] : [];
+        return { length, crossed, points: [{ ...from, along: 0 }, { x: to.x, y: to.y, z: to.z, along: length }] };
+      },
+      nearest: (p: Point) => Math.abs(p.x - LINE),
+      near: (p: Point, r: number) => (Math.abs(p.x - LINE) <= r ? [7] : []),
+    });
+    const s = sources({ shutDoors, meshAt: (_m, x, y) => (Math.hypot(x - 20, y) <= 20 || (x >= 20 && x <= 80 && Math.abs(y) <= 15) ? [100] : []) });
+    const near: DungeonOverride = { ...OVERRIDE, approach: { x: 60, y: 0, z: 100, why: "the far side" }, distance: "about 60 yards" };
+    refuses(/up to \d+y from the entrance across the floor, past 60y: name a farther limit in the overrides/, near, s);
+    const o: DungeonOverride = { ...OVERRIDE, approach: { x: 60, y: 0, z: 100, why: "the far side" }, anchorMax: { yards: 80, why: "the door is far" } };
+    refuses(/the spots stand round the approach's gate \(60, 0, 100\), up to \d+y from the entrance trigger's centre, past the 40y the objective calls a few yards.*: name the distance/, o, s);
+    const d = derive({ ...o, distance: "about 60 yards" }, s, HOMEBINDS);
+    for (const p of d.scenario.partySpots!) expect(p.x).toBeGreaterThanOrEqual(LINE + 2);
+    expect(d.dungeon.note).toContain("the staging spots stand instead round (60, 0, 100), on the walk in 10y or more before shut door 700, 60y from the entrance");
+    expect(d.campaign.objective).toContain(", about 60 yards from the portal into the Test Vault");
   });
 
   test("a DeriveError names the instance", () => {

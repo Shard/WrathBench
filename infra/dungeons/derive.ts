@@ -11,6 +11,7 @@ import type { Dungeon } from "../../runner/src/dungeons";
 import type { Position, Scenario } from "../fixtures/scenarios";
 import { AREA_FLAG_NEED_FLY, corpseRun, describeCorpseRun, ghostGraveyard, type CorpseRun, type GraveyardRow, type Returner } from "./corpse-run";
 import { ridingKit } from "../fixtures/riding";
+import { APPROACH_NEAR, DOOR_CLEARANCE, GATE_BACK, approachOf } from "./doors";
 import { doorFloor, judgeSpot } from "./entry-check";
 import { facing, insideTrigger, type Point, type TriggerVolume } from "./geometry";
 import { LOADOUTS, PARTY_LEVELS } from "../fixtures/loadouts";
@@ -46,6 +47,12 @@ export const KIT_ITEM_LEVEL = 220;
  * (`hostiles.ts`): the staging still stands within a short walk of the door, as the objective says.
  */
 export const HOSTILE_WIDEN: readonly number[] = [10, 20, 30];
+
+/**
+ * The farthest from the entrance trigger's centre spots round the gate may stand while the objective says "a few yards":
+ * past the farthest the landing's floor already stands a party (38y, the Halls of Lightning), the overrides name the distance.
+ */
+export const FEW_YARDS = 40;
 
 /** Every race a staged party is made of: the levelling, bracket and raid loadouts' (Human and Dwarf). */
 export const STAGED_RACES: readonly number[] = [
@@ -104,7 +111,9 @@ function nearestWithin(hs: readonly number[], z: number, within: number): number
  * a point enters with one plain move of the door's centre (`entry-check.ts`),
  * and a point it refuses is no spot; `clear`, when given, says whether a member
  * standing there is out of every hostile creature's reach (`hostiles.ts`), and
- * `turnedAway` counts the points it refused. `radius` widens the search.
+ * `turnedAway` counts the points it refused; `side`, when given, says whether a
+ * point stands on the approach's side of every shut door (`doors.ts`), and
+ * `wrongSide` counts the points it refused. `radius` widens the search.
  * Throws when the floor holds fewer than `count`.
  */
 export function placeSpots(
@@ -113,7 +122,7 @@ export function placeSpots(
   anchor: Point,
   count: number,
   blocked: (p: Point) => number | null,
-  opts: { enters?: (p: Point) => boolean; clear?: (p: Point) => boolean; radius?: number; what?: string; turnedAway?: { count: number } } = {},
+  opts: { enters?: (p: Point) => boolean; clear?: (p: Point) => boolean; side?: (p: Point) => boolean; radius?: number; what?: string; turnedAway?: { count: number }; wrongSide?: { count: number } } = {},
 ): Point[] {
   const what = opts.what ?? "the way out's landing";
   const under = meshAt(anchor.x, anchor.y) ?? fail(o, `no navmesh tile under ${what} ${fmt(anchor)}`);
@@ -152,11 +161,15 @@ export function placeSpots(
       if (opts.turnedAway) opts.turnedAway.count++;
       continue;
     }
+    if (opts.side && !opts.side(stand)) {
+      if (opts.wrongSide) opts.wrongSide.count++;
+      continue;
+    }
     if (opts.enters && !opts.enters(stand)) continue;
     picked.push({ x: c.x, y: c.y, z: c.z });
   }
   if (picked.length < count)
-    fail(o, `the floor round ${what} ${fmt(anchor)} holds ${picked.length} spots ${SPOT_SPACING}y apart with mesh on every side and clear of the triggers${opts.turnedAway?.count ? " and of hostile creatures" : ""}${opts.enters ? ", from which one plain move of the door's centre enters" : ""}, for ${count} members`);
+    fail(o, `the floor round ${what} ${fmt(anchor)} holds ${picked.length} spots ${SPOT_SPACING}y apart with mesh on every side and clear of the triggers${opts.turnedAway?.count ? " and of hostile creatures" : ""}${opts.side ? ", on the approach's side of every shut door" : ""}${opts.enters ? ", from which one plain move of the door's centre enters" : ""}, for ${count} members`);
   return picked.map((p) => ({ x: r1(p.x), y: r1(p.y), z: r1(p.z + SPOT_LIFT) }));
 }
 
@@ -360,20 +373,64 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
   // attack a member there while the party is staged (hostiles.ts), unless the overrides accept the door as it is.
   const threats = s.threats ? (p: Point) => s.threats!(door.map, level, STAGED_RACES, p) : undefined;
   const clear = threats && !o.hostiles ? (p: Point) => threats(p).length === 0 : undefined;
+  // The graveyard a ghost that died where the door lands a party is sent to (corpse-run.ts): the approach below, and the
+  // walk back after a wipe.
+  const insideArea = s.areaAt(o.map, inside.x, inside.y);
+  const ghostZone = insideArea !== null ? s.zoneOf(insideArea) : (map.areaTable ?? 0);
+  const graveyard = s.graveyards && s.graveyardLinks ? ghostGraveyard(s.graveyardLinks, s.graveyards, insideArea, ghostZone, map.corpse ?? { map: -1, x: 0, y: 0 }) : null;
+  // The approach (doors.ts): the navmesh runs through a doorway whatever its door's state, so the floor search alone stands
+  // a member past a shut door, or in a room behind one off the way in. Where a shut door stands near the door, a spot's own
+  // walk into the door crosses exactly the shut doors a player arriving meets that near it: those on the walk into the door
+  // from the graveyard, or from the overrides' approach where that walk is not on the mesh.
+  const shut = s.shutDoors?.(door.map);
+  let side: ((p: Point) => boolean) | undefined;
+  let gate: (Point & { door?: number }) | undefined;
+  let approachNote = "";
+  if (shut && !o.doors && shut.near(doorVolume, APPROACH_NEAR).length > 0) {
+    const from = o.approach ?? (graveyard && graveyard.map === door.map ? graveyard : null);
+    const fromText = o.approach ? `the overrides' approach ${fmt(o.approach)}` : graveyard ? `graveyard ${graveyard.id}` : "";
+    const a = from
+      ? approachOf(shut, from, doorVolume)
+      : !graveyard
+        ? `graveyard_zone links no graveyard to zone ${ghostZone}`
+        : `its graveyard, ${graveyard.id}, is on map ${graveyard.map}`;
+    if (typeof a === "string") fail(o, `a shut door stands within ${APPROACH_NEAR}y of the door, and ${from ? `from ${fromText}, ${a}` : a}: name an approach in the overrides`);
+    if (a && typeof a !== "string") {
+      ({ gate, side } = a);
+      approachNote = ` The staging spots stand on the approach's side of every shut door within ${APPROACH_NEAR}y of the entrance, ${DOOR_CLEARANCE}y or more from one (infra/dungeons/doors.ts): the walk to each from ${o.approach ? `${fmt(o.approach)}, named by the overrides (${o.approach.why}),` : `graveyard ${graveyard!.id}`} crosses none of them${a.onWay.length ? `, and the walk on into the entrance crosses ${list(a.onWay.map(String))}` : ""}.`;
+    }
+  }
   const reach = ("radius" in doorVolume ? doorVolume.radius : Math.hypot(doorVolume.box.length, doorVolume.box.width) / 2) + TRIGGER_MARGIN + SEARCH_RADIUS;
   const turnedAway = { count: 0 };
-  // The landing's floor, else the floor under the door, each searched `widen` yards further than the first try.
-  const attempt = (withClear: boolean, widen: number): { spots: Point[]; at: Point; moved: string | null } => {
+  const wrongSide = { count: 0 };
+  type Placed = { spots: Point[]; at: Point; moved: string | null; gated?: string };
+  // The landing's floor, else the floor under the door, each searched `widen` yards further than the first try; else,
+  // where shut doors turned spots away there, the floor round the approach's gate, before the first door it meets.
+  const attempt = (withClear: boolean, widen: number): Placed => {
+    try {
+      return attemptNear(withClear, widen);
+    } catch (e) {
+      if (!gate || !wrongSide.count || !(e instanceof DeriveError)) throw e;
+      try {
+        const spots = placeSpots(o, meshAt, gate, members, blocked, { enters, clear: withClear ? clear : undefined, side, turnedAway, wrongSide, ...(widen ? { radius: SEARCH_RADIUS + widen } : {}), what: "the approach's gate" });
+        return { spots, at: gate, moved: null, gated: e.message.replace(/^[^:]*: /, "") };
+      } catch (g) {
+        if (!(g instanceof DeriveError)) throw g;
+        throw new DeriveError(`${o.id} (map ${o.map}): ${e.message.replace(/^[^:]*: /, "")}; and ${g.message.replace(/^[^:]*: /, "")}`);
+      }
+    }
+  };
+  const attemptNear = (withClear: boolean, widen: number): Placed => {
     const c = withClear ? clear : undefined;
     try {
-      return { spots: placeSpots(o, meshAt, anchor, members, blocked, { enters, clear: c, turnedAway, ...(widen ? { radius: SEARCH_RADIUS + widen } : {}) }), at: anchor, moved: null };
+      return { spots: placeSpots(o, meshAt, anchor, members, blocked, { enters, clear: c, side, turnedAway, wrongSide, ...(widen ? { radius: SEARCH_RADIUS + widen } : {}) }), at: anchor, moved: null };
     } catch (caught) {
       if (!enters || !(caught instanceof DeriveError)) throw caught;
       // Why the landing's floor holds too few: the clearance's, only when the floor holds enough without it.
       let e: DeriveError = caught;
       if (c) {
         try {
-          placeSpots(o, meshAt, anchor, members, blocked, { enters, ...(widen ? { radius: SEARCH_RADIUS + widen } : {}) });
+          placeSpots(o, meshAt, anchor, members, blocked, { enters, side, ...(widen ? { radius: SEARCH_RADIUS + widen } : {}) });
         } catch (plain) {
           if (!(plain instanceof DeriveError)) throw plain;
           e = plain;
@@ -382,7 +439,7 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
       const floor = doorFloor(nav!, doorVolume);
       try {
         if (!floor) throw new DeriveError(`a plain move of trigger ${door.id}'s centre reaches no polygon within 7y of it`);
-        const spots = placeSpots(o, meshAt, floor, members, blocked, { enters, clear: c, turnedAway, radius: reach + widen, what: `the floor under trigger ${door.id}` });
+        const spots = placeSpots(o, meshAt, floor, members, blocked, { enters, clear: c, side, turnedAway, wrongSide, radius: reach + widen, what: `the floor under trigger ${door.id}` });
         return { spots, at: floor, moved: e.message.replace(/^[^:]*: /, "") };
       } catch (f) {
         if (!(f instanceof DeriveError)) throw f;
@@ -396,9 +453,12 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
   let unvouched: string | null = null;
   let hostile: string | null = null;
   let widened = 0;
-  let placed: { spots: Point[]; at: Point; moved: string | null } | null = null;
+  let gated: string | undefined;
+  let placed: Placed | null = null;
   let why = "";
-  for (const widen of clear ? [0, ...HOSTILE_WIDEN] : [0]) {
+  // What a search turned away before the one that placed the spots: why it widened.
+  let widenedFor = { creatures: false, doors: false };
+  for (const widen of clear || side ? [0, ...HOSTILE_WIDEN] : [0]) {
     try {
       placed = attempt(true, widen);
       widened = widen;
@@ -406,39 +466,50 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     } catch (e) {
       if (!(e instanceof DeriveError)) throw e;
       why = e.message;
-      // Widen only past spots the hostile clearance turned away; a door no spot enters stays the entry check's.
-      if (!turnedAway.count) break;
+      widenedFor = { creatures: turnedAway.count > 0, doors: wrongSide.count > 0 };
+      // Widen only past spots the hostile clearance or a shut door turned away; a door no spot enters stays the entry check's.
+      if (!turnedAway.count && !wrongSide.count) break;
     }
   }
   if (placed) {
-    ({ spots, at: spotsAt, moved } = placed);
+    ({ spots, at: spotsAt, moved, gated } = placed);
   } else if (clear && turnedAway.count) {
     // No floor within reach holds spots clear of the hostiles: stand them where they would stand without the
     // clearance, and the generator's hostile check names the scenario.
     try {
-      ({ spots, at: spotsAt, moved } = attempt(false, 0));
+      ({ spots, at: spotsAt, moved, gated } = attempt(false, 0));
       hostile = `no floor within ${SEARCH_RADIUS + HOSTILE_WIDEN.at(-1)!}y of the landing or the door holds ${members} spots clear of the creatures that would attack a member there (${why.replace(/^[^:]*: /, "")})`;
     } catch (e) {
       if (!(e instanceof DeriveError)) throw e;
-      spots = placeSpots(o, meshAt, anchor, members, blocked);
+      // A shut door is never passed over: the spots stand on the approach's side whatever else they miss.
+      spots = placeSpots(o, meshAt, anchor, members, blocked, { side });
       unvouched = e.message.replace(/^[^:]*: /, "");
     }
   } else if (enters) {
     // No floor holds spots a plain move enters from: the door's own geometry, which no spot mends. The spots stand
     // where they would without the check, and the generator's entry check names the entry.
-    spots = placeSpots(o, meshAt, anchor, members, blocked);
+    spots = placeSpots(o, meshAt, anchor, members, blocked, { side });
     unvouched = why.replace(/^[^:]*: /, "");
   } else throw new DeriveError(why);
-  const clearNote = widened ? ` The staging spots are searched up to ${widened}y further out than the first try, to stand clear of the creatures that would attack a member staged nearer (infra/dungeons/hostiles.ts).` : "";
-  // The walk back after a wipe (corpse-run.ts): from the graveyard a ghost that died where the door lands a party is
-  // sent to, to the door. Noted on the registry entry only when it does not path; never a failure.
+  const widenWhy = [
+    ...(widenedFor.creatures ? ["to stand clear of the creatures that would attack a member staged nearer (infra/dungeons/hostiles.ts)"] : []),
+    ...(widenedFor.doors ? ["to stand on the approach's side of every shut door"] : []),
+  ];
+  const clearNote = widened ? ` The staging spots are searched up to ${widened}y further out than the first try, ${widenWhy.join(" and ")}.` : "";
+  // Spots round the gate can stand a walk from the portal, past what the objective calls a few yards: the overrides name how far.
+  const farthest = Math.max(...spots.map((p) => dist3(p, doorVolume)));
+  const farthest2 = Math.max(...spots.map((p) => dist2(p, doorVolume)));
+  if (gated && farthest2 > anchorMax) fail(o, `the spots stand round the approach's gate ${fmt(gate!)}, up to ${farthest2.toFixed(0)}y from the entrance across the floor, past ${anchorMax}y: name a farther limit in the overrides (anchorMax)`);
+  if (gated && farthest > FEW_YARDS && !o.distance)
+    fail(o, `the spots stand round the approach's gate ${fmt(gate!)}, up to ${farthest.toFixed(0)}y from the entrance trigger's centre, past the ${FEW_YARDS}y the objective calls a few yards, because ${gated}: name the distance the objective words in the overrides`);
+  const gateText = gate?.door !== undefined ? `before shut door ${gate.door}` : "before the entrance";
+  // The walk back after a wipe (corpse-run.ts): from the graveyard to the door. Noted on the registry entry only when it
+  // does not path; never a failure.
   let corpse: Derived["corpse"];
   let corpseNote = "";
   if (nav && s.graveyards && s.graveyardLinks) {
-    const insideArea = s.areaAt(o.map, inside.x, inside.y);
-    const zone = insideArea !== null ? s.zoneOf(insideArea) : (map.areaTable ?? 0);
-    const g = ghostGraveyard(s.graveyardLinks, s.graveyards, insideArea, zone, map.corpse ?? { map: -1, x: 0, y: 0 });
-    if (!g) corpse = `graveyard_zone links no graveyard to zone ${zone}`;
+    const g = graveyard;
+    if (!g) corpse = `graveyard_zone links no graveyard to zone ${ghostZone}`;
     else if (g.map !== door.map) corpse = `its graveyard, ${g.id}, is on map ${g.map}, the door on ${door.map}`;
     else {
       const run = corpseRun(nav, g, doorVolume);
@@ -479,8 +550,11 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     ...(o.extra?.length ? [`Optional and no encounter of their own: ${o.extra.map((x) => `${x.entry}`).join(", ")} (${o.extra.map((x) => x.why).join("; ")}).`] : []),
     ...(o.optional ?? []).map((x) => `${x.entry} is optional: ${x.why}.`),
     ...(o.notes ?? []),
+    ...(o.doors ? [`The staging spots are placed without the approach's side of the shut doors near the entrance, by the overrides: ${o.doors}.`] : []),
   ];
-  const wayOut = o.anchor
+  const wayOut = gated
+    ? `the way out is areatrigger ${exit.t.id}, ${exit.d.toFixed(0)}y from where the entrance lands a party, which brings it out at ${fmt(anchor)}, ${out.toFixed(0)}y from the entrance; the staging spots stand instead round ${fmt(spotsAt)}, on the walk in ${GATE_BACK}y or more ${gateText}, ${dist2(spotsAt, door).toFixed(0)}y from the entrance, because the floor where the way out lands and under the entrance holds too few spots on the approach's side of the shut doors there. `
+    : o.anchor
     ? `the way out is areatrigger ${exit.t.id}, ${exit.d.toFixed(0)}y from where the entrance lands a party, named by the overrides: ${o.anchor.why}; the staging spots stand round ${fmt(anchor)} on map ${door.map}, ${out.toFixed(0)}y from the entrance. `
     : moved
       ? `the way out is areatrigger ${exit.t.id}, ${exit.d.toFixed(0)}y from where the entrance lands a party, which brings it out at ${fmt(anchor)}, ${out.toFixed(0)}y from the entrance; the staging spots stand instead on the floor under the entrance, round ${fmt(spotsAt)}, because ${moved}. `
@@ -497,6 +571,7 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     bossText +
     spellNote +
     (overrideNotes.length ? ` ${overrideNotes.join(" ")}` : "") +
+    approachNote +
     clearNote +
     corpseNote;
 
@@ -516,7 +591,9 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
   } as Dungeon;
 
   const kit = level === GENERATED_LEVEL ? "infra/fixtures/raid-loadouts.ts" : isBracketLevel(level) ? "infra/fixtures/bracket-loadouts.ts" : "infra/fixtures/loadouts.ts";
-  const where = moved
+  const where = gated
+    ? `on the walk to ${name}'s entrance ${gateText}, ${dist2(spotsAt, door).toFixed(0)}y from its entrance trigger`
+    : moved
     ? `on the floor under ${name}'s entrance trigger, outside it`
     : o.anchor
       ? `round the point the overrides name outside ${name}, ${out.toFixed(0)}y from its entrance trigger`
