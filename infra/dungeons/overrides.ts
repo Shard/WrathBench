@@ -477,6 +477,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "feralas-west",
     place: "in Feralas",
     from: "Feralas",
+    distance: "about 35 yards",
     version: { version: 2, why: STAGED_BEFORE_THE_DOOR },
     keys: [{ item: 18249, why: "the doors inside the West (177221, 179550) and those from the courtyard into it (177188, 177189, one of them between the spots and the portal) are locked to the Crescent Key or lockpicking 300, as a player who has been there holds it" }],
     notes: ["Immol'thar's prison stands until its five pylons are shut down (instance_dire_maul.cpp TYPE_PYLONS_STATE)."],
