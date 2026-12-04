@@ -55,9 +55,9 @@
  *      running at 180s;
  *   3. a dive straight down to where open water ends (z about -29, rock to a
  *      flown line too), a dive past it refused `path_incomplete`, `swim` at
- *      about z -29.3, and a move from there toward the tunnel's cavern side
+ *      about z -31.4, and a move from there toward the tunnel's cavern side
  *      refused at the direct line's last clear point, about
- *      (608.0, 6913.9, -31.5);
+ *      (613.3, 6910.5, -35.0) (both points read off a live run);
  *   4. up and out to the shore in one move, and a swim at the surface across
  *      the deep lake to over the hole (a route that once ran along the bed
  *      and was refused the step back up);
@@ -285,16 +285,25 @@ const CF_SURFACE: Pt = { x: 755, y: 6835, z: 16.7 };
 const CF_OVER_HOLE: Pt = { x: 606, y: 6916, z: 14 };
 /** The surface hold over the hole: the far end of a swim at the surface across the deep lake from the shore. */
 const CF_HOLE_SURFACE: Pt = { x: 606, y: 6916, z: 16.7 };
-/** Where open water ends under the hole: a flown or swum line from above is refused at about z -29 (rock). */
+/** Where open water ends under the hole: a flown or swum line from above is refused just under it (rock; the swum one at z -31.4, CF_DEEP_REFUSED). */
 const CF_STOP: Pt = { x: 606, y: 6916, z: -28 };
 /** The depth an earlier module put a flier at; under rock to a straight line down from the hole. */
 const CF_DEEP: Pt = { x: 606, y: 6916, z: -48.5 };
-/** Where the dive past the rock is refused, the straight line down's last clear point. */
-const CF_DEEP_REFUSED: Pt = { x: 606, y: 6916, z: -29.3 };
+/**
+ * Where the dive past the rock is refused, the straight line down's last clear
+ * point. Read off a live run on a released build (z -31.42), not derived
+ * offline: an earlier offline estimate put it at z -29.3.
+ */
+const CF_DEEP_REFUSED: Pt = { x: 606, y: 6916, z: -31.4 };
 /** The tunnel's cavern side, where the cavern's water (surface about z -70.7) ends going up toward the hole. */
 const CF_TUNNEL_TOP: Pt = { x: 652.4, y: 6881.3, z: -72.6 };
-/** Where a move from CF_STOP to the tunnel's cavern side is refused: the direct line's last clear point. */
-const CF_TUNNEL_REFUSED: Pt = { x: 608.0, y: 6913.9, z: -31.5 };
+/**
+ * Where a move from CF_STOP to the tunnel's cavern side is refused: the direct
+ * line's last clear point (the mesh's failed leg, the direct one). Read off a
+ * live run on a released build, reachedPos (613.3, 6910.5, -35.04): an offline
+ * estimate put it at (608.0, 6913.9, -31.5), 7.2y short along the same line.
+ */
+const CF_TUNNEL_REFUSED: Pt = { x: 613.3, y: 6910.5, z: -35.0 };
 /**
  * The drain, from over the hole (CF_OVER_HOLE): seven straight legs under the
  * surface round the rock down to the drain's floor, the route wrath-mcp's

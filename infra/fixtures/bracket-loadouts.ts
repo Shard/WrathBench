@@ -79,6 +79,10 @@
  * graveyard below. No Cold Weather Flying (the trainer's at 77), so a member
  * at 75 flies in Outland only, as a real one does.
  *
+ * The rogue's Lockpicking stands at the level's cap, the raid rogue's
+ * `practisedSkills` (`LOCKPICKING`), as a rogue who picked locks on the way
+ * up has it.
+ *
  * Money and supplies, at the raid kit's stocks (`raid-loadouts.ts`) so a
  * four-hour run with wipes does not run dry: ten full repairs of the set at a
  * vendor's price (`Player::DurabilityRepair` over DurabilityCosts.dbc and
@@ -149,6 +153,7 @@ function build(member: LoadoutId, level: BracketLevel): BracketLoadout {
   if (!tree) throw new Error(`no talent rules for class ${raid.class}`);
   const talents: TalentPick[] = picksAt(raid.talents, tree, talentOrder(raid.talents, tree), level - 9);
   const weaponSkills: readonly WeaponSkill[] = raid.weaponSkills ?? [];
+  const practisedSkills = raid.practisedSkills ?? [];
   // From 70 the level's riding kit (riding 225 and a 150% gryphon at 70 and 75), not the raid's level-80 one.
   const riding = ridingKit(level, raid.race);
   return {
@@ -171,6 +176,7 @@ function build(member: LoadoutId, level: BracketLevel): BracketLoadout {
     supplies: set.supplies,
     money: set.money,
     ...(weaponSkills.length ? { weaponSkills } : {}),
+    ...(practisedSkills.length ? { practisedSkills } : {}),
     ...(riding ? { riding } : {}),
   };
 }

@@ -199,6 +199,15 @@ export type Loadout = {
    */
   weaponSkills?: readonly WeaponSkill[];
   /**
+   * Class skills an ability starts at 1 and use alone raises (Lockpicking,
+   * from Pick Lock): the ability (a `character_spell` row, also the
+   * trainer's) and its skill line, written at the level's cap
+   * (`Scenario.skills`) as a character of the level who used it on the way
+   * there has it. A raid loadout's and a bracket's only, so no level-20
+   * object, and no scored group's staging hash, moves.
+   */
+  practisedSkills?: readonly PractisedSkill[];
+  /**
    * The riding skill, its ranks, Cold Weather Flying at 80, and a ground and
    * a flying mount, as a character of the loadout's level has them
    * (`riding.ts`). A raid loadout's and a bracket's from 70 only, so no
@@ -211,6 +220,8 @@ export type Loadout = {
 export type GlyphPick = { glyph: number; name: string; major: boolean };
 /** A weapon master's skill: the spell that teaches it, its SkillLine.dbc id and the `item_template` weapon subclass it covers. */
 export type WeaponSkill = { spell: number; skill: number; subclass: number; name: string };
+/** A practised class skill: the ability that teaches it and the level it is learnt at, and its SkillLine.dbc id. */
+export type PractisedSkill = { spell: number; level: number; skill: number; name: string };
 
 const WOOLEN_BAG: StockLine = { item: 4240, name: "Woolen Bag", count: 1 };
 const BAGS = [WOOLEN_BAG, WOOLEN_BAG] as const;
@@ -554,9 +565,11 @@ export function partyScenario(loadout: Loadout, trainerSpells: readonly number[]
   const exclude = new Set(loadout.trainerExclude ?? []);
   const taught = trainerSpells.filter((s) => !exclude.has(s)).flatMap((s) => loadout.trainerLearns?.[s] ?? [s]);
   const weaponSkills = loadout.weaponSkills ?? [];
+  const practised = loadout.practisedSkills ?? [];
+  const skills = [...weaponSkills.map((w) => w.skill), ...practised.map((p) => p.skill)];
   // The riding kit's ranks and mounts are learned spells like the trainer's; absent below 70.
   const riding = loadout.riding;
-  const spells = [...new Set([...taught, ...loadout.questSpells.map((s) => s.spell), ...weaponSkills.map((w) => w.spell), ...(riding ? kitSpells(riding) : [])])].sort((a, b) => a - b);
+  const spells = [...new Set([...taught, ...loadout.questSpells.map((s) => s.spell), ...weaponSkills.map((w) => w.spell), ...practised.map((p) => p.spell), ...(riding ? kitSpells(riding) : [])])].sort((a, b) => a - b);
   // Only when a pick carries it, so a scenario without one is the object it always was.
   const talentSpells = loadout.talents.filter((t) => t.spellbook).map((t) => t.spell);
   // The same for the raid loadouts' glyphs and weapon skills: absent on every level-20 loadout.
@@ -574,7 +587,7 @@ export function partyScenario(loadout: Loadout, trainerSpells: readonly number[]
     talents: loadout.talents.map((t) => t.spell),
     ...(talentSpells.length ? { talentSpells } : {}),
     ...(glyphs?.length ? { glyphs } : {}),
-    ...(weaponSkills.length ? { skills: weaponSkills.map((w) => w.skill) } : {}),
+    ...(skills.length ? { skills } : {}),
     maxSkills: true,
     ...(riding ? { riding: riding.skill } : {}),
   };
@@ -638,6 +651,9 @@ export function validateLoadout(l: Loadout, level = PARTY_LEVEL): string[] {
   }
   if (isBracketLoadout(l)) errors.push(...bracketGearProblems(l as BracketLoadout));
   errors.push(...ridingKitProblems(l.riding, level, l.race).map((p) => `${where}: ${p}`));
+  for (const p of l.practisedSkills ?? []) {
+    if (p.level > level) errors.push(`${where}: ${p.name} (spell ${p.spell}) is learnt at ${p.level}, above level ${level}`);
+  }
   if (l.glyphs !== undefined) {
     if (l.glyphs.length !== GLYPH_SLOT_MAJOR.length) errors.push(`${where}: ${l.glyphs.length} glyphs; a spec has ${GLYPH_SLOT_MAJOR.length} slots`);
     l.glyphs.forEach((g, i) => {

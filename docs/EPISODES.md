@@ -212,8 +212,12 @@ the classic lag left a level-70 party a tier under them. Its stocks follow
 the raid kit's (40 food, 60 drink, 40 healing and mana potions, up to a
 hundred of each class reagent) and its money ten full repairs of its set, so a long run
 with wipes does not run dry, and the stager clears what character creation
-left in its bags, the Hearthstone kept. The level-20, level-24 and level-80
-loadouts do not move for it.
+left in its bags, the Hearthstone kept. A bracket rogue and the level-80
+one pick locks at the level's cap (5 x level) with Pick Lock known, as a
+rogue who picked locks on the way up does, where a fresh character's
+Lockpicking stood at 1 under every lock; the level-20 and level-24 rogues,
+which the scored Deadmines groups' staging hash covers, stay at 1. The
+level-20, level-24 and level-80 loadouts do not move for the brackets.
 
 A new instance is a probe target and nothing more. The scored machinery (the
 episode ids, the ladder's board, the tiers) stays the Deadmines', and an

@@ -94,10 +94,14 @@
  *   Cold Weather Flying, the Swift Blue Gryphon, and the race's epic ground
  *   mount (a Human's Swift Brown Steed, a Dwarf's Swift Brown Ram), each a
  *   learned spell.
+ * - Lockpicking: the rogue's at the level's cap (`practisedSkills`,
+ *   `LOCKPICKING`), as a rogue who picked locks on the way up has it; a
+ *   fresh character's stands at 1, under every lock Pick Lock is cast at.
+ *   Thieves' tools are not asked for in 3.3.5.
  */
 
 import type { PartySpec } from "../../runner/src/party";
-import type { GearLine, GlyphPick, Loadout, PartyRoleWord, StockLine, TalentFrame, TalentPick, WeaponSkill } from "./loadouts";
+import type { GearLine, GlyphPick, Loadout, PartyRoleWord, PractisedSkill, StockLine, TalentFrame, TalentPick, WeaponSkill } from "./loadouts";
 import { ridingKit, type RidingKit } from "./riding";
 
 /** The level a raid party is staged at, and the only level a raid loadout is built for. */
@@ -772,6 +776,15 @@ const SHADOWPRIEST_GLYPHS = glyphRow([{ glyph: 262, name: "Shadow" }, { glyph: 2
 
 /** One-Handed Swords (spell 201, skill 43, item subclass 7), which a Human rogue does not start with: a weapon master's. */
 const ONE_HANDED_SWORDS: WeaponSkill = { spell: 201, skill: 43, subclass: 7, name: "One-Handed Swords" };
+/**
+ * Lockpicking (skill 633) and Pick Lock (spell 1804, the rogue trainer's at
+ * 16): the ability loads the skill at 1 (`LearnDefaultSkill`), and a rogue
+ * raises it only by picking locks, to the level's cap (5 x level). Staged at
+ * the cap, as a rogue of the level who picked the locks on the way has it,
+ * where a fresh character's stood at 1 and every lock refused Pick Lock.
+ * The loader keeps the stored value when the spell loads after it.
+ */
+export const LOCKPICKING: PractisedSkill = { spell: 1804, level: 16, skill: 633, name: "Lockpicking" };
 
 /** Every raid member also rides and flies as a level-80 character does (`riding.ts`): Artisan Riding, Cold Weather Flying, its race's epic ground mount and a 280% gryphon. */
 const raid = (l: Omit<RaidLoadout, "level" | "bags" | "money" | "riding"> & { bags?: readonly StockLine[] }): RaidLoadout => ({
@@ -848,6 +861,7 @@ export const RAID_LOADOUTS: Readonly<Record<RaidLoadoutId, RaidLoadout>> = {
     keySpells: [48638, 48668, 48672, 13877, 13750, 51690],
     talents: COMBATROGUE_TALENTS, gear: COMBATROGUE_GEAR, supplies: ROGUE_SUPPLIES, glyphs: COMBATROGUE_GLYPHS,
     weaponSkills: [ONE_HANDED_SWORDS],
+    practisedSkills: [LOCKPICKING],
   }),
   retpaladin: raid({
     id: "retpaladin", spec: "retribution", partyRole: "damage", race: 3, class: 2, label: "Dwarf Paladin (Retribution)", namePrefix: "Pala", trainerId: 3,

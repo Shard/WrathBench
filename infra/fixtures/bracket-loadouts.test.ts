@@ -12,7 +12,7 @@ import { BRACKET_SETS, BRACKET_WINDOWS, QUEST_SPELL_LEVELS, TALENT_TREES } from 
 import { BRACKET_BAG_RESERVE, BRACKET_LOADOUTS, BRACKET_MIN_BAG_SLOTS, bracketGearProblems, bracketLoadoutFor, bracketMoney, bracketSupplyStacks, isBracketLoadout, PLATE_LEVEL, type BracketLoadout } from "./bracket-loadouts";
 import { BRACKET_BUILDS, BRACKET_LEVELS, frameOf, isBracketLevel, picksAt, ruleOf, talentOrder, walkTalentOrder, type TalentTree } from "./brackets";
 import { LOADOUTS, LOADOUT_IDS, PARTY_LEVELS, checkTalentsAgainstFrame, loadoutAt, loadoutFor, partyScenario, talentPointsAt, validateLoadout, type Loadout, type LoadoutId } from "./loadouts";
-import { EQUIP, RAID_LOADOUTS, RAID_LOADOUT_IDS, isRaidLoadout, raidTrainerSpells } from "./raid-loadouts";
+import { EQUIP, LOCKPICKING, RAID_LOADOUTS, RAID_LOADOUT_IDS, isRaidLoadout, raidTrainerSpells } from "./raid-loadouts";
 import { RIDING_KIT_LEVEL, kitKeySpells, kitSpells, ridingKit } from "./riding";
 import { buildStatements, renderStatement } from "./apply";
 import { checkStageRequest, defaultStageRequest } from "./stage-party";
@@ -174,10 +174,27 @@ describe("every bracket member", () => {
     const base: Scenario = { description: "test", level: 1, position: spot(0), partySpots: Array.from({ length: 5 }, (_, i) => spot(i)) };
     const rogue = BRACKET_LOADOUTS[55].rogue;
     const s = partyScenario(rogue, [1752], base, 55, 3);
-    expect([s.level, s.money, s.skills, s.position.x]).toEqual([55, BRACKET_LOADOUTS[55].rogue.money, [43], 3]);
-    expect(s.spells).toEqual([201, 1752, 2842]);
+    expect([s.level, s.money, s.skills, s.position.x]).toEqual([55, BRACKET_LOADOUTS[55].rogue.money, [43, 633], 3]);
+    expect(s.spells).toEqual([201, 1752, 1804, 2842]);
     expect(s.talentSpells).toEqual(rogue.talents.filter((t) => t.spellbook).map((t) => t.spell));
     expect(s.talentSpells).toContain(13877); // Blade Flurry, 20 points into Combat by 55
+  });
+
+  test("the rogue picks locks at the level's cap at every bracket, Pick Lock known; no other member carries a practised skill", () => {
+    const spot = (i: number) => ({ map: 0, zone: 1, x: i, y: i, z: 0, o: 0 });
+    const base: Scenario = { description: "test", level: 1, position: spot(0), partySpots: Array.from({ length: 5 }, (_, i) => spot(i)) };
+    for (const [m, l] of all()) {
+      expect([l.id, l.practisedSkills]).toEqual([l.id, m === "rogue" ? [LOCKPICKING] : undefined]);
+      if (m !== "rogue") continue;
+      const s = partyScenario(l, [], base, l.level, 3);
+      expect([l.id, s.spells?.includes(1804), s.skills?.includes(633)]).toEqual([l.id, true, true]);
+      const cap = l.level * 5;
+      expect(buildStatements(7, s).map(renderStatement)).toContain(`REPLACE INTO character_skills (guid, skill, value, max) VALUES (7, 633, ${cap}, ${cap})`);
+    }
+    // The level-20 and level-24 rogues (the scored Deadmines groups' staging hash) do not move.
+    for (const level of [20, 24]) expect(partyScenario(loadoutAt(LOADOUTS.rogue, level), [1804], base, level, 3).skills).toBeUndefined();
+    // Pick Lock is learnt at 16: a practised skill above the level is refused.
+    expect(validateLoadout({ ...LOADOUTS.rogue, practisedSkills: [LOCKPICKING] }, 15).join()).toMatch(/Lockpicking \(spell 1804\) is learnt at 16, above level 15/);
   });
 
   test("rides from 70 as a character of its level does: riding 225, a 150% gryphon and its race's ground mount, no Cold Weather Flying; nothing below 70", () => {
@@ -265,9 +282,11 @@ describe("the loadouts that were there before the brackets", () => {
   const spot = (i: number) => ({ map: 0, zone: 1, x: i, y: i, z: 0, o: 0 });
   const BASE: Scenario = { description: "pin", level: 1, position: spot(0), partySpots: Array.from({ length: 10 }, (_, i) => spot(i)), homebind: { map: 0, zone: 1, x: 0, y: 0, z: 0 } };
 
-  // The raid's ten have since gained the riding kit (`riding.ts`) and nothing else: without it they are the objects they were.
+  // The raid's ten have since gained the riding kit (`riding.ts`) and the
+  // rogue its Lockpicking (`practisedSkills`), and nothing else: without
+  // them they are the objects they were.
   const withoutRiding = (l: Loadout): Loadout => {
-    const { riding: _riding, ...rest } = l;
+    const { riding: _riding, practisedSkills: _practised, ...rest } = l;
     return rest;
   };
 
@@ -282,13 +301,17 @@ describe("the loadouts that were there before the brackets", () => {
     expect(h(LOADOUT_IDS.map((id, i) => partyScenario(LOADOUTS[id], SYN, BASE, 20, i)))).toBe("84218c16b23bfcbf");
     expect(h(LOADOUT_IDS.map((id, i) => partyScenario(loadoutAt(LOADOUTS[id], 24), SYN, BASE, 24, i)))).toBe("c443e306331b7a5b");
     expect(h(RAID_LOADOUT_IDS.map((id, i) => partyScenario(withoutRiding(RAID_LOADOUTS[id]), SYN, BASE, 80, i)))).toBe("d422a225b87eb2db");
-    // With the kit: the same scenario, its spells added and the riding skill set, nothing else.
+    // With the kit: the same scenario, its spells added, the riding skill set
+    // and the rogue's Lockpicking among its skills, nothing else.
     for (const [i, id] of RAID_LOADOUT_IDS.entries()) {
       const l = RAID_LOADOUTS[id];
-      const { description: _a, spells, riding, ...was } = partyScenario(withoutRiding(l), SYN, BASE, 80, i);
-      const { description: _b, spells: now, riding: skill, ...is } = partyScenario(l, SYN, BASE, 80, i);
+      const practised = l.practisedSkills ?? [];
+      const { description: _a, spells, riding, skills, ...was } = partyScenario(withoutRiding(l), SYN, BASE, 80, i);
+      const { description: _b, spells: now, riding: skill, skills: nowSkills, ...is } = partyScenario(l, SYN, BASE, 80, i);
       expect([id, is, skill, riding]).toEqual([id, was, 300, undefined]);
-      expect([id, now]).toEqual([id, [...new Set([...spells!, ...kitSpells(l.riding)])].sort((a, b) => a - b)]);
+      expect([id, now]).toEqual([id, [...new Set([...spells!, ...kitSpells(l.riding), ...practised.map((p) => p.spell)])].sort((a, b) => a - b)]);
+      const both = [...(skills ?? []), ...practised.map((p) => p.skill)];
+      expect([id, nowSkills]).toEqual([id, both.length ? both : undefined]);
     }
   });
 
