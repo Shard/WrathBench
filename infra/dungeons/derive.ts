@@ -543,6 +543,7 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     portal: door,
     place: o.place,
     from: o.from,
+    ...(o.distance ? { distance: o.distance } : {}),
     level,
     flags: [...flags, ...(o.notes ?? [])],
     keys: keys.map((k) => k.name),

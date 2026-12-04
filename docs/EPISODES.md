@@ -274,7 +274,8 @@ something, it stops with the reason rather than guess. The probes come from
 one template (`infra/dungeons/template.ts`): stockade@1's shape for a group
 of five at 80, which wears the raid loadouts of its five classes, and
 onyxia@2's for a raid of ten. Only the members, the place, the portal, the
-dungeon and the boss are substituted. A test renders stockade@1 and onyxia@2
+dungeon and the boss are substituted, and the distance to the portal where
+the party is staged farther off than a few yards (`distance`). A test renders stockade@1 and onyxia@2
 from it byte for byte. Each probe allows one attempt a square. A written
 definition is never rewritten, so a probe runs again as a new version: its
 override names the version and why (`version`), the why becomes a sentence of

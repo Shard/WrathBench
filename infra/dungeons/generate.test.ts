@@ -272,6 +272,15 @@ describe("below 80", () => {
     expect(d.campaign.note).toContain(" Version 2: test-vault@1's one attempt is spent. Not published:");
   });
 
+  test("the distance to the portal where the override names one, a few yards where it does not", () => {
+    const near = derive(OVERRIDE, tbc(), HOMEBINDS).campaign;
+    expect(near.objective).toContain(", a few yards from the portal into the Test Vault at (0, 0, 101).");
+    expect(near.note).toContain("the place, the portal's coordinates");
+    const far = derive({ ...OVERRIDE, distance: "about 85 yards" }, tbc(), HOMEBINDS).campaign;
+    for (const text of [far.objective, ...far.party!.members.map((m) => m.objective)]) expect(text).toContain(", about 85 yards from the portal into the Test Vault at (0, 0, 101).");
+    expect(far.note).toContain("the place, the distance to the portal, the portal's coordinates");
+  });
+
   const refuses = (why: RegExp, o: DungeonOverride, s: Sources) => expect(() => derive(o, s, HOMEBINDS)).toThrow(why);
 });
 
@@ -297,6 +306,7 @@ describe("the committed output is the generator's", () => {
         portal: d.entrance,
         place: o.place,
         from: o.from,
+        ...(o.distance ? { distance: o.distance } : {}),
         level: d.level,
       });
       expect({ question: def.question, objective: def.objective, members: def.party!.members.map((m) => m.objective) }).toEqual({ question: text.question, objective: text.objective, members: text.members });

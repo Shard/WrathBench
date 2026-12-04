@@ -29,10 +29,12 @@ export type DungeonOverride = {
   map: number;
   /** The fixture scenario that stages its party (`infra/fixtures/scenarios/<staged>.json`). */
   staged: string;
-  /** Where the group stands, for the objective: "The party stands <place>, a few yards from the portal …". */
+  /** Where the group stands, for the objective: "The party stands <place>, a few yards (or `distance`) from the portal …". */
   place: string;
   /** Where it walks from, for the question: "walk from <from> into …". */
   from: string;
+  /** How far from the portal the group stands, where the staging spots are not "a few yards" from it (`anchor`): "about 85 yards". */
+  distance?: string;
   /** The entrance trigger, where more than one leads in; the generator refuses to pick. */
   entrance?: { trigger: number; why: string };
   /**
@@ -290,6 +292,8 @@ export const OVERRIDES: readonly DungeonOverride[] = [
       why: "the floor round where it lands a party, and under the door, is on a Razorfen Servitor's patrol (creature 20952, its path ending 5y from the landing), so no spot there is clear of it at 24, and the thorn tunnel beside the door is joined to the door's floor only over the canopy above it, a route the module's drop guard refuses; the spots stand instead on the rise 85y east of the door, clear of the patrol, from which each member's route down to the door passes the guard by more than a yard",
     },
     anchorMax: { yards: 95, why: "the tunnel floor is cut from the door's floor by a gap in the navmesh, and the door's floor is on a Razorfen Servitor's patrol" },
+    distance: "about 85 yards",
+    version: { version: 2, why: "the party is staged about 85 yards east of the portal, clear of a Razorfen Servitor's patrol, so razorfen-kraul@1's \"a few yards\" from it is no longer true" },
   },
   {
     id: "scarlet-monastery-graveyard",
