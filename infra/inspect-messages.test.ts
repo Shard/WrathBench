@@ -93,6 +93,20 @@ describe("inspect messages", () => {
     expect(text).toContain("trip returned 1s ago: \"done\"");
   });
 
+  test("--text prints each of the newest messages whole, HUD and all, off the files and the store alike", async () => {
+    const store = await memoryStore(RUNS);
+    for (const r of [await inspect(["messages", RUN, "--runs-dir", RUNS, "--files", "--text", "--last", "2", "--width", "400"]), await inspect(["messages", RUN, "--runs-dir", RUNS, "--text", "--last", "2", "--width", "400"], store)]) {
+      expect(r.err).toEqual([]);
+      expect(r.code).toBe(0);
+      const text = r.out.join("\n");
+      expect(text).not.toContain("turn 1, the message whole");
+      const turn2 = context(2, { pad: "p".repeat(300), wake: WAKE_BLOCK });
+      expect(text).toContain(`turn 2, the message whole\n${turn2}\n--- `);
+      expect(text).toContain(`turn 3, the message whole\n${context(3, { pad: "q".repeat(100) })}`);
+      expect(text).toContain("position: (1, 2, 3)");
+    }
+  });
+
   test("reads the same off the store, whose request lines it fetches whole", async () => {
     const store = await memoryStore(RUNS);
     const files = await inspect(["messages", RUN, "--runs-dir", RUNS, "--files"]);
