@@ -368,7 +368,7 @@ class Heap<T> {
 /** A door crossed on a route, and how far along the route it stands. */
 export type Crossing = { door: Door; along: number };
 export type DoorRoute =
-  | { verdict: "path"; length: number; crossed: Crossing[] }
+  | { verdict: "path"; length: number; crossed: Crossing[]; points: (Point & { along: number })[] }
   | { verdict: "unreachable"; capped: boolean }
   | { verdict: "off-mesh"; which: "start" | "goal"; dist: number | null };
 
@@ -525,7 +525,7 @@ export class DoorGraph {
       if (done.has(n.key)) continue;
       done.add(n.key);
       const g = cost.get(n.key)!;
-      if (isGoal(n)) return this.path(s, n, prev, g[TIERS]!);
+      if (isGoal(n)) return this.path(s, n, prev, g[TIERS]!, from);
       for (const l of this.expand(n.poly).get(n.sig) ?? []) {
         if (done.has(l.to.key)) continue;
         const c = g.slice();
@@ -541,7 +541,7 @@ export class DoorGraph {
     return { verdict: "unreachable", capped: false };
   }
 
-  private path(s: Node, end: Node, prev: Map<string, { from: Node; link: Link }>, length: number): DoorRoute {
+  private path(s: Node, end: Node, prev: Map<string, { from: Node; link: Link }>, length: number, from: Point): DoorRoute {
     const steps: Link[] = [];
     for (let k = end.key; k !== s.key; ) {
       const p = prev.get(k)!;
@@ -549,12 +549,15 @@ export class DoorGraph {
       k = p.from.key;
     }
     const crossed: Crossing[] = [];
+    // The start, then each polygon stepped onto at its centre (a step between a polygon's own cells stands nowhere new).
+    const points: (Point & { along: number })[] = [{ x: from.x, y: from.y, z: from.z, along: 0 }];
     let along = 0;
     for (const l of steps) {
       along += l.run;
       for (const door of l.crossed) crossed.push({ door, along: Math.round(along) });
+      if (l.run > 0) points.push({ ...centre(l.to.poly), along: Math.round(along) });
     }
-    return { verdict: "path", length: Math.round(length), crossed };
+    return { verdict: "path", length: Math.round(length), crossed, points };
   }
 }
 
@@ -563,6 +566,125 @@ export function triggerPolys(nav: NavGraph, t: TriggerVolume): Set<NavPoly> {
   const reach = ("radius" in t ? t.radius : Math.hypot(t.box.length, t.box.width) / 2) + 1;
   const vz = "radius" in t ? t.radius + 2 : t.box.height + 2;
   return new Set(nav.polysIn(t, reach, vz).filter((p) => insideTrigger(t, closestOnPoly(p, t).pt)));
+}
+
+/** A walk into a trigger as `ShutDoors.walk` gives it: its length, and the shut doors on it by guid with how far along each stands. */
+export type DoorWalk = { length: number; crossed: { guid: number; entry: number; along: number }[]; points: (Point & { along: number })[] };
+
+/** What the generator holds staging spots to (`derive.ts`): the shut doors a walk crosses, and how near a point stands to one. */
+export type ShutDoors = {
+  /**
+   * The cheapest walk from a point to a point, or into a trigger (`DoorGraph.route`), searched within `margin` yards of
+   * the box the two span; null where the mesh holds none.
+   */
+  walk(from: Point, to: Point | TriggerVolume, margin: number): DoorWalk | null;
+  /** How far a point stands from the nearest shut door's line across the floor, of the doors a body there meets; Infinity where none. */
+  nearest(p: Point): number;
+  /** The guids of the shut doors whose lines pass within `r` yards of a point across the floor, and whose heights within `NEAR_RISE` of it. */
+  near(p: Point, r: number): number[];
+};
+
+/** How far above or below its bounds a door is still near a point: a floor or two, not a ledge far overhead. */
+export const NEAR_RISE = 20;
+
+/** The distance from a point to a segment, across the floor. */
+function toSegment(q: P2, a: P2, b: P2): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 ? Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / len2)) : 0;
+  return Math.hypot(q.x - (a.x + dx * t), q.y - (a.y + dy * t));
+}
+
+/** A map's shut doors as `ShutDoors`, on its navmesh. */
+export function shutDoors(nav: NavGraph, doors: readonly Door[]): ShutDoors {
+  const goals = new Map<string, Set<NavPoly>>();
+  return {
+    walk(from, to, margin) {
+      const x0 = Math.min(from.x, to.x) - margin;
+      const x1 = Math.max(from.x, to.x) + margin;
+      const y0 = Math.min(from.y, to.y) - margin;
+      const y1 = Math.max(from.y, to.y) + margin;
+      const graph = new DoorGraph(
+        nav,
+        doors.filter((d) => d.spawn.x >= x0 && d.spawn.x <= x1 && d.spawn.y >= y0 && d.spawn.y <= y1),
+        (p) => p.maxX >= x0 && p.minX <= x1 && p.maxY >= y0 && p.minY <= y1,
+      );
+      let r: DoorRoute;
+      if ("radius" in to || "box" in to) {
+        const key = `${to.id}|${to.x}|${to.y}|${to.z}`;
+        if (!goals.has(key)) goals.set(key, triggerPolys(nav, to));
+        r = graph.route(from, { polys: goals.get(key)!, toward: to });
+      } else r = graph.route(from, { at: to });
+      return r.verdict === "path" ? { length: r.length, crossed: r.crossed.map((c) => ({ guid: c.door.spawn.guid, entry: c.door.spawn.entry, along: c.along })), points: r.points } : null;
+    },
+    nearest(p) {
+      let best = Infinity;
+      for (const d of doors) {
+        if (p.z + BODY_LINE < d.foot.zLow - 1 || p.z > d.foot.zHigh + 1) continue;
+        best = Math.min(best, toSegment(p, d.foot.a, d.foot.b));
+      }
+      return best;
+    },
+    near(p, r) {
+      return doors.filter((d) => toSegment(p, d.foot.a, d.foot.b) <= r && p.z >= d.foot.zLow - NEAR_RISE && p.z <= d.foot.zHigh + NEAR_RISE).map((d) => d.spawn.guid);
+    },
+  };
+}
+
+/**
+ * The approach: where a shut door stands within `APPROACH_NEAR` yards of an entrance, the side of every such door a
+ * player arriving is on, read off the walk into the entrance from where a player comes from (the graveyard a ghost is
+ * sent to, or a point the overrides name), searched within `APPROACH_MARGIN` yards of the box the two span.
+ */
+export const APPROACH_NEAR = 100;
+export const APPROACH_MARGIN = 1000;
+/** How far before the first such door (or the entrance) the walk's gate stands, from which a point's short walk is judged. */
+export const GATE_BACK = 10;
+/** How far round its two ends a short walk (from the gate to a point, or on into the entrance) is searched. */
+export const SPOT_WALK_MARGIN = 60;
+/** How far a staging spot stands from a shut door's line, so a member never logs in inside its slab. */
+export const DOOR_CLEARANCE = 2;
+
+export type Approach = {
+  /** A point of the walk in before the first door near the entrance, from which the walk on crosses the same ones; and that door's entry. */
+  gate: Point & { door?: number };
+  /** The near doors' entries the walk on into the entrance crosses, in order. */
+  onWay: number[];
+  /** Whether a point stands on the approach's side of every near door, `DOOR_CLEARANCE` or more from any shut door's line. */
+  side(p: Point): boolean;
+};
+
+/**
+ * The approach to an entrance from a point, or null where no shut door stands near it; a string, why not, where the
+ * walk in is on no navmesh or no point of it walks on into the entrance across the same doors.
+ */
+export function approachOf(shut: ShutDoors, from: Point, to: TriggerVolume): Approach | string | null {
+  const nearDoors = new Set(shut.near(to, APPROACH_NEAR));
+  if (!nearDoors.size) return null;
+  const ref = shut.walk(from, to, APPROACH_MARGIN);
+  if (!ref) return `the walk into it is on no navmesh within ${APPROACH_MARGIN}y`;
+  const nearOn = (w: DoorWalk) => w.crossed.filter((c) => nearDoors.has(c.guid)).map((c) => c.guid).join(",");
+  const firstNear = ref.crossed.find((c) => nearDoors.has(c.guid));
+  // The walk's own start is a gate where it starts nearer than GATE_BACK (an approach the overrides name).
+  const until = Math.max(0, (firstNear ? firstNear.along : ref.length) - GATE_BACK);
+  const at = ref.points
+    .filter((q) => q.along <= until && q.along >= until - APPROACH_NEAR)
+    .reverse()
+    .find((q) => {
+      const w = shut.walk(q, to, SPOT_WALK_MARGIN);
+      return w !== null && nearOn(w) === nearOn(ref);
+    });
+  if (!at) return `no point of the walk in within ${APPROACH_NEAR}y before ${firstNear ? `shut door ${firstNear.entry}` : "the entrance"} walks on into it across the same shut doors`;
+  return {
+    gate: { x: at.x, y: at.y, z: at.z, ...(firstNear ? { door: firstNear.entry } : {}) },
+    onWay: [...new Map(ref.crossed.filter((c) => nearDoors.has(c.guid)).map((c) => [c.guid, c.entry])).values()],
+    side: (p) => {
+      if (shut.nearest(p) < DOOR_CLEARANCE) return false;
+      const walk = shut.walk(at, p, SPOT_WALK_MARGIN);
+      return walk !== null && !walk.crossed.some((c) => nearDoors.has(c.guid));
+    },
+  };
 }
 
 /** The doors a dungeon's verdict weighs, against the keys its party carries. */

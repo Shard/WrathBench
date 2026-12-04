@@ -65,6 +65,8 @@ import { DeriveError, STAGED_RACES, derive, type Derived } from "./derive";
 import { judgeSpot } from "./entry-check";
 import { GUARD_MARGIN } from "./route-guard";
 import { describeCorpseRun } from "./corpse-run";
+import { loadDoorSources } from "./door-audit";
+import { shutDoors, type ShutDoors } from "./doors";
 import { describeThreat } from "./hostiles";
 import type { Point, TriggerVolume } from "./geometry";
 import { HOMEBINDS, OVERRIDES } from "./overrides";
@@ -256,6 +258,13 @@ function main(argv: readonly string[]): number {
     }
   }
   const sources = loadSources(args.core, args.client);
+  // The shut doors the navmesh is built without (doors.ts): the spots stand on the side of every one a player arrives on.
+  const doorSources = loadDoorSources(args.core, args.client);
+  const shut = new Map<number, ShutDoors>();
+  sources.shutDoors = (map) => {
+    if (!shut.has(map)) shut.set(map, shutDoors(sources.navGraph!(map), doorSources.doorsOn(map).doors));
+    return shut.get(map)!;
+  };
   if (args.entries) {
     const entries = DUNGEONS.filter((d) => args.ids.length === 0 || args.ids.includes(d.id)).map((d) => ({ dungeon: d, scenario: scenarioOf(d.staged) }));
     return printEntries(checkEntries(sources, entries)) ? 1 : 0;
@@ -298,6 +307,8 @@ function main(argv: readonly string[]): number {
     for (const f of d.flags) console.log(`  - ${f}`);
     if (d.unvouched) console.log(`  ! no floor holds spots one plain move of the door's centre enters from: ${d.unvouched}`);
     if (d.hostile) console.log(`  ! ${d.hostile}`);
+    const doors = OVERRIDES.find((o) => o.id === d.dungeon.id)?.doors;
+    if (doors) console.log(`  doors accepted: the spots are placed without the approach's side of the shut doors (${doors})`);
     if (d.corpse) console.log(`  corpse run: ${typeof d.corpse === "string" ? `not judged: ${d.corpse}` : describeCorpseRun(d.corpse.graveyard, d.dungeon.entrance, d.corpse.run, d.corpse.who)}`);
   }
   // The entry and hostile checks over what is now the registry: the derived entries as derived, every other as on disk.

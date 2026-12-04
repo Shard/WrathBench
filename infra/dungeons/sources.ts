@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { parseWdbc, type Wdbc } from "../../minimap/src/dbc";
 import { mapFileName } from "../../minimap/src/mapfile";
 import type { CorpsePoint, GraveyardLink, GraveyardRow } from "./corpse-run";
+import type { ShutDoors } from "./doors";
 import type { Point } from "./geometry";
 import { hostileSpawns, threatsAt, type Spawn, type Threat } from "./hostiles";
 import { NavGraph } from "./navgraph";
@@ -77,6 +78,11 @@ export interface Sources {
    * (`hostiles.ts`), nearest past its clearance first; absent from synthetic sources, which then skip the check.
    */
   threats?(map: number, level: number, races: readonly number[], p: Point): Threat[];
+  /**
+   * A map's shut doors on its navmesh (`doors.ts`), which the mesh is built without: the walk a member makes into the
+   * door and the doors on it, for the spots the generator places; absent from sources that read no game objects.
+   */
+  shutDoors?(map: number): ShutDoors;
   /** How many spawn-table updates the hostile check passed over (`spawns.ts`); absent until it has read them. */
   skippedSpawnUpdates?(): number;
   /** `game_graveyard` by id and `graveyard_zone`, for the corpse-run note (`corpse-run.ts`); absent from synthetic sources. */

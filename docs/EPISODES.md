@@ -261,7 +261,17 @@ rather than copying means a core bump shows up as a diff when the generator
 is run again, and every entry reads its facts the same way. The door is the
 trigger `areatrigger_teleport` sends into the map. The spots are on the
 navmesh floor where the instance's way out lands a party, clear of every
-trigger. The bosses are the normal mode's encounters in `DungeonEncounter.dbc`
+trigger. The navmesh is built without game objects, so it runs through a
+doorway whatever its door's state, and the floor round the landing can lie
+on both sides of a shut door (`infra/dungeons/doors.ts`): where one stands
+within 100 yards of the entrance, every spot stands on the side a player
+arriving is on, the walk to it from the graveyard a ghost is sent to
+crossing none of them, and two yards or more from its line. No member is
+staged past a door the party has to open on its way to the portal, nor in a
+room behind one off the way. Where the floor round the landing and under
+the entrance holds too few spots on that side, they stand round the walk in
+ten yards before the first such door, and past 40 yards from the portal the
+override names the distance the objective words. The bosses are the normal mode's encounters in `DungeonEncounter.dbc`
 order, each named by the creature `instance_encounters` credits.
 
 What the tables cannot say lives in the overrides file, each with its
@@ -327,7 +337,11 @@ the creature for an encounter credited by spell; skipped, extra and optional
 bosses (one an event or an unstaged item summons, or another wing's met on
 the way); the keys; a staging anchor and way out where no trigger out lands
 near the door (Stratholme's main gate), or where the floor it lands on is on
-a hostile patrol (Razorfen Kraul); a longer clock (Blackrock Depths,
+a hostile patrol (Razorfen Kraul); the approach where a shut door stands
+near the entrance and the walk from the graveyard is on no navmesh (the
+Arcatraz, reached in flight); spots left where the approach would not have
+them, where the door asks what the party lacks (the Violet Hold) or the
+approach's side is in a patrol's reach (three Scarlet Monastery wings); a longer clock (Blackrock Depths,
 six hours); and Blackrock Spire's party of five where `MapDifficulty.dbc`
 caps it at fifteen. Which bosses are on the route is coarse below 80 (every
 encounter of the wing unless an override says otherwise): no board reads a
