@@ -297,8 +297,9 @@ const CF_TUNNEL_TOP: Pt = { x: 652.4, y: 6881.3, z: -72.6 };
 const CF_TUNNEL_REFUSED: Pt = { x: 608.0, y: 6913.9, z: -31.5 };
 /**
  * The drain, from over the hole (CF_OVER_HOLE): seven straight legs under the
- * surface round the rock down to the drain's floor, read off live walks of
- * the release that walks out of the drain along its floor.
+ * surface round the rock down to the drain's floor, the route wrath-mcp's
+ * change that walks out of the drain along its floor (780c8dc) was made
+ * against; this smoke is their first live check here.
  */
 const CF_DRAIN_DOWN: Pt[] = [
   { x: 580, y: 6933, z: -5.5 },
@@ -486,7 +487,11 @@ async function coilfang(): Promise<number> {
     check("tunnel-refused", judgeRefusedAt(await go("toward the tunnel's cavern side", CF_TUNNEL_TOP), CF_TUNNEL_REFUSED));
 
     // 4. Up and out to the shore in one move, then at the surface across the deep lake to over the hole.
-    await arrive("out-one-move", "up and out to the shore in one move", COILFANG_SHORE);
+    // A failed way out still FAILs; the fresh login only keeps the surface swim starting from the shore.
+    if (!(await arrive("out-one-move", "up and out to the shore in one move", COILFANG_SHORE))) {
+      log(`  not ashore at ${fmt(at())}; back to the shore by a fresh login before the swim across`);
+      await play("coilfang-shore");
+    }
     await arrive("surface-across", "at the surface across the lake to over the hole", CF_HOLE_SURFACE);
 
     // 5. The drain: down to its floor, out along it to the cavern, back, up and ashore.
