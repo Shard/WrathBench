@@ -54,29 +54,39 @@
  *   2. one straight line under the surface to over the hole, the breath bar
  *      running at 180s;
  *   3. a dive straight down to where open water ends (z about -29, rock to a
- *      flown line too), and a dive past it refused `path_incomplete`, `swim`;
- *   4. up and out to the shore in one move (the recipe's), then in the three
- *      legs that work: up the hole, under the surface to near the shore,
- *      ashore;
- *   5. a flight from a hover into the lake on a flying mount: the mount off,
+ *      flown line too), a dive past it refused `path_incomplete`, `swim` at
+ *      about z -29.3, and a move from there toward the tunnel's cavern side
+ *      refused at the direct line's last clear point, about
+ *      (608.0, 6913.9, -31.5);
+ *   4. up and out to the shore in one move, and a swim at the surface across
+ *      the deep lake to over the hole (a route that once ran along the bed
+ *      and was refused the step back up);
+ *   5. the drain, from over the hole: seven straight legs under the surface
+ *      down to the drain's floor, each arriving with the breath bar running;
+ *      a forced walk along the floor out of the water and down the dry
+ *      tunnel to the cavern; the walk back onto the drain's floor (and a rise
+ *      to the last leg's end if it ended off it), the seven legs in reverse
+ *      and ashore. Breath is logged on every leg, under 40s of it left gives
+ *      the route up for a fresh login on the shore, and no drowning tick may
+ *      land. The character is a Human (`race: 1` at its create, checked at
+ *      login), as the passage is tight for taller races;
+ *   6. a flight from a hover into the lake on a flying mount: the mount off,
  *      canFly and airborne false, no fall, the leg arriving at depth;
  *      dismount `not_mounted`; a ground move after;
- *   6. a drowning under the hole: the breath bar empties and
+ *   7. a drowning under the hole: the breath bar empties and
  *      SMSG_ENVIRONMENTAL_DAMAGE_LOG type 1 lands once a second to death;
- *   7. the ghost from the graveyard to the lake, the same dive with no breath bar,
- *      the corpse reclaimed under water, and ashore;
- *   8. an ordinary flight over land, landed;
- *   9. the cavern, staged at the Underbog's landing spot
+ *   8. the ghost from the graveyard to the lake, the same dive with no breath bar,
+ *      the corpse reclaimed under water, and ashore in one move;
+ *   9. an ordinary flight over land, landed;
+ *  10. the cavern, staged at the Underbog's landing spot
  *      (`zangarmarsh-underbog`): down to its pool, straight legs down the
  *      tunnel to its low point and up its far side to where the cavern's
  *      water ends, and back; then into each of the three portals and out
  *      again (three of the account's five instances an hour; `--no-portals`
  *      leaves them out).
- * Each check is a PASS or FAIL line and the run goes on past a FAIL where it
- * can. Not asserted: the way from the hole down to the cavern, which this
- * release's lines do not find (open water ends at the rock under the hole,
- * and the cavern's water at about z -70.7 up the tunnel), so steps 3 and 9
- * meet from either end. About 12 minutes, 14 with the portals.
+ * Each check is a PASS or FAIL line naming its step and leg, with where the
+ * move ended and any `reachedPos`, and the run goes on past a FAIL where it
+ * can. About 15 minutes, 17 with the portals.
  *
  *   bun wb smoke swim --coilfang
  *
@@ -95,7 +105,19 @@ import { walkOut, walkTo } from "./lib/party";
 import { createSessionWithBackoff as loginWithBackoff, selfPosition } from "./lib/sdk";
 import { smokeToken } from "./lib/session";
 import { stampedLog } from "./lib/report";
-import { judgeArrival, judgeBreathRunning, judgeDrowning, judgeFlightIntoWater, judgeNoBreath, judgeSwimJump, type EnvDamage, type Verdict } from "./lib/swim";
+import {
+  breathLeftMs,
+  judgeArrival,
+  judgeBreathRunning,
+  judgeDrowning,
+  judgeFlightIntoWater,
+  judgeNoBreath,
+  judgeNoDrowning,
+  judgeRefusedAt,
+  judgeSwimJump,
+  type EnvDamage,
+  type Verdict,
+} from "./lib/swim";
 
 const BASE = moduleBase();
 const SWIMMER_ACCOUNT = process.env.MODULE_ACCOUNT ?? "PROBE";
@@ -261,14 +283,44 @@ type Pt = { x: number; y: number; z: number };
 /** The lake's surface hold (18.27 less a human's 1.57) and a point under it, over the hole. */
 const CF_SURFACE: Pt = { x: 755, y: 6835, z: 16.7 };
 const CF_OVER_HOLE: Pt = { x: 606, y: 6916, z: 14 };
+/** The surface hold over the hole: the far end of a swim at the surface across the deep lake from the shore. */
+const CF_HOLE_SURFACE: Pt = { x: 606, y: 6916, z: 16.7 };
 /** Where open water ends under the hole: a flown or swum line from above is refused at about z -29 (rock). */
 const CF_STOP: Pt = { x: 606, y: 6916, z: -28 };
-/** The recipe's dive point, the depth an earlier module put a flier at; under rock to this release's lines. */
+/** The depth an earlier module put a flier at; under rock to a straight line down from the hole. */
 const CF_DEEP: Pt = { x: 606, y: 6916, z: -48.5 };
+/** Where the dive past the rock is refused, the straight line down's last clear point. */
+const CF_DEEP_REFUSED: Pt = { x: 606, y: 6916, z: -29.3 };
 /** The tunnel's cavern side, where the cavern's water (surface about z -70.7) ends going up toward the hole. */
 const CF_TUNNEL_TOP: Pt = { x: 652.4, y: 6881.3, z: -72.6 };
-/** Under the surface near the shore, the last leg's start ashore (the mesh's route over the deep lake is refused). */
-const CF_NEAR_SHORE: Pt = { x: 760, y: 6832, z: 15 };
+/** Where a move from CF_STOP to the tunnel's cavern side is refused: the direct line's last clear point. */
+const CF_TUNNEL_REFUSED: Pt = { x: 608.0, y: 6913.9, z: -31.5 };
+/**
+ * The drain, from over the hole (CF_OVER_HOLE): seven straight legs under the
+ * surface round the rock down to the drain's floor, read off live walks of
+ * the release that walks out of the drain along its floor.
+ */
+const CF_DRAIN_DOWN: Pt[] = [
+  { x: 580, y: 6933, z: -5.5 },
+  { x: 572.5, y: 6940.5, z: -11.5 },
+  { x: 569.5, y: 6939, z: -22 },
+  { x: 577, y: 6939, z: -29.5 },
+  { x: 593.5, y: 6922.5, z: -41.5 },
+  { x: 596.5, y: 6919.5, z: -40 },
+  { x: 605.5, y: 6910.5, z: -47.5 },
+];
+/** Forced walks from the last leg's end along the drain's floor, out of the water and down the dry tunnel to the cavern. */
+const CF_DRAIN_WALK: Pt[] = [
+  { x: 608, y: 6908, z: -50 },
+  { x: 611, y: 6890, z: -58 },
+  { x: 651, y: 6869, z: -83 },
+];
+/** The drain's floor under the last leg's end: the walk back from the cavern ends here. */
+const CF_DRAIN_FLOOR: Pt = { x: 605.5, y: 6910.5, z: -48.5 };
+/** A walk back that ends further than this from CF_DRAIN_FLOOR rises to the last leg's end before the legs up. */
+const CF_DRAIN_OFF_SPOT = 1;
+/** Breath left under which the drain route is given up for a fresh login on the shore (the way up is about 60s). */
+const BREATH_FLOOR_MS = 40_000;
 /** The lake's surface on the graveyard's side (the graveyard at about (248, 7085) is 380y from the hole). */
 const CF_GHOST_SURFACE: Pt = { x: 427.7, y: 6996.5, z: 16.7 };
 const CF_HOVER: Pt = { x: 606, y: 6916, z: 60 };
@@ -367,22 +419,40 @@ async function coilfang(): Promise<number> {
   const self = () => c!.state.self;
   const at = (): Pt => self().position?.value ?? fail("no position");
   const timers = () => self().mirrorTimers;
-  /** One moveTo, logged with its time, the z it ended at and its hint. */
-  const go = async (label: string, to: Pt, o: { fly?: boolean } = {}): Promise<MoveResult> => {
+  /** The breath left now, as the log prints it. */
+  const breath = (): string => {
+    const bar = timers().find((t) => t.typeId === 1);
+    if (!bar) return "no breath bar";
+    return `breath ${(breathLeftMs(timers(), Date.now()) / 1000).toFixed(0)}s of ${(bar.max / 1000).toFixed(0)}s${bar.scale < 0 ? ", running" : ", refilling"}`;
+  };
+  /** One moveTo, logged with its time, the point it ended at, any reachedPos, the breath left and its hint. */
+  const go = async (label: string, to: Pt, o: { fly?: boolean; force?: boolean } = {}): Promise<MoveResult> => {
     const t = Date.now();
     const r = await c!.moveTo(to, { ...o, timeout: MOVE_TIMEOUT_MS });
     const extra = !r.ok && r.reachedPos ? `, reachedPos ${fmt(r.reachedPos)}${r.swim ? " (swim)" : ""}` : "";
-    log(`  ${label}: ${fmt(to)}${o.fly ? " flown" : ""} -> ${r.status} at ${fmt(at())} in ${((Date.now() - t) / 1000).toFixed(1)}s${extra}`);
+    const how = `${o.fly ? " flown" : ""}${o.force ? " forced" : ""}`;
+    log(`  ${label}: ${fmt(to)}${how} -> ${r.status} at ${fmt(at())} in ${((Date.now() - t) / 1000).toFixed(1)}s${extra}; ${breath()}`);
     if (!r.ok && r.hint) log(`    hint: ${r.hint}`);
     return r;
   };
-  const arrive = async (name: string, label: string, to: Pt, o: { fly?: boolean } = {}): Promise<boolean> =>
+  const arrive = async (name: string, label: string, to: Pt, o: { fly?: boolean; force?: boolean } = {}): Promise<boolean> =>
     check(name, judgeArrival(await go(label, to, o), to));
-  /** Up from under the hole and ashore in three legs (the mesh's route over the deep lake is refused as a drop). */
-  const ashore = async (name: string): Promise<boolean> =>
-    (await arrive(`${name}-up`, "up the hole", CF_OVER_HOLE)) &&
-    (await arrive(`${name}-across`, "under the surface to near the shore", CF_NEAR_SHORE)) &&
-    (await arrive(`${name}-ashore`, "ashore", COILFANG_SHORE));
+  /**
+   * A straight leg under the surface: it arrives, the breath bar runs, and
+   * enough breath is left for the way up (else the leg FAILs as low breath).
+   */
+  const swimLeg = async (name: string, label: string, to: Pt): Promise<boolean> => {
+    const r = await go(label, to);
+    const arrival = judgeArrival(r, to);
+    const running = judgeBreathRunning(timers());
+    const left = breathLeftMs(timers(), Date.now());
+    const problems = [
+      ...(arrival.ok ? [] : arrival.problems),
+      ...(running.ok ? [] : running.problems),
+      ...(left < BREATH_FLOOR_MS ? [`${(left / 1000).toFixed(0)}s of breath left, under the ${BREATH_FLOOR_MS / 1000}s the way up needs`] : []),
+    ];
+    return check(name, problems.length === 0 ? { ok: true } : { ok: false, problems: [...problems, `ended at ${fmt(at())}`] });
+  };
 
   const health = await moduleHealth(BASE);
   if (health.ok !== true) {
@@ -393,6 +463,10 @@ async function coilfang(): Promise<number> {
   try {
     await ensureFixtureCharacter(ctx);
     await play("coilfang-shore");
+    // The drain's passage is tight for taller races: the route is read off a Human's walks.
+    const race = c!.state.characters?.value.find((ch) => ch.name.toLowerCase() === character.toLowerCase())?.race;
+    if (race === undefined) log(`  ${character}'s race not in the character list; created as a Human (race 1)`);
+    else if (race !== 1) fail(`${character} is race ${race}, not a Human (1): the drain's passage is read off a Human's walks; unset SMOKE_CHARACTER or name a Human`);
 
     // 1. Into the lake at the surface; a swimmer's jump is refused with the way up.
     await arrive("surface", "to the surface", CF_SURFACE);
@@ -405,24 +479,20 @@ async function coilfang(): Promise<number> {
     await arrive("under", "under the surface to over the hole", CF_OVER_HOLE);
     check("breath", judgeBreathRunning(timers()), `${((Date.now() - swum) / 1000).toFixed(0)}s from the surface`);
 
-    // 3. The dive: straight down to where open water ends, and a dive past it refused at the rock.
+    // 3. The dive: straight down to where open water ends, a dive past it refused at the rock, and the
+    // direct line toward the tunnel's cavern side refused where it is last clear.
     await arrive("dive", "dive", CF_STOP);
-    const deep = await go("dive past the rock", CF_DEEP);
-    check(
-      "dive-refused",
-      !deep.ok && deep.status === "path_incomplete" && deep.swim === true && deep.reachedPos !== undefined && deep.reachedPos.z > -40
-        ? { ok: true }
-        : { ok: false, problems: [`answered ${deep.status}${!deep.ok && deep.reachedPos ? ` at ${fmt(deep.reachedPos)}` : ""}, want path_incomplete with swim at the rock under the hole`] },
-    );
-    // Not asserted: the way on toward the cavern, which this release does not find (the PR's notes).
-    await go("toward the tunnel's cavern side (not asserted)", CF_TUNNEL_TOP);
+    check("dive-refused", judgeRefusedAt(await go("dive past the rock", CF_DEEP), CF_DEEP_REFUSED, { swim: true }));
+    check("tunnel-refused", judgeRefusedAt(await go("toward the tunnel's cavern side", CF_TUNNEL_TOP), CF_TUNNEL_REFUSED));
 
-    // 6. Up and out in one move, as the recipe asks, then by the three legs that work.
-    const out = await go("up and out in one move", COILFANG_SHORE);
-    check("out-one-move", judgeArrival(out, COILFANG_SHORE));
-    if (!(out.ok && out.status === "arrived")) await ashore("out");
+    // 4. Up and out to the shore in one move, then at the surface across the deep lake to over the hole.
+    await arrive("out-one-move", "up and out to the shore in one move", COILFANG_SHORE);
+    await arrive("surface-across", "at the surface across the lake to over the hole", CF_HOLE_SURFACE);
 
-    // 5. A flight into the lake: the mount comes off, the leg swims on, nothing falls.
+    // 5. The drain: down to its floor, out along it to the cavern, back, up and ashore.
+    await drain();
+
+    // 6. A flight into the lake: the mount comes off, the leg swims on, nothing falls.
     const cast = await c!.castSpell(CF_GOLDEN_GRYPHON);
     log(`  castSpell(${CF_GOLDEN_GRYPHON}) -> ${JSON.stringify(cast)}`);
     await Bun.sleep(3500);
@@ -455,7 +525,7 @@ async function coilfang(): Promise<number> {
       await arrive("after-flight", "a ground move after", CF_STOP);
     }
 
-    // 3. Drowning, under the hole: the breath bar empties and drowning ticks once a second.
+    // 7. Drowning, under the hole: the breath bar empties and drowning ticks once a second.
     log("  waiting under the surface for the breath bar to empty");
     const drownFrom = env.length;
     const t0 = Date.now();
@@ -479,7 +549,44 @@ async function coilfang(): Promise<number> {
   log(failed.length === 0 ? `PASS: swim --coilfang (build=${health.build ?? "?"})` : `FAIL: swim --coilfang: ${failed.join(", ")} (the module's record: bun wb inspect audit --smoke swim-coilfang --op move_swim,move_path,move_flight_leg,move_flight_water --since 1h)`);
   return failed.length === 0 ? 0 : 1;
 
-  // 4. The ghost: back from the graveyard, the same dive with no breath bar, the corpse reclaimed, and ashore.
+  // 5. The drain, from over the hole at the surface: the seven legs down to its floor, the forced walks out
+  // along it to the cavern, the walk back, the legs up in reverse and ashore. A failed leg stops the route
+  // (the next would start from the wrong place) and a fresh login puts the character back on the shore. Each
+  // leg's line in the log names where it ended, any reachedPos and the breath left.
+  async function drain(): Promise<void> {
+    const from = env.length;
+    const done = await drainRoute();
+    check("drain-no-drowning", judgeNoDrowning(env.slice(from)));
+    if (!done) {
+      log(`  the drain route stopped at ${fmt(at())} (${breath()}); back to the shore by a fresh login`);
+      await play("coilfang-shore");
+    }
+  }
+
+  async function drainRoute(): Promise<boolean> {
+    if (!(await arrive("drain-start", "under the surface over the hole", CF_OVER_HOLE))) return false;
+    for (const [i, p] of CF_DRAIN_DOWN.entries()) {
+      if (!(await swimLeg(`drain-down-${i + 1}`, `drain down, leg ${i + 1} of ${CF_DRAIN_DOWN.length}`, p))) return false;
+    }
+    for (const [i, p] of CF_DRAIN_WALK.entries()) {
+      const label = i === CF_DRAIN_WALK.length - 1 ? "along the floor into the cavern" : `along the drain's floor, walk ${i + 1}`;
+      if (!(await arrive(`drain-walk-${i + 1}`, label, p, { force: true }))) return false;
+    }
+    if (!(await arrive("drain-back", "back along the floor to the drain", CF_DRAIN_FLOOR))) return false;
+    const last = CF_DRAIN_DOWN[CF_DRAIN_DOWN.length - 1]!;
+    const off = Math.hypot(at().x - CF_DRAIN_FLOOR.x, at().y - CF_DRAIN_FLOOR.y, at().z - CF_DRAIN_FLOOR.z);
+    if (off > CF_DRAIN_OFF_SPOT) {
+      log(`  the walk back ended ${off.toFixed(1)}y off ${fmt(CF_DRAIN_FLOOR)}: rising straight to the last leg's end first`);
+      if (!(await arrive("drain-rise", "rise straight to the last leg's end", last))) return false;
+    } else log(`  the walk back ended ${off.toFixed(1)}y off ${fmt(CF_DRAIN_FLOOR)}: no rise`);
+    const up = [...CF_DRAIN_DOWN.slice(0, -1).reverse(), CF_OVER_HOLE];
+    for (const [i, p] of up.entries()) {
+      if (!(await swimLeg(`drain-up-${i + 1}`, `drain up, leg ${i + 1} of ${up.length}`, p))) return false;
+    }
+    return arrive("drain-ashore", "from over the hole ashore", COILFANG_SHORE);
+  }
+
+  // 8. The ghost: back from the graveyard, the same dive with no breath bar, the corpse reclaimed, and ashore.
   async function ghost(): Promise<boolean> {
     const dead = at();
     const rp = await c!.repop();
@@ -495,10 +602,10 @@ async function coilfang(): Promise<number> {
     if (!check("reclaim", rc.ok ? { ok: true } : { ok: false, problems: [`reclaimCorpse answered ${rc.status}`] })) return false;
     await Bun.sleep(2000);
     check("alive-breath", judgeBreathRunning(timers()));
-    return ashore("revived");
+    return arrive("revived-ashore", "up and out to the shore in one move", COILFANG_SHORE);
   }
 
-  // 7. An ordinary flight over land, and its landing.
+  // 9. An ordinary flight over land, and its landing.
   async function landFlight(): Promise<void> {
     await c!.castSpell(CF_GOLDEN_GRYPHON);
     await Bun.sleep(3500);
@@ -511,7 +618,7 @@ async function coilfang(): Promise<number> {
     }
   }
 
-  // 2. The cavern: from the Underbog's landing spot down to the pool, the tunnel to its low point and up its far
+  // 10. The cavern: from the Underbog's landing spot down to the pool, the tunnel to its low point and up its far
   // side, and back; then through each portal and out again.
   async function cavern(): Promise<void> {
     await play("zangarmarsh-underbog");
