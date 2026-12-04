@@ -34,6 +34,7 @@
  */
 
 import { DUNGEON_SCENARIOS } from "./dungeon-scenarios";
+import { kitSpells, ridingKit } from "./riding";
 
 /** A map position with a facing. */
 export type Position = {
@@ -514,6 +515,20 @@ export const SWIM_OBSERVER_SPOT = { x: -3632, y: -788, z: 9.9 };
 export const SWIM_SEA_LEVEL = 0;
 const SWIM_SEA_TOWARD = { x: -3480, y: -800 };
 
+// The swim smoke's Coilfang shore (`swim.ts --coilfang`): the lake in the
+// Coilfang Reservoir, Zangarmarsh (map 530, zone 3521), whose surface is at
+// z 18.27, with the hole over the way down to the instances' cavern at
+// (606, 6916). Dry ground on the lake's south-east edge, about 3.5y over the
+// water, 203y from the hole: a swimmer leaves and comes back here, and a
+// flier mounts here (a flying mount cannot be cast in water). Level 70 with
+// the riding kit (`riding.ts`), so it can fly in Outland and the
+// instances below (the Underbog and the Slave Pens at 55, the Steamvault at
+// 65) let it in. Read off a live walk of this release, not offline data.
+export const COILFANG_SHORE = { x: 784.9, y: 6820.6, z: 21.8 };
+export const COILFANG_LAKE_LEVEL = 18.27;
+const COILFANG_HOLE = { x: 606, y: 6916 };
+const COILFANG_KIT = ridingKit(70, 1)!;
+
 // The edge-drop smoke's start: the north-west rim of the Skettis plateau in
 // Terokkar Forest (map 530, zone 3519), whose mesh links to nothing below — a
 // freeplay ghost released at graveyard 1298 (Lake Jorune GY, EDGE_SKETTIS_GY)
@@ -955,6 +970,15 @@ export const SCENARIOS = {
     level: 80,
     money: 0,
     position: { map: 0, zone: 11, ...SWIM_OBSERVER_SPOT, o: facing(SWIM_OBSERVER_SPOT, SWIM_SEA_TOWARD) },
+  },
+  "coilfang-shore": {
+    description:
+      "level 70 with riding 225, a gryphon and a steed, on the Coilfang Reservoir lake's south-east shore facing the hole over the way down (swim smoke --coilfang)",
+    level: 70,
+    money: 10000,
+    position: { map: 530, zone: 3521, ...COILFANG_SHORE, o: facing(COILFANG_SHORE, COILFANG_HOLE) },
+    spells: kitSpells(COILFANG_KIT),
+    riding: COILFANG_KIT.skill,
   },
   "edge-drop-skettis": {
     description:
