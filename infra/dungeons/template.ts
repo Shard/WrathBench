@@ -82,6 +82,8 @@ export type TemplateFacts = {
   place: string;
   /** Where it walks from, for the question: "Stormwind City". */
   from: string;
+  /** How far from the portal it stands, where not "a few yards": "about 85 yards". */
+  distance?: string;
   level: number;
 };
 
@@ -99,7 +101,7 @@ function pieces(group: Group, members: readonly TemplateMember[], f: TemplateFac
   const roles = `${clauses.slice(0, -1).join(", ")}, and ${clauses.at(-1)}.`;
   const portal = `(${Math.round(f.portal.x)}, ${Math.round(f.portal.y)}, ${Math.round(f.portal.z)})`;
   const dungeon = midSentence(f.dungeon);
-  const stands = `The ${group} stands ${f.place}, a few yards from the portal into ${dungeon} at ${portal}. The objective for this run is for the ${group} to clear ${dungeon} and defeat ${midSentence(f.boss)}.`;
+  const stands = `The ${group} stands ${f.place}, ${f.distance ?? "a few yards"} from the portal into ${dungeon} at ${portal}. The objective for this run is for the ${group} to clear ${dungeon} and defeat ${midSentence(f.boss)}.`;
   const own = (m: TemplateMember) => {
     const n = members.filter((x) => x.role === m.role).length;
     return n > 1 && m.role !== "damage" ? `one of the ${group}'s ${plural(m.role, n)}` : `the ${group}'s ${m.role}`;
@@ -175,7 +177,7 @@ export function renderCampaign(group: Group, f: CampaignFacts): CampaignDefiniti
     `one arm, agents 1, on the release image with no args, one agent driving ${count} characters in member order: ${kit}${gear}${keys}; ` +
     `staged on ${f.staged} (infra/fixtures/scenarios/${f.staged}.json) at level ${f.level} and formed into a ${group} at staging, ${group === "raid" ? "ten" : "five"}-player normal; the cell carrying the leader's start; ` +
     `the end on a kill of ${f.boss} (creature entry ${f.endEntry}) as kill-target, told nothing to the model; ${shape}'s budget (${clock}, idle 20 minutes, the no-XP watchdog off, the ${group === "raid" ? 16000 : 8000}-call guard); wiki on without coordinates, resume false, one attempt a square${group === "raid" ? " where onyxia@2 has three, since the sweep gathers one attempt of each (operator, 2026-12-02)" : ""}.${longer} ` +
-    `Unscored: test data for ${sweep}. The objectives are ${shape}'s with only the members and roles, the place, the portal's coordinates (the entrance trigger's centre, rounded), the dungeon and the boss substituted. ` +
+    `Unscored: test data for ${sweep}. The objectives are ${shape}'s with only the members and roles, the place, ${f.distance ? "the distance to the portal, " : ""}the portal's coordinates (the entrance trigger's centre, rounded), the dungeon and the boss substituted. ` +
     (f.version ? `Version ${f.version.version}: ${f.version.why}. ` : "") +
     `Not published: it reaches the fleet only when the operator publishes it and enables its store row, which names its accounts and assignments.${flags}`;
   const party: PartyMember[] = members.map((m, i) => ({ id: m.id, role: m.role, ...(m.spec ? { spec: m.spec } : {}), race: m.race, class: m.class, character: m.character, objective: text.members[i]! }));
