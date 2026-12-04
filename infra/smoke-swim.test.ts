@@ -79,6 +79,8 @@ describe("judgeFlightIntoWater", () => {
     damage: [] as EnvDamage[],
     hpBefore: 5594,
     hpAfter: 5594,
+    legMs: 12_300,
+    underWater: 48.3,
   };
 
   test("the mount off, no flying, no hover, no fall: passes", () => {
@@ -86,11 +88,12 @@ describe("judgeFlightIntoWater", () => {
   });
 
   test("a module that flew on under the water fails on every count", () => {
-    const v = judgeFlightIntoWater({ ...ok, mounted: true, canFly: true, airborne: true, damage: [{ victimGuid: "1", type: 2, amount: 900, ts: 0 }], hpAfter: 4694 });
+    const v = judgeFlightIntoWater({ ...ok, mounted: true, canFly: true, airborne: true, damage: [{ victimGuid: "1", type: 2, amount: 900, ts: 0 }], hpAfter: 4694, legMs: 5_100 });
     expect(!v.ok && v.problems).toEqual([
       "still mounted (true): the server did not remove the flying mount on entering water",
       "canFly is true, want false once the mount is off",
       "airborne is true, want false in the water",
+      "the leg took 5.1s, under the 8.8s its 48y under water take at swim speed",
       "fall damage dealt: 900",
       "health 5594 -> 4694",
     ]);

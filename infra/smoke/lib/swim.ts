@@ -75,11 +75,15 @@ export type EnvDamage = { victimGuid: unknown; type: number; amount: number; ts:
 export const DAMAGE_DROWNING = 1;
 export const DAMAGE_FALLING = 2;
 
+/** The fastest a swimmer goes with no speed aura: the 4.72 y/s base swim speed, with slack. */
+export const SWIM_PACE_MAX = 5.5;
+
 /**
  * A flight into the lake on a flying mount: the server took the mount off
  * (the swim flag removes `NOT_ABOVEWATER` auras), the character can no longer
  * fly and is not left hovering, the leg reached the depth asked for at swim
- * speed, and no fall was dealt.
+ * speed (its `underWater` yards took at least what a swimmer takes; a flier
+ * goes three times as fast or more), and no fall was dealt.
  */
 export function judgeFlightIntoWater(o: {
   result: MoveAnswer;
@@ -90,6 +94,8 @@ export function judgeFlightIntoWater(o: {
   damage: readonly EnvDamage[];
   hpBefore: number;
   hpAfter: number | undefined;
+  legMs: number;
+  underWater: number;
 }): Verdict {
   const problems: string[] = [];
   const arrival = judgeArrival(o.result, o.target);
@@ -97,6 +103,8 @@ export function judgeFlightIntoWater(o: {
   if (o.mounted !== false) problems.push(`still mounted (${String(o.mounted)}): the server did not remove the flying mount on entering water`);
   if (o.canFly !== false) problems.push(`canFly is ${String(o.canFly)}, want false once the mount is off`);
   if (o.airborne !== false) problems.push(`airborne is ${String(o.airborne)}, want false in the water`);
+  const swimMs = (o.underWater / SWIM_PACE_MAX) * 1000;
+  if (o.legMs < swimMs) problems.push(`the leg took ${(o.legMs / 1000).toFixed(1)}s, under the ${(swimMs / 1000).toFixed(1)}s its ${o.underWater.toFixed(0)}y under water take at swim speed`);
   const falls = o.damage.filter((d) => d.type === DAMAGE_FALLING);
   if (falls.length > 0) problems.push(`fall damage dealt: ${falls.map((d) => d.amount).join(", ")}`);
   if (o.hpAfter === undefined || o.hpAfter < o.hpBefore) problems.push(`health ${o.hpBefore} -> ${String(o.hpAfter)}`);

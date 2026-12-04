@@ -521,9 +521,9 @@ const SWIM_SEA_TOWARD = { x: -3480, y: -800 };
 // (606, 6916). Dry ground on the lake's south-east edge, about 3.5y over the
 // water, 203y from the hole: a swimmer leaves and comes back here, and a
 // flier mounts here (a flying mount cannot be cast in water). Level 70 with
-// the riding kit (`riding.ts`), so it can fly in Outland and the
-// instances below (the Underbog and the Slave Pens at 55, the Steamvault at
-// 65) let it in. Read off a live walk of this release, not offline data.
+// the riding kit (`riding.ts`), so it can fly in Outland; the instances below
+// take 55 on normal (`dungeon_access_template`). Read off live walks of the
+// release that swims under the surface, not offline data.
 export const COILFANG_SHORE = { x: 784.9, y: 6820.6, z: 21.8 };
 export const COILFANG_LAKE_LEVEL = 18.27;
 const COILFANG_HOLE = { x: 606, y: 6916 };

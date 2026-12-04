@@ -76,7 +76,7 @@
  * can. Not asserted: the way from the hole down to the cavern, which this
  * release's lines do not find (open water ends at the rock under the hole,
  * and the cavern's water at about z -70.7 up the tunnel), so steps 3 and 9
- * meet from either end. About 20 minutes.
+ * meet from either end. About 12 minutes, 14 with the portals.
  *
  *   bun wb smoke swim --coilfang
  *
@@ -86,7 +86,7 @@
  */
 
 import { connect, type MovePoint, type MoveResult, type MoveResultData, type StreamEvent, type WrathClient } from "@wrathbench/sdk";
-import { COILFANG_SHORE, SCENARIOS, SWIM_SEA_LEVEL, SWIM_SHORE, type ScenarioName } from "../fixtures/scenarios";
+import { COILFANG_LAKE_LEVEL, COILFANG_SHORE, SCENARIOS, SWIM_SEA_LEVEL, SWIM_SHORE, type ScenarioName } from "../fixtures/scenarios";
 import { accountFixtureName, applyScenario, characterNames, deleteFixtureCharacters, ensureFixtureCharacter, type FixtureContext } from "./lib/fixture";
 import { MODULE_SECRET } from "./lib/auth";
 import { moduleBase, moduleHealth } from "./lib/module";
@@ -430,7 +430,9 @@ async function coilfang(): Promise<number> {
     if (await arrive("hover", "up to a hover over the hole", CF_HOVER, { fly: true })) {
       const hp = self().health?.value?.current ?? 0;
       const before = env.length;
+      const flown = Date.now();
       const r = await go("flight into the lake", CF_INTO_LAKE, { fly: true });
+      const legMs = Date.now() - flown;
       await Bun.sleep(1500);
       check(
         "flight-into-water",
@@ -443,6 +445,8 @@ async function coilfang(): Promise<number> {
           damage: env.slice(before),
           hpBefore: hp,
           hpAfter: self().health?.value?.current,
+          legMs,
+          underWater: COILFANG_LAKE_LEVEL - CF_INTO_LAKE.z,
         }),
       );
       const dm = await c!.dismount();
@@ -472,7 +476,7 @@ async function coilfang(): Promise<number> {
     }
     await deleteFixtureCharacters(ctx, [character]);
   }
-  log(failed.length === 0 ? `PASS: swim --coilfang (build=${health.build ?? "?"})` : `FAIL: swim --coilfang: ${failed.join(", ")} (the module's record: bun wb inspect audit --smoke swim-coilfang --op move_swim,move_path,move_flight --since 1h)`);
+  log(failed.length === 0 ? `PASS: swim --coilfang (build=${health.build ?? "?"})` : `FAIL: swim --coilfang: ${failed.join(", ")} (the module's record: bun wb inspect audit --smoke swim-coilfang --op move_swim,move_path,move_flight_leg,move_flight_water --since 1h)`);
   return failed.length === 0 ? 0 : 1;
 
   // 4. The ghost: back from the graveyard, the same dive with no breath bar, the corpse reclaimed, and ashore.
