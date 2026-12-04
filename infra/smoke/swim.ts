@@ -477,9 +477,9 @@ async function coilfang(): Promise<number> {
 
   // 4. The ghost: back from the graveyard, the same dive with no breath bar, the corpse reclaimed, and ashore.
   async function ghost(): Promise<boolean> {
+    const dead = at();
     const rp = await c!.repop();
     log(`  repop -> ${JSON.stringify(rp)}`);
-    const dead = at();
     await waitUntil(() => self().ghost?.value === true && Math.hypot(at().x - dead.x, at().y - dead.y) > 20, 15_000);
     log(`  a ghost at ${fmt(at())}; corpse ${JSON.stringify(self().corpse?.value)}`);
     if (!(await arrive("ghost-back", "a ghost from the graveyard to the lake's surface", CF_GHOST_SURFACE))) return false;
