@@ -143,7 +143,7 @@ describe("the ten raid loadouts", () => {
     expect([RAID_CAPS.arcanemage?.hit, RAID_CAPS.frostmage?.hit, RAID_CAPS.shadowpriest?.hit]).toEqual([289, 368, 368]);
   });
 
-  test("the Combat rogue's swords agree with its build: Hack and Slash, no Close Quarters Combat, One-Handed Swords staged at the cap", () => {
+  test("the Combat rogue's swords agree with its build: Hack and Slash, no Close Quarters Combat, One-Handed Swords and Lockpicking staged at the cap", () => {
     const r = RAID_LOADOUTS.combatrogue;
     expect(r.gear.filter((g) => g.slot === EQUIP.mainHand || g.slot === EQUIP.offHand).map((g) => g.subclass)).toEqual([7, 7]);
     expect(r.talents.some((t) => t.name === "Hack and Slash" && t.rank === 5)).toBe(true);
@@ -154,9 +154,12 @@ describe("the ten raid loadouts", () => {
     const s = partyScenario(r as Loadout, [100], SCENARIOS["dustwallow-lair"], RAID_LEVEL, 7);
     validateScenario(s);
     expect(s.spells).toContain(201);
-    expect(s.skills).toEqual([43]);
+    expect(s.skills).toEqual([43, 633]);
     const rendered = buildStatements(7, s).map(renderStatement);
     expect(rendered).toContain("REPLACE INTO character_skills (guid, skill, value, max) VALUES (7, 43, 400, 400)");
+    // Lockpicking at the cap with Pick Lock known, as a rogue of 80 who picked locks has it.
+    expect(s.spells).toContain(1804);
+    expect(rendered).toContain("REPLACE INTO character_skills (guid, skill, value, max) VALUES (7, 633, 400, 400)");
     // Before the cap UPDATE, which leaves a row at 400 as it is.
     expect(rendered.findIndex((x) => x.includes("character_skills (guid, skill"))).toBeLessThan(rendered.findIndex((x) => x.startsWith("UPDATE character_skills")));
   });

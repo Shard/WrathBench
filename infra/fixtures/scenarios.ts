@@ -139,8 +139,9 @@ export type Scenario = {
   glyphs?: number[];
   /**
    * SkillLine.dbc ids to write at the level's cap (`character_skills`, value
-   * and max both 5 x level): a weapon skill a weapon master teaches, as a
-   * trained and practised one stands. The skill's teaching spell goes in
+   * and max both 5 x level): a weapon skill a weapon master teaches, or a
+   * class skill use alone raises (Lockpicking), as a trained and practised
+   * one stands. The skill's teaching spell goes in
    * `spells`; the loader keeps a skill the race and class may have
    * (SkillRaceClassInfo.dbc) and, finding the row, does not reset it when
    * the spell loads after it.

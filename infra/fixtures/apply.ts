@@ -324,7 +324,8 @@ export function buildStatements(guid: number, scenario: Scenario): Statement[] {
     });
   }
 
-  // A weapon master's skill, trained and practised to the level's cap. Before
+  // A weapon master's skill, or a class skill use raises (Lockpicking),
+  // trained and practised to the level's cap. Before
   // the cap UPDATE below, which leaves it as it is (its max is already the cap).
   for (const skill of scenario.skills ?? []) {
     const cap = maxSkillForLevel(scenario.level);
