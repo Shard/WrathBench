@@ -198,6 +198,7 @@ async function partyMode(): Promise<void> {
       if (!r.ok) fail(`staging failed: ${r.reason}`);
     }
     for (const m of party) clients.push(await loginMember(BASE, MODULE_SECRET, m, "locked-door"));
+    await Bun.sleep(2000);
     log(`${party.length} logged in for ${SCENARIO} at ${dungeon.level}; the leader carries ${key === undefined ? "no key for this door" : `key ${key}`}`);
     const onMap = () => party.flatMap((m, i) => (mapOf(clients[i]!) === dungeon.entrance.map ? [{ m, c: clients[i]! }] : []));
 
