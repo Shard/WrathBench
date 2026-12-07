@@ -140,12 +140,12 @@ export const HOMEBINDS: Readonly<Record<number, Homebind>> = {
 /**
  * Why three Scarlet Monastery wings' spots stand within reach of the monastery's hall patrol (`hostiles.ts`): the hall,
  * on the approach's side of the Cathedral Door (101850) and the Armory Door (101851), is in reach at 30 and 35 of the
- * courtyard's Scarlet Sentry patrols and the Scarlet Disciple who stands in it, and no floor on that side is clear of
- * them. The operator decided (2026-12-07) that the three stand in the hall as the Cathedral's party does at 40, whose
+ * courtyard's Scarlet Sentry patrols and the Scarlet Disciple who stands in it (the hall's first spots lost members while
+ * staged), and holds too few spots clear of them. The operator decided (2026-12-07) that the three stand in the hall as the Cathedral's party does at 40, whose
  * runs staged there saw no fight before entry; the spots are the ones least inside the patrol's reach.
  */
 const SM_HALL_PATROL =
-  "the monastery's hall, on the approach's side of the Cathedral Door (101850) and the Armory Door (101851), is in reach at 30 and 35 of the courtyard's Scarlet Sentry patrols and the Scarlet Disciple standing in it, and no floor on that side is clear of them; the operator decided (2026-12-07) that the party stands in the hall, as the Cathedral's does at 40";
+  "the monastery's hall, on the approach's side of the Cathedral Door (101850) and the Armory Door (101851), is in reach at 30 and 35 of the courtyard's Scarlet Sentry patrols and the Scarlet Disciple standing in it (the hall's first spots lost members while staged), and holds too few spots clear of them; the operator decided (2026-12-07) that the party stands in the hall, as the Cathedral's does at 40";
 
 /** Why the three wings held off the approach (`SM_HALL_PATROL`) run again in the hall. */
 const SM_STAGED_IN_THE_HALL =
