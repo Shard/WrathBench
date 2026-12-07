@@ -641,6 +641,8 @@ export function milestoneOfEvent(row: EventRow, turn: number | null): Record<str
   switch (row.kind) {
     case "key":
     case "quest":
+    // A creature's health in view is a reading at each change, not a milestone: a fight writes thousands.
+    case "health":
       return null;
     case "zone":
     case "area":

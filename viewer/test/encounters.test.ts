@@ -263,6 +263,78 @@ describe("encountersOf", () => {
   });
 });
 
+describe("the health in view (the events' `health` readings)", () => {
+  const key = (ts: number, data: Record<string, unknown> = {}): FightTraceRow => ({ ts, kind: "key", data: { dead: false, ghost: false, combat: false, target: null, ...data } });
+  const state = (ts: number, data: Record<string, unknown>): FightTraceRow => ({ ts, kind: "state", data });
+  const hp = (s: number, hpPct: number, entry = BOSS): FightEventRow => ({ ts: at(s), kind: "health", entry, hpPct });
+  /** A raider who fights from 10, falls at `downAt` and is back at 120, never selecting anything. */
+  const untargeted = (downAt: number): FightTraceRow[] => [key(at(0)), state(at(10), { combat: true }), state(at(downAt), { dead: true, combat: false }), state(at(120), { dead: false })];
+
+  test("fightOf: a registered boss's readings are sights, in time order with the target's; another creature's, or a malformed row, are not", () => {
+    const trace = [key(at(0)), state(at(10), { combat: true, target: { kind: "creature", entry: BOSS, hpPct: 97 } }), state(at(30), { target: { kind: "creature", entry: BOSS, hpPct: 80 } })];
+    const events: FightEventRow[] = [hp(20, 90), hp(12, 95), hp(40, 70, 90001), { ts: at(41), kind: "health", entry: BOSS }, hp(50, 60)];
+    expect(fightOf(trace, events, BOSSES)?.sights).toEqual([
+      [at(10), BOSS, 97],
+      [at(12), BOSS, 95],
+      [at(20), BOSS, 90],
+      [at(30), BOSS, 80],
+      [at(50), BOSS, 60],
+    ]);
+    // Readings alone, outside any instance, still make a track.
+    expect(fightOf([key(at(0))], [hp(5, 90)], BOSSES)).toEqual({ sights: [[at(5), BOSS, 90]], flags: [[at(0), 0]], kills: [] });
+  });
+
+  test("untargeted: the raid's readings in view make the pull, its lowest health and its wipe", () => {
+    // Three raiders, nobody selecting the boss; each client has her in view.
+    const inside: FightEventRow = { ts: at(1), kind: "instance", event: "entered", instanceType: 2 };
+    const readings = [inside, hp(11, 99), hp(20, 80), hp(40, 52), hp(55, 38)];
+    const tracks = [fightOf(untargeted(56), readings, BOSSES), fightOf(untargeted(57), readings, BOSSES), fightOf(untargeted(58), readings.slice(0, 4), BOSSES)];
+    const list = encountersOf(tracks);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ entry: BOSS, attempt: 1, pull: at(11), end: at(58), outcome: "wipe", low: 38, down: 3, members: 3 });
+    expect(healthRead(list[0]!)).toBe(true);
+    // The party wipe is this encounter's, no longer one with no boss read.
+    expect(bossLessWipes(list, partyWipesOf(tracks))).toEqual([]);
+    // Without the readings, as a record from before them: no encounter, only the party wipe.
+    const before = [fightOf(untargeted(56), [inside], BOSSES), fightOf(untargeted(57), [inside], BOSSES), fightOf(untargeted(58), [inside], BOSSES)];
+    expect(encountersOf(before)).toEqual([]);
+    expect(bossLessWipes([], partyWipesOf(before))).toEqual([at(58)]);
+  });
+
+  test("targeted, with no readings: the track and its encounters are what they were", () => {
+    const trace = [
+      key(at(0)),
+      state(at(10), { combat: true, target: { kind: "creature", entry: BOSS, hpPct: 99 } }),
+      state(at(30), { target: { kind: "creature", entry: BOSS, hpPct: 61 } }),
+      state(at(40), { dead: true, combat: false }),
+      state(at(120), { dead: false }),
+    ];
+    const kill: FightEventRow = { ts: at(39), kind: "kill", entry: OTHER };
+    const t = fightOf(trace, [kill], BOSSES);
+    expect(t).toEqual({ sights: [[at(10), BOSS, 99], [at(30), BOSS, 61]], flags: [[at(0), 0], [at(10), FIGHT_COMBAT], [at(40), FIGHT_DOWN], [at(120), 0]], kills: [[at(39), OTHER]] });
+    expect(encountersOf([t]).find((e) => e.entry === BOSS)).toMatchObject({ pull: at(10), low: 61, outcome: "wipe" });
+  });
+
+  test("mixed: a tank's target and a healer's view read one fight, lowest of either", () => {
+    // The tank selects the boss and falls at 61%; the healer never selects her and sees her to 44%.
+    const tank = fightOf(
+      [
+        key(at(0)),
+        state(at(10), { combat: true, target: { kind: "creature", entry: BOSS, hpPct: 98 } }),
+        state(at(30), { target: { kind: "creature", entry: BOSS, hpPct: 61 } }),
+        state(at(31), { dead: true, combat: false }),
+        state(at(120), { dead: false }),
+      ],
+      [],
+      BOSSES,
+    );
+    const healer = fightOf(untargeted(50), [hp(12, 97), hp(30, 61), hp(45, 44)], BOSSES);
+    const [e] = encountersOf([tank, healer]);
+    expect(e).toMatchObject({ pull: at(10), end: at(50), outcome: "wipe", low: 44 });
+    expect(e!.hp.map(([, v]) => v)).toEqual([98, 97, 61, 44]);
+  });
+});
+
 describe("partyWipesOf", () => {
   test("every member down at once, each time; never for one character", () => {
     const a = member({ flags: [[0, "u"], [50, "d"], [100, "u"], [300, "d"], [400, "u"]] });

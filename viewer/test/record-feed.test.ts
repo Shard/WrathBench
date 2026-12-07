@@ -10,7 +10,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { SessionWriter, type CallRow } from "@wrathbench/mcp/record";
-import { pairStoreCalls, storeCallRecordsOf, type RecordLine, type StoreCalls } from "../record-feed";
+import { feedRecordOf, pairStoreCalls, storeCallRecordsOf, type RecordLine, type StoreCalls } from "../record-feed";
 import { TrajectoryTail } from "../tail";
 import type { EntrySummary } from "../api-types";
 import { materialiseV1p1 } from "../../runner/test/fixtures/v1p1";
@@ -47,6 +47,13 @@ describe("the run page's feed over a v1 run", () => {
  * trajectory: its record's `call` and `result` rows are its feed's calls, as
  * the records a CLI driver writes for one, each drawn where it returned.
  */
+describe("an events row in the feed", () => {
+  test("a creature's health reading is no milestone: a fight writes thousands, and the feed, the store and the totals draw none", () => {
+    expect(feedRecordOf({ ts: 5, kind: "health", guid: "17379391132881911813", entry: 10184, hpPct: 38 }, 3, "events")).toBeNull();
+    expect(feedRecordOf({ ts: 5, kind: "death" }, 3, "events")).toMatchObject({ t: "milestone", kind: "death", turn: 3 });
+  });
+});
+
 describe("a store session's feed", () => {
   /** Just before a segment boundary, so a call can run across it. */
   const T0 = 1_795_224_000_000 + 280_000;

@@ -102,6 +102,30 @@ describe("inspect encounters", () => {
     ]);
   });
 
+  test("a run with no target rows but the health its clients had in view (events `health`): the pull, its lowest health and its wipe", async () => {
+    const runsDir = tmp("wb-inspect-encounters-");
+    const run = join(runsDir, "fixture-in-view");
+    const guid = String((0xf130n << 48n) | (BigInt(BOSS.entry) << 24n) | 7n);
+    const hp = (s: number, hpPct: number): EventRow => ({ ts: at(s), kind: "health", guid, entry: BOSS.entry, hpPct });
+    const rows = (downAt: number): TraceRow[] => [state(10, { combat: true }), state(downAt, { hp: 0, dead: true, combat: false }), state(200, { dead: false, hp: 200 })];
+    // Neither selects the boss; each client reads her as she falls, the healer's a moment behind.
+    await writeCharacter(run, "Tankfixture", "101", rows(50), [entered, hp(12, 97), hp(30, 71), hp(48, 38)]);
+    await writeCharacter(run, "Healfixture", "102", rows(44), [entered, hp(13, 97), hp(31, 71)]);
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (...a: unknown[]): void => void lines.push(a.join(" "));
+    try {
+      expect(await main(["fixture-in-view", "--runs-dir", runsDir])).toBe(0);
+    } finally {
+      console.log = log;
+    }
+    expect(lines.slice(2)).toEqual([
+      `${BOSS.name.padEnd(22)} 1 pull(s): 0 kill, 1 wipe, 0 reset, 0 open · lowest 38%`,
+      `2030-01-02T12:00:12Z  ${BOSS.name.padEnd(22)} pull  1  wipe at 38%    0m38s  2/2 down`,
+      "deadmines              0 of 7 route bosses · Edwin VanCleef not killed · stopped on Rhahk'Zor, lowest 38%",
+    ]);
+  });
+
   test("a fan-out run's characters together: a wipe, then the kill", async () => {
     const runsDir = tmp("wb-inspect-encounters-");
     await writeRun(runsDir, "fixture-raid");

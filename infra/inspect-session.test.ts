@@ -149,6 +149,7 @@ const V1 = "run-v1";
     { ts: T0 + 2 * MIN, kind: "quest", id: 101 },
     { ts: T0 + 7 * MIN, kind: "level", from: 4, to: 5, xp: 10 },
     { ts: T0 + 8 * MIN, kind: "death", zone: 12 },
+    { ts: T0 + 8 * MIN + 500, kind: "health", guid: "17379391132881911813", entry: 10184, hpPct: 38 },
     { ts: T0 + 9 * MIN, kind: "release" },
     { ts: T0 + 12 * MIN, kind: "zone", from: 12, to: 40 },
     { ts: T0 + 20 * MIN, kind: "quest", id: 102 },
@@ -297,6 +298,7 @@ for (const [where, store] of [["the files", undefined], ["ClickHouse", STORE]] a
       expect(marks).toContain("release 1");
       expect(marks).toContain("zone 1");
       expect(marks).not.toContain("achievements_at_login");
+      expect(marks).not.toContain("health");
       expect(line(r.out, "quests")).toBe("quests     2 over the run");
     });
 
@@ -381,6 +383,13 @@ describe("inspect session", () => {
     expect(r.out[0]).toBe(`${V1}: the events stream of Testwick · the last 7, UTC`);
     expect(r.out.slice(2).map((l) => l.split(/\s{2,}/)[1])).toEqual(["achievements_at_login", "quest", "level", "death", "release", "zone", "quest"]);
     expect(r.out.find((l) => / level /.test(l))).toContain('{"from":4,"to":5,"xp":10}');
+  });
+
+  test("a creature's health readings are shown only when asked for", async () => {
+    const r = await inspect(["session", V1, "--kind", "health"]);
+    expect(r.code).toBe(0);
+    expect(r.out.slice(2).map((l) => l.split(/\s{2,}/)[1])).toEqual(["health"]);
+    expect(r.out[2]).toContain('"hpPct":38');
   });
 
   test("the calls stream: each call and its result, the actions and the batch it served, the token struck", async () => {

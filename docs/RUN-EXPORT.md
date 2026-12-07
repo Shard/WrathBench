@@ -103,6 +103,9 @@ be seen in the data without the export's schema moving.
   boss at across its pulls (null for an encounter of several creatures, or
   where no pull read it); both are null when it cleared or every route boss
   it pulled died. They are added in board version 5 and order nothing.
+  From board version 6 a client reads the boss wherever it had it in view
+  (the session record's `health` events), not only as its selected target;
+  a run recorded before those events reads as it did.
 - **`cost`**: the ladder's reading. That is the provider's charge
   (`basis: reported`) where there is one, else the price table over the
   run's tokens (`list-price`). `asIfMetered` marks a figure nobody paid. It

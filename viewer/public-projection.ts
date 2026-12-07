@@ -1609,8 +1609,9 @@ function projectInventory(inv: TrackInventory, points: number): TrackInventory {
  * boss of the dungeon registry by its entry and its health in percent: the
  * same creature a boss kill already names (`projectRunDetail`), and the
  * health the public nearby layer draws a unit by (`PUBLIC_NEARBY_KEYS`). The
- * trace's `target` stays withheld; this is the one reading derived from it,
- * and a target that is no registered boss never reaches it. The flags are
+ * trace's `target` and the events' `health` readings stay withheld; this is
+ * the one reading derived from them, and a creature that is no registered
+ * boss never reaches it. The flags are
  * the trace's public `dead`, `ghost` and `combat`.
  */
 /**
