@@ -1429,12 +1429,12 @@ describe("scheduling policy: defer ladder and retirement", () => {
     expect(runnableRefs(solo, t3, eligibleFrom([{ ...states[0]!, name: "big", eligible: ["e90", "e360"] }]))).toEqual([]);
     expect(runnableRefs(solo, t3, eligibleFrom([{ ...states[0]!, name: "big", eligible: ["e90", "e360", "deadmines-solo"] }]))).toEqual(["big"]);
     const plan = planQueue({ queue: [solo], roster: t3, pool: ["RUNNER"], running: new Map(), finished: new Set(), held: () => undefined, cooling: () => undefined, eligible: eligibleFrom([]) });
-    expect(plan.skipped.map((x) => x.reason)).toEqual(["big is not eligible for deadmines-solo (the Deadmines evals open on level 8 in a counted e360, on a tier that buys them)"]);
+    expect(plan.skipped.map((x) => x.reason)).toEqual(["big is not eligible for deadmines-solo (the group evals open on level 8 in a counted e360, on a tier that buys them)"]);
     // A declared t2 buys none, and the refusal says it is a pin rather than naming a witness.
     const pinned: Record<string, FleetRosterEntry> = { ...roster, big: { model: "vendor/big", tier: "t2", idle: "none" } };
     expect(runnableRefs(job({ ref: "big", episode: "e360" }), pinned)).toEqual(["big"]);
     const held = planQueue({ queue: [solo], roster: pinned, pool: ["RUNNER"], running: new Map(), finished: new Set(), held: () => undefined, cooling: () => undefined, eligible: eligibleFrom([]) });
-    expect(held.skipped.map((x) => x.reason)).toEqual(["big is not eligible for deadmines-solo (declared t2: a manual tier, it does not climb to the Deadmines (t3))"]);
+    expect(held.skipped.map((x) => x.reason)).toEqual(["big is not eligible for deadmines-solo (declared t2: a manual tier, it does not climb to the group evals (t3))"]);
   });
 
   test("a probe-only driver's entry runs under a campaign's job and no other", () => {

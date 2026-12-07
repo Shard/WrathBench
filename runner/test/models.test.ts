@@ -1454,11 +1454,11 @@ describe("promotion and the Deadmines witness", () => {
     const e90 = countedFact(entry, "e90", 5, { i: 1 });
     const waiting = at([e90, countedFact(entry, "e360", 7, { i: 2 })]);
     expect(schedulability(waiting, new Set(), policy).why).toContain(
-      "not yet on deadmines-solo, onyxia-solo, naxxramas-solo: the Deadmines evals are t3's: a t1 climbs to t3 on level 8 in a counted e360",
+      "not yet on deadmines-solo, onyxia-solo, naxxramas-solo: the group evals are t3's: a t1 climbs to t3 on level 8 in a counted e360",
     );
     // A declared t3 waits on the same witness; a declared t2 is a pin and waits on nothing.
     expect(schedulability(at([e90, countedFact(entry, "e360", 7, { i: 2 })], "t3"), new Set(), policy).why).toContain(
-      "not yet on deadmines-solo, onyxia-solo, naxxramas-solo: the Deadmines evals open on level 8 in a counted e360",
+      "not yet on deadmines-solo, onyxia-solo, naxxramas-solo: the group evals open on level 8 in a counted e360",
     );
     expect(schedulability(at([e90, countedFact(entry, "e360", 7, { i: 2 })], "t2"), new Set(), policy).why).not.toContain("deadmines");
     const open = at([e90, countedFact(entry, "e360", 8, { i: 2 })]);

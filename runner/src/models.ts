@@ -141,7 +141,7 @@ export const TIER_TABLE: Record<Tier, TierSpec> = {
   t0: { runsPerEpisode: { e90: 1, e360: 0, deadmines: 0, "deadmines-solo": 0, "onyxia-solo": 0, "naxxramas-solo": 0 }, promotesTo: null, climbsOn: null, label: "trial" },
   t1: { runsPerEpisode: { e90: 3, e360: 0, deadmines: 0, "deadmines-solo": 0, "onyxia-solo": 0, "naxxramas-solo": 0 }, promotesTo: "t2", climbsOn: "promotion", label: "standard" },
   t2: { runsPerEpisode: { e90: 3, e360: 1, deadmines: 0, "deadmines-solo": 0, "onyxia-solo": 0, "naxxramas-solo": 0 }, promotesTo: "t3", climbsOn: "deadmines", label: "long" },
-  t3: { runsPerEpisode: { e90: 3, e360: 1, deadmines: 3, "deadmines-solo": 3, "onyxia-solo": ONYXIA_ATTEMPTS, "naxxramas-solo": NAXXRAMAS_ATTEMPTS }, promotesTo: null, climbsOn: null, label: "Deadmines" },
+  t3: { runsPerEpisode: { e90: 3, e360: 1, deadmines: 3, "deadmines-solo": 3, "onyxia-solo": ONYXIA_ATTEMPTS, "naxxramas-solo": NAXXRAMAS_ATTEMPTS }, promotesTo: null, climbsOn: null, label: "group" },
 };
 
 /**
@@ -238,14 +238,14 @@ export function ineligibleWhy(
     declared === "t0" ? `declared t0: a trial tier holds the ladder and buys no ${what}` : `declared ${declared}: a manual tier, it does not climb to the ${what}`;
   if (isTaskEpisode(ep)) {
     const party = isPartyEpisode(ep) ? " and a roster entry that says deadmines: true" : "";
-    if (top !== undefined && TIER_TABLE[top].runsPerEpisode[ep] === 0) return pinned("Deadmines (t3)");
+    if (top !== undefined && TIER_TABLE[top].runsPerEpisode[ep] === 0) return pinned("group evals (t3)");
     if (declared === LADDER_ENTRY) {
       const toT3 = `to t3 on level ${policy.deadminesAtLevel} in a counted e360${party}`;
       return current === "t2"
-        ? `the Deadmines evals are t3's: a t1 climbs ${toT3}`
-        : `the Deadmines evals are t3's: a t1 climbs to t2 on level ${policy.promoteAtLevel} in a counted e90, then ${toT3}`;
+        ? `the group evals are t3's: a t1 climbs ${toT3}`
+        : `the group evals are t3's: a t1 climbs to t2 on level ${policy.promoteAtLevel} in a counted e90, then ${toT3}`;
     }
-    return `the Deadmines evals open on level ${policy.deadminesAtLevel} in a counted e360, on a tier that buys them${party}`;
+    return `the group evals open on level ${policy.deadminesAtLevel} in a counted e360, on a tier that buys them${party}`;
   }
   if (ep === "e360") {
     if (top !== undefined && TIER_TABLE[top].runsPerEpisode.e360 === 0) return pinned("e360 (t2)");
