@@ -56,7 +56,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DEFAULT_DRIVER, driverEntry, eitherHas, entryOf, harnessDriver, isNotAModelRun, isProbeOnlyDriver, probeOnlyRefusal, DRIVERS, harnessOf, isDriver, type Driver, type Harness } from "./drivers";
+import { DEFAULT_DRIVER, driverEntry, eitherHas, entryOf, harnessDriver, isNotAModelRun, isProbeOnlyDriver, probeOnlyRefusal, squareNotAModel, DRIVERS, harnessOf, isDriver, type Driver, type Harness } from "./drivers";
 import { defaultLoopOf, isUnscoredDriverName } from "./config";
 import { EPISODE_IDS, EPISODES, FANOUT_EPISODE_IDS, isLevelEpisode, isScoredEpisode, isTaskEpisode, type EpisodeId, type ScoredEpisodeId } from "./episodes";
 import { campaignWork, partyAttempt, type Campaign, type ProbeIdentity, type ProbeRun } from "./campaigns";
@@ -835,6 +835,24 @@ export function isCounted(f: RunFact): boolean {
   });
 }
 
+/**
+ * Whether a campaign run counts toward its square's `runsPerCell`: `isCounted`,
+ * except that a driver which is a probe campaign's own arm and no model (the
+ * module alone, `squareNotAModel`) counts there too. Never toward a target,
+ * which reads `isCounted`.
+ */
+export function isCountedInSquare(f: RunFact): boolean {
+  return countedRun({
+    extra: f.extra,
+    episodeOverride: f.episodeOverride,
+    notAModel: squareNotAModel({ driver: f.driver }),
+    live: f.live,
+    paused: f.pause !== null,
+    modelResponses: f.modelResponses,
+    terminationReason: f.terminationReason,
+  });
+}
+
 /** A finished attempt the ladder reads as "no progress". */
 export function isNoProgress(f: RunFact): boolean {
   if (f.live || f.pause !== null) return false;
@@ -1111,8 +1129,10 @@ export function projectModel(
   const billing = rosterBilling(r);
   // A run whose driver is not a model is no roster entry's, even under a
   // colliding model id: it is neither an attempt, a best level nor a ladder
-  // rung of the model it names.
-  const all = runs.filter((f) => matchesRoster(f, r) && !isUnscoredDriverName(f.driver));
+  // rung of the model it names. An entry on such a driver (the module alone)
+  // owns its own runs: they number its attempts, so its run ids never collide,
+  // and `isCounted` still counts none of them.
+  const all = runs.filter((f) => matchesRoster(f, r) && (!isUnscoredDriverName(f.driver) || f.driver === driverOf(r)));
   // Another series' runs are shown, never counted: not witnesses, not ladder.
   // The ladder is about the provider, but a run that old says nothing about
   // tonight's provider either. They DO number attempts: the attempt index is
@@ -1456,7 +1476,7 @@ function ownVerdict(s: ModelState, policy: Pick<SchedulingPolicy, "promoteAtLeve
   if (s.campaignOnly === true) {
     return { verdict: "free", why: s.idle === "none" ? "campaignOnly: it runs only as a probe campaign's assignment" : `campaignOnly: no scored runs${idleWords(s)}` };
   }
-  if (s.probeOnly === true) return { verdict: "free", why: probeOnlyRefusal(harnessDriver(s.harness)?.id ?? s.harness) };
+  if (s.probeOnly === true) return { verdict: "free", why: probeOnlyRefusal(s.driver ?? harnessDriver(s.harness)?.id ?? s.harness) };
   // A provider refusing a scored attempt is a cooling rung (above), not a stop of
   // its own: one ladder per model, cleared one way.
   const open = s.eligible.filter((ep) => {

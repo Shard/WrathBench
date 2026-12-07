@@ -19,8 +19,12 @@ export interface StubLaunch {
   first: { user: string; systemHash: string } | null;
 }
 
-/** Launch `run-x` under `runsDir` with the stub driver for one turn; `extra` is appended to the argv. */
-export async function stubLaunch(runsDir: string, extra: string[], env: Record<string, string | undefined> = {}): Promise<StubLaunch> {
+/**
+ * Launch `run-x` under `runsDir` with the stub driver for one turn; `extra` is
+ * appended to the argv. `driver` replaces the stub's own flags, for a launch
+ * on another driver that needs no endpoint (the module alone).
+ */
+export async function stubLaunch(runsDir: string, extra: string[], env: Record<string, string | undefined> = {}, driver?: string[]): Promise<StubLaunch> {
   mkdirSync(runsDir, { recursive: true });
   const server = Bun.serve({
     port: 0,
@@ -35,10 +39,7 @@ export async function stubLaunch(runsDir: string, extra: string[], env: Record<s
       cmd: [
         process.execPath,
         RUN_TS,
-        "--driver",
-        "stub",
-        "--stub",
-        script,
+        ...(driver ?? ["--driver", "stub", "--stub", script]),
         "--runs-dir",
         runsDir,
         "--module-url",

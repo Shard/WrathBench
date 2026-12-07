@@ -5,6 +5,7 @@
  *   bun runner/src/run.ts --driver openai --model <id> [--api-base URL] [--effort low] [flags]
  *   bun runner/src/run.ts --driver stub --stub <script.json> [flags]
  *   bun runner/src/run.ts --driver reference --episode e90 --account PROBE  [the scripted reference; never scored]
+ *   bun runner/src/run.ts --driver module --episode probing --campaign-file <f> --seed <id>@<hash12>  [a seed with no model; never scored]
  *   bun runner/src/run.ts --driver claude-code --model opus  [claude-code harness]
  *   bun runner/src/run.ts --driver claude-code --model opus --credential-env CLAUDE_CODE_OAUTH_TOKEN_2
  *   bun runner/src/run.ts --driver claude-code --model haiku --effort max --compact-window 100k
@@ -75,7 +76,7 @@ import { loadSeed, SeedLaunchError, seededLaunchRefusal, seedModulesDir, seedPro
 import { parseRouting, type RoutingSpec } from "./routing";
 import { providerOfModel } from "./credential-slots";
 import { LOCAL_WITHOUT_SERVING, parseServing, parseServingLabels, type ServingLabels, type ServingSpec } from "./serving";
-import { episodeOverrideOf, launchCompactWindow, assertNoTenantAccount, launchLoopOf, loadRunConfig, loopOf, loopLaunchRefusal, newRunId, newSessionToken, resolveSessionToken, unscoredStamp, watchdogOverrideSchema, type RunConfig, type WatchdogOverride } from "./config";
+import { episodeOverrideOf, launchCompactWindow, assertNoTenantAccount, launchLoopOf, loadRunConfig, loopOf, loopLaunchRefusal, moduleAloneSeedRefusal, newRunId, newSessionToken, resolveSessionToken, unscoredStamp, watchdogOverrideSchema, type RunConfig, type WatchdogOverride } from "./config";
 import { MIN_TOKEN_LENGTH } from "./session-token";
 import { STALL_PAUSE, SUBSCRIPTION_PAUSE } from "./lapse";
 import { runLoop, type StopRequest } from "./loop";
@@ -350,9 +351,27 @@ export function configFromArgs(
   // The files the workspace starts with (`--seed`, a probe arm's): refused on
   // any other launch before the seed is looked for, then read and checked
   // (`loadSeed`). Identity from here on, like the rest.
-  const seed = seedFromArgs(args["seed"], c, env);
+  const loaded = seedFromArgs(args["seed"], c, env);
+  const seed = loaded?.seed;
+  // The module alone plays its seed's entry routine and nothing else: refused
+  // without a seed, or with one whose manifest names no routine to start.
+  const moduleRefused = moduleAloneSeedRefusal({ driver: c.driver, seed });
+  if (moduleRefused !== null) throw new SeedLaunchError(`--driver ${c.driver} refused: ${moduleRefused}`);
+  const moduleAlone = entryOf(c.driver).moduleAlone === true && seed !== undefined;
+  if (moduleAlone && loaded?.entry === null) {
+    throw new SeedLaunchError(`--driver ${c.driver} refused: ${seedRefOf(seed)}'s manifest names no entry routine to start (module.json "entry": { "routine": … })`);
+  }
+  // A hand launch that names no model is the seed's (a roster launch passes its entry's model, which owns the run).
+  const model = c.model ?? (moduleAlone ? `module/${seedRefOf(seed)}` : undefined);
   // The world its launcher made for it, else the shared one: identity from here on.
-  return { ...c, ...(seed !== undefined ? { seed } : {}), runId: id, token: c.token ?? newSessionToken(), world: worldPointerOf(join(c.runsDir, id)) ?? SHARED_WORLD };
+  return {
+    ...c,
+    ...(model !== undefined ? { model } : {}),
+    ...(seed !== undefined ? { seed } : {}),
+    runId: id,
+    token: c.token ?? newSessionToken(),
+    world: worldPointerOf(join(c.runsDir, id)) ?? SHARED_WORLD,
+  };
 }
 
 /**
@@ -361,13 +380,13 @@ export function configFromArgs(
  * (`seededLaunchRefusal`) or names one this build does not hold, or holds
  * changed, is a `SeedLaunchError`, which exits 2 before anything is written.
  */
-function seedFromArgs(v: string | boolean | undefined, c: RunConfig, env: Readonly<Record<string, string | undefined>>): RunConfig["seed"] {
+function seedFromArgs(v: string | boolean | undefined, c: RunConfig, env: Readonly<Record<string, string | undefined>>): LoadedSeed | undefined {
   if (v === undefined) return undefined;
   const refused = seededLaunchRefusal(c);
   if (refused !== null) throw new SeedLaunchError(refused);
   const load = loadSeed(typeof v === "string" ? v : "", seedModulesDir(env));
   if (!load.ok) throw new SeedLaunchError(`--seed refused: ${load.reason}`);
-  return load.loaded.seed;
+  return load.loaded;
 }
 
 /**
@@ -722,6 +741,13 @@ async function main(): Promise<void> {
     console.error(`[wrathbench] ${resumed ? `--resume ${config.runId}` : "launch"} refused: ${loopRefused}`);
     process.exit(2);
   }
+  // The module alone with no seed has nothing to play: a stored config that
+  // somehow lost it is refused on resume as a launch is (`configFromArgs`).
+  const moduleSeedRefused = moduleAloneSeedRefusal(config);
+  if (moduleSeedRefused !== null) {
+    console.error(`[wrathbench] ${resumed ? `--resume ${config.runId}` : "launch"} refused: ${moduleSeedRefused}`);
+    process.exit(2);
+  }
   // A codex episode on the cluster runs in a run pod or not at all
   // (`inProcessRunPodRefusal`): a launch and a resume alike, before anything
   // is written.
@@ -765,6 +791,15 @@ async function main(): Promise<void> {
       process.exit(2);
     }
     seedFiles = load.loaded;
+  }
+  // The module alone starts its seed's entry routine on a fresh launch; a
+  // resume starts nothing, since the host restarts what was running.
+  if (entryOf(config.driver).moduleAlone === true) {
+    if (!resumed && seedFiles?.entry == null) {
+      console.error(`[wrathbench] --driver ${config.driver} refused: the seed's manifest names no entry routine to start`);
+      process.exit(2);
+    }
+    launchInputs = { ...launchInputs, module: { start: resumed ? null : seedFiles!.entry } };
   }
   /**
    * The character the operator staged for this run (`--character`, through

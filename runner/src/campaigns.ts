@@ -36,7 +36,7 @@
 
 import { isEndReason } from "./end-conditions";
 import { z } from "zod";
-import { driverHasCompactWindow, launchLoopOf, refuseTenantAccount, runsProgramLoop, seededLaunchRefusal, wakeOnResultRefusal } from "./config";
+import { driverHasCompactWindow, launchLoopOf, moduleAloneLoopRefusal, moduleAloneSeedRefusal, refuseTenantAccount, runsProgramLoop, seededLaunchRefusal, wakeOnResultRefusal } from "./config";
 import { DEFAULT_DRIVER, entryOf, isDriver } from "./drivers";
 import type { RunPodsMode } from "./models";
 import {
@@ -322,6 +322,16 @@ export function campaignPairRefusals(
           : `--seed fills a workspace of ours; ${d} is not a driver of ours`;
         if (refusal !== null) reasons.push(`arm ${arm.id} sets --seed, and ${a.model} runs on the ${d} driver: ${refusal}`);
       }
+      // The module alone plays its arm's seed, on the program loop with `yield`, as its launch refuses otherwise.
+      if (isDriver(d) && entryOf(d).moduleAlone === true) {
+        const seedless = moduleAloneSeedRefusal({ driver: d, ...(armArg(arm, "seed") !== undefined ? { seed: true } : {}) });
+        if (seedless !== null) reasons.push(`arm ${arm.id} sets no --seed, and ${a.model} runs on the ${d} driver: ${seedless}`);
+        const loop = askedLoop === "program" || askedLoop === "snippet" ? askedLoop : undefined;
+        const resolved = launchLoopOf({ driver: d }, { loop, ...(yieldArg !== undefined ? { yield: yieldArg !== "false" } : {}) });
+        // The snippet loop is the seed check's refusal above; `--yield false` is this one's.
+        const loopRefusal = resolved.loop === "program" ? moduleAloneLoopRefusal({ driver: d, loop: resolved.loop, yield: resolved.yield }) : null;
+        if (loopRefusal !== null) reasons.push(`arm ${arm.id}, on ${a.model}: ${loopRefusal}`);
+      }
       // A one-agent arm is a fan-out run, which a route driver refuses at launch.
       const driver = entry.driver ?? DEFAULT_DRIVER;
       if (arm.agents === 1 && isDriver(driver) && entryOf(driver).route === true) {
@@ -581,7 +591,7 @@ export interface ProbeRun {
   /** The arm it ran (`config.arm`). A run with none predates arms and belongs to no square. */
   arm: string | null;
   /**
-   * Whether the run counts toward `runsPerCell` (`isCounted`). Every campaign
+   * Whether the run counts toward `runsPerCell` (`isCountedInSquare`). Every campaign
    * run is passed in, counted or not, because a launch that failed is still
    * evidence the square was tried — the only thing that can stop a failing
    * square being swept forever.

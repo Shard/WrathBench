@@ -21,6 +21,7 @@ import type { EpisodicLog } from "./episodic";
 import type { LoopOutcome, ObservationStallHook } from "./loop";
 import { piEffortRefusal, runPiEpisode } from "./adapter-pi";
 import { apiKeyRefusal, DEFAULT_API_BASE, piProviderOf } from "./providers";
+import { ModuleAloneAdapter } from "./module-adapter";
 import { ReferenceAdapter } from "./reference-adapter";
 import type { ReferenceProgram } from "./reference-program";
 import { routingForRun } from "./routing";
@@ -28,6 +29,7 @@ import type { HarnessNotice, SandboxHost } from "./sandbox/host";
 import type { Scratchpad } from "@wrathbench/mcp";
 import type { Trajectory } from "./trajectory";
 import type { ProgramWake } from "./wake";
+import { seedRefOf, type SeedEntry } from "./seed";
 import type { Watchdogs } from "./watchdogs";
 
 /** What a driver's launch preflight hands back. */
@@ -42,6 +44,12 @@ export interface DriverLaunch<C extends RunConfig> {
 export interface LaunchInputs {
   /** The scripted reference program, loaded at launch (`resolveReferenceLaunch`). */
   reference?: ReferenceProgram;
+  /**
+   * The module alone's launch (`moduleAlone`): the seed's entry routine to
+   * start, read from its manifest on a fresh launch, or null on a resume,
+   * where the host restarts the routines that were running.
+   */
+  module?: { start: SeedEntry | null };
 }
 
 /** What `run.ts` hands a scaffold's episode: the fields every scaffold driver takes. */
@@ -245,6 +253,25 @@ export const DRIVER_ADAPTERS: Readonly<Record<Driver, DriverAdapter>> = {
     // A scaffold's episode is its own; this one's is the agent's, never ours.
     runEpisode() {
       throw new Error("driver external is never launched by this runner");
+    },
+  },
+
+  module: {
+    prepare(config, _trajectory, inputs) {
+      // A seeded workspace with no model behind it (`module-adapter.ts`): no
+      // key, no credential. run.ts has already refused a launch without a
+      // seed or an entry routine, before anything was written.
+      const launch = inputs?.module;
+      if (launch === undefined || config.seed === undefined) throw new Error("the module driver was prepared without its seed; run.ts reads it first");
+      const adapter = new ModuleAloneAdapter({
+        seed: seedRefOf(config.seed),
+        start: launch.start,
+        runId: config.runId ?? "",
+        race: config.race,
+        class: config.class,
+        character: config.character,
+      });
+      return { config, adapter };
     },
   },
 

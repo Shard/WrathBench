@@ -16,10 +16,10 @@
  */
 
 /**
- * Every driver a run can be started with. `stub` and `reference` never score:
- * neither is a model (`stamp`).
+ * Every driver a run can be started with. `stub`, `reference` and `module`
+ * never score: none is a model (`stamp`).
  */
-export const DRIVERS = ["openai", "claude-code", "codex", "pi", "stub", "reference", "external"] as const;
+export const DRIVERS = ["openai", "claude-code", "codex", "pi", "stub", "reference", "module", "external"] as const;
 export type Driver = (typeof DRIVERS)[number];
 
 /** The driver of a run, roster entry or record that names none. */
@@ -33,8 +33,8 @@ export function isDriver(raw: string): raw is Driver {
  * The harness: what owns the agent loop and the context management.
  *
  *  - `wrathbench`: our fixed loop, with the fixed context policy
- *    (docs/METHODOLOGY.md "Context policy"). The `openai`, `stub` and
- *    `reference` drivers run under it.
+ *    (docs/METHODOLOGY.md "Context policy"). The `openai`, `stub`,
+ *    `reference` and `module` drivers run under it.
  *  - `claude-code`: the Claude Code CLI scaffold, with its own history and
  *    compaction. There is no separate driver under it — the CLI is the
  *    transport.
@@ -100,6 +100,14 @@ export const STUB_STAMP = "unscored (scripted stub)";
  * 2026-10-19; docs/METHODOLOGY.md, "Scoring").
  */
 export const REFERENCE_STAMP = "unscored (scripted reference)";
+
+/**
+ * The stamp carried by a run of a seeded workspace with no model behind it
+ * (`--driver module`, `module-adapter.ts`): the module's own floor, a probe
+ * campaign's arm. Stamped like the scripted reference (docs/METHODOLOGY.md,
+ * "Scoring", the module ladder): never a model's run, never toward a target.
+ */
+export const MODULE_STAMP = "unscored (module alone)";
 
 // ------------------------------------------------------------------ entries
 
@@ -170,6 +178,15 @@ export interface DriverEntry {
    * continuation, campaign — can steer it (`loadRunConfig`).
    */
   route?: boolean;
+  /**
+   * Plays its seed's entry routine instead of a model (`module-adapter.ts`):
+   * a launch without `--seed` is refused, its loop is the program loop with
+   * `yield` (`defaultLoopOf`), and it never edits, stops or restarts what the
+   * seed runs. Not a model (`stamp`), yet a probe campaign's own arm: its runs
+   * count toward their square's `runsPerCell` (`squareNotAModel`) and toward
+   * no target, and they number its roster entry's attempts like any entry's.
+   */
+  moduleAlone?: true;
   /**
    * A scaffold that runs the program loop (`loop: "program"`): the pause
    * after each turn becomes the sleep, and `yield` sleeps inside a turn
@@ -464,6 +481,30 @@ export const DRIVER_TABLE = {
     rollouts: false,
     podVolumes: [],
   },
+  // A seeded workspace with no model behind it: the fixed loop's turns are
+  // scripted (`module-adapter.ts`) — log in, start the seed's entry routine,
+  // then `yield` to the clock — so the run measures the module's own floor.
+  // A roster entry for a probe campaign's arm; no endpoint, no credential
+  // (`providerOfModel` is null, so the fleet places it on none), billed nothing.
+  module: {
+    id: "module",
+    harness: "wrathbench",
+    kind: "loop",
+    stamp: MODULE_STAMP,
+    moduleAlone: true,
+    roster: true,
+    sessionCap: true,
+    endpoint: false,
+    routing: false,
+    probeOnly: true,
+    bill: "none",
+    cost: FIXED_LOOP_COST,
+    compactWindow: false,
+    snippetDelta: false,
+    usage: "response",
+    rollouts: false,
+    podVolumes: [],
+  },
   // An agent loop that is not ours: the run records what drove it, and this
   // runner never launches one (its adapter refuses). Probe-only, never a
   // roster entry, never billed or priced: its model is the agent's to state.
@@ -495,7 +536,7 @@ export const DRIVER_LIST: readonly DriverEntry[] = DRIVERS.map((d) => entryOf(d)
 
 /**
  * Whether a stored run was driven by something that is not a model (the
- * scripted stub, the scripted reference), by its driver or by the stamp that
+ * scripted stub, the scripted reference, the module alone), by its driver or by the stamp that
  * driver leaves: either one is enough, so a row that lost one of the two
  * still reads as what it was. The one definition: the scheduler, the viewer,
  * the publisher and the dashboard all ask it here.
@@ -504,6 +545,19 @@ export function isNotAModelRun(r: { driver?: string | null | undefined; unscored
   if (driverEntry(r.driver)?.stamp !== undefined) return true;
   const stamp = r.unscored;
   return typeof stamp === "string" && DRIVER_LIST.some((d) => d.stamp !== undefined && stamp.startsWith(d.stamp));
+}
+
+/**
+ * Whether a stored run is kept out of a campaign square's tally as not a
+ * model's: `isNotAModelRun`, except a driver that is a probe campaign's own
+ * arm (`moduleAlone`), whose runs are the square's evidence. Read by the
+ * scheduler's square tally and the campaigns page alike (`countedRun`), never
+ * by a target, which no run that is not a model fills.
+ */
+export function squareNotAModel(r: { driver?: string | null | undefined; unscored?: string | null | undefined }): boolean {
+  if (!isNotAModelRun(r)) return false;
+  if (driverEntry(r.driver)?.moduleAlone === true) return false;
+  return !(r.unscored ?? "").startsWith(MODULE_STAMP);
 }
 
 /** Whether a stored run is the scripted reference, by its driver's entry (`route`) or by its stamp; one of the two is enough. */

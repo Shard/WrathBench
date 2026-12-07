@@ -166,9 +166,11 @@ export interface CountedFacts extends EvidenceFacts {
 
 /**
  * Whether a run counts toward a target or a campaign square: a completed
- * model result (`badEvidenceReason`) that is no extra, no override and no
- * scripted driver. The one definition: the scheduler's `isCounted` and the
- * campaigns page both read it, so a square and a target cannot disagree.
+ * result (`badEvidenceReason`) that is no extra, no override and not driven
+ * by something that is not a model (`notAModel`). The one definition: the
+ * scheduler's `isCounted` and `isCountedInSquare` and the campaigns page all
+ * read it. A square passes `squareNotAModel` as `notAModel`, so the module
+ * alone, a campaign's own arm, fills its square and never a target.
  */
 export function countedRun(f: CountedFacts): boolean {
   return !f.extra && !f.episodeOverride && !f.notAModel && badEvidenceReason(f) === null;

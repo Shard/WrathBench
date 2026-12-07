@@ -4483,6 +4483,7 @@ export const DRIVER_USAGE: Readonly<Record<string, UsageShape>> = {
   pi: "response",
   stub: "response",
   reference: "response",
+  module: "response",
   external: "response",
 };
 

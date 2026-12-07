@@ -8,7 +8,7 @@
 
 import { harnessSeries } from "../runner/src/comparability-tuple";
 import { EPISODE_LIST, hasBoard, type TaskEpisodeId } from "../runner/src/episodes";
-import { isNotAModelRun } from "../runner/src/drivers";
+import { isNotAModelRun, squareNotAModel } from "../runner/src/drivers";
 import { badEvidenceReason, countedRun } from "../runner/src/lapse";
 import type { ResultRun } from "./api-types";
 import type { CampaignsResponse, DungeonsResponse, EpisodesResponse } from "./api-types-evals";
@@ -148,7 +148,8 @@ export function createEvalsApi(ctx: ApiContext) {
       countedRun({
         extra: r.extra,
         episodeOverride: r.episodeOverride,
-        notAModel: isNotAModelRun(r),
+        // The module alone is its campaign's own arm, so its runs fill their square (`squareNotAModel`).
+        notAModel: squareNotAModel(r),
         live: r.live === true,
         paused: r.pauseReason !== null,
         modelResponses: r.modelResponses,

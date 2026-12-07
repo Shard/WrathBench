@@ -43,6 +43,7 @@ const OWNERS = [
   "runner/src/codex-login.ts",
   "runner/src/reference-adapter.ts",
   "runner/src/reference-program.ts",
+  "runner/src/module-adapter.ts",
   // The private program's place in a build that carries it (gitignored here).
   "runner/src/reference/",
 ];
@@ -64,7 +65,7 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
 };
 
 const UNAMBIGUOUS = new Set(["claude-code", "codex", "pi"]);
-const CONTEXTUAL = new Set(["openai", "stub", "reference", "wrathbench"]);
+const CONTEXTUAL = new Set(["openai", "stub", "reference", "module", "wrathbench"]);
 
 /** A string literal's value and its line, comments and template substitutions excluded. */
 interface Literal {

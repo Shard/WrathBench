@@ -29,7 +29,7 @@ import {
 } from "../runner/src/campaigns";
 import type { CampaignFile } from "../runner/src/campaign-file";
 import { isOneAgentArm } from "../runner/src/campaign-def";
-import { isCounted, parsePolicyBlock, parseTier, parseIdle, type ModelState, type SchedulingPolicy } from "../runner/src/models";
+import { isCounted, isCountedInSquare, parsePolicyBlock, parseTier, parseIdle, type ModelState, type SchedulingPolicy } from "../runner/src/models";
 import { TIERS, pinnedRefs as pinnedRefsOf, policyExclusion as policyExclusionOf, policyRefs as policyRefsOf, type IdleMode, type RosterModel, type Tier } from "../runner/src/roster-entry";
 import type { RunFact } from "../runner/src/run-fact";
 import { EPISODE_IDS, EPISODES, isScoredEpisode, isTaskEpisode, watchdogsFor, type EpisodeId } from "../runner/src/episodes";
@@ -676,7 +676,8 @@ export function probeRunsOf(runs: readonly RunFact[]): ProbeRun[] {
       cell: f.cell,
       ref: f.ref ?? null,
       arm: f.arm ?? null,
-      counted: isCounted(f),
+      // The square's own count: the module alone's runs are its arm's evidence (`isCountedInSquare`).
+      counted: isCountedInSquare(f),
       live: f.live || f.pause !== null,
       // A party member is tallied with its party (`campaignSquares`); the
       // reason says whether a run reached its definition's end.

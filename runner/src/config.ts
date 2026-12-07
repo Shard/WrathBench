@@ -1088,6 +1088,9 @@ export function loadRunConfig(raw: unknown): RunConfig {
   // Refused, never ignored: a seed is a probe's, on the program loop, one character's.
   const seeded = seedRefusal(config);
   if (seeded !== null) throw new Error(seeded);
+  // Refused, never ignored: the module alone's turns are `yield`s on the program loop.
+  const moduleLoop = moduleAloneLoopRefusal(config);
+  if (moduleLoop !== null) throw new Error(moduleLoop);
   // Refused, never ignored: one agent driving several characters is its own
   // measurement (operator, 2026-11-11), whose scored episodes are the task
   // ids one agent plays (`FANOUT_EPISODE_IDS`: `deadmines-solo`, operator
@@ -1197,11 +1200,14 @@ export function runsProgramLoop(driver: Driver): boolean {
  * the program loop wherever it is built — the fixed loop, claude-code and
  * codex, each with `yield` (`yieldDefaultOf`) — and the snippet loop on
  * the drivers that are not a model (the stub and the scripted reference,
- * `isUnscoredDriver`) and on pi until its program adapter exists. A fan-out
- * run takes the same default as a solo run on its driver: one program drives
- * every character.
+ * `isUnscoredDriver`) and on pi until its program adapter exists. The module
+ * alone (`DriverEntry.moduleAlone`) is not a model either, and plays its
+ * seed on the program loop with `yield`, the surface the seeded arm's model
+ * has. A fan-out run takes the same default as a solo run on its driver: one
+ * program drives every character.
  */
 export function defaultLoopOf(c: { driver: Driver; fanout?: unknown }): { loop: "program" | "snippet"; yield: boolean } {
+  if (entryOf(c.driver).moduleAlone === true) return { loop: "program", yield: true };
   if (isUnscoredDriver(c.driver) || !runsProgramLoop(c.driver)) return { loop: "snippet", yield: false };
   return { loop: "program", yield: yieldDefaultOf(c.driver) };
 }
@@ -1210,10 +1216,11 @@ export function defaultLoopOf(c: { driver: Driver; fanout?: unknown }): { loop: 
  * Whether the program loop has `yield` on a driver when a launch does not
  * say: on every driver that runs it, so each serves the same tool surface
  * (operator, 2026-11-20; codex ran without it before). Never on a driver
- * that is not a model. `--yield false` still turns it off for one launch.
+ * that is not a model, but the module alone, whose turns are `yield`s.
+ * `--yield false` still turns it off for one launch.
  */
 export function yieldDefaultOf(driver: Driver): boolean {
-  return runsProgramLoop(driver) && !isUnscoredDriver(driver);
+  return runsProgramLoop(driver) && (!isUnscoredDriver(driver) || entryOf(driver).moduleAlone === true);
 }
 
 /**
@@ -1288,6 +1295,30 @@ export function seededLaunchRefusal(c: Pick<RunConfig, "episode" | "loop" | "con
   if (c.party !== undefined) return "--seed is one character's; a party member has no seed yet";
   if (c.driver === "external") return "--seed fills a workspace of ours; the external driver's agent loop keeps its own";
   return null;
+}
+
+/**
+ * Why a module-alone run's loop cannot run as stated, or null. Its turns are
+ * one login, one `start_routine` and then `yield`s to the clock
+ * (`module-adapter.ts`), so it needs the program loop with `yield`, which is
+ * its default (`defaultLoopOf`). Its seed is checked where the launch reads
+ * it (`moduleAloneSeedRefusal`), since a fresh config is parsed before that.
+ */
+export function moduleAloneLoopRefusal(c: Pick<RunConfig, "driver" | "loop" | "yield">): string | null {
+  if (entryOf(c.driver).moduleAlone !== true) return null;
+  if (c.loop !== "program") return `the ${c.driver} driver plays its seed on the program loop; it cannot run --loop ${c.loop}`;
+  if (c.yield !== true) return `the ${c.driver} driver's turns are yields; it cannot run with --yield false`;
+  return null;
+}
+
+/**
+ * Why a launch on the module alone cannot start for want of a seed, or null:
+ * it plays a seed's entry routine and nothing else, so a launch that names no
+ * `--seed` has nothing to play.
+ */
+export function moduleAloneSeedRefusal(c: { driver: Driver; seed?: unknown }): string | null {
+  if (entryOf(c.driver).moduleAlone !== true || c.seed !== undefined) return null;
+  return `the ${c.driver} driver plays a seed's entry routine with no model behind it, and this launch names no seed: give it --seed <id>@<hash12> (a probe arm's args)`;
 }
 
 /**
@@ -1367,8 +1398,8 @@ export function loopOf(v: string | boolean | undefined): "program" | "snippet" |
 }
 
 /**
- * True when this driver's runs can never be read as a score: `stub` and
- * `reference`, the two drivers that are not a model.
+ * True when this driver's runs can never be read as a score: `stub`,
+ * `reference` and `module`, the drivers that are not a model.
  */
 export function isUnscoredDriver(driver: Driver): boolean {
   return DRIVER_STAMPS[driver] !== undefined;

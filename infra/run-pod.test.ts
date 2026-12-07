@@ -288,6 +288,14 @@ describe("runPodEnv", () => {
     expect(names(codex)).toContain("CODEX_HOME");
   });
 
+  test("the module alone gets the module secret and nothing else: no key, no token, no home", () => {
+    const module = runPodEnv(tpl, { driver: "module", credentialEnv: undefined, apiKeyEnv: "OPENROUTER_KEY", stamps: {} });
+    expect(secrets(module)).toEqual(["WRATHBENCH_MODULE_SECRET"]);
+    expect(names(module)).not.toContain("CODEX_HOME");
+    const pod = buildRunPod(template(), { runId: "fleet-module-1", image: RELEASE, requestedRef: RELEASE, command: null, args: [], env: { driver: "module", credentialEnv: undefined, apiKeyEnv: "OPENROUTER_KEY", stamps: {} }, owner: { name: "f", uid: "u" }, rosterPid: 1, graceMs: EPISODE_TERM_GRACE_MS });
+    expect(pod.spec.volumes!.map((v) => v.name)).toEqual(["data", "tmp"]);
+  });
+
   test("pi gets its apiKeyEnv only: no lane token, no other provider's key, no Codex home", () => {
     const withDeepSeek = [...tpl, secretRef("DEEPSEEK_KEY")];
     const pi = runPodEnv(withDeepSeek, { driver: "pi", credentialEnv: undefined, apiKeyEnv: "DEEPSEEK_KEY", stamps: {} });
