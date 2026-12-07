@@ -20,9 +20,8 @@
  */
 
 import { z } from "zod";
-import { parseCompactWindow } from "./config";
+import { parseCompactWindow, parseSeedRef } from "./config";
 import { ARM_RESERVED_FLAGS, RUN_FLAGS, flagsOf } from "./run-flags";
-import { parseSeedRef } from "./seed";
 import { PARTY_MAX, partyDefinitionSchema, type PartyMember } from "./party";
 import { dungeonByStaged } from "./dungeons";
 import { endConditionSchema, type EndCondition } from "./end-conditions";

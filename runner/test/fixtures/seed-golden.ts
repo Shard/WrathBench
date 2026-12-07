@@ -32,16 +32,16 @@ function probeConfig(dir: string, args: string[], armArgs: string[] = []): RunCo
 export function goldenConfigs(dir: string): Record<string, RunConfig> {
   const base = { runId: "golden", token: "0123456789abcdef0123456789abcdef", account: "RUNNER1", moduleUrl: "http://127.0.0.1:9" };
   return {
-    e90: loadRunConfig({ ...base, driver: "openai", model: "m", episode: "e90", race: 1, class: 2, loop: "program", yield: true }),
+    e90: loadRunConfig({ ...base, driver: "openai", model: "fixture/golden-model", episode: "e90", race: 1, class: 2, loop: "program", yield: true }),
     "e90-claude-code": loadRunConfig({ ...base, driver: "claude-code", model: "sonnet", episode: "e90", race: 1, class: 2, loop: "program", yield: true, compactWindow: "300k" }),
-    e360: loadRunConfig({ ...base, driver: "codex", model: "gpt-6", effort: "high", episode: "e360", race: 3, class: 2, loop: "program" }),
-    freeplay: loadRunConfig({ ...base, driver: "openai", model: "m", episode: "freeplay", maxToolCallsPerEpisode: null, loop: "program", yield: true }),
-    "freeplay-nowiki": loadRunConfig({ ...base, driver: "openai", model: "m", episode: "freeplay", wiki: false, loop: "program", yield: true }),
-    "freeplay-coords": loadRunConfig({ ...base, driver: "openai", model: "m", episode: "freeplay", wikiCoords: true, loop: "program", yield: true }),
-    "freeplay-local": loadRunConfig({ ...base, driver: "openai", model: "qwen", apiBase: "http://127.0.0.1:8000/v1", episode: "freeplay", serving: SERVING, loop: "program", yield: true }),
-    "freeplay-routed": loadRunConfig({ ...base, driver: "openai", model: "m", episode: "freeplay", routing: { provider: "deepseek", allowFallbacks: false }, loop: "program", yield: true }),
-    "probe-snippet": probeConfig(dir, ["--driver", "openai", "--model", "m", "--loop", "snippet"]),
-    "probe-program": probeConfig(dir, ["--driver", "openai", "--model", "m"]),
+    e360: loadRunConfig({ ...base, driver: "codex", model: "fixture/golden-codex", effort: "high", episode: "e360", race: 3, class: 2, loop: "program" }),
+    freeplay: loadRunConfig({ ...base, driver: "openai", model: "fixture/golden-model", episode: "freeplay", maxToolCallsPerEpisode: null, loop: "program", yield: true }),
+    "freeplay-nowiki": loadRunConfig({ ...base, driver: "openai", model: "fixture/golden-model", episode: "freeplay", wiki: false, loop: "program", yield: true }),
+    "freeplay-coords": loadRunConfig({ ...base, driver: "openai", model: "fixture/golden-model", episode: "freeplay", wikiCoords: true, loop: "program", yield: true }),
+    "freeplay-local": loadRunConfig({ ...base, driver: "openai", model: "fixture/golden-local", apiBase: "http://127.0.0.1:8000/v1", episode: "freeplay", serving: SERVING, loop: "program", yield: true }),
+    "freeplay-routed": loadRunConfig({ ...base, driver: "openai", model: "fixture/golden-model", episode: "freeplay", routing: { provider: "deepseek", allowFallbacks: false }, loop: "program", yield: true }),
+    "probe-snippet": probeConfig(dir, ["--driver", "openai", "--model", "fixture/golden-model", "--loop", "snippet"]),
+    "probe-program": probeConfig(dir, ["--driver", "openai", "--model", "fixture/golden-model"]),
     "probe-wake-on-result": probeConfig(dir, ["--driver", "claude-code", "--model", "haiku"], ["--wake-on-result", "true"]),
     stub: loadRunConfig({ ...base, driver: "stub", stubScript: "stub.json" }),
   };

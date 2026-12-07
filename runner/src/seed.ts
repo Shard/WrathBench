@@ -36,7 +36,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { MAIN_PATH, MEMORY_PATH } from "@wrathbench/mcp/workspace";
-import type { RunConfig } from "./config";
+import { parseSeedRef, type Seed } from "./config";
+
+// The seed's record, its ref and its refusal live in config.ts, which the viewer reads without this file.
+export { parseSeedRef, seedRefOf, seedRefusal, seededLaunchRefusal, seedSchema, type Seed } from "./config";
 
 /** Where the seeds sit in a build that carries them: the runner image's `runner/src/modules/`. */
 export const SEED_MODULES_DIR = join(import.meta.dir, "modules");
@@ -60,31 +63,6 @@ export function seedModulesDir(env: Readonly<Record<string, string | undefined>>
  * TypeScript at a plain relative path, `main.ts` among them.
  */
 export const SEED_LIMITS = { files: 6, totalChars: 12_000, fileChars: 6_000 } as const;
-
-/** A seed as a run records it: its id, the full hash of its files, and the workspace paths it wrote, sorted. */
-export const seedSchema = z
-  .object({
-    id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/),
-    hash: z.string().regex(/^[0-9a-f]{64}$/),
-    files: z.array(z.string().min(1)).min(1),
-  })
-  .strict();
-export type Seed = z.infer<typeof seedSchema>;
-
-/** `<id>@<hash12>`: how a person and an arm name a seed. */
-const SEED_REF = /^([a-z0-9][a-z0-9-]{0,47})@([0-9a-f]{12})$/;
-
-/** A `--seed` value, or why it is not one. */
-export function parseSeedRef(v: unknown): { ok: true; id: string; hash12: string } | { ok: false; reason: string } {
-  const m = typeof v === "string" ? SEED_REF.exec(v) : null;
-  if (m === null) return { ok: false, reason: `--seed takes <id>@<hash12> (a lowercase id and the first 12 hex of the files' hash), got ${JSON.stringify(v)}` };
-  return { ok: true, id: m[1]!, hash12: m[2]! };
-}
-
-/** How a person reads a seed: `<id>@<hash12>`. */
-export function seedRefOf(s: Pick<Seed, "id" | "hash">): string {
-  return `${s.id}@${s.hash.slice(0, 12)}`;
-}
 
 /** Keys sorted at every depth, so two equal values serialise alike. */
 function canonicalJson(value: unknown): string {
@@ -215,28 +193,4 @@ export function seedProgramFiles(runDir: string, programDir: string, loaded: Loa
     writeFileSync(p, f.content.replace(/\r\n?/g, "\n"));
   }
   if (loaded.memory !== null) writeFileSync(join(to, MEMORY_PATH), JSON.stringify(loaded.memory));
-}
-
-/**
- * Why a config's `seed` cannot run as stated, or null. A seed is a probe
- * campaign's and nothing else's: a scored episode, freeplay or an unnamed
- * launch never starts with files it did not write. It is the program loop's,
- * whose workspace it fills; a continuation already carries its predecessor's
- * files; one agent driving several characters, or one member of a party, is a
- * shape no seed is written for yet; and the external driver's workspace is
- * not ours.
- */
-export function seedRefusal(c: Pick<RunConfig, "seed" | "episode" | "loop" | "continuedFrom" | "fanout" | "party" | "driver">): string | null {
-  return c.seed === undefined ? null : seededLaunchRefusal(c);
-}
-
-/** `seedRefusal` for a launch that asks for a seed it has not resolved yet (`--seed`). */
-export function seededLaunchRefusal(c: Pick<RunConfig, "episode" | "loop" | "continuedFrom" | "fanout" | "party" | "driver">): string | null {
-  if (c.episode !== "probing") return `--seed is a probe campaign's (--episode probing); --episode ${c.episode ?? "(none)"} never starts with files it did not write`;
-  if (c.loop !== "program") return "--seed fills the program loop's workspace; it needs --loop program";
-  if (c.continuedFrom !== undefined) return "--seed starts a fresh workspace; a continuation carries its predecessor's files";
-  if (c.fanout !== undefined) return "--seed is one character's; one agent driving several characters has no seed yet";
-  if (c.party !== undefined) return "--seed is one character's; a party member has no seed yet";
-  if (c.driver === "external") return "--seed fills a workspace of ours; the external driver's agent loop keeps its own";
-  return null;
 }
