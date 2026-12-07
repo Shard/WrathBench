@@ -88,6 +88,7 @@ bun wb inspect session <run-id> [--stream calls] [--character Name] [--kind deat
 bun wb inspect session '<run-id>~Name'                         # one fan-out character, by the session id the viewer shows
 bun wb inspect requests <run-id> [--at-level 5] [--at-minutes 60,90] [--json]   # per request, per wake or turn and per hour, model silences, cost, stall minutes
 bun wb inspect messages <run-id> [--last 50] [--wakes] [--text]   # each turn's context message by part, in characters; --wakes prints the wake blocks, --text each message whole
+bun wb inspect program <run-id> [--last 20] [--version N] [--diff-seed] [--full]   # the program workspace: files, versions with their loads, starts and errors, one version's source, the diff from its seed
 bun wb inspect audit <run-id> [--op WB_MOVE_RESULT [--status S]] [--since 1h]
 bun wb inspect audit <run-id> --summary --op move_path,WB_MOVE_RESULT   # move verdicts by op
 bun wb inspect audit --smoke edge-drop --op move_edge_drop --since 1h   # a smoke's sessions (from the smoke-session ledger)
@@ -105,7 +106,7 @@ A run is live when its row has neither a termination nor a pause; one with
 neither whose heartbeat is older than two minutes has lost its process and
 reads `ownerless`.
 
-`live`, `run`, `trajectory`, `tools`, `pad`, `stuck`, `session`, `requests` and `messages` are
+`live`, `run`, `trajectory`, `tools`, `pad`, `stuck`, `session`, `requests`, `messages` and `program` are
 `infra/inspect-run.ts` in the runner pod. Before a release ships a change to
 it, the same file runs in the pod from stdin:
 `kubectl -n wrathbench exec -i deploy/wrathbench-runner -- bun run - run <run-id> < infra/inspect-run.ts`.
@@ -2518,6 +2519,10 @@ key, so it never pools with an unseeded run.
   the one an arm names refuses the launch in one line and writes nothing.
 - Every run of a campaign that seeds an arm, its control runs included, is
   withheld from the public site.
+
+What a seeded run did with its seed is `bun wb inspect program <run-id>
+--diff-seed`: the newest version against the seed, read from the version it
+loaded as and checked against its hash.
 
 To check a seed in an image:
 
