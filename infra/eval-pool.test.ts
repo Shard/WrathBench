@@ -88,6 +88,23 @@ describe("parties side by side", () => {
     expect(third?.why).toContain("eval pool: 0 of 5 accounts free");
   });
 
+  test("a party its credential holds gives its draw back: the party the pool held takes it on the same tick", () => {
+    const base = fleet(["deadmines", "stockades", "wailing"]);
+    // The first party on a credential whose usage window is spent, the other two on one with room.
+    const cfg: FleetConfig = {
+      ...base,
+      credentials: [...base.credentials, { ...base.credentials.find((c) => c.id === "claude-2")!, id: "claude-3", secretEnv: "CLAUDE_CODE_OAUTH_TOKEN_3" }],
+      campaigns: base.campaigns.map((c) => (c.name === "deadmines" ? c : { ...c, credential: "claude-3" })),
+    };
+    const NOW = 1_800_000_000_000;
+    const spent = { credential: "claude-2", observedAt: NOW - 60_000, windows: [{ usedPercent: 100, windowMinutes: 300, resetsAt: NOW + 3_600_000 }] };
+    const plan = planOf(cfg, { stamp: STAMP, now: NOW, worlds: { max: 4 }, usage: [spent] });
+    const spawned = plan.pinned.map((p) => p.spawn);
+    expect(spawned.map((s) => s.name).sort()).toEqual(["stockades-party-base", "wailing-party-base"]);
+    expect(new Set(spawned.flatMap((s) => s.accounts!)).size).toBe(10);
+    expect(plan.holds.map((h) => [h.name, h.why])).toEqual([["deadmines-party-base", expect.stringContaining("credential claude-2: a usage window is spent")]]);
+  });
+
   test("with the world cap full, a party that drew its accounts waits on the world key", () => {
     const cfg = fleet(["deadmines", "stockades"]);
     const plan = planOf(cfg, { stamp: STAMP, worlds: { max: 1 } });
@@ -111,6 +128,19 @@ describe("parties side by side", () => {
     const own = ["EVAL06", "EVAL07", "EVAL08", "EVAL09", "EVAL10"];
     const draw = evalPoolDraw({ mode: "evals", pool: cfg.accounts.evalPool!, taken: evalPoolTaken([], own), held: () => undefined, running: (n) => (n === "deadmines-party-base" ? own : undefined) });
     expect(pinnedCampaignJobs(cfg, [], undefined, draw)[0]!.accounts).toEqual(own);
+  });
+
+  test("a draw given back frees only what this tick drew, never a run's or a running job's accounts", () => {
+    const cfg = fleet(["deadmines"]);
+    const own = ["EVAL06", "EVAL07", "EVAL08", "EVAL09", "EVAL10"];
+    const draw = evalPoolDraw({ mode: "evals", pool: cfg.accounts.evalPool!, taken: evalPoolTaken([], own), held: () => undefined, running: (n) => (n === "live" ? own : undefined) });
+    const first = draw({ name: "a" }, "a", 5);
+    expect(first).toEqual({ accounts: ["EVAL01", "EVAL02", "EVAL03", "EVAL04", "EVAL05"] });
+    expect(draw({ name: "live" }, "live", 5)).toEqual({ accounts: own });
+    draw.release(own);
+    expect(draw({ name: "b" }, "b", 5)).toMatchObject({ held: expect.stringContaining("0 of 5 accounts free") });
+    draw.release(["EVAL01", "EVAL02", "EVAL03", "EVAL04", "EVAL05"]);
+    expect(draw({ name: "b" }, "b", 5)).toEqual(first);
   });
 });
 

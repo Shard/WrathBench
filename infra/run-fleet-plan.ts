@@ -589,19 +589,24 @@ export function planPolicyHeld(opts: PolicyPlanOptions): { picks: PolicyPick[]; 
     const plan = next(states, accounts, out);
     for (const h of plan.held) if (!held.some((x) => x.name === h.name)) held.push(h);
     let rejected = false;
+    const reject = (pick: NextJob, why: string): void => {
+      passed.add(pick.name);
+      held.push({ name: pick.name, episode: pick.episode, why });
+      rejected = true;
+    };
     for (const pick of plan.jobs) {
-      const d = draw(pick);
-      if (!d.ok) {
-        passed.add(pick.name);
-        held.push({ name: pick.name, episode: pick.episode, why: d.why });
-        rejected = true;
-        continue;
-      }
+      // Placed before it draws: `place` only asks, nothing is spent until
+      // `take`, while a draw takes its party's accounts at once. A pick its
+      // credential refuses so draws none, and the next pick this tick can
+      // have them; one placed whose draw then fails takes no slot.
       const r = opts.place(pick.name, pick.episode);
       if (!r.ok) {
-        passed.add(pick.name);
-        held.push({ name: pick.name, episode: pick.episode, why: r.why });
-        rejected = true;
+        reject(pick, r.why);
+        continue;
+      }
+      const d = draw(pick);
+      if (!d.ok) {
+        reject(pick, d.why);
         continue;
       }
       opts.take?.(r.keys);
@@ -771,9 +776,14 @@ export function countUnownedRuns(book: SlotBook, runs: readonly { credential: st
  * attempt, the same answer for the live tick and `planTick`: the first
  * `size` of the eval pool that no run without a verdict holds (its own or a
  * paused party's members), no running job holds, and nothing this tick drew
- * before it. A job already running keeps the accounts it was drawn. Such a
- * party plays on a world of its own, so with `policy.worlds` off it is held
- * with the reason, never moved to a pinned list or the shared world.
+ * before it and kept. A job already running keeps the accounts it was drawn.
+ * Such a party plays on a world of its own, so with `policy.worlds` off it is
+ * held with the reason, never moved to a pinned list or the shared world.
+ *
+ * A draw whose attempt then does not start this tick (its credential has no
+ * room, it is gated or held) is given back with `release`, so a later draw in
+ * the same tick can take those accounts: kept, a held attempt would starve
+ * every party behind it for as long as it stays held.
  */
 export function evalPoolDraw(o: {
   mode: string;
@@ -783,8 +793,11 @@ export function evalPoolDraw(o: {
   held: (account: string) => string | undefined;
   /** A running job's own accounts, by its name. */
   running?: (jobName: string) => readonly string[] | undefined;
-}): (c: Pick<Campaign, "name">, jobName: string, size: number) => { accounts: string[] } | { held: string } {
-  return (c, jobName, size) => {
+}): EvalPoolDraw {
+  // What this tick's draws added to `taken`: only those can be given back,
+  // never an account a run or a running job holds.
+  const drew = new Set<string>();
+  const draw = (c: Pick<Campaign, "name">, jobName: string, size: number): { accounts: string[] } | { held: string } => {
     const own = o.running?.(jobName);
     if (own !== undefined && own.length === size) return { accounts: [...own] };
     if (o.mode !== "evals") {
@@ -795,10 +808,25 @@ export function evalPoolDraw(o: {
       return { held: `eval pool: ${free.length} of ${size} accounts free (${o.pool.length} in the pool, the chart's worlds.pool.size) — waits for a party to end` };
     }
     const accounts = free.slice(0, size);
-    for (const a of accounts) o.taken.add(a.toUpperCase());
+    for (const a of accounts) {
+      o.taken.add(a.toUpperCase());
+      drew.add(a.toUpperCase());
+    }
     return { accounts };
   };
+  const release = (accounts: readonly string[]): void => {
+    for (const a of accounts) {
+      if (!drew.delete(a.toUpperCase())) continue;
+      o.taken.delete(a.toUpperCase());
+    }
+  };
+  return Object.assign(draw, { release });
 }
+
+/** This tick's draw from the eval pool (`evalPoolDraw`), and how a draw whose attempt did not start is given back. */
+export type EvalPoolDraw = ((c: Pick<Campaign, "name">, jobName: string, size: number) => { accounts: string[] } | { held: string }) & {
+  release: (accounts: readonly string[]) => void;
+};
 
 /** The eval pool's accounts no draw may take: every run's without a verdict, and the given jobs'. */
 export function evalPoolTaken(runs: readonly Pick<RunFact, "account" | "fanoutAccounts" | "terminationReason">[], jobAccounts: Iterable<string>): Set<string> {
@@ -3363,8 +3391,8 @@ export function planTick(snap: TickSnapshot): TickPlan {
     held,
     running: (name) => (sup.running.has(name) ? sup.liveJobs.get(name)?.accounts : undefined),
   });
-  const campaignJobs = withTakenRunIds(pinnedCampaignJobs(cfg, probes, healthyFrom(states), draw, drawHeld), takenRunIds);
-  for (const h of drawHeld) pinnedSkips.push({ job: h.job, reason: h.why });
+  // Grows by any party that draws again once another's draw is given back (below).
+  const campaignJobs: FleetJob[] = withTakenRunIds(pinnedCampaignJobs(cfg, probes, healthyFrom(states), draw, drawHeld), takenRunIds);
   const pinnedNamed = (name: string): FleetJob | undefined => [...pinnedJobs(cfg), ...campaignJobs].find((j) => j.name === name);
   // Every session already held goes on the book first — a live job of this
   // supervisor's, pinned, pooled, drained or no longer in the file — so a
@@ -3409,13 +3437,13 @@ export function planTick(snap: TickSnapshot): TickPlan {
   const pinnedDone: FleetJob[] = [];
   const pinned: TickPlan["pinned"] = [];
   const spawnOf = (job: FleetJob, account: string, elig: Eligible | undefined): JobSpawn => jobSpawn(job, cfg.roster, account, snap.stamp, elig, cfg.campaigns, cfg.campaignDefs);
-  for (const job of [...pinnedJobs(cfg), ...campaignJobs]) {
+  const spawnPinned = (job: FleetJob): void => {
     if (job.enabled && runnableRefs(job, cfg.roster, eligible).length === 0) {
       // A pinned job whose ref is not promoted into its tier: it waits,
       // with the reason said once, exactly like a gated queue job.
       pinnedSkips.push({ job, reason: `${job.ref} is not eligible for ${job.episode} (${ineligibleWhy(job.episode, cfg.policy, cfg.roster[job.ref]?.tier)})` });
       out.push({ name: job.name, enabled: false, account: job.account!, loop: false, entries: [{ model: "gated" }] });
-      continue;
+      return;
     }
     // While scored episodes are held (`SCORED_EPISODES_WAIT`), held as the
     // policy's own picks are: never spawned for the launch to refuse (`scoredHold`).
@@ -3423,7 +3451,7 @@ export function planTick(snap: TickSnapshot): TickPlan {
     if (hold !== undefined) {
       pinnedSkips.push({ job, reason: hold });
       out.push({ name: job.name, enabled: false, account: job.account!, loop: false, entries: [{ model: "gated" }] });
-      continue;
+      return;
     }
     // A pinned job's `repeat` is met off the runs on disk, the queue's rule
     // (`owedCopies`): one that owes nothing yields no spawn, so a supervisor
@@ -3432,21 +3460,21 @@ export function planTick(snap: TickSnapshot): TickPlan {
     const owed = job.enabled && !sup.running.has(job.name) ? owedCopies(job, runnableRefs(job, cfg.roster, eligible), countedFrom(states)) : undefined;
     if (owesNothing(owed)) {
       pinnedDone.push(job);
-      continue;
+      return;
     }
     const owing = owed === undefined ? job : { ...job, owed: { copies: owed, taken: takenRunIds } };
     if (sup.running.has(job.name) || !job.enabled) {
       // Live (counted above), or disabled and so a drain or a park.
       out.push(spawnOf(withPlaced(owing), job.account!, eligible));
       if (sup.running.has(job.name)) holdRefs(job.refs, job.episode);
-      continue;
+      return;
     }
     // A pinned job about to resume a paused run is placed with the resume,
     // on the credential that run is on.
     if (resumingNames.has(job.name)) {
       out.push({ ...spawnOf(owing, job.account!, eligible), enabled: false });
       holdRefs(job.refs, job.episode);
-      continue;
+      return;
     }
     // A slot on a credential with room, and a session under the driver's
     // host cap, or it waits with the reason said — a party for all of its
@@ -3455,7 +3483,7 @@ export function planTick(snap: TickSnapshot): TickPlan {
     if (!placed.ok) {
       pinnedSkips.push({ job, reason: placed.why });
       out.push({ ...spawnOf(owing, job.account!, eligible), enabled: false });
-      continue;
+      return;
     }
     // An earlier series' character on the pinned account stays standing too.
     const keep = worldUsedBy(cfg.policy.worlds, job.episode) ? [] : keepFor(job.account!, new Map(), undefined, former);
@@ -3464,7 +3492,30 @@ export function planTick(snap: TickSnapshot): TickPlan {
     pinned.push({ job: launching, spawn });
     out.push(spawn);
     holdRefs(job.refs, job.episode);
+  };
+  for (const job of [...pinnedJobs(cfg), ...campaignJobs]) spawnPinned(job);
+  // A party that drew its accounts and does not start this tick (held on its
+  // credential, gated, resuming instead) gives them back (`EvalPoolDraw`),
+  // and a party the pool held tries again with them: a party held tick after
+  // tick must never starve the parties and the policy's picks behind it.
+  // Each round gives back at least one party's draw, so it ends.
+  let poolHeld = drawHeld;
+  const gaveBack = new Set<string>();
+  for (;;) {
+    const unstarted = campaignJobs.filter((j) => j.accounts !== undefined && !gaveBack.has(j.name) && !sup.running.has(j.name) && !pinned.some((p) => p.job.name === j.name));
+    for (const j of unstarted) {
+      draw.release(j.accounts!);
+      gaveBack.add(j.name);
+    }
+    if (unstarted.length === 0 || poolHeld.length === 0) break;
+    const retry = new Set(poolHeld.map((h) => h.job.probe?.campaign));
+    const again: typeof drawHeld = [];
+    const jobs = withTakenRunIds(pinnedCampaignJobs({ ...cfg, campaigns: cfg.campaigns.filter((c) => retry.has(c.name)) }, probes, healthyFrom(states), draw, again), takenRunIds);
+    campaignJobs.push(...jobs);
+    for (const job of jobs) spawnPinned(job);
+    poolHeld = again;
   }
+  for (const h of poolHeld) pinnedSkips.push({ job: h.job, reason: h.why });
   // Pool jobs with a live process: keep running whatever the file now says,
   // drain if the file dropped them or their refs. Their sessions are on the
   // book already.

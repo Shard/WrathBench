@@ -28,6 +28,7 @@ import { countedFact } from "../runner/test/fixtures/counted-fact";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { campaignDefinitionSchema } from "../runner/src/campaign-def";
+import { defsBlock, partyDefinition } from "../runner/test/fixtures/campaigns";
 
 const tempDir = tempDirs();
 const STAMP = "20261114";
@@ -232,6 +233,49 @@ describe("a raid pick", () => {
     const p = plan(small, owing(entry, small.policy, false, "onyxia-solo"));
     expect(p.picks).toEqual([]);
     expect(p.holds.map((h) => h.why).join(" ")).toContain("eval pool: 9 of 10 accounts free");
+  });
+
+  test("a pick its credential refuses leaves the pool to the next: the ten accounts go to the model behind it", () => {
+    // Two t3 models owing onyxia-solo on a pool of exactly ten, the first in
+    // roster order on a credential whose usage window is spent.
+    const two = parseFleet(
+      {
+        _notes: ["n"],
+        accounts: { pool: ["RUNNER"] },
+        roster: { op: { ...SON, model: "claude-opus-4-8", credential: "claude-2" }, son: { ...SON, credential: "claude-3" } },
+        credentials: { ...CREDENTIALS, "claude-3": { ...CREDENTIALS["claude-2"], secretEnv: "CLAUDE_CODE_OAUTH_TOKEN_3" } },
+        policy: { worlds: "evals" },
+        queue: [],
+      },
+      { env: ENV },
+    );
+    const op: RosterModel = { ...entry, name: "op", model: "claude-opus-4-8" };
+    const spent = { credential: "claude-2", observedAt: NOW - 60_000, windows: [{ usedPercent: 100, windowMinutes: 300, resetsAt: NOW + 3_600_000 }] };
+    const p = planOf(two, { runs: [...owing(op, two.policy, false, "onyxia-solo"), ...owing({ ...entry, name: "son" }, two.policy, false, "onyxia-solo")], now: NOW, stamp: STAMP, worlds: { max: 4 }, usage: [spent] });
+    expect(held(p)).toEqual([{ name: "op", episode: "onyxia-solo", why: "credential claude-2: a usage window is spent — held until it resets" }]);
+    expect(p.picks.map((x) => [x.job.ref, x.job.episode, x.job.accounts])).toEqual([["son", "onyxia-solo", TEN]]);
+  });
+
+  test("a party campaign its credential holds gives its draw back before the policy draws", () => {
+    // A party drawing five of the ten, on a spent credential; the raid pick needs all ten.
+    const withParty = parseFleet(
+      {
+        _notes: ["n"],
+        accounts: { pool: ["RUNNER"] },
+        roster: { son: { ...SON, credential: "claude-3" } },
+        credentials: { ...CREDENTIALS, "claude-3": { ...CREDENTIALS["claude-2"], secretEnv: "CLAUDE_CODE_OAUTH_TOKEN_3" } },
+        policy: { worlds: "evals" },
+        "campaign-defs": defsBlock(partyDefinition({ id: "deadmines" })),
+        campaigns: { deadmines: { version: 1, assignments: [{ model: "son" }], accounts: "evals", credential: "claude-2" } },
+        queue: [],
+      },
+      { env: ENV },
+    );
+    const spent = { credential: "claude-2", observedAt: NOW - 60_000, windows: [{ usedPercent: 100, windowMinutes: 300, resetsAt: NOW + 3_600_000 }] };
+    const p = planOf(withParty, { runs: owing(entry, withParty.policy, false, "onyxia-solo"), now: NOW, stamp: STAMP, worlds: { max: 4 }, usage: [spent] });
+    expect(p.pinned).toEqual([]);
+    expect(p.holds.map((h) => h.why)).toEqual([expect.stringContaining("credential claude-2: a usage window is spent")]);
+    expect(p.picks.map((x) => [x.job.ref, x.job.episode, x.job.accounts])).toEqual([["son", "onyxia-solo", TEN]]);
   });
 });
 
