@@ -372,6 +372,17 @@ describe("the tool surface", () => {
     expect(both.text.indexOf("\n\n[wake 1 · slept 0s · woke for: your character died]")).toBeGreaterThan(at);
   });
 
+  test("on: a file read is the file alone, and the wake rides the next result", async () => {
+    const on = surface(true);
+    const file = "// notes\nkeep the healer behind the tank\n";
+    const ctx: ToolContext = { ...on.ctx, program: { readFile: () => ({ ok: true, text: file }) } as unknown as NonNullable<ToolContext["program"]> };
+    on.wake.onDeath(on.c.now());
+    expect(await callTool(ctx, "read_file", { path: "notes.md" })).toEqual({ text: file });
+    expect(on.wake.waker.peek().map((r) => r.key)).toEqual(["died"]);
+    const next = await callTool(ctx, "write_scratchpad", { content: "a" });
+    expect(next.text).toContain("\n\n[wake 1 · slept 0s · woke for: your character died]\n");
+  });
+
   test("on: a yield's result is its own wake and never carries a second", async () => {
     const on = surface(true);
     const ctx: ToolContext = {
