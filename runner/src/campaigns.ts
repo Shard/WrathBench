@@ -591,7 +591,7 @@ export interface ProbeRun {
   /** The arm it ran (`config.arm`). A run with none predates arms and belongs to no square. */
   arm: string | null;
   /**
-   * Whether the run counts toward `runsPerCell` (`isCounted`). Every campaign
+   * Whether the run counts toward `runsPerCell` (`isCountedInSquare`). Every campaign
    * run is passed in, counted or not, because a launch that failed is still
    * evidence the square was tried — the only thing that can stop a failing
    * square being swept forever.
