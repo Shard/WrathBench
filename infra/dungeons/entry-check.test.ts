@@ -243,10 +243,23 @@ describe("the generator's spots and the creatures near them", () => {
     expect(d.campaign).toEqual(derive(OVERRIDE, sources(joined), HOMEBINDS).campaign);
   });
 
-  test("stand where they would without the clearance when the overrides accept the door's hostiles", () => {
-    const d = derive({ ...OVERRIDE, hostiles: "a test" }, near([brute()]), HOMEBINDS);
-    expect(d.scenario.partySpots).toEqual(derive(OVERRIDE, sources(joined), HOMEBINDS).scenario.partySpots);
+  test("stand least inside a hostile's reach when the overrides accept the door's hostiles, on floor a plain move of the door's centre still enters from", () => {
+    // Patrolling the whole landing, so no spot within reach is clear of it: the spots are the floor's farthest from the path.
+    const patrol = brute({ path: [85, 95, 105, 115, 125, 135].flatMap((x) => [80, 100, 120].map((y) => ({ x, y, z: 100 }))) });
+    const s = near([patrol]);
+    const d = derive({ ...OVERRIDE, hostiles: "a test" }, s, HOMEBINDS);
+    const nearest = derive(OVERRIDE, sources(joined), HOMEBINDS).scenario.partySpots!;
+    const worst = (spots: readonly { x: number; y: number; z: number }[]) => Math.min(...spots.map((p) => Math.min(...threatsAt([patrol], p, 80).map((t) => t.distance - t.clearance))));
+    expect(worst(d.scenario.partySpots!)).toBeGreaterThan(worst(nearest));
+    const nav = s.navGraph!(571);
+    for (const p of d.scenario.partySpots!) expect(judgeSpot(nav, DOOR, p).ok).toBe(true);
     expect(d.hostile).toBeUndefined();
+    expect(d.dungeon.note).toContain("by the overrides: a test; of the floor searched, they are the spots least inside that reach.");
+  });
+
+  test("stand nearest the landing first when the overrides accept the door's hostiles and the floor is clear of them", () => {
+    const d = derive({ ...OVERRIDE, hostiles: "a test" }, near([]), HOMEBINDS);
+    expect(d.scenario.partySpots).toEqual(derive(OVERRIDE, sources(joined), HOMEBINDS).scenario.partySpots);
   });
 
   test("stand where they would without the clearance, and say so, when no floor within reach is clear", () => {

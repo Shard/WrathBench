@@ -109,8 +109,10 @@ function nearestWithin(hs: readonly number[], z: number, within: number): number
  * point stands on the approach's side of every shut door (`doors.ts`), and
  * `wrongSide` counts the points it refused; `apart`, when given, says whether a
  * member's walk from a point into the door passes no other portal
- * (`portals.ts`), and `crossing` counts the points it refused. `radius` widens
- * the search.
+ * (`portals.ts`), and `crossing` counts the points it refused; `rank`, when
+ * given, orders the points before any is picked, the highest first and then
+ * nearest the landing (the overrides accepting a door's hostiles: least inside
+ * their reach first). `radius` widens the search.
  * Throws when the floor holds fewer than `count`.
  */
 export function placeSpots(
@@ -124,6 +126,7 @@ export function placeSpots(
     clear?: (p: Point) => boolean;
     side?: (p: Point) => boolean;
     apart?: (p: Point) => boolean;
+    rank?: (p: Point) => number;
     radius?: number;
     what?: string;
     turnedAway?: { count: number };
@@ -157,13 +160,15 @@ export function placeSpots(
     .map(({ i, j, h }) => ({ ...at(i, j), z: h, d: Math.hypot(i, j), i, j }))
     .filter((c) => ring.every((r) => nearestWithin(meshAt(c.x + r.x, c.y + r.y) ?? [], c.z, STEP_CLIMB) !== null))
     .filter((c) => blocked({ x: c.x, y: c.y, z: c.z + SPOT_LIFT }) === null)
-    .sort((a, b) => a.d - b.d || a.i - b.i || a.j - b.j);
+    // Judged where the member will stand, as the scenario records it.
+    .map((c) => ({ ...c, stand: { x: r1(c.x), y: r1(c.y), z: r1(c.z + SPOT_LIFT) } }))
+    .map((c) => ({ ...c, rank: opts.rank ? opts.rank(c.stand) : 0 }))
+    .sort((a, b) => (a.rank === b.rank ? 0 : a.rank > b.rank ? -1 : 1) || a.d - b.d || a.i - b.i || a.j - b.j);
   const picked: Point[] = [];
   for (const c of candidates) {
     if (picked.length === count) break;
     if (!picked.every((p) => dist2(p, c) >= SPOT_SPACING)) continue;
-    // Judged where the member will stand, as the scenario records it.
-    const stand = { x: r1(c.x), y: r1(c.y), z: r1(c.z + SPOT_LIFT) };
+    const stand = c.stand;
     if (opts.clear && !opts.clear(stand)) {
       if (opts.turnedAway) opts.turnedAway.count++;
       continue;
@@ -384,6 +389,9 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
   // attack a member there while the party is staged (hostiles.ts), unless the overrides accept the door as it is.
   const threats = s.threats ? (p: Point) => s.threats!(door.map, level, STAGED_RACES, p) : undefined;
   const clear = threats && !o.hostiles ? (p: Point) => threats(p).length === 0 : undefined;
+  // Where the overrides accept the door's hostiles, the spots are still the floor's farthest from them: least inside the
+  // nearest one's reach first (its clearance less how near it comes), a spot clear of all of them before any.
+  const rank = threats && o.hostiles ? (p: Point) => Math.min(Infinity, ...threats(p).map((t) => t.distance - t.clearance)) : undefined;
   // The graveyard a ghost that died where the door lands a party is sent to (corpse-run.ts): the approach below, and the
   // walk back after a wipe.
   const insideArea = s.areaAt(o.map, inside.x, inside.y);
@@ -440,7 +448,7 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     } catch (e) {
       if (!gate || !wrongSide.count || !(e instanceof DeriveError)) throw e;
       try {
-        const spots = placeSpots(o, meshAt, gate, members, blocked, { enters, clear: withClear ? clear : undefined, side, apart, turnedAway, wrongSide, crossing, ...(widen ? { radius: SEARCH_RADIUS + widen } : {}), what: "the approach's gate" });
+        const spots = placeSpots(o, meshAt, gate, members, blocked, { enters, clear: withClear ? clear : undefined, side, apart, rank, turnedAway, wrongSide, crossing, ...(widen ? { radius: SEARCH_RADIUS + widen } : {}), what: "the approach's gate" });
         return { spots, at: gate, moved: null, gated: e.message.replace(/^[^:]*: /, "") };
       } catch (g) {
         if (!(g instanceof DeriveError)) throw g;
@@ -451,7 +459,7 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
   const attemptNear = (withClear: boolean, widen: number): Placed => {
     const c = withClear ? clear : undefined;
     try {
-      return { spots: placeSpots(o, meshAt, anchor, members, blocked, { enters, clear: c, side, apart, turnedAway, wrongSide, crossing, ...(widen ? { radius: SEARCH_RADIUS + widen } : {}) }), at: anchor, moved: null };
+      return { spots: placeSpots(o, meshAt, anchor, members, blocked, { enters, clear: c, side, apart, rank, turnedAway, wrongSide, crossing, ...(widen ? { radius: SEARCH_RADIUS + widen } : {}) }), at: anchor, moved: null };
     } catch (caught) {
       if (!enters || !(caught instanceof DeriveError)) throw caught;
       // Why the landing's floor holds too few: the clearance's, only when the floor holds enough without it.
@@ -467,7 +475,7 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
       const floor = doorFloor(nav!, doorVolume);
       try {
         if (!floor) throw new DeriveError(`a plain move of trigger ${door.id}'s centre reaches no polygon within 7y of it`);
-        const spots = placeSpots(o, meshAt, floor, members, blocked, { enters, clear: c, side, apart, turnedAway, wrongSide, crossing, radius: reach + widen, what: `the floor under trigger ${door.id}` });
+        const spots = placeSpots(o, meshAt, floor, members, blocked, { enters, clear: c, side, apart, rank, turnedAway, wrongSide, crossing, radius: reach + widen, what: `the floor under trigger ${door.id}` });
         return { spots, at: floor, moved: e.message.replace(/^[^:]*: /, "") };
       } catch (f) {
         if (!(f instanceof DeriveError)) throw f;
@@ -586,6 +594,7 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     ...(o.notes ?? []),
     ...(o.doors ? [`The staging spots are placed without the approach's side of the shut doors near the entrance, by the overrides: ${o.doors}.`] : []),
     ...(o.portals ? [`The staging spots are placed without holding a member's walk into the entrance clear of the other portals near it, by the overrides: ${o.portals}.`] : []),
+    ...(o.hostiles ? [`The staging spots may stand within reach of creatures that would attack a staged member (infra/dungeons/hostiles.ts), by the overrides: ${o.hostiles}; of the floor searched, they are the spots least inside that reach.`] : []),
   ];
   const wayOut = gated
     ? `the way out is areatrigger ${exit.t.id}, ${exit.d.toFixed(0)}y from where the entrance lands a party, which brings it out at ${fmt(anchor)}, ${out.toFixed(0)}y from the entrance; the staging spots stand instead round ${fmt(spotsAt)}, on the walk in ${GATE_BACK}y or more ${gateText}, ${dist2(spotsAt, door).toFixed(0)}y from the entrance, because the floor where the way out lands and under the entrance holds too few spots on the approach's side of the shut doors there. `
