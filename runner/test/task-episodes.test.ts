@@ -193,6 +193,17 @@ describe("what a task episode's config must be", () => {
     expect(() => loadRunConfig({ ...base, episode: "deadmines", directive: "d", fanout })).toThrow("fan-out (--max-characters above 1)");
     for (const episode of ["e90", "e360"]) expect(() => loadRunConfig({ ...base, episode, fanout })).toThrow("a scored single-character episode");
   });
+
+  test("the refusals name the other shape's ids in the words they always did", () => {
+    const party = { size: 5 } as unknown as Parameters<typeof taskEpisodeRefusal>[0]["party"];
+    expect(taskEpisodeRefusal({ episode: "deadmines-solo", directive: "d", fanout, party })).toBe(
+      "--episode deadmines-solo is one agent driving the party; a party member is --episode deadmines",
+    );
+    expect(taskEpisodeRefusal({ episode: "deadmines", directive: "d", fanout })).toBe("--episode deadmines is 5 agents of one character each; fan-out is --episode deadmines-solo");
+    expect(() => loadRunConfig({ ...base, episode: "deadmines", directive: "d", fanout })).toThrow(
+      "fan-out (--max-characters above 1) is a probe's, a freeplay run's or --episode deadmines-solo's; --episode deadmines is five agents of one character each",
+    );
+  });
 });
 
 describe("the launch file's staging hash", () => {

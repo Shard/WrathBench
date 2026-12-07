@@ -69,7 +69,7 @@ import { CONTAINER, type FleetState, foreignRosters, jobArgv, rosterResumes, job
 import { readMeta } from "../runner/src/trajectory";
 import { maskCredentialShapes } from "../runner/src/secret-scan";
 import { accountHeldBy, accountHolders } from "./run-roster";
-import { EPISODE_LIST, EPISODES, type EpisodeId } from "../runner/src/episodes";
+import { EPISODE_LIST, EPISODES, FANOUT_EPISODE_IDS, type EpisodeId, type ScoredEpisodeId } from "../runner/src/episodes";
 import { className as classNameOf, raceName as raceNameOf } from "../runner/src/characters";
 import { readImageRecord, runPodsHere } from "./run-pod";
 import { runCampaignFile } from "../runner/src/campaign-file";
@@ -486,6 +486,14 @@ export interface JobRow {
 }
 
 /** The marker a stuck run's account row carries. */
+/**
+ * The tier budgets the models table's header spells out: the level episodes,
+ * then the one-agent task ids (`FANOUT_EPISODE_IDS`), so a new one-agent
+ * eval joins the line with its row in the tier table. The five-agent id is
+ * left out, as its runs also wait on the roster entry's opt-in.
+ */
+const TIER_COLUMNS: readonly ScoredEpisodeId[] = ["e90", "e360", ...FANOUT_EPISODE_IDS];
+
 const STUCK_MARK = "!! STUCK:";
 
 /** The tail a stuck run's row ends with, pointing at the view that says why. */
@@ -594,7 +602,7 @@ export function formatModels(
   const out: string[] = [
     `models: ${states.length} in roster (policy: tier budgets; series ${series}${policy.series === null ? " — unversioned checkout, every series counts" : ""}; ladder ${LADDER_MS.length} rungs to ${Math.round(LADDER_MS[LADDER_MS.length - 1]! / 3_600_000)}h` +
       `${Object.keys(policy.maxSessions).length > 0 ? `; host sessions ${Object.entries(policy.maxSessions).map(([d, n]) => `${d} <= ${n}`).join(", ")}` : ""}` +
-      `; tiers e90/e360/deadmines-solo ${TIERS.map((t) => `${t} ${TIER_TABLE[t].runsPerEpisode.e90}/${TIER_TABLE[t].runsPerEpisode.e360}/${TIER_TABLE[t].runsPerEpisode["deadmines-solo"]}`).join(", ")}` +
+      `; tiers ${TIER_COLUMNS.join("/")} ${TIERS.map((t) => `${t} ${TIER_COLUMNS.map((ep) => TIER_TABLE[t].runsPerEpisode[ep]).join("/")}`).join(", ")}` +
       `; idle unlimited (idle watchdog only; no wall clock)`,
     `  ${"model".padEnd(w)} ${"billing".padEnd(7)} ${"tier".padEnd(9)} ${"status".padEnd(8)} ${"e90".padEnd(12)} ${"e360".padEnd(12)} ${"extras".padEnd(6)} schedulable`,
   ];

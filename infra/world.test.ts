@@ -216,7 +216,7 @@ function rig(o: { behaviour?: Behaviour; ready?: (n: number) => boolean; ids?: s
 
 describe("which attempts get a world", () => {
   test("only scored and probing tiers get a world, and only with the setting on", () => {
-    for (const e of ["e90", "e360", "probing"]) expect(worldUsedBy("evals", e)).toBe(true);
+    for (const e of ["e90", "e360", "probing", "deadmines", "deadmines-solo"]) expect(worldUsedBy("evals", e)).toBe(true);
     for (const e of ["freeplay", undefined, null, "e90x"]) expect(worldUsedBy("evals", e)).toBe(false);
     expect(worldUsedBy("off", "e90")).toBe(false);
   });

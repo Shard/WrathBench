@@ -55,9 +55,14 @@ export const DUNGEON_CHOICES = ["deadmines-solo"] as const satisfies readonly Ep
 
 export type DungeonChoice = (typeof DUNGEON_CHOICES)[number];
 
-/** A dungeon tab's label: "deadmines", the only one. */
-export function dungeonLabel(_id: DungeonChoice): string {
-  return "deadmines";
+/** Each dungeon tab's label, a row per board id. */
+const DUNGEON_LABELS: Record<DungeonChoice, string> = {
+  "deadmines-solo": "deadmines",
+};
+
+/** A dungeon tab's label: "deadmines" for `deadmines-solo`. */
+export function dungeonLabel(id: DungeonChoice): string {
+  return DUNGEON_LABELS[id];
 }
 
 /** The `?episode=` search param when it names a dungeon board's id, else null. */
@@ -67,10 +72,16 @@ export function dungeonParam(raw: string | string[] | undefined): DungeonChoice 
 }
 
 /**
- * Where an old link's `?episode=` lands now, or null: `deadmines` was the
- * five-agent tab, and the Deadmines tab is `deadmines-solo`'s.
+ * Old links' `?episode=` values and the tab each lands on now: `deadmines`
+ * was the five-agent tab, and the Deadmines tab is `deadmines-solo`'s. Should
+ * `deadmines` get a tab of its own, its row here goes.
  */
+const DUNGEON_REDIRECTS: Readonly<Record<string, DungeonChoice>> = {
+  deadmines: "deadmines-solo",
+};
+
+/** Where an old link's `?episode=` lands now (`DUNGEON_REDIRECTS`), or null. */
 export function dungeonRedirect(raw: string | string[] | undefined): DungeonChoice | null {
   const v = Array.isArray(raw) ? raw[0] : raw;
-  return v === "deadmines" ? "deadmines-solo" : null;
+  return v !== undefined && Object.hasOwn(DUNGEON_REDIRECTS, v) ? DUNGEON_REDIRECTS[v]! : null;
 }

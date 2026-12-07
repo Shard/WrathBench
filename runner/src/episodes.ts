@@ -223,6 +223,31 @@ export const EPISODES = {
 } as const satisfies Record<EpisodeId, EpisodeTier>;
 
 /**
+ * The task ids one agent plays, driving every character of the party
+ * (`task.agents === 1`): the scored ids a fan-out run may be launched under,
+ * read off the table so a new one-agent id needs no list of its own.
+ */
+export const FANOUT_EPISODE_IDS: readonly TaskEpisodeId[] = TASK_EPISODE_IDS.filter((id) => EPISODES[id].task.agents === 1);
+
+/** The task ids a party of agents plays, one character each (`task.agents > 1`). */
+export const PARTY_EPISODE_IDS: readonly TaskEpisodeId[] = TASK_EPISODE_IDS.filter((id) => EPISODES[id].task.agents > 1);
+
+/** Whether an id is a one-agent task episode (`FANOUT_EPISODE_IDS`). */
+export function isFanoutEpisode(id: string | null | undefined): id is TaskEpisodeId {
+  return (FANOUT_EPISODE_IDS as readonly (string | null | undefined)[]).includes(id);
+}
+
+/**
+ * Whether an attempt of `id` plays on a world of its own while worlds are on:
+ * every scored id and `probing` (docs/METHODOLOGY.md, "Every scored attempt
+ * plays on a world of its own"). Freeplay and a hand roster's unnamed episode
+ * share the long-lived world.
+ */
+export function playsOnOwnWorld(id: string | null | undefined): boolean {
+  return isEpisodeId(id) && (EPISODES[id].scored || id === "probing");
+}
+
+/**
  * The ids a run can be scored under, read off the table's own `scored` flags.
  *
  * Derived rather than listed, so "which episodes are evidence" has exactly one

@@ -4,8 +4,9 @@
  * Pure, so what the page claims is testable without a browser.
  */
 
-import type { DungeonAttemptView, DungeonBoardView, DungeonRowView, EpisodeIdView } from "../api/client";
+import type { DungeonAttemptView, DungeonBoardView, DungeonRowView } from "../api/client";
 import { COST } from "./axes";
+import type { DungeonChoice } from "./episodes";
 import { fmtDuration, fmtPlaytimeTick, fmtUsd } from "./format";
 import { characterSeriesLabel, timeTicks } from "./ladder";
 import { paretoSteps } from "./pareto";
@@ -34,16 +35,45 @@ export function boardRoute(board: Pick<DungeonBoardView, "bosses">): BoardRoute 
 export const COOKIE_TITLE =
   "Cookie, the Deadmines boss off the route to Edwin VanCleef: whether the best attempt killed him. An optional extra, never among the bosses counted and never part of the order.";
 
-/** Cookie on the best attempt: killed, or a dash. */
+/**
+ * What one board says in its own words, a row per board id: the tab's
+ * tooltip, the chart's note, the table's column tooltips, and the column of
+ * its boss off the route where its dungeon has one. A board whose dungeon has
+ * no optional boss leaves `optional` out and gets no such column.
+ */
+export interface BoardText {
+  /** The tab's tooltip: what the arm is, in a line. */
+  hint: string;
+  /** The chart's note: the rules the table orders by. */
+  note: string;
+  /** The `cleared`, `time` and `bosses` columns' tooltips. */
+  clearedTitle: string;
+  timeTitle: string;
+  bossesTitle: string;
+  /** The optional boss's column: its header, its tooltip, and the name a point's hover gives him. */
+  optional?: { header: string; title: string; name: string };
+}
+
+export const BOARD_TEXT: Record<DungeonChoice, BoardText> = {
+  "deadmines-solo": {
+    hint: "deadmines-solo: one agent drives all five characters of the staged level-20 party.",
+    note:
+      "The fixed Deadmines episode from a staged level-20 party, one agent driving all five characters. A row is a model condition's best attempt, with how many of its counted attempts cleared: killed all seven bosses on the route to VanCleef and ended on his kill. Cleared rows first, by time to clear from launch; the rest by bosses killed of the seven, then time to the last. Cookie, off the route, is an optional extra. Deaths, wipes and Cookie are shown and never order a row.",
+    clearedTitle: "counted attempts that cleared, of the counted attempts: all seven bosses on the route, ended on VanCleef's kill",
+    timeTitle: "the best attempt's time from launch to Edwin VanCleef's death",
+    bossesTitle: "the best attempt's bosses killed, of the seven on the route to Edwin VanCleef",
+    optional: { header: "cookie", title: COOKIE_TITLE, name: "Cookie" },
+  },
+};
+
+/** The optional boss on the best attempt: killed, or a dash. */
 export function cookieText(a: Pick<DungeonAttemptView, "cookie">): string {
   return a.cookie === true ? "yes" : "—";
 }
 
-/** The id's own tooltip: what the arm is, in a line. */
-export function boardHint(episode: EpisodeIdView): string {
-  return episode === "deadmines-solo"
-    ? "deadmines-solo: one agent drives all five characters of the staged level-20 party."
-    : "deadmines: five agents of one model, one character each.";
+/** The id's own tooltip: what the arm is, in a line (`BoardText.hint`). */
+export function boardHint(episode: DungeonChoice): string {
+  return BOARD_TEXT[episode].hint;
 }
 
 /** "k of n": how many counted attempts cleared. */
@@ -279,11 +309,15 @@ export function standingKeys(points: readonly DungeonPoint[], view: DungeonView)
   return new Set([...front(true), ...front(false)]);
 }
 
-/** A point's hover: the row's name, its best attempt, its cost when it has one, and its k of n. */
-export function pointTitle(p: DungeonPoint, route: BoardRoute): string {
+/**
+ * A point's hover: the row's name, its best attempt, the optional boss by
+ * `optional` (`BoardText.optional.name`) when it fell, its cost when it has
+ * one, and its k of n.
+ */
+export function pointTitle(p: DungeonPoint, route: BoardRoute, optional?: string): string {
   const a = p.row.best;
   const reading = a.cleared && a.timeToClearMs !== null ? `cleared in ${fmtDuration(a.timeToClearMs)}` : `last boss ${fmtDuration(a.lastBossMs)} from launch`;
   const cost = a.costUsd === null || a.costUsd === undefined ? "" : `, ${fmtUsd(a.costUsd)}`;
-  const cookie = a.cookie === true ? " and Cookie" : "";
+  const cookie = a.cookie === true && optional !== undefined ? ` and ${optional}` : "";
   return `${p.label}: ${reading}, ${bossesText(a, route)} bosses${cookie}${cost}; ${clearedText(p.row)} counted attempts cleared`;
 }

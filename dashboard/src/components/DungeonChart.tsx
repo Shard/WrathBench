@@ -40,6 +40,8 @@ export function DungeonChart(props: {
   onHover: (key: string | null) => void;
   /** The board's own rules, for the chart's note. */
   boardNote: string;
+  /** The board's boss off the route by name, for a point's hover; absent where its dungeon has none. */
+  optionalBoss?: string | undefined;
 }) {
   const model = createMemo(() => dungeonPoints(props.rows, props.view));
   const standing = createMemo(() => standingKeys(model().points, props.view));
@@ -97,10 +99,10 @@ export function DungeonChart(props: {
                 onPointerEnter={() => props.onHover(d.point.key)}
                 onPointerLeave={() => props.onHover(null)}
               >
-                <title>{pointTitle(d.point, props.view.route)}</title>
+                <title>{pointTitle(d.point, props.view.route, props.optionalBoss)}</title>
                 <a
                   href={attemptHref(d.point.row)}
-                  aria-label={pointTitle(d.point, props.view.route)}
+                  aria-label={pointTitle(d.point, props.view.route, props.optionalBoss)}
                   onClick={(e) => {
                     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                     e.preventDefault();

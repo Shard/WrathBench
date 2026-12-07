@@ -43,6 +43,7 @@ import {
   type ResumeHoldCode,
 } from "../runner/src/credential-health";
 import { DEFAULT_DRIVER, driverEntry } from "../runner/src/drivers";
+import { playsOnOwnWorld } from "../runner/src/episodes";
 import { episodeRunsInPod } from "./episode-launcher";
 import { utcDay, type RunFact } from "../runner/src/run-fact";
 import { isOpenCodeGoBase } from "../runner/src/platform";
@@ -237,9 +238,6 @@ export interface WorldsSetting {
   hold?: string;
 }
 
-/** The tiers that play on a world of their own while worlds are on (`infra/world.ts` `worldUsedBy`). */
-const WORLD_EPISODES = new Set(["e90", "e360", "probing", "deadmines", "deadmines-solo"]);
-
 /**
  * Every run in flight, counted on its credential's slots and its driver's
  * host sessions: one tick's ledger. Built afresh each tick from what is live,
@@ -277,7 +275,7 @@ export class SlotBook {
       ...(id != null ? [credentialKey(id)] : []),
       driverKey(d),
       ...(pod ? [RUN_POD_KEY] : []),
-      ...(episode != null && WORLD_EPISODES.has(episode) && this.worlds !== undefined ? [WORLD_KEY] : []),
+      ...(playsOnOwnWorld(episode) && this.worlds !== undefined ? [WORLD_KEY] : []),
     ];
   }
 
