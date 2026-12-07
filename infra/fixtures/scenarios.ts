@@ -546,6 +546,16 @@ export const EDGE_SKETTIS_GY = { x: -2433.6, y: 4661.0, z: 160.9 };
 export const EDGE_SKETTIS_RIM = { x: -2529.6, y: 4774.67, z: 136.65 };
 export const EDGE_SKETTIS_BELOW = { x: -2516.3, y: 4804.8, z: 61.6 };
 
+// The Blackfathom approach probe's start (`blackfathom-approach.ts`): the
+// flooded temple on the Darkshore coast (map 1, zone 719), on the ground at
+// the pool's north-east edge on the instance portal's side. Read off the
+// server's mmaps, not a live walk: the pool's water surface (z -17.3) is
+// three pieces of mesh with a yard-wide seam between each, and only the
+// north-east piece joins the portal's ground; the south-west one joins the
+// coast. Level 80 so the temple's naga do not end a leg.
+export const BFD_POOL_EDGE = { x: 4161, y: 930, z: -17.4 };
+const BFD_POOL_TOWARD = { x: 4155, y: 912 };
+
 export const SCENARIOS = {
   "mcbride-report": {
     description: "level 5, no money, in front of Marshal McBride with the Northshire chain up to Skirmish at Echo Ridge (21) rewarded (for the read-item smoke: Report to Goldshire hands out a readable letter)",
@@ -987,6 +997,13 @@ export const SCENARIOS = {
     level: 80,
     money: 0,
     position: { map: 530, zone: 3519, ...EDGE_SKETTIS_RIM, o: facing(EDGE_SKETTIS_RIM, EDGE_SKETTIS_BELOW) },
+  },
+  "blackfathom-pool": {
+    description:
+      "level 80, no money, at the flooded temple's pool on the Darkshore coast, on the instance portal's side, facing the water (blackfathom-approach probe)",
+    level: 80,
+    money: 0,
+    position: { map: 1, zone: 719, ...BFD_POOL_EDGE, o: facing(BFD_POOL_EDGE, BFD_POOL_TOWARD) },
   },
   // The generated dungeons' staging scenarios (infra/dungeons/generate.ts):
   // a party or raid at 80 where the instance's way out lands it, facing the
