@@ -17,6 +17,7 @@ import type { Database } from "bun:sqlite";
 import {
   appendPendingActionHints as appendPending,
   coreTools,
+  isVerbatimTool,
   programEditScratchpad,
   programTools,
   toolCallCount,
@@ -749,10 +750,10 @@ export function callTool(ctx: ToolContext, name: string, args: unknown, origin: 
   const served = toolSetOf(ctx);
   const result = served.set.call(served.ctx, name, args, origin);
   // A `yield`'s result is itself the wake, which took what was pending. A
-  // `read_file`'s is the file alone: the wake waits for the next result, as
-  // the stack holds its hints back from it, since models wrote a block at a
-  // file's foot back into the file.
-  return ctx.resultWake === undefined || name === "yield" || name === "read_file" ? result : result.then((r) => withResultWake(ctx, r, name));
+  // verbatim tool's (`read_file`) is the file alone: the wake waits for the
+  // next result, as the stack holds its hints back from it, since models
+  // wrote a block at a file's foot back into the file.
+  return ctx.resultWake === undefined || name === "yield" || isVerbatimTool(name) ? result : result.then((r) => withResultWake(ctx, r, name));
 }
 
 /** `result` with the pending hint block at its foot (the stack's `appendPendingActionHints`). */
