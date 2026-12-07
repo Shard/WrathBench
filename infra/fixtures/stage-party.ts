@@ -107,7 +107,6 @@ import { MODULE_SECRET } from "../smoke/lib/auth";
 import { accountFixtureName, characterNames, type FixtureContext } from "../smoke/lib/fixture";
 import { moduleBase } from "../smoke/lib/module";
 import { BRACKET_LEVELS, isBracketLevel } from "./brackets";
-import { isBracketLoadout } from "./bracket-loadouts";
 import {
   OFFHAND_SLOT,
   applyStatements,
@@ -123,7 +122,6 @@ import {
   waitForNewSave,
   waitUntilOffline,
   type CharacterRow,
-  type EnchantTarget,
   type EquipTarget,
   type InventoryRow,
 } from "./apply";
@@ -138,13 +136,18 @@ import {
   loadoutFor,
   partyCharacterName,
   partyScenario,
+  stagedLoadout,
   validateLoadout,
   type Loadout,
   type StockLine,
 } from "./loadouts";
-import { PARTY80_LOADOUT_IDS, RAID_LEVEL, RAID_LOADOUTS, RAID_LOADOUT_IDS, isRaidLoadout, itemEnchantments, raidTrainerSpells, type RaidLoadoutId, type TrainerRow } from "./raid-loadouts";
+import { PARTY80_LOADOUT_IDS, RAID_LEVEL, RAID_LOADOUTS, RAID_LOADOUT_IDS, raidTrainerSpells, type RaidLoadoutId, type TrainerRow } from "./raid-loadouts";
 import { SCENARIOS, isScenarioName, type Scenario } from "./scenarios";
 import { soapFromEnv, type SoapClient } from "./soap";
+import { clearsStarterLeftovers, enchantTargets, groupKind } from "./staged-state";
+
+// Pure parts of the staging that the staging hash reads too (`infra/task-launch.ts`), kept beside it; re-exported for this file's readers.
+export { enchantTargets, groupKind };
 
 /** The pinned party accounts. */
 export const PARTY_ACCOUNT_PATTERN = /^PARTY\d$/;
@@ -281,16 +284,6 @@ export function maxMembers(scenario: string): number {
 export function missingKeys(inventory: readonly { entry: number }[], keys: readonly number[]): number[] {
   const held = new Set(inventory.map((r) => r.entry));
   return keys.filter((k) => !held.has(k));
-}
-
-/**
- * The group a request's members are formed into: a raid group outside a raid
- * (the core admits only one at a raid's door, `MapMgr::PlayerCannotEnter`),
- * a party everywhere else, whatever the level or the loadouts: a five-member
- * party at 80 outside a five-player instance is a party.
- */
-export function groupKind(scenario: string): "party" | "raid" {
-  return dungeonByStaged(scenario)?.kind === "raid" ? "raid" : "party";
 }
 
 /** What a well-shaped request must also be before anything is touched. Pure. */
@@ -465,25 +458,12 @@ export function starterLeftovers(
   worn: ReadonlySet<number>,
   keys: readonly number[] = [],
 ): StockLine[] {
-  if (!isBracketLoadout(loadout)) return [];
+  if (!clearsStarterLeftovers(loadout)) return [];
   const kit = new Set([HEARTHSTONE, ...keys, ...loadout.gear.map((g) => g.item), ...loadout.bags.map((b) => b.item), ...loadout.supplies.map((s) => s.item)]);
   return [...carried]
     .filter(([item, count]) => count > 0 && !kit.has(item) && !worn.has(item))
     .sort((a, b) => a[0] - b[0])
     .map(([item, count]) => ({ item, name: `item ${item}`, count }));
-}
-
-/**
- * The worn pieces a loadout enchants or sockets, with the enchantments text a
- * client's enchanting and socketing leave (`itemEnchantments`): a raid set's
- * only. A level-20 set has none and its staging writes nothing more.
- */
-export function enchantTargets(l: Loadout): EnchantTarget[] {
-  if (!isRaidLoadout(l)) return [];
-  return l.gear.flatMap((g) => {
-    const enchantments = itemEnchantments(g);
-    return enchantments === undefined ? [] : [{ entry: g.item, slot: g.slot, enchantments }];
-  });
 }
 
 /** The client opcode that makes the leader's group a raid (`WorldSession::HandleGroupRaidConvertOpcode`). */
@@ -573,14 +553,11 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
     sql ??= await connectDb();
     const scenario = SCENARIOS[req.scenario as keyof typeof SCENARIOS];
     const keys: readonly number[] = (scenario as Scenario).keys ?? [];
-    const members: Member[] = req.members.map((m, index) => ({
-      index,
-      id: m.member,
-      account: m.account,
-      character: m.character,
-      runId: m.runId,
-      loadout: loadoutAt(loadoutFor(m, req.level) as Loadout, req.level),
-    }));
+    const members: Member[] = req.members.map((m, index) => {
+      const loadout = stagedLoadout(m, req.level);
+      if (typeof loadout === "string") throw new StageFailure("request", `${m.member}: ${loadout}`, m.character);
+      return { index, id: m.member, account: m.account, character: m.character, runId: m.runId, loadout };
+    });
     for (const m of members) {
       // A loadout built for its one level (a raid's, a bracket's) drops trainer rows past a talent it does not take.
       if (m.loadout.level !== undefined) m.trainerRows = await readTrainerRows(sql, m.loadout, req.level);
