@@ -229,3 +229,88 @@ describe("a per-model cap", () => {
     expect(t.freeplayHold(80, NOW + 2 * H, "claude-sonnet-5")).toBeNull();
   });
 });
+
+describe("a refusal of one model family (QuotaScope)", () => {
+  // The CLI's usage-credits refusal: rateLimitType seven_day_overage_included,
+  // resetsAt 1796806800 (epoch s). The clock three days before it, inside the ceiling.
+  const RESET = 1_796_806_800_000;
+  const T = RESET - 3 * 24 * H;
+  const scope = { family: "fable", windowMinutes: 10_080 };
+  /** Another run's reading of the credential: five hours at 20%, the week at 57%, both credential-wide. */
+  const seed: SubscriptionUsage = {
+    credential: "claude-1",
+    observedAt: T - H,
+    windows: [
+      { usedPercent: 20, windowMinutes: 300, resetsAt: T + 2 * H },
+      { usedPercent: 57, windowMinutes: 10_080, resetsAt: T + 4 * 24 * H },
+    ],
+  };
+  const tracker = (written: SubscriptionUsage[] = []): SubscriptionUsageTracker => {
+    const t = new SubscriptionUsageTracker("claude-1", (u) => written.push(u));
+    t.seed(seed);
+    return t;
+  };
+
+  test("spends that family's window to the refusal's reset; the credential's windows stay as read", () => {
+    const written: SubscriptionUsage[] = [];
+    const t = tracker(written);
+    expect(t.quotaReset(T, RESET, "claude-fable-5", scope)).toBe(RESET);
+    const u = written.at(-1)!;
+    expect(u.windows.filter((w) => w.family === undefined).map((w) => w.usedPercent)).toEqual([20, 57]);
+    expect(u.windows.filter((w) => w.family !== undefined)).toEqual([{ usedPercent: 100, windowMinutes: 10_080, resetsAt: RESET, family: "fable" }]);
+    // The refused family is held until the reset; every other family, and a launch naming none, is open.
+    expect(usageHold(u, 100, T + H, "claude-fable-5")?.until).toBe(RESET);
+    expect(usageHold(u, 80, T + H, "fable")).not.toBeNull();
+    expect(usageHold(u, 80, T + H, "claude-opus-5-5")).toBeNull();
+    expect(usageHold(u, 100, T + H)).toBeNull();
+    expect(usageHold(u, 100, RESET + 1, "claude-fable-5")).toBeNull();
+  });
+
+  test("is carried across a later credential-wide reading from another run until its reset", () => {
+    const written: SubscriptionUsage[] = [];
+    tracker(written).quotaReset(T, RESET, "claude-fable-5", scope);
+    const refused = written.at(-1)!;
+    const later: SubscriptionUsage = { credential: "claude-1", observedAt: T + 2 * H, windows: [{ usedPercent: 58, windowMinutes: 10_080, resetsAt: T + 4 * 24 * H }] };
+    const newest = newestByCredential([later, refused]).get("claude-1")!;
+    expect(newest.observedAt).toBe(T + 2 * H);
+    expect(usageHold(newest, 100, T + 3 * H, "claude-fable-5")?.until).toBe(RESET);
+    expect(usageHold(newest, 80, T + 3 * H, "claude-opus-5-5")).toBeNull();
+    expect(usageHold(newest, 100, RESET + 1, "claude-fable-5")).toBeNull();
+    // And by a tracker that reads on after it.
+    const t = tracker();
+    t.quotaReset(T, RESET, "claude-fable-5", scope);
+    t.observe(later.windows, T + 2 * H);
+    expect(t.freeplayHold(100, T + 3 * H, "claude-fable-5")).not.toBeNull();
+    expect(t.freeplayHold(80, T + 3 * H, "claude-opus-5-5")).toBeNull();
+  });
+
+  test("with no stated reset it never promotes a credential-wide window: the family's own window, else its length", () => {
+    const written: SubscriptionUsage[] = [];
+    const t = tracker(written);
+    expect(t.quotaReset(T, undefined, "claude-fable-5", scope)).toBe(T + 7 * 24 * H);
+    expect(written.at(-1)!.windows.filter((w) => w.usedPercent >= EXHAUSTED_PCT).map((w) => w.family)).toEqual(["fable"]);
+    // A live window of that family already read gives the reset.
+    const known = new SubscriptionUsageTracker("claude-1", () => {});
+    known.seed({ ...seed, windows: [...seed.windows, { usedPercent: 90, windowMinutes: 10_080, resetsAt: T + 50 * H, family: "fable" }] });
+    expect(known.quotaReset(T, undefined, "claude-fable-5", scope)).toBe(T + 50 * H);
+    expect(known.current!.windows.filter((w) => w.family === "fable").map((w) => w.usedPercent)).toEqual([100]);
+    // Neither a reset nor a length: nothing is recorded, and the pause falls back to the ladder.
+    const blind: SubscriptionUsage[] = [];
+    expect(tracker(blind).quotaReset(T, undefined, "claude-fable-5", { family: "fable", windowMinutes: null })).toBeUndefined();
+    expect(blind).toEqual([]);
+  });
+});
+
+describe("the operator's line", () => {
+  test("leaves out a window that has already ended, as the gate does", () => {
+    const old = NOW - 2 * 24 * H;
+    const windows = [
+      { usedPercent: 28, windowMinutes: 10_080, resetsAt: old },
+      { usedPercent: 40, windowMinutes: 300, resetsAt: NOW + H },
+    ];
+    expect(describeWindows(windows, NOW - 3 * 24 * H, NOW)).toBe(`5h 40% (resets ${new Date(NOW + H).toISOString()})`);
+    expect(describeWindows([windows[0]!], NOW - 3 * 24 * H, NOW)).toBe("");
+    // Without a clock it describes the reading as taken.
+    expect(describeWindows([windows[0]!], NOW - 3 * 24 * H)).toBe(`week 28% (resets ${new Date(old).toISOString()})`);
+  });
+});

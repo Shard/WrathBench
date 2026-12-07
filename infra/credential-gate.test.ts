@@ -482,6 +482,26 @@ describe("a per-model cap on a Claude subscription", () => {
     expect(on).toEqual({ son: "claude-1" });
     expect(held["op"]).toContain("a usage window is spent");
   });
+
+  test("a usage-credits refusal of one model holds that family alone, past a later credential-wide reading", () => {
+    const cfg = fleet({ credentials: { "claude-1": claude("CLAUDE_CODE_OAUTH_TOKEN", { slots: 2 }) }, roster: { op: { tier: "t1", model: "claude-opus-4-8", driver: "claude-code" }, son: { tier: "t1", model: "sonnet", driver: "claude-code" } } });
+    // The refused run's record, as its tracker writes it, then a sonnet run's newer reading of the week at 57%.
+    const refused: SubscriptionUsage = {
+      credential: "claude-1",
+      observedAt: NOW - H,
+      windows: [
+        { usedPercent: 56, windowMinutes: 10_080, resetsAt: NOW + 50 * H },
+        { usedPercent: 100, windowMinutes: 10_080, resetsAt: NOW + 20 * H, family: "opus" },
+      ],
+    };
+    const later: SubscriptionUsage = { credential: "claude-1", observedAt: NOW - 60_000, windows: [{ usedPercent: 57, windowMinutes: 10_080, resetsAt: NOW + 50 * H }] };
+    const { on, held } = picks(cfg, [], { usage: [later, refused] });
+    expect(on).toEqual({ son: "claude-1" });
+    expect(held["op"]).toContain("a usage window is spent");
+    // The credential itself is not held: a launch naming no model passes.
+    const gate = credentialGate(cfg.credentials, [later, refused], [], NOW);
+    expect(gate.holdReasonOf("claude-1", "e90")).toBeUndefined();
+  });
 });
 
 describe("--status", () => {
@@ -503,6 +523,24 @@ describe("--status", () => {
     expect(lines.at(-1)).toContain("claude-code <= 2");
     expect(lines.join("\n")).not.toContain("FAKE-NEVER-PRINTED");
     expect(formatCredentialStatus([], {}, NOW)[0]).toContain("none configured — no model run can start");
+  });
+
+  test("a window whose reset has passed is not shown as current", () => {
+    const cfg = fleet();
+    const book = new SlotBook(cfg.credentials, cfg.policy.maxSessions);
+    const stale: SubscriptionUsage = {
+      credential: "claude-1",
+      observedAt: NOW - 3 * 24 * H,
+      windows: [
+        { usedPercent: 28, windowMinutes: 10_080, resetsAt: NOW - 2 * 24 * H },
+        { usedPercent: 40, windowMinutes: 300, resetsAt: NOW + H },
+      ],
+    };
+    const gate = credentialGate(cfg.credentials, [stale], [], NOW);
+    const statuses = credentialStatuses({ credentials: cfg.credentials, book, gate, runs: [], env: {} });
+    expect(statuses[0]!.used).toBe(`5h 40% (resets ${new Date(NOW + H).toISOString()})`);
+    const gone = credentialGate(cfg.credentials, [{ ...stale, windows: [stale.windows[0]!] }], [], NOW);
+    expect(credentialStatuses({ credentials: cfg.credentials, book, gate: gone, runs: [], env: {} })[0]!.used).toBeNull();
   });
 
   test("the holds, structured for the admin interface: a code and until when, beside the same sentence", () => {
