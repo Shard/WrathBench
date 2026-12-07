@@ -20,6 +20,7 @@ import { assembleContext, capWindowMessage, CONTEXT_POLICY, PadSeen, renderWindo
 import { PAD_HEADER_PATTERN } from "../../infra/inspect-run";
 import { defaultLoopOf, launchLoopOf, loadRunConfig, loopLaunchRefusal, programLoopRefusal, scoredWaitFor } from "../src/config";
 import { harnessOf } from "../src/drivers";
+import { EPISODE_IDS } from "../src/episodes";
 import { EpisodicLog } from "../src/episodic";
 import { fanoutSessionNote } from "../src/fanout-run";
 import { runLoop } from "../src/loop";
@@ -778,6 +779,16 @@ describe("ProgramWake", () => {
     expect(wakeClockLimit({ episode: "freeplay", ...w(null) })).toBeNull();
     expect(wakeClockLimit(w(360 * 60_000))).toBeNull();
     expect(wakeClockLimit({ episode: "e90", ...w(null) })).toBeNull();
+  });
+
+  test("a run is shown its elapsed time exactly when its prompt states its total", () => {
+    for (const episode of [undefined, ...EPISODE_IDS]) {
+      for (const objective of [undefined, "Reach Goldshire."]) {
+        const config = { episode, objective, watchdogs: { episodeMs: 120 * 60_000 } };
+        const prompt = buildSystemPrompt(steeringOf(config), episode, "wrathbench", true, config.watchdogs.episodeMs, { yield: true });
+        expect([episode, objective, wakeClockLimit(config) !== null]).toEqual([episode, objective, / lasts /.test(prompt)]);
+      }
+    }
   });
 
   test("a wake's repeat records say which span their count covers: from the previous wake (or the start) to this one", async () => {
