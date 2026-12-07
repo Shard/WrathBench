@@ -7,15 +7,15 @@
  */
 
 import { harnessSeries } from "../runner/src/comparability-tuple";
-import { EPISODE_LIST, hasBoard } from "../runner/src/episodes";
+import { EPISODE_LIST, hasBoard, type TaskEpisodeId } from "../runner/src/episodes";
 import { isNotAModelRun } from "../runner/src/drivers";
 import { badEvidenceReason, countedRun } from "../runner/src/lapse";
 import type { ResultRun } from "./api-types";
 import type { CampaignsResponse, DungeonsResponse, EpisodesResponse } from "./api-types-evals";
 import { campaignsView } from "./campaigns";
 import { fullRosterOf } from "./models";
-import { boardDungeon, boardsOf, DUNGEON_BOARD_VERSION } from "./dungeons";
-import { dungeonMarksOf } from "./dungeon-marks";
+import { boardsOf, DUNGEON_BOARD_VERSION } from "./dungeons";
+import { dungeonRunsOf } from "./dungeon-marks";
 import { projectCampaigns, projectDungeons, projectEpisodes } from "./public-projection";
 import type { ApiContext } from "./api-context";
 
@@ -130,10 +130,9 @@ export function createEvalsApi(ctx: ApiContext) {
    * withholds is in no row.
    */
   async function dungeonsResponse(): Promise<Response> {
-    // Each with its id's dungeon's map, the instance whose first entry counts.
-    const all = (await resultRuns()).flatMap((run) => (hasBoard(run.episode) && run.episodeSource === "stamped" ? [{ run, map: boardDungeon(run.episode).map }] : []));
-    const runs = await Promise.all(
-      all.map(async ({ run, map }) => ({ run, characters: await dungeonMarksOf(runsDir, run.runId, { ended: run.terminationReason !== null, character: run.character, map }) })),
+    const runs = await dungeonRunsOf(
+      runsDir,
+      (await resultRuns()).filter((run): run is ResultRun & { episode: TaskEpisodeId } => hasBoard(run.episode) && run.episodeSource === "stamped"),
     );
     // The same table on either handle: the one-agent id's runs are the only
     // fan-out runs a public handle lists (`resultRuns`).

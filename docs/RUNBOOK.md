@@ -3737,3 +3737,19 @@ Hugging Face carrying `data/wrathbench/`, titled `[Submission] …`, with the
 coverage line from stdout. EEE also asks for the converter as an adapter in
 its own repository and for the benchmark and metric ids in
 `eval-card-registry`; model ids are not resolved against that registry here.
+
+### Run rows for outside tooling
+
+`bun wb export runs` prints one JSON row per run the public site lists, and
+`bun wb export series <run-id>…` prints a run's level and xp over time. Both
+read a runs tree on this machine (`--runs`, default `data/runs`), never the
+cluster's store, and write to stdout or `--out`. `docs/RUN-EXPORT.md` is the
+contract and the reason for each field. The Weights & Biases adapter in
+`integrations/wandb/` turns the rows into offline W&B runs under
+`data/wandb/`. Uploading them with `wandb sync` is a separate, deliberate
+step.
+
+```
+bun wb export runs --runs data/runs --episode e90 --since <ISO date> --out data/export/runs.jsonl
+uv run integrations/wandb/wandb_offline.py data/export/runs.jsonl
+```
