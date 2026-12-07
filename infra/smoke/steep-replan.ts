@@ -37,7 +37,8 @@
  *
  * Exit 1 when a start could not be run (the fixture did not land, the
  * session failed, a verdict never came), when a control is no longer
- * `target_off_mesh`, or, with the audit readable, when a `drop` has no
+ * `target_off_mesh`, or, with the audit readable, when a guard refusal (a
+ * `drop`, or a climb's `path_incomplete` with its positive `dz`) has no
  * re-plan record (the running module predates the re-plan), a re-planned
  * route trips the guard, or a re-planned walk did not arrive. How many
  * refusals now arrive is the measurement, not the gate: it is reported.
@@ -189,6 +190,8 @@ function describe(a: Answer): string {
     case "target_off_mesh":
       return `target_off_mesh, nearest ${d.nearest ? fmt(d.nearest) : d.nearest === null ? "none within 20y" : "not served"}`;
     case "path_incomplete":
+      // A climb the guard refused is answered path_incomplete with its positive dz (wrath-mcp#108).
+      if (d.dz !== undefined && d.dz > 0) return `path_incomplete, climb ${signed(d.dz)}${d.reachedPos ? ` at ${fmt(d.reachedPos)}` : ""}`;
       return `path_incomplete${d.reachedPos ? `, mesh reaches ${fmt(d.reachedPos)}` : ""}`;
     default:
       return `${d.status} at ${fmt(d.pos)}`;
@@ -359,7 +362,8 @@ for (const o of outcomes) {
   const path = rows.find((p) => p.op === "move_path" && p.moveId === answer.moveId) as { points?: Vec[]; truncated?: boolean } | undefined;
   if (replan === undefined) {
     console.log("    re-plan: no move_replan_steep record (the mesh's own route passed the guard)");
-    if (answer.data.status === "drop") problems.push(`${repro.id}: drop with no move_replan_steep record — does the running module predate the re-plan?`);
+    const guardRefused = answer.data.status === "drop" || (answer.data.status === "path_incomplete" && (answer.data.dz ?? 0) > 0);
+    if (guardRefused) problems.push(`${repro.id}: ${answer.data.status} from the guard with no move_replan_steep record — does the running module predate the re-plan?`);
     continue;
   }
   const rounds = `${replan.rounds ?? 0} round${replan.rounds === 1 ? "" : "s"}, ${replan.excluded ?? 0} polygons barred`;
