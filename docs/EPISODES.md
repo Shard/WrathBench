@@ -229,7 +229,9 @@ there use (`infra/dungeons-registry.test.ts`). The generator stands those
 spots out of reach of any creature that would attack a member while the
 party is staged, which takes a few minutes with nobody driving it, and the
 stager refuses to hand a run a member that died meanwhile
-(`infra/dungeons/hostiles.ts`, `infra/fixtures/stage-party.ts`). It also names the trigger
+(`infra/dungeons/hostiles.ts`, `infra/fixtures/stage-party.ts`). Where an
+override accepts a door's hostiles, the spots are the floor's least inside
+their reach. It also names the trigger
 inside that leads back out (`exit`). The party smokes read their dungeons
 from the registry, so a registered instance is a `--scenario` they take. Ids, coordinates and short names only,
 read from the pinned core's world tables and the client's DBC files, with
@@ -357,9 +359,11 @@ face down to the walk was a fall the drop guard refused, and the floor search
 never leaves the floor an anchor names, so an anchor is put on the walk in);
 the approach where a shut door stands
 near the entrance and the walk from the graveyard is on no navmesh (the
-Arcatraz, reached in flight); spots left where the approach would not have
-them, where the approach's side is in a patrol's reach (three Scarlet
-Monastery wings); a longer clock (Blackrock Depths,
+Arcatraz, reached in flight); spots within a hostile's reach where no floor
+on the approach's side is clear of it (the Scarlet Monastery's Graveyard,
+Library and Armory, at 30 and 35 in the hall the Cathedral's party is staged
+in at 40: operator, 2026-12-07, the hall rather than a floor past a shut
+door); a longer clock (Blackrock Depths,
 six hours); and Blackrock Spire's party of five where `MapDifficulty.dbc`
 caps it at fifteen. Which bosses are on the route is coarse below 80 (every
 encounter of the wing unless an override says otherwise): no board reads a

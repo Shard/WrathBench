@@ -138,14 +138,18 @@ export const HOMEBINDS: Readonly<Record<number, Homebind>> = {
 };
 
 /**
- * Why three Scarlet Monastery wings' spots stand where the approach would not have them: the monastery's hall, on the
- * approach's side of the Armory Door (101851), is in reach of the courtyard's Scarlet Sentry patrol and a Scarlet
- * Disciple at 30 and 35 (the hall's first spots lost members while staged, `hostiles.ts`), and holds four spots clear
- * of them beside the Graveyard's portal and one beside the Library's and the Armory's, so the floor clear of them that
- * the landing reaches is past the Armory Door.
+ * Why three Scarlet Monastery wings' spots stand within reach of the monastery's hall patrol (`hostiles.ts`): the hall,
+ * on the approach's side of the Cathedral Door (101850) and the Armory Door (101851), is in reach at 30 and 35 of the
+ * courtyard's Scarlet Sentry patrols and the Scarlet Disciple who stands in it, and no floor on that side is clear of
+ * them. The operator decided (2026-12-07) that the three stand in the hall as the Cathedral's party does at 40, whose
+ * runs staged there saw no fight before entry; the spots are the ones least inside the patrol's reach.
  */
 const SM_HALL_PATROL =
-  "the monastery's hall, on the approach's side of the Armory Door (101851), is in reach of the courtyard's Scarlet Sentry patrol and a Scarlet Disciple at 30 and 35 (the hall's first spots lost members while staged) and holds four spots clear of them beside the Graveyard's portal and one beside the Library's and the Armory's, so the floor clear of them is past the Armory Door";
+  "the monastery's hall, on the approach's side of the Cathedral Door (101850) and the Armory Door (101851), is in reach at 30 and 35 of the courtyard's Scarlet Sentry patrols and the Scarlet Disciple standing in it, and no floor on that side is clear of them; the operator decided (2026-12-07) that the party stands in the hall, as the Cathedral's does at 40";
+
+/** Why the three wings held off the approach (`SM_HALL_PATROL`) run again in the hall. */
+const SM_STAGED_IN_THE_HALL =
+  "the previous version stood the party where the approach would not have it, members behind the Armory Door or beside another wing's portal; the party now stands in the monastery's hall on the approach's side of its shut doors, each member's walk in clear of the other wings' portals, within reach of the hall's patrol by the operator's decision and on the spots farthest from it";
 
 /** Why a probe runs again where another portal on a member's walk in (`portals.ts`) moved its spots. */
 const CLEAR_OF_OTHER_PORTALS =
@@ -350,7 +354,9 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "tirisfal-graveyard",
     place: "in Tirisfal Glades",
     from: "Tirisfal Glades",
-    doors: SM_HALL_PATROL,
+    distance: "about 10 to 20 yards",
+    hostiles: SM_HALL_PATROL,
+    version: { version: 2, why: SM_STAGED_IN_THE_HALL },
   },
   {
     id: "scarlet-monastery-library",
@@ -360,7 +366,9 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "tirisfal-library",
     place: "in Tirisfal Glades",
     from: "Tirisfal Glades",
-    doors: SM_HALL_PATROL,
+    distance: "about 10 to 20 yards",
+    hostiles: SM_HALL_PATROL,
+    version: { version: 2, why: SM_STAGED_IN_THE_HALL },
   },
   {
     id: "scarlet-monastery-armory",
@@ -370,7 +378,9 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "tirisfal-armory",
     place: "in Tirisfal Glades",
     from: "Tirisfal Glades",
-    doors: SM_HALL_PATROL,
+    distance: "about 15 yards",
+    hostiles: SM_HALL_PATROL,
+    version: { version: 2, why: SM_STAGED_IN_THE_HALL },
     keys: [{ item: 7146, why: "Herod's Door inside (101854) and the Armory Door outside (101851) are locked to The Scarlet Key or lockpicking 175, as a player who has been there holds it" }],
   },
   {
