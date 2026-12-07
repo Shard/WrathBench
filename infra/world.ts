@@ -43,6 +43,7 @@ import { SQL } from "bun";
 import { moduleAuthHeaders } from "@wrathbench/mcp/module-auth";
 import { liveOwnerOf, type WorldsMode } from "../runner/src/models";
 import { terminationOfTrajectory } from "../runner/src/run-fact";
+import { playsOnOwnWorld } from "../runner/src/episodes";
 import { digestOf, K8sClient, type Pod, type PodEnvVar } from "./k8s-client";
 import { isQuotaRefusal, readLauncherSettings, ROSTER_PID_LABEL } from "./run-pod";
 import { WORLDS_SECRET_ENV } from "./episode-launcher";
@@ -117,12 +118,13 @@ export function worldSoapUrl(id: string, port: number): string {
   return `http://${id}.${WORLDS_SERVICE}:${port}/`;
 }
 
-/** The episode tiers that are scored or probing, the ones a world is for; freeplay and a hand roster's unnamed episode share the long-lived world. */
-const WORLD_EPISODES = new Set(["e90", "e360", "probing", "deadmines", "deadmines-solo"]);
-
-/** Whether an attempt of `episode` plays on a world of its own under `mode`. */
+/**
+ * Whether an attempt of `episode` plays on a world of its own under `mode`:
+ * a scored or probing one (`playsOnOwnWorld`); freeplay and a hand roster's
+ * unnamed episode share the long-lived world.
+ */
 export function worldUsedBy(mode: WorldsMode, episode: string | null | undefined): boolean {
-  return mode === "evals" && episode != null && WORLD_EPISODES.has(episode);
+  return mode === "evals" && playsOnOwnWorld(episode);
 }
 
 // ------------------------------------------------------------ the pointer

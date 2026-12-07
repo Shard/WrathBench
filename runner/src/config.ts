@@ -17,7 +17,7 @@
 
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { EPISODE_IDS, EPISODES, TASK_EPISODE_IDS, episodeIdSchema, isScoredEpisode, isTaskEpisode, matchesTier, watchdogsFor, type EpisodeId } from "./episodes";
+import { EPISODE_IDS, EPISODES, FANOUT_EPISODE_IDS, PARTY_EPISODE_IDS, TASK_EPISODE_IDS, episodeIdSchema, isFanoutEpisode, isScoredEpisode, isTaskEpisode, matchesTier, watchdogsFor, type EpisodeId } from "./episodes";
 import { PARTY_PAUSE, STALL_PAUSE, SUBSCRIPTION_PAUSE } from "./lapse";
 import { routingSchema } from "./routing";
 import { agentSchema, servingLabelsSchema, servingSchema } from "./serving";
@@ -1046,14 +1046,15 @@ export function loadRunConfig(raw: unknown): RunConfig {
   const wakeRefusal = wakeOnResultRefusal(config);
   if (wakeRefusal !== null) throw new Error(wakeRefusal);
   // Refused, never ignored: one agent driving several characters is its own
-  // measurement (operator, 2026-11-11), whose one scored episode is
-  // `deadmines-solo` (operator, 2026-11-14), so no other scored tier starts
-  // as one; a party is several agents, and a continuation or a staged
-  // `--character` is one character's.
+  // measurement (operator, 2026-11-11), whose scored episodes are the task
+  // ids one agent plays (`FANOUT_EPISODE_IDS`: `deadmines-solo`, operator
+  // 2026-11-14), so no other scored tier starts as one; a party is several
+  // agents, and a continuation or a staged `--character` is one character's.
   if (config.fanout !== undefined) {
-    if (config.episode !== undefined && config.episode !== "probing" && config.episode !== "freeplay" && config.episode !== "deadmines-solo") {
+    if (config.episode !== undefined && config.episode !== "probing" && config.episode !== "freeplay" && !isFanoutEpisode(config.episode)) {
+      // "five agents": the one party id's shape, `deadmines`.
       throw new Error(
-        `fan-out (--max-characters above 1) is a probe's, a freeplay run's or --episode deadmines-solo's; --episode ${config.episode} is ${isTaskEpisode(config.episode) ? "five agents of one character each" : "a scored single-character episode"}`,
+        `fan-out (--max-characters above 1) is ${orList(["a probe's", "a freeplay run's", ...FANOUT_EPISODE_IDS.map((id) => `--episode ${id}'s`)])}; --episode ${config.episode} is ${isTaskEpisode(config.episode) ? "five agents of one character each" : "a scored single-character episode"}`,
       );
     }
     if (config.party !== undefined) throw new Error("fan-out is one agent driving several characters; a party member drives one");
@@ -1102,6 +1103,11 @@ export function loadRunConfig(raw: unknown): RunConfig {
   return config;
 }
 
+/** "a", "a or b", "a, b or c": a refusal's alternatives, read off a list. */
+function orList(items: readonly string[]): string {
+  return items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} or ${items[items.length - 1]}`;
+}
+
 /**
  * Why a config does not hold together as its task episode, or as no task
  * episode, or null when it does. A directive belongs to a task episode alone
@@ -1121,13 +1127,13 @@ export function taskEpisodeRefusal(config: Pick<RunConfig, "episode" | "directiv
   if (config.continuedFrom !== undefined) return `--episode ${ep} starts on a staged party; it continues no run`;
   const want = EPISODES[ep].task;
   if (want.agents === 1) {
-    if (config.party !== undefined) return `--episode ${ep} is one agent driving the party; a party member is --episode deadmines`;
+    if (config.party !== undefined) return `--episode ${ep} is one agent driving the party${PARTY_EPISODE_IDS.length > 0 ? `; a party member is ${orList(PARTY_EPISODE_IDS.map((id) => `--episode ${id}`))}` : ""}`;
     if (config.fanout === undefined || config.fanout.characters !== want.characters) {
       return `--episode ${ep} is one agent driving ${want.characters} characters; this launch grants ${config.fanout?.characters ?? 1}`;
     }
     return null;
   }
-  if (config.fanout !== undefined) return `--episode ${ep} is ${want.agents} agents of one character each; fan-out is --episode deadmines-solo`;
+  if (config.fanout !== undefined) return `--episode ${ep} is ${want.agents} agents of one character each${FANOUT_EPISODE_IDS.length > 0 ? `; fan-out is ${orList(FANOUT_EPISODE_IDS.map((id) => `--episode ${id}`))}` : ""}`;
   if (config.party === undefined || config.party.size !== want.agents) {
     return `--episode ${ep} is a party of ${want.agents} agents; this launch is ${config.party === undefined ? "no party member" : `a member of a party of ${config.party.size}`}`;
   }

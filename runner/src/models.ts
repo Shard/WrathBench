@@ -58,7 +58,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_DRIVER, driverEntry, eitherHas, entryOf, harnessDriver, isNotAModelRun, isProbeOnlyDriver, probeOnlyRefusal, DRIVERS, harnessOf, isDriver, type Driver, type Harness } from "./drivers";
 import { defaultLoopOf, isUnscoredDriverName } from "./config";
-import { EPISODE_IDS, EPISODES, isLevelEpisode, isScoredEpisode, isTaskEpisode, type EpisodeId, type ScoredEpisodeId } from "./episodes";
+import { EPISODE_IDS, EPISODES, FANOUT_EPISODE_IDS, isLevelEpisode, isScoredEpisode, isTaskEpisode, type EpisodeId, type ScoredEpisodeId } from "./episodes";
 import { campaignWork, partyAttempt, type Campaign, type ProbeIdentity, type ProbeRun } from "./campaigns";
 import { countedRun, neverStale, SUBSCRIPTION_PAUSE, resumesOnPause, staleAfterMs } from "./lapse";
 import { billingOf, type Billing } from "./model-cost";
@@ -77,11 +77,12 @@ import { entryOwnsWindow, IDLE_MODES, ownedWindows, TIERS, type IdleMode, type R
 // ----------------------------------------------------------------- policy
 
 /**
- * The episode tiers the policy has targets on. `freeplay` has none — it is
+ * The episode tiers the policy has targets on: every scored id, in the
+ * table's order, read off its `scored` flags. `freeplay` has none — it is
  * never scheduled as evidence — but an `idle: "unlimited"` model's extras are
  * freeplay runs, so the projection still keeps stats for it.
  */
-export const POLICY_EPISODES: readonly ScoredEpisodeId[] = ["e90", "e360", "deadmines-solo", "deadmines"];
+export const POLICY_EPISODES: readonly ScoredEpisodeId[] = EPISODE_IDS.filter((id): id is ScoredEpisodeId => isScoredEpisode(id));
 
 /**
  * Every episode the projection keeps stats for, in presentation order. Wider
@@ -1473,12 +1474,16 @@ function ownVerdict(s: ModelState, policy: Pick<SchedulingPolicy, "promoteAtLeve
  * climbed to `t2`, or a declared `t3`) is waiting on, said beside its verdict so
  * `--status` and `--dry-run` never leave its missing Deadmines attempts
  * unexplained; empty when there is nothing to say, a pinned `t2` included.
+ * Named for the one-agent task ids its top tier buys (`FANOUT_EPISODE_IDS`:
+ * `deadmines-solo`); the five-agent id also waits on the entry's opt-in, which
+ * this line has never spoken for.
  */
 function deadminesWait(s: Pick<ModelState, "tier" | "declaredTier" | "earnedDeadmines">, policy: Pick<SchedulingPolicy, "promoteAtLevel" | "deadminesAtLevel">): string {
   if (s.earnedDeadmines || TIER_TABLE[s.tier].runsPerEpisode.e360 === 0) return "";
   const top = effectiveTier(s.declaredTier, { promotion: true, deadmines: true });
-  if (TIER_TABLE[top].runsPerEpisode["deadmines-solo"] === 0) return "";
-  return `; not yet on deadmines-solo: ${ineligibleWhy("deadmines-solo", policy, s.declaredTier, s.tier)}`;
+  const waiting = FANOUT_EPISODE_IDS.filter((ep) => TIER_TABLE[top].runsPerEpisode[ep] > 0);
+  if (waiting.length === 0) return "";
+  return `; not yet on ${waiting.join(", ")}: ${ineligibleWhy(waiting[0]!, policy, s.declaredTier, s.tier)}`;
 }
 
 /** What a model owing nothing does with a spare account, said after its verdict; empty for `idle: "none"`. */

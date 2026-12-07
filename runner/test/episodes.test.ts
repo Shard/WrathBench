@@ -11,7 +11,8 @@
 import { describe, expect, test } from "bun:test";
 import { comparabilityOf } from "../src/comparability";
 import { episodeOverrideOf, loadRunConfig } from "../src/config";
-import { EPISODES, EPISODE_IDS, matchesTier, watchdogsFor } from "../src/episodes";
+import { EPISODES, EPISODE_IDS, FANOUT_EPISODE_IDS, PARTY_EPISODE_IDS, isFanoutEpisode, matchesTier, playsOnOwnWorld, watchdogsFor } from "../src/episodes";
+import { POLICY_EPISODES } from "../src/models";
 import { configFromArgs } from "../src/run";
 import type { ResultRun, RunRow } from "../../viewer/api-types";
 import { episodeOf, isTierMember, unscoredReason } from "../../viewer/results";
@@ -83,6 +84,26 @@ describe("the table", () => {
     // freeplay pins no ceiling, so no ceiling can take a run out of it.
     expect(matchesTier(EPISODES.freeplay, { ...leash, maxToolCalls: 2500 })).toBe(true);
     expect(matchesTier(EPISODES.e90, { idleMs: 20 * M, noXpMs: null, episodeMs: 90 * M, maxToolCalls: 2500 })).toBe(false);
+  });
+});
+
+describe("the lists read off the table", () => {
+  // Each pinned to the literal it replaced, so reading it off the table moved
+  // nothing for the ids there are.
+  test("the one-agent and the party task ids", () => {
+    expect(FANOUT_EPISODE_IDS).toEqual(["deadmines-solo"]);
+    expect(PARTY_EPISODE_IDS).toEqual(["deadmines"]);
+    expect(EPISODE_IDS.filter((id) => isFanoutEpisode(id))).toEqual(["deadmines-solo"]);
+    expect(isFanoutEpisode(undefined)).toBe(false);
+  });
+
+  test("the policy's episodes are the scored ids, in the order they were listed", () => {
+    expect(POLICY_EPISODES).toEqual(["e90", "e360", "deadmines-solo", "deadmines"]);
+  });
+
+  test("the ids that play on a world of their own", () => {
+    expect(EPISODE_IDS.filter((id) => playsOnOwnWorld(id))).toEqual(["e90", "e360", "probing", "deadmines-solo", "deadmines"]);
+    for (const e of ["freeplay", undefined, null, "e90x"]) expect(playsOnOwnWorld(e)).toBe(false);
   });
 });
 

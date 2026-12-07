@@ -32,7 +32,7 @@ import { isOneAgentArm } from "../runner/src/campaign-def";
 import { isCounted, parsePolicyBlock, parseTier, parseIdle, type ModelState, type SchedulingPolicy } from "../runner/src/models";
 import { TIERS, pinnedRefs as pinnedRefsOf, policyExclusion as policyExclusionOf, policyRefs as policyRefsOf, type IdleMode, type RosterModel, type Tier } from "../runner/src/roster-entry";
 import type { RunFact } from "../runner/src/run-fact";
-import { EPISODE_IDS, isScoredEpisode, isTaskEpisode, type EpisodeId } from "../runner/src/episodes";
+import { EPISODE_IDS, EPISODES, isScoredEpisode, isTaskEpisode, watchdogsFor, type EpisodeId } from "../runner/src/episodes";
 import { credentialCandidates, isCredentialId, parseCredentials, type Credential } from "../runner/src/credential-slots";
 import { evalPoolAccountNames, evalPoolSizeOf, isEvalPoolAccountName, isPoolAccountName, POOL_SIZE_ENV, poolAccountNames, poolSizeOf } from "../runner/src/account-pool";
 import { tenantAccountRefusal } from "./tenant-accounts";
@@ -712,6 +712,14 @@ export function healthyFrom(states: readonly ModelState[]): (name: string) => bo
  * same ref, which keeps stating its own leash (docs/EPISODES.md).
  */
 export function episodeDimensions(id: EpisodeId): Pick<RosterSpec, "episode" | "watchdogs" | "maxToolCalls"> {
+  if (isTaskEpisode(id)) {
+    // The id's own leash, read off its row; the launch file carries the same
+    // budget, which the runner reads (`jobSpawn`), and the tests hold the two
+    // equal. The watchdogs in the order every other id spells them.
+    const tier = EPISODES[id];
+    const w = watchdogsFor(tier);
+    return { episode: id, watchdogs: { episodeMs: w.episodeMs, idleMs: w.idleMs, noXpMs: w.noXpMs }, maxToolCalls: tier.toolCalls };
+  }
   switch (id) {
     case "e90":
       return { episode: id, watchdogs: { episodeMs: 5_400_000, idleMs: 1_200_000, noXpMs: null }, maxToolCalls: 3000 };
@@ -723,11 +731,6 @@ export function episodeDimensions(id: EpisodeId): Pick<RosterSpec, "episode" | "
       return { episode: id, watchdogs: { episodeMs: 5_400_000, idleMs: 1_200_000, noXpMs: null }, maxToolCalls: undefined };
     case "freeplay":
       return { episode: id, watchdogs: { episodeMs: null, idleMs: 1_200_000, noXpMs: null }, maxToolCalls: null };
-    case "deadmines":
-    case "deadmines-solo":
-      // The id's own leash; the launch file carries the same budget, which
-      // the runner reads (`jobSpawn`), and the tests hold the two equal.
-      return { episode: id, watchdogs: { episodeMs: 14_400_000, idleMs: 1_200_000, noXpMs: null }, maxToolCalls: 8000 };
   }
 }
 

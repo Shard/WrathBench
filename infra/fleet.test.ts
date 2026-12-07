@@ -99,6 +99,7 @@ import { readRunFacts } from "../runner/src/run-fact";
 import { listRuns } from "../runner/src/run-list";
 import { STALL_PAUSE } from "../runner/src/lapse";
 import { tempDirs } from "./temp-dirs";
+import { formatModels } from "./run-fleet-status";
 
 const tempDir = tempDirs();
 
@@ -1282,6 +1283,14 @@ describe("jobs, pinned and pool: one unit of work over the account pool", () => 
       expect(dims.watchdogs).toEqual(watchdogsFor(EPISODES[id]));
       if (EPISODES[id].toolCalls !== null) expect(dims.maxToolCalls).toBe(EPISODES[id].toolCalls!);
     }
+    // A task id's, read off its row, in the bytes it was spelled out as.
+    for (const id of ["deadmines", "deadmines-solo"] as const) {
+      expect(JSON.stringify(episodeDimensions(id))).toBe(JSON.stringify({ episode: id, watchdogs: { episodeMs: 14_400_000, idleMs: 1_200_000, noXpMs: null }, maxToolCalls: 8000 }));
+    }
+  });
+
+  test("the models table's header spells the tier budgets of the level episodes and the one-agent task ids", () => {
+    expect(formatModels([], new Set())[0]).toContain("; tiers e90/e360/deadmines-solo t0 1/0/0, t1 3/0/0, t2 3/1/0, t3 3/1/3;");
   });
 
   test("a state row's job facts come from the job, and an unknown job says so rather than guessing freeplay", () => {
