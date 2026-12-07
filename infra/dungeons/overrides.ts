@@ -330,6 +330,7 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     place: "on the Darkshore coast",
     from: "the Darkshore coast",
     notes: ["Aku'mai is behind the Portal of Aku'Mai (21117), which the instance script opens (blackfathom_deeps.h), no key."],
+    version: { version: 2, why: "blackfathom-deeps@1's one attempt is spent, and the stack's moves now route the swim across the pool to the portal" },
   },
   {
     id: "gnomeregan",

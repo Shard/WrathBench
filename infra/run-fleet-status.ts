@@ -22,6 +22,7 @@ import {
   poolJobs,
   preflightAccounts,
   type PreflightRecord,
+  probeRunsOf,
   rosterModels,
   scheduledAccounts,
   withoutEvals,
@@ -54,6 +55,7 @@ import {
   progressLabel,
   providerResetOf,
   type ResumePlan,
+  settledSquareWhy,
   type Character,
   charactersFrom,
   liveCharactersFrom,
@@ -73,7 +75,7 @@ import { EPISODE_LIST, EPISODES, FANOUT_EPISODE_IDS, type EpisodeId, type Scored
 import { className as classNameOf, raceName as raceNameOf } from "../runner/src/characters";
 import { readImageRecord, runPodsHere } from "./run-pod";
 import { runCampaignFile } from "../runner/src/campaign-file";
-import { isConcluded, type Campaign, type CampaignRefusal } from "../runner/src/campaigns";
+import { campaignSquares, isConcluded, type Campaign, type CampaignRefusal, type ProbeRun } from "../runner/src/campaigns";
 import { EMPTY_STORE_HINT } from "../runner/src/config-store";
 import { configDbPath } from "../runner/src/config-read";
 import { resolveStoreSecrets } from "../runner/src/store-secrets";
@@ -385,6 +387,48 @@ function formatConcludedCampaigns(campaigns: readonly Pick<Campaign, "name" | "v
     .map((c) => `   campaigns/${c.name}: ${c.name}@${c.version} is concluded — point version at a newer one, or set enabled: false`);
   if (out.length === 0) return [];
   return [`! ${out.length} enabled campaign(s) on a concluded version — nothing is launched or resumed for them:`, ...out];
+}
+
+/**
+ * Each square's why, when an enabled campaign has nothing left to launch: not
+ * concluded, nothing of it in flight, and every square settled
+ * (`CampaignSquare.settled`: met, or out of its `maxAttemptsPerCell`
+ * launches). `campaignWork` drops each such square, so the pinned and policy
+ * loops yield nothing for the campaign and say nothing about it either.
+ * Undefined while any square still owes a launch. Pure.
+ */
+export function settledCampaignSquares(c: Campaign, catalog: readonly string[], probeRuns: readonly ProbeRun[]): string[] | undefined {
+  if (!c.enabled || isConcluded(c, c.version)) return undefined;
+  const squares = campaignSquares(c, catalog, probeRuns);
+  if (squares.length === 0 || squares.some((s) => s.live > 0 || s.settled === null)) return undefined;
+  return squares.map((s) => `${s.cell.id}/${s.arm.id} for ${s.ref} ${settledSquareWhy(s, c.maxAttemptsPerCell)}`);
+}
+
+/**
+ * --status / --dry-run: one line for each enabled campaign with nothing left
+ * to launch (`settledCampaignSquares`), in the queue's done voice, naming
+ * each square's why. Raising `runsPerCell` is the way on only while a met
+ * square has launches left under the cap; otherwise the cap is the published
+ * definition's, and only a new version launches again. Pure.
+ */
+export function formatSettledCampaigns(campaigns: readonly Campaign[], catalog: readonly string[], probeRuns: readonly ProbeRun[]): string[] {
+  const out: string[] = [];
+  for (const c of campaigns) {
+    const whys = settledCampaignSquares(c, catalog, probeRuns);
+    if (whys === undefined) continue;
+    const room = campaignSquares(c, catalog, probeRuns).some((s) => s.settled === "done" && (c.maxAttemptsPerCell === undefined || s.attempts < c.maxAttemptsPerCell));
+    out.push(`campaign ${c.name}@${c.version}: done — ${whys.join("; ")}; nothing spawns (${room ? "raise runsPerCell for more" : "point version at a newer one for more"})`);
+  }
+  return out;
+}
+
+/** A pinned account's note when the campaign pinned to it has nothing left to launch (`settledCampaignSquares`); its squares are said once, below. */
+export function settledCampaignNote(config: Pick<FleetConfig, "accounts" | "campaigns" | "roster">, account: string, probeRuns: readonly ProbeRun[]): string | undefined {
+  const label = Object.entries(config.accounts.pinned).find(([a]) => a.toUpperCase() === account.toUpperCase())?.[1];
+  if (label === undefined || !label.startsWith("campaign ")) return undefined;
+  const c = config.campaigns.find((x) => `campaign ${x.name}` === label);
+  if (c === undefined || settledCampaignSquares(c, Object.keys(config.roster), probeRuns) === undefined) return undefined;
+  return `campaign ${c.name}@${c.version} done — every square settled, nothing spawns`;
 }
 
 /**
@@ -1154,6 +1198,8 @@ export function printStatus(groups: Groups = groupsFromEnv(process.env)): void {
             : owesNothing(owedCopies(job, job.refs, counted))
               ? `job ${job.name} done (${progress ?? "met"}) — repeat met, nothing spawns (raise repeat for more)`
               : `job ${job.name} enabled${rejected !== undefined ? " (FILE, NOT in effect)" : ""}, not spawned${fleetUp ? "" : " (supervisor down)"}${progress !== undefined ? ` (${progress})` : ""}`;
+        } else if (plan !== undefined) {
+          note = settledCampaignNote(config, account, probeRunsOf(plan.runs));
         }
       }
       rows.push({ account, kind, free: true, ...(holder !== undefined ? { held: true } : {}), ...(note !== undefined ? { note } : {}) });
@@ -1246,6 +1292,8 @@ export function printStatus(groups: Groups = groupsFromEnv(process.env)): void {
 
   // (f) the manual queue, only when there is one.
   if (config !== undefined) for (const line of formatQueue(poolJobs(config), state?.queue, counted, offByGroup)) console.log(`  ${line}`);
+  // (f') the enabled campaigns with nothing left to launch, once each.
+  if (config !== undefined && plan !== undefined) for (const line of formatSettledCampaigns(config.campaigns, Object.keys(config.roster), probeRunsOf(plan.runs))) console.log(`  ${line}`);
 
   // A /proc scan only means anything when the supervisor shares this namespace.
   // Against a containerized fleet every job would show up here as "hand
@@ -1566,6 +1614,7 @@ function planDryRun(opts: {
       const job = pinnedJobs(config).find((j) => j.account?.toUpperCase() === account.toUpperCase());
       const met = job?.enabled === true && owesNothing(owedCopies(job, job.refs, counted));
       const hold = job !== undefined ? plan.holds.find((h) => h.name === job.name) : undefined;
+      const settled = job === undefined ? settledCampaignNote(config, account, probeRunsOf(plan.runs)) : undefined;
       rows.push({
         account,
         kind: "pinned",
@@ -1580,7 +1629,9 @@ function planDryRun(opts: {
                 ? `job ${job.name} disabled (evals group off)`
                 : hold !== undefined
                   ? `${hold.name} held — ${hold.why}`
-                  : `job ${job?.name ?? "?"} disabled — flip enabled:true to spawn`,
+                  : settled !== undefined
+                    ? settled
+                    : `job ${job?.name ?? "?"} disabled — flip enabled:true to spawn`,
       });
     }
   }
@@ -1677,6 +1728,7 @@ export function printDryRun(
   for (const job of plan.queue.waiting) console.log(`  ${job.name}: waiting — ${job.ref} ${job.episode} x${job.repeat} (no free pool account)`);
   for (const sk of plan.queue.skipped) console.log(`  ${sk.job.name}: SKIP — ${sk.reason}`);
   for (const job of plan.queue.done) console.log(`  ${job.name}: done — ${progressLabel(job, countedFrom(plan.states)) ?? "repeat met"}; nothing spawns (raise repeat for more)`);
+  for (const line of formatSettledCampaigns(plan.config.campaigns, Object.keys(plan.config.roster), probeRunsOf(plan.runs))) console.log(`  ${line}`);
   if (plan.picks.length === 0 && plan.queue.waiting.length > 0) console.log("  (manual jobs are waiting; they outrank the policy)");
   console.log("");
   const excluded = new Map<string, string>();

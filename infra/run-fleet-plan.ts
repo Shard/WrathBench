@@ -33,6 +33,7 @@ import { backoffMs, isTainted, type RosterSpec, slug } from "./run-roster";
 import {
   armArg,
   campaignSquares,
+  type CampaignSquare,
   isConcluded,
   pinnedCampaignJobName,
   policyCampaignJobName,
@@ -2607,6 +2608,24 @@ export function policyJobDropped(
   return undefined;
 }
 
+/** A square's counted runs against its `runsPerCell`, and its launches: the tally the drain and done lines carry. */
+export function squareTally(sq: Pick<CampaignSquare, "done" | "want" | "attempts">): string {
+  return `${sq.done}/${sq.want} counted, ${sq.attempts} launched`;
+}
+
+/**
+ * Why a settled square (`CampaignSquare.settled`) launches nothing more, in
+ * `unyieldedDrainReason`'s words, or undefined while it still owes a launch.
+ * A square out of launches whose `runsPerCell` is over the definition's cap
+ * says so: no launch of its version can ever meet it. Pure.
+ */
+export function settledSquareWhy(sq: Pick<CampaignSquare, "done" | "want" | "attempts" | "settled">, maxAttemptsPerCell: number | undefined): string | undefined {
+  if (sq.settled === "done") return `met (${squareTally(sq)})`;
+  if (sq.settled !== "capped" || maxAttemptsPerCell === undefined) return undefined;
+  const never = sq.want > maxAttemptsPerCell ? `, and runsPerCell ${sq.want} is over the definition's cap of ${maxAttemptsPerCell}, so this version never meets it` : "";
+  return `has had its ${maxAttemptsPerCell} launch(es) (${squareTally(sq)})${never}`;
+}
+
 /**
  * Why a live pinned job the config no longer yields is drained — the words on
  * the drain line, and nothing else: the drain is `diffJobs`' (a running job
@@ -2633,7 +2652,7 @@ export function unyieldedDrainReason(
   const square = `square ${cell}/${arm} of ${campaign}@${version}`;
   const sq = campaignSquares(c, catalog, probeRuns).find((s) => s.ref === job.ref && s.cell.id === cell && s.arm.id === arm);
   if (sq === undefined) return `${square} is no longer assigned to ${job.ref}`;
-  const tally = `${sq.done}/${sq.want} counted, ${sq.attempts} launched`;
+  const tally = squareTally(sq);
   if (sq.refused !== null) return `${square} refused: ${sq.refused}`;
   if (sq.done >= sq.want) return `${square} is met (${tally}) — nothing more to launch`;
   if (c.maxAttemptsPerCell !== undefined && sq.attempts >= c.maxAttemptsPerCell) {
