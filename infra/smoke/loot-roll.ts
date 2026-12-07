@@ -114,6 +114,7 @@ try {
     if (!invite.ok) fail(`invite refused: ${invite.hint}`);
     await b.events.waitForOpcode("SMSG_GROUP_INVITE", { timeout: 10_000 });
     const group = await b.acceptGroupInvite({ timeout: 10_000 });
+    if ("status" in group) fail(`B's accept answered ${group.status}: ${group.hint}`);
     const listedBy = Date.now() + 10_000;
     while (!a.state.group()?.members.some((m) => m.name === NAME_B) && Date.now() < listedBy) await Bun.sleep(100);
     if (!a.state.group()?.members.some((m) => m.name === NAME_B)) fail(`A's member list lacks ${NAME_B}`);

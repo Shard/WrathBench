@@ -4,12 +4,15 @@
  * `409 locked`). The core's `CMSG_GAMEOBJ_USE` reads no lock, so the module
  * refuses a plain use of a locked door or button, and an open-hand Opening
  * spell at an object flagged locked, with nothing sent; the SDK's `interact`
- * uses a carried key at the door instead (`CMSG_USE_ITEM` aimed at it).
+ * uses a carried key at the door instead (`CMSG_USE_ITEM` aimed at it) and
+ * answers when the key's cast has ended, with the door's state (`open`).
  *
  * The party mode stages a party on PARTY1..PARTY5 (MODULE_PARTY_ACCOUNTS
  * overrides them) for one of the scenarios below, every one of whose doors
  * stands outside on the entrance's map, so nothing here enters an instance
  * unless `--enter` asks. Then:
+ *   0. where the scenario stages the key, the leader sees it in
+ *      `state.bag().keyring` (bag 255, slots 86-117), not among the items;
  *   1. a keyless member beside the door: `interact` answers `locked`, the
  *      door's entry, its key and lockpicking, and a hint; the door stays shut
  *      for 10s;
@@ -17,7 +20,10 @@
  *      every character knows and the lock's open-hand case: refused as
  *      `castSpell locked`, and the door stays shut for 10s;
  *   3. where the scenario stages the key, the leader's `interact`: the key's
- *      use at the door, which opens it; the time it stands open is logged;
+ *      use at the door, answered once its cast has ended with `open: true`
+ *      and the door reading open; straight after, the same `interact` again
+ *      answers `cast_failed` `already_open` (the core's check at the cast's
+ *      start), and the time the door stands open is logged;
  *   4. where a lever opens the door, a member beside it pulls it (a button
  *      with no lock, the plain use it always was): the door opens;
  *   5. with `--enter`, first as staged, the door shut: every member but the
@@ -25,7 +31,7 @@
  *      centre at once, and a member past the door stops at it, named, with
  *      nothing moved. Then, while anyone is outside, they wait at the door,
  *      it is opened (the key while its carrier is outside, else the lever)
- *      and they move, up to three times. This is the one step that counts
+ *      and they move as soon as it reads open, up to three times. This is the one step that counts
  *      toward the core's instances an hour (five per account).
  *
  * The hand mode (`--hand`) is one fixture character on MODULE_ACCOUNT
@@ -44,9 +50,9 @@
  * Every staging deletes every character on the party accounts, so never run
  * it while a party run holds them (docs/RUNBOOK.md, "The lean path").
  *
- * Not covered: a rogue's Pick Lock (the staged rogue's lockpicking is not
- * raised with its level, docs/RUNBOOK.md "Party staging"), and a consumed
- * key (the Gordok keys, whose doors stand deep inside Dire Maul North).
+ * Not covered: a rogue's Pick Lock (a `castSpell` at the door, which the SDK
+ * waits out as it does a key's use), and a consumed key (the Gordok keys,
+ * whose doors stand deep inside Dire Maul North).
  *
  * An operator smoke, run on demand after a release that carries the module's
  * lock check; not a deploy smoke and not in the suite. Ids and coordinates
@@ -62,7 +68,19 @@ import { SCENARIOS, type Scenario } from "../fixtures/scenarios";
 import { MODULE_SECRET } from "./lib/auth";
 import { accountFixtureName, applyScenario, ensureFixtureCharacter, type FixtureContext } from "./lib/fixture";
 import { dist2d, fmt } from "./lib/geo";
-import { GO_STATE_OPEN, GO_STATE_SHUT, heldShut, judgeKeyInteract, judgeLockedCast, judgeLockedInteract, type DoorSample, type LockVerdict, type LockWant } from "./lib/lock";
+import {
+  GO_STATE_OPEN,
+  GO_STATE_SHUT,
+  heldShut,
+  judgeAlreadyOpen,
+  judgeKeyInteract,
+  judgeKeyring,
+  judgeLockedCast,
+  judgeLockedInteract,
+  type DoorSample,
+  type LockVerdict,
+  type LockWant,
+} from "./lib/lock";
 import { moduleBase, moduleHealth } from "./lib/module";
 import { deleteMembers, loginMember, membersOf, partyDungeon, smokeRequest, walkTo, type PartyMember } from "./lib/party";
 import { stampedLog } from "./lib/report";
@@ -90,7 +108,7 @@ const QUICK_OPEN = 6247;
 const HAND = { entry: 177928, scenario: "dustwallow-lair" };
 
 const SHUT_WATCH_MS = 10_000;
-/** A key's Opening has a cast time (The Scarlet Key's, spell 3366: 5s), and `interact` answers at its start. */
+/** How long a lever's door is given to read open; a key's `interact` answers once the door is open (its cast, The Scarlet Key's spell 3366, takes 5s). */
 const OPEN_WAIT_MS = 10_000;
 const RESHUT_WAIT_MS = 90_000;
 /** How close a member stands to a door or lever before using it: well inside the core's interaction distance. */
@@ -205,6 +223,16 @@ async function partyMode(): Promise<void> {
     log(`${party.length} logged in for ${SCENARIO} at ${dungeon.level}; the leader carries ${key === undefined ? "no key for this door" : `key ${key}`}`);
     const onMap = () => party.flatMap((m, i) => (mapOf(clients[i]!) === dungeon.entrance.map ? [{ m, c: clients[i]! }] : []));
 
+    // 0. The staged key, on the leader's keyring.
+    if (key !== undefined) {
+      const leader = clients[0]!;
+      await until(() => leader.state.bag().keyring.some((k) => k.itemId === key), 10_000);
+      const bag = leader.state.bag();
+      log(`  ${party[0]!.character}: bag().keyring -> ${JSON.stringify(bag.keyring.map((k) => ({ bag: k.bag, slot: k.slot, itemId: k.itemId, name: k.name })))}`);
+      check(judgeKeyring(bag, key), `${party[0]!.character}'s keyring`);
+      log(`PASS[keyring]: key ${key} on ${party[0]!.character}'s keyring, not among the bag items`);
+    }
+
     // The door, in view and shut.
     if (!(await until(() => clients.some((c) => goObject(c, door.lock.entry)), 10_000))) fail(`door ${door.lock.entry} is in no member's view`);
     const seen = clients.map((c) => goObject(c, door.lock.entry)).find((u) => u !== undefined)!;
@@ -243,15 +271,33 @@ async function partyMode(): Promise<void> {
     check(heldShut(await watch(clients, guid, SHUT_WATCH_MS)), `the door after ${kname}'s castSpell(${QUICK_OPEN})`);
     log(`PASS[opening-spell]: refused as locked, the door shut for ${SHUT_WATCH_MS / 1000}s`);
 
-    // 3. The leader's key, where it is staged.
+    // 3. The leader's key, where it is staged: the call answers once the
+    // key's cast has ended, and the door reads open on the leader's own view
+    // then. The ms the call took is the time to open.
     const openByKey = async (): Promise<number> => {
       const leader = clients[0]!;
       if (mapOf(leader) !== dungeon.entrance.map) fail(`${party[0]!.character}, the key's carrier, is no longer on the door's map`);
       await approach(leader, doorAt, party[0]!.character);
+      const t0 = Date.now();
       const r = await leader.interact(guid);
-      log(`  ${party[0]!.character}: interact(door) with key ${key} -> ${JSON.stringify(r)}`);
+      const took = Date.now() - t0;
+      log(`  ${party[0]!.character}: interact(door) with key ${key} -> ${JSON.stringify(r)} after ${(took / 1000).toFixed(1)}s`);
       check(judgeKeyInteract(r as unknown as Record<string, unknown>, key!), `${party[0]!.character}'s interact with the key`);
-      return (await waitState(clients, guid, GO_STATE_OPEN, OPEN_WAIT_MS)) ?? fail(`the key was used but the door did not open within ${OPEN_WAIT_MS / 1000}s`);
+      const st = goState(leader, guid);
+      if (st === undefined || st === GO_STATE_SHUT) fail(`the key's interact answered open, but ${party[0]!.character}'s view of the door reads ${String(st)}`);
+      return took;
+    };
+    // The key again at the door it just opened: already_open, at once (the
+    // core's CheckCast at the cast's start). A re-cast at a door already shut
+    // would open it again, so a door that shut first is no verdict on the stack.
+    const recastOpen = async (): Promise<void> => {
+      const leader = clients[0]!;
+      const st = goState(leader, guid);
+      if (st === undefined || st === GO_STATE_SHUT) fail(`the door read ${String(st)} before the re-cast could be sent: it closed before the re-cast (not a stack verdict)`);
+      const r = await leader.interact(guid);
+      log(`  ${party[0]!.character}: interact(door) again, the door open -> ${JSON.stringify(r)}`);
+      check(judgeAlreadyOpen(r as unknown as Record<string, unknown>), `${party[0]!.character}'s interact at the open door`);
+      log(`PASS[already-open]: the key's re-cast at the open door answered already_open`);
     };
     // 4. The lever, from the member nearest it that sees it.
     const openByLever = async (): Promise<number> => {
@@ -275,7 +321,11 @@ async function partyMode(): Promise<void> {
       log(`PASS[${how}]: the door opened ${(took / 1000).toFixed(1)}s after the use and stood open ${shut === undefined ? `past ${RESHUT_WAIT_MS / 1000}s` : `${(shut / 1000).toFixed(1)}s`}`);
       if (shut === undefined) fail(`the door did not shut again within ${RESHUT_WAIT_MS / 1000}s; nothing after this can be judged`);
     };
-    if (key !== undefined) await standsOpen("key", await openByKey());
+    if (key !== undefined) {
+      const took = await openByKey();
+      await recastOpen();
+      await standsOpen("key", took);
+    }
     if (door.lever !== undefined) await standsOpen("lever", await openByLever());
 
     // 5. In. First as staged, the door shut: every member but the key's

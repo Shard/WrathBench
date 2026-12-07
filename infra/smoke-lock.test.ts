@@ -5,7 +5,7 @@
  * before the lock check would show. Names and ids are invented.
  */
 import { describe, expect, test } from "bun:test";
-import { heldShut, judgeKeyInteract, judgeLockedCast, judgeLockedInteract } from "./smoke/lib/lock";
+import { heldShut, judgeAlreadyOpen, judgeKeyInteract, judgeKeyring, judgeLockedCast, judgeLockedInteract } from "./smoke/lib/lock";
 
 const want = { entry: 40124, keys: [55601], lockpick: 175 };
 const hint = '"Vault Door" is locked: it opens only to its key, item 55601, which you do not carry, or to lockpicking 175 (Pick Lock cast at it); nothing was sent.';
@@ -56,16 +56,87 @@ describe("judgeLockedCast", () => {
   });
 });
 
+const openNote = '"Vault Door" is open now; it closes again on its own after a few seconds, so go through at once';
+const alreadyOpen = {
+  ok: false,
+  status: "cast_failed",
+  spellId: 4343,
+  result: 6,
+  reason: "already_open",
+  hint: '"Vault Key" (spell 4343) did not open "Vault Door": it is open already (already_open); go through before it closes again',
+};
+
 describe("judgeKeyInteract", () => {
-  test("the key used at the door: passes", () => {
-    expect(judgeKeyInteract({ ok: true, action: "use_item", key: 55601 }, 55601)).toEqual({ ok: true });
+  test("the key used at the door, answered with the door open: passes", () => {
+    expect(judgeKeyInteract({ ok: true, action: "use_item", key: 55601, open: true, note: openNote }, 55601)).toEqual({ ok: true });
+  });
+
+  test("an answer at the cast's start, with no open, fails saying so", () => {
+    expect(judgeKeyInteract({ ok: true, action: "use_item", key: 55601 }, 55601)).toEqual({
+      ok: false,
+      problems: ["no open: the call answered before the key's cast ended"],
+    });
+  });
+
+  test("the cast went off but the door reads shut fails, quoting the note", () => {
+    const note = 'the cast went off, but "Vault Door" still shows closed';
+    expect(judgeKeyInteract({ ok: true, action: "use_item", key: 55601, open: false, note }, 55601)).toEqual({
+      ok: false,
+      problems: [`open false, want true once the key's cast went off: ${note}`],
+    });
+  });
+
+  test("an interrupted cast or already_open fails, quoting the reason and hint", () => {
+    const hint = '"Vault Key" (spell 4343) did not open "Vault Door": the 5s cast was interrupted because you moved during it; stand still until the call returns';
+    expect(judgeKeyInteract({ ok: false, status: "cast_failed", reason: "interrupted", hint }, 55601)).toEqual({
+      ok: false,
+      problems: [`answered cast_failed (interrupted): ${hint}, want the key used and the door open`],
+    });
+    expect(judgeKeyInteract(alreadyOpen, 55601).ok).toBe(false);
   });
 
   test("locked with the key carried, or a plain use, fails", () => {
     expect(judgeKeyInteract(refused, 55601).ok).toBe(false);
     expect(judgeKeyInteract({ ok: true, action: "interact" }, 55601)).toEqual({
       ok: false,
-      problems: ["action interact, want use_item (the key at the door)", "key undefined, want 55601"],
+      problems: ["action interact, want use_item (the key at the door)", "key undefined, want 55601", "no open: the call answered before the key's cast ended"],
+    });
+  });
+});
+
+describe("judgeAlreadyOpen", () => {
+  test("cast_failed already_open with a hint: passes", () => {
+    expect(judgeAlreadyOpen(alreadyOpen)).toEqual({ ok: true });
+  });
+
+  test("a second open, or another failure, fails naming it", () => {
+    expect(judgeAlreadyOpen({ ok: true, action: "use_item", key: 55601, open: true, note: openNote })).toEqual({
+      ok: false,
+      problems: ["answered ok, open true, want cast_failed already_open"],
+    });
+    expect(judgeAlreadyOpen({ ok: false, status: "cast_failed", reason: "interrupted", hint: "x" })).toEqual({
+      ok: false,
+      problems: ["answered cast_failed (interrupted), want cast_failed already_open"],
+    });
+  });
+});
+
+describe("judgeKeyring", () => {
+  const items = [{ bag: 255, slot: 23, itemId: 6948 }];
+  test("the key on the keyring and not among the items: passes", () => {
+    expect(judgeKeyring({ items, keyring: [{ bag: 255, slot: 86, itemId: 55601 }] }, 55601)).toEqual({ ok: true });
+  });
+
+  test("an SDK with no keyring, a key missing from it, at the wrong slot or also in the items, fails", () => {
+    expect(judgeKeyring({ items }, 55601)).toEqual({ ok: false, problems: ["state.bag() has no keyring"] });
+    expect(judgeKeyring({ items, keyring: [] }, 55601)).toEqual({ ok: false, problems: ["key 55601 is not on the keyring: []"] });
+    expect(judgeKeyring({ items, keyring: [{ bag: 255, slot: 30, itemId: 55601 }] }, 55601)).toEqual({
+      ok: false,
+      problems: ["key 55601 at bag 255 slot 30, want bag 255, a keyring slot 86-117"],
+    });
+    expect(judgeKeyring({ items: [...items, { bag: 255, slot: 24, itemId: 55601 }], keyring: [{ bag: 255, slot: 90, itemId: 55601 }] }, 55601)).toEqual({
+      ok: false,
+      problems: ["key 55601 is also among the bag items"],
     });
   });
 });

@@ -84,6 +84,7 @@ try {
   if (!invite.ok) fail(`invite refused: ${invite.hint}`);
   await b.events.waitForOpcode("SMSG_GROUP_INVITE", { timeout: 10_000 });
   const groupB = await b.acceptGroupInvite({ timeout: 10_000 });
+  if ("status" in groupB) fail(`B's accept answered ${groupB.status}: ${groupB.hint}`);
   if (!groupB.inGroup) fail("B not inGroup after accept");
   await until(() => a.state.group()?.members.find((m) => m.guid === guidB), `${NAME_B} in ${NAME_A}'s member list`, 10_000);
   const memberB = () => a.state.group()?.members.find((m) => m.guid === guidB);
