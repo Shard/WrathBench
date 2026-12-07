@@ -1587,6 +1587,19 @@ cut a block at its foot after the wake was taken, so it is refused there
 before it launches. The prompt does not change, so the arm's prefix is the
 control's; the tuple carries `wakeOnResult` as a key.
 
+A probe campaign's arm may also start the workspace seeded (`--seed
+<id>@<hash12>`, `RunConfig.seed`, `seed.ts`; docs/RUNBOOK.md, "Seeded
+workspaces"): a fresh launch copies the seed's files into the workspace
+before the sandbox's first start, as a continuation's carried files are,
+and starts that sandbox before the first request, so the stack loads them as
+version 1 (cause `carried`) and starts nothing. The first turn's harness
+notices end with one `session_note` naming the files and whether they
+loaded (`workspaceFilesNote`), and a failed load's wake line names them as
+the files the workspace started with. It needs `--episode probing`, the
+program loop and one character (`seedRefusal`); a resume keeps the seed and
+never copies again. The prompt does not change; the tuple carries `seed`
+(`id` and `hash`) as its last key, absent on every unseeded run.
+
 Records: `wake` per sleep (`via` `turn-end` or `yield`, `turn`, `fired`,
 `sleptMs`, `maxMs`, the `reasons`, the rendered `block`) and, on the
 `wakeOnResult` arm, per block a tool result carried (`via` `tool-result`,

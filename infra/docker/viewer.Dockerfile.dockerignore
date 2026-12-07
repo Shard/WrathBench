@@ -32,6 +32,7 @@ dashboard/public/og.png
 # reference run"): a build that also makes the runner image lays it in the
 # context, and a viewer never carries it.
 runner/src/reference
+runner/src/modules
 runner/test/reference
 **/*.log
 **/.DS_Store
