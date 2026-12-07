@@ -327,10 +327,9 @@ met by staging the key: the override names the item and why, the scenario
 carries it (`keys`), and the stager gives it to the leader with its supplies
 and reads it back off the saved inventory. A real player who has been there
 holds the same key. Which keys are staged, and the doors each one opens, are
-in each entry's note. A door whose lock also takes lockpicking within the
-staged rogue's skill (5 x level) needs no key: the party stands on the
-approach's side of it and the rogue's Pick Lock opens it (the Violet Hold's,
-whose key is a quest's reward).
+in each entry's note. The Violet Hold's door has no key staged (its key is a
+quest's reward): the party stands on the approach's side of it, and the
+staged rogue's Pick Lock opens its lock, which takes lockpicking 365.
 
 Run it by hand from a checkout with the pinned core and the server data
 directory: `bun infra/dungeons/generate.ts` for every instance,
