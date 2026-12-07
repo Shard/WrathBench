@@ -300,7 +300,7 @@ describe("the scored Deadmines groups' pins", () => {
     deadmines: { definition: "sha256:372bc06840e0ba5d", staging: "sha256:cbaccd62b7f6e2b1", agents: 5, characters: 1, runs: 5 },
     "deadmines-solo": { definition: "sha256:875505ed52060e76", staging: "sha256:cbaccd62b7f6e2b1", agents: 1, characters: 5, runs: 1 },
     // The raids' staging is their probes' (onyxia@2, naxxramas@2), hash for hash (below).
-    "onyxia-solo": { definition: "sha256:9fb0b1b5d98f319f", staging: "sha256:d22584a6dec9117c", agents: 1, characters: 10, runs: 1 },
+    "onyxia-solo": { definition: "sha256:2d778dcffda60c46", staging: "sha256:d22584a6dec9117c", agents: 1, characters: 10, runs: 1 },
     "naxxramas-solo": { definition: "sha256:f19e23b2a0b51b7a", staging: "sha256:9049f92ae7b2684d", agents: 1, characters: 10, runs: 1 },
   } as const;
 

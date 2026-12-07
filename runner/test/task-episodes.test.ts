@@ -62,11 +62,24 @@ function refused(argv: string[]): string {
 }
 
 const DEADMINES_IDS = ["deadmines-solo", "deadmines"] as const;
+/**
+ * Each raid eval and its probe. `door` is where the eval's directive differs
+ * from the probe's, the only place (operator, 2026-12-07): Onyxia's portal
+ * stated at z 54 where onyxia@2 states 53, which the module refuses
+ * (`portal`, runner/dungeons/onyxias-lair.json).
+ */
 const RAIDS = [
-  { id: "onyxia-solo", probe: "onyxia@2.json", minutes: 180, toolCalls: 16_000, clock: "This run lasts three hours." },
-  { id: "naxxramas-solo", probe: "naxxramas@2.json", minutes: 360, toolCalls: 24_000, clock: "This run lasts six hours." },
+  { id: "onyxia-solo", probe: "onyxia@2.json", minutes: 180, toolCalls: 16_000, clock: "This run lasts three hours.", door: ["(-4769, -3752, 53)", "(-4769, -3752, 54)"] },
+  { id: "naxxramas-solo", probe: "naxxramas@2.json", minutes: 360, toolCalls: 24_000, clock: "This run lasts six hours.", door: null },
 ] as const;
 const probeOf = (file: string) => campaignDefinitionSchema.parse(JSON.parse(readFileSync(join(ROOT, file), "utf8"))) as CampaignDefinition;
+/** The probe's directive as the eval states it: byte for byte, but for the door's coordinates where the eval restates them. */
+const directiveOf = (r: (typeof RAIDS)[number]): string => {
+  const text = probeOf(r.probe).objective!;
+  if (r.door === null) return text;
+  expect(text.split(r.door[0]).length).toBe(2);
+  return text.replace(r.door[0], r.door[1]);
+};
 
 describe("the pinned definitions", () => {
   test("each holds together with its row in the episode table", () => {
@@ -84,7 +97,7 @@ describe("the pinned definitions", () => {
     expect(EPISODES["deadmines-solo"].task).toEqual({ agents: 1, characters: 5 });
   });
 
-  test("a raid's party, start, end and directive are its probe's byte for byte; only the clock, the guard and the attempt cap are the eval's", () => {
+  test("a raid's party, start, end and directive are its probe's byte for byte, Onyxia's door apart; only the clock, the guard and the attempt cap are the eval's", () => {
     for (const r of RAIDS) {
       const probe = probeOf(r.probe);
       const def = taskDefinition(r.id);
@@ -92,7 +105,7 @@ describe("the pinned definitions", () => {
       expect(def.start).toEqual(probe.start!);
       expect(def.end).toEqual(probe.end);
       expect(def.cells).toEqual(probe.cells);
-      expect(def.objective).toBe(probe.objective!);
+      expect(def.objective).toBe(directiveOf(r));
       expect(def.wiki).toBe(probe.wiki);
       expect(def.wikiCoords).toBe(probe.wikiCoords);
       expect(def.resume).toBe(false);
@@ -155,16 +168,15 @@ describe("the prompt", () => {
 
   test("a raid run renders its probe's prompt at the eval's own clock, on every harness and loop", () => {
     for (const r of RAIDS) {
-      const probe = probeOf(r.probe);
       const clock = r.minutes * 60_000;
       for (const harness of ["wrathbench", "claude-code", "codex"] as const) {
         for (const program of [undefined, programPromptOf({ loop: "program", yield: true })]) {
           expect(buildSystemPrompt(taskDefinition(r.id).objective!, r.id, harness, true, clock, program)).toBe(
-            buildSystemPrompt(probe.objective!, "probing", harness, true, clock, program),
+            buildSystemPrompt(directiveOf(r), "probing", harness, true, clock, program),
           );
         }
       }
-      expect(buildSystemPrompt(probe.objective!, r.id)).toContain(r.clock);
+      expect(buildSystemPrompt(taskDefinition(r.id).objective!, r.id)).toContain(r.clock);
     }
   });
 
@@ -276,7 +288,7 @@ describe("the public projection of the task episodes", () => {
     const episodes = projectEpisodes({ episodes: ["e90", "deadmines-solo", "deadmines"].map(tier), untiered: 0, now: 1 } as unknown as Parameters<typeof projectEpisodes>[0]);
     expect(episodes.episodes.map((e) => e.id)).toEqual(["e90", "deadmines-solo"]);
     // What a t3 model's Deadmines eval waits on is as public as the eval (operator, 2026-11-15).
-    const wait = "; not yet on deadmines-solo: the Deadmines evals open on level 8 in a counted e360, on a tier that buys them";
+    const wait = "; not yet on deadmines-solo: the group evals open on level 8 in a counted e360, on a tier that buys them";
     const stats = { counted: 1, attempts: 1, extras: 0, target: 3, bestLevel: null };
     const row = (why: string) => ({
       name: "m", model: "m", effort: null, platform: null, harness: "wrathbench", billing: "metered", declaredTier: "t3", tier: "t3",

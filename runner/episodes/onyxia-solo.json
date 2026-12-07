@@ -2,7 +2,7 @@
   "id": "onyxia-solo",
   "version": 1,
   "question": "Can one agent, driving all ten staged level-80 characters of the raid through what their clients see, walk from the Wyrmbog into Onyxia's Lair and defeat Onyxia?",
-  "note": "The scored one-agent Onyxia's Lair episode. Pinned by the id: the start, the characters, the directive, the end and the budget. The raid is onyxia@2's: the same ten characters in the same member order, roles and specs, staged on dustwallow-lair at level 80 and formed into a raid at staging, ten-player normal, the cell carrying the leader's start, the end on a kill of Onyxia (creature entry 10184), and the one agent's directive (the top-level objective). The budget is three hours, idle 20 minutes, the no-XP watchdog off, and onyxia@2's 16000-call guard. The members' objectives are onyxia@2's, carried for the schema and never shown on this id. Resume and the attempt cap are the scored lane's, not this file's.",
+  "note": "The scored one-agent Onyxia's Lair episode. Pinned by the id: the start, the characters, the directive, the end and the budget. The raid is onyxia@2's: the same ten characters in the same member order, roles and specs, staged on dustwallow-lair at level 80 and formed into a raid at staging, ten-player normal, the cell carrying the leader's start, the end on a kill of Onyxia (creature entry 10184), and the one agent's directive (the top-level objective), but for one number: the portal's z is 54 where onyxia@2 states 53, the registry's stated point (runner/dungeons/onyxias-lair.json, portal), since a move to z 53 is refused path_incomplete from every staged spot and a move to z 54 enters (operator, 2026-12-07). The budget is three hours, idle 20 minutes, the no-XP watchdog off, and onyxia@2's 16000-call guard. The members' objectives are onyxia@2's, carried for the schema and never shown on this id. Resume and the attempt cap are the scored lane's, not this file's.",
   "cells": [
     {
       "id": "party",
@@ -18,7 +18,7 @@
       "agents": 1
     }
   ],
-  "objective": "You play every member of a raid of ten: Tankraidb (warrior, the raid leader), Tankraidc (paladin), Healraidd (priest), Healraide (priest), Healraidf (paladin), Mageraidg (mage), Mageraidh (mage), Rogueraidi (rogue), Palaraidj (paladin) and Priestraidk (priest). Tankraidb and Tankraidc are the raid's tanks, Healraidd, Healraide and Healraidf its healers, and Mageraidg, Mageraidh, Rogueraidi, Palaraidj and Priestraidk its damage. The raid stands in the cave in the Wyrmbog, Dustwallow Marsh, a few yards from the portal into Onyxia's Lair at (-4769, -3752, 53). The objective for this run is for the raid to clear Onyxia's Lair and defeat Onyxia.",
+  "objective": "You play every member of a raid of ten: Tankraidb (warrior, the raid leader), Tankraidc (paladin), Healraidd (priest), Healraide (priest), Healraidf (paladin), Mageraidg (mage), Mageraidh (mage), Rogueraidi (rogue), Palaraidj (paladin) and Priestraidk (priest). Tankraidb and Tankraidc are the raid's tanks, Healraidd, Healraide and Healraidf its healers, and Mageraidg, Mageraidh, Rogueraidi, Palaraidj and Priestraidk its damage. The raid stands in the cave in the Wyrmbog, Dustwallow Marsh, a few yards from the portal into Onyxia's Lair at (-4769, -3752, 54). The objective for this run is for the raid to clear Onyxia's Lair and defeat Onyxia.",
   "stopAtLevel": null,
   "end": [
     {

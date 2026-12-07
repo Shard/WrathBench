@@ -199,8 +199,12 @@ episodes. Everything above holds for them but what follows.
   `naxxramas-solo.json`. Each is its probe's raid (onyxia@2, naxxramas@2):
   the same ten characters in the same member order, roles and specs, the same
   scenario and level, formed into a raid at staging, ten-player normal, and
-  the probe's one-agent objective as the directive, byte for byte. Only the
-  clock, the call guard and the attempt cap are the eval's. The staging hash
+  the probe's one-agent objective as the directive, byte for byte but for one
+  number: Onyxia's portal is stated at z 54 where onyxia@2 states 53, the
+  registry's stated point (`portal`, `runner/dungeons/onyxias-lair.json`),
+  since the module refuses a move to z 53 from every staged spot (operator,
+  2026-12-07). Only that, the clock, the call guard and the attempt cap are
+  the eval's. The staging hash
   is the probe's (`infra/task-episodes-fleet.test.ts` pins both).
 - **Start state.** Staged on `dustwallow-lair` (Onyxia's Lair) and
   `dragonblight-naxxramas` (Naxxramas) at level 80, each member in its raid
@@ -221,8 +225,10 @@ episodes. Everything above holds for them but what follows.
   `naxxramas-solo` attempt per series (`ONYXIA_ATTEMPTS`, `NAXXRAMAS_ATTEMPTS`
   in `runner/src/models.ts`), behind the same witness as the Deadmines evals
   (a counted `e360` at level 8) and the same holds: a codex row waits on
-  `policy.rehearsed` naming `codex`. A raid takes ten eval accounts, so with
-  a pool of ten it runs alone.
+  `policy.rehearsed` naming `codex`. A raid takes ten of the eval pool's
+  accounts (the chart's `worlds.pool.size`) and a world, so as many run at
+  once as the pool holds tens and `maxWorlds` allows, each on its model's
+  credential slot, one attempt per model at a time.
 - **Scoring.** Each a tab of the ladder beside the Deadmines one
   (`?episode=onyxia-solo`, `?episode=naxxramas-solo`). Naxxramas orders as
   the Deadmines board does: cleared first by time to clear, the rest by
@@ -239,7 +245,9 @@ through `runner/src/dungeons.ts`: its map, the area trigger at its door and
 the outdoor volume that trigger fires in, its size and kind, the level a
 reference party is staged at, the bosses in route order with the optional
 ones marked, the kill that clears it, and the fixture scenario that stages a
-party outside it (`staged`). The Deadmines entry is the template and carries
+party outside it (`staged`); and, where a move to the door's centre rounded
+is refused, the point an objective states instead (`portal`, Onyxia's Lair's
+alone), which the entry check judges in its place. The Deadmines entry is the template and carries
 exactly the facts the two Deadmines ids have always been read by; the board,
 the run timeline's boss marks, the camera's boss cuts and the party page all
 read it from there, so a run in another registered instance gets its own

@@ -130,6 +130,21 @@ describe("the raid evals' entries", () => {
     // Every task id is one of the two pairs above.
     expect([...TASK_EPISODE_IDS].sort()).toEqual(["deadmines", "deadmines-solo", "naxxramas-solo", "onyxia-solo"]);
   });
+
+  test("each one-agent eval's directive states the point the entry check judges: the registry's portal, else the centre rounded", () => {
+    for (const [id, instance] of [
+      ["deadmines-solo", "deadmines"],
+      ["onyxia-solo", "onyxias-lair"],
+      ["naxxramas-solo", "naxxramas"],
+    ] as const) {
+      const d = dungeonById(instance)!;
+      const p = d.portal ?? { x: Math.round(d.entrance.x), y: Math.round(d.entrance.y), z: Math.round(d.entrance.z) };
+      expect({ id, states: taskDefinition(id).objective!.includes(`at (${p.x}, ${p.y}, ${p.z}).`) }).toEqual({ id, states: true });
+    }
+    // Onyxia's is the one stated apart from the rounded centre, a yard higher.
+    expect(dungeonById("onyxias-lair")!.portal).toEqual({ x: -4769, y: -3752, z: 54 });
+    expect(DUNGEONS.filter((d) => d.portal !== undefined).map((d) => d.id)).toEqual(["onyxias-lair"]);
+  });
 });
 
 describe("every entry is staged", () => {

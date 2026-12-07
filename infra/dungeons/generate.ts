@@ -140,8 +140,9 @@ export type EntryReport = { id: string; staged: string; failed: string[]; edge: 
 
 /**
  * The entry check over registry entries: from each of the scenario's spots,
- * one plain move of the door's centre, and of the centre as the objective
- * rounds it (`template.ts`), judged on the navmesh (`judgeSpot`).
+ * one plain move of the door's centre, and of the point the objective states
+ * (the centre as `template.ts` rounds it, or the registry's `portal` where it
+ * names one), judged on the navmesh (`judgeSpot`).
  */
 export function checkEntries(sources: Sources, entries: readonly { dungeon: Dungeon; scenario: Scenario }[]): EntryReport[] {
   if (!sources.navGraph) throw new Error("the entry check needs the navmesh graph (loadSources)");
@@ -149,7 +150,8 @@ export function checkEntries(sources: Sources, entries: readonly { dungeon: Dung
     const nav = sources.navGraph!(d.entrance.map);
     const guard = sources.routeGuard?.(d.entrance.map);
     const exact = doorOf(d.entrance);
-    const rounded = { ...exact, x: Math.round(exact.x), y: Math.round(exact.y), z: Math.round(exact.z) };
+    // The point the objective states: the registry's own where it names one (`portal`), else the centre rounded.
+    const rounded = { ...exact, ...(d.portal ?? { x: Math.round(exact.x), y: Math.round(exact.y), z: Math.round(exact.z) }) };
     const spots: Point[] = scenario.partySpots ?? [scenario.position];
     const report: EntryReport = { id: d.id, staged: d.staged, failed: [], edge: [], steep: [], spots: spots.length };
     for (const [i, spot] of spots.entries()) {
