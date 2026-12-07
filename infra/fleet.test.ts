@@ -1290,7 +1290,7 @@ describe("jobs, pinned and pool: one unit of work over the account pool", () => 
   });
 
   test("the models table's header spells the tier budgets of the level episodes and the one-agent task ids", () => {
-    expect(formatModels([], new Set())[0]).toContain("; tiers e90/e360/deadmines-solo t0 1/0/0, t1 3/0/0, t2 3/1/0, t3 3/1/3;");
+    expect(formatModels([], new Set())[0]).toContain("; tiers e90/e360/deadmines-solo/onyxia-solo/naxxramas-solo t0 1/0/0/0/0, t1 3/0/0/0/0, t2 3/1/0/0/0, t3 3/1/3/3/1;");
   });
 
   test("a state row's job facts come from the job, and an unknown job says so rather than guessing freeplay", () => {

@@ -1,6 +1,7 @@
 /**
  * The task episodes in the fleet (operator, 2026-11-14): `t3` buys three
- * `deadmines-solo` attempts, once a counted `e360` reached level 8 (operator,
+ * `deadmines-solo` attempts, and the raid evals' (`onyxia-solo` three,
+ * `naxxramas-solo` one), once a counted `e360` reached level 8 (operator,
  * 2026-11-15), the five-agent `deadmines` only where the roster
  * entry opts in (`deadmines: true`), and the policy holds the five-agent id
  * and any codex row until a rehearsal clears it (`policy.rehearsed`) — all of
@@ -24,6 +25,9 @@ import { configFromArgs } from "../runner/src/run";
 import { writeCampaignFile } from "../runner/src/campaign-file";
 import { tempDirs } from "../runner/test/fixtures/temp-dirs";
 import { countedFact } from "../runner/test/fixtures/counted-fact";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { campaignDefinitionSchema } from "../runner/src/campaign-def";
 
 const tempDir = tempDirs();
 const STAMP = "20261114";
@@ -38,11 +42,26 @@ function fleet(roster: Record<string, unknown>, policy: Record<string, unknown> 
   return parseFleet({ _notes: ["n"], accounts: { pool: ["RUNNER"] }, roster, credentials: CREDENTIALS, policy, queue: [] }, { env: ENV });
 }
 
-/** A model's level evals all counted, one e360 at level 8, so a Deadmines id is what it owes; with `solo`, its three solo attempts too. */
-function owing(entry: RosterModel, policy: SchedulingPolicy, solo = false): RunFact[] {
+/** The one-agent task ids in the order the policy picks them, each with the attempts `t3` buys. */
+const ONE_AGENT = [
+  ["deadmines-solo", 3],
+  ["onyxia-solo", 3],
+  ["naxxramas-solo", 1],
+] as const;
+type OneAgent = (typeof ONE_AGENT)[number][0];
+
+/**
+ * A model's level evals all counted, one e360 at level 8, so a task id is
+ * what it owes; the one-agent ids before `next` counted to their targets
+ * too, so `next` is the one it owes first. With `solo`, every one-agent id
+ * is counted, so the five-agent id is what remains.
+ */
+function owing(entry: RosterModel, policy: SchedulingPolicy, solo = false, next: OneAgent = "deadmines-solo"): RunFact[] {
   const series = policy.series ?? undefined;
-  const of = (episode: "e90" | "e360" | "deadmines-solo", n: number) => Array.from({ length: n }, (_, i) => countedFact(entry, episode, 8, { i: i + 1, now: NOW, series: series! }));
-  return [...of("e90", 3), ...of("e360", 1), ...(solo ? of("deadmines-solo", 3) : [])];
+  let i = 0;
+  const of = (episode: "e90" | "e360" | OneAgent, n: number) => Array.from({ length: n }, () => countedFact(entry, episode, 8, { i: ++i, now: NOW, series: series! }));
+  const upTo = solo ? ONE_AGENT.length : ONE_AGENT.findIndex(([id]) => id === next);
+  return [...of("e90", 3), ...of("e360", 1), ...ONE_AGENT.slice(0, upTo).flatMap(([id, n]) => of(id, n))];
 }
 
 /** The tick over those runs, with four worlds and `scoredGate` closing scored episodes. */
@@ -59,11 +78,11 @@ describe("what buys an attempt", () => {
     const son = { name: "s", model: "sonnet", driver: "claude-code" } as const;
     const l8 = [countedFact(son, "e360", 8, { now: NOW })];
     const plain = projectModel({ ...son, tier: "t3" }, l8, DEFAULT_POLICY, { now: NOW });
-    expect(plain.eligible).toEqual(["e90", "e360", "deadmines-solo"]);
+    expect(plain.eligible).toEqual(["e90", "e360", "deadmines-solo", "onyxia-solo", "naxxramas-solo"]);
     expect(plain.perEpisode["deadmines-solo"]!.target).toBe(3);
     expect(plain.perEpisode.deadmines!.target).toBe(0);
     const opted = projectModel({ ...son, tier: "t3", deadmines: true }, l8, DEFAULT_POLICY, { now: NOW });
-    expect(opted.eligible).toEqual(["e90", "e360", "deadmines-solo", "deadmines"]);
+    expect(opted.eligible).toEqual(["e90", "e360", "deadmines-solo", "onyxia-solo", "naxxramas-solo", "deadmines"]);
     expect(opted.perEpisode.deadmines!.target).toBe(3);
     // No witness, no attempt: a hand-placed t3 buys none, opted in or not.
     const bare = projectModel({ ...son, tier: "t3", deadmines: true }, [], DEFAULT_POLICY, { now: NOW });
@@ -75,6 +94,24 @@ describe("what buys an attempt", () => {
       expect(s.perEpisode["deadmines-solo"]!.target).toBe(0);
       expect(s.perEpisode.deadmines!.target).toBe(0);
     }
+  });
+
+  test("the raid evals open on the same witness: three onyxia-solo attempts and one naxxramas-solo, and none without an e360 at level 8", () => {
+    const son = { name: "s", model: "sonnet", driver: "claude-code" } as const;
+    const cleared = projectModel({ ...son, tier: "t1" }, [countedFact(son, "e90", 5, { i: 1, now: NOW }), countedFact(son, "e360", 8, { i: 2, now: NOW })], DEFAULT_POLICY, { now: NOW });
+    expect(cleared).toMatchObject({ tier: "t3", earnedDeadmines: true });
+    expect(cleared.eligible).toEqual(["e90", "e360", "deadmines-solo", "onyxia-solo", "naxxramas-solo"]);
+    expect(cleared.perEpisode["onyxia-solo"]!.target).toBe(3);
+    expect(cleared.perEpisode["naxxramas-solo"]!.target).toBe(1);
+    const short = projectModel({ ...son, tier: "t1" }, [countedFact(son, "e90", 5, { i: 1, now: NOW }), countedFact(son, "e360", 7, { i: 2, now: NOW })], DEFAULT_POLICY, { now: NOW });
+    expect(short).toMatchObject({ tier: "t2", earnedDeadmines: false });
+    expect(short.eligible).toEqual(["e90", "e360"]);
+    expect(short.perEpisode["onyxia-solo"]!.target).toBe(0);
+    expect(short.perEpisode["naxxramas-solo"]!.target).toBe(0);
+    // A declared t2 is a pin: the witness buys it no raid.
+    const pinned = projectModel({ ...son, tier: "t2" }, [countedFact(son, "e360", 8, { i: 2, now: NOW })], DEFAULT_POLICY, { now: NOW });
+    expect(pinned.perEpisode["onyxia-solo"]!.target).toBe(0);
+    expect(pinned.perEpisode["naxxramas-solo"]!.target).toBe(0);
   });
 
   test("a campaignOnly entry, which runs no scored episode, cannot opt into the five-agent id", () => {
@@ -96,9 +133,14 @@ describe("the holds", () => {
     expect(rehearsalHold("deadmines-solo", "codex", { rehearsed: [] })).toContain('does not name "codex"');
     expect(rehearsalHold("deadmines-solo", "codex", { rehearsed: ["codex"] })).toBeNull();
     expect(rehearsalHold("e90", "codex", { rehearsed: [] })).toBeNull();
+    // The raids are one-agent ids: no rehearsal of their own, and a codex row waits as on the Deadmines.
+    for (const id of ["onyxia-solo", "naxxramas-solo"] as const) {
+      expect(rehearsalHold(id, "claude-code", { rehearsed: [] })).toBeNull();
+      expect(rehearsalHold(id, "codex", { rehearsed: [] })).toContain('does not name "codex"');
+    }
   });
 
-  test("a scored-episode hold holds both ids", () => {
+  test("a scored-episode hold holds every task id", () => {
     // None is set today (SCORED_EPISODES_WAIT is null); the mechanism under an explicit reason.
     const HOLD = "scored episodes are held for this test";
     const cfg = fleet({ son: { ...SON, deadmines: true } }, { worlds: "evals", rehearsed: ["deadmines"] });
@@ -106,6 +148,11 @@ describe("the holds", () => {
     const p = plan(cfg, owing(entry, cfg.policy), HOLD);
     expect(p.picks).toEqual([]);
     expect(held(p)).toEqual([{ name: "son", episode: "deadmines-solo", why: HOLD }]);
+    for (const next of ["onyxia-solo", "naxxramas-solo"] as const) {
+      const raid = plan(cfg, owing(entry, cfg.policy, false, next), HOLD);
+      expect(raid.picks).toEqual([]);
+      expect(held(raid)).toEqual([{ name: "son", episode: next, why: HOLD }]);
+    }
     const five = plan(cfg, owing(entry, cfg.policy, true), HOLD);
     expect(five.picks).toEqual([]);
     expect(held(five)).toEqual([{ name: "son", episode: "deadmines", why: HOLD }]);
@@ -159,6 +206,32 @@ describe("a deadmines-solo pick", () => {
     const c = configFromArgs(argv.map((a) => (a.endsWith("campaign.json") ? path : a)), {});
     expect(c).toMatchObject({ episode: "deadmines-solo", ref: "son" });
     expect(loadRunConfig(c).fanout?.accounts).toEqual(spawn.accounts!);
+  });
+});
+
+describe("a raid pick", () => {
+  const cfg = fleet({ son: SON });
+  const entry: RosterModel = { name: "son", model: "sonnet", driver: "claude-code", effort: "max", tier: "t3" };
+  const TEN = Array.from({ length: 10 }, (_, i) => `EVAL${String(i + 1).padStart(2, "0")}`);
+
+  for (const id of ["onyxia-solo", "naxxramas-solo"] as const) {
+    test(`${id} draws ten eval accounts and spawns one fan-out run over them with the id's file`, () => {
+      const p = plan(cfg, owing(entry, cfg.policy, false, id));
+      expect(p.holds).toEqual([]);
+      const pick = p.picks[0]!;
+      expect(pick.job).toMatchObject({ episode: id, fanout: true, accounts: TEN, account: "EVAL01" });
+      const spawn = jobSpawn(pick.job, cfg.roster, pick.account, STAMP);
+      expect(spawn.entries).toHaveLength(1);
+      expect(spawn.entries[0]!.campaignFile).toMatchObject({ episode: id, hash: taskHash(id), staging: stagingHash(taskDefinition(id)) });
+      expect(spawn.entries[0]!.campaignFile!.fanout!.members.map((m) => m.account)).toEqual(TEN);
+    });
+  }
+
+  test("waits for the whole pool while a Deadmines party holds five of its ten", () => {
+    const small = parseFleet({ _notes: ["n"], accounts: { pool: ["RUNNER"] }, roster: { son: SON }, credentials: CREDENTIALS, policy: { worlds: "evals" }, queue: [] }, { env: { WRATHBENCH_EVAL_POOL_SIZE: "9" } });
+    const p = plan(small, owing(entry, small.policy, false, "onyxia-solo"));
+    expect(p.picks).toEqual([]);
+    expect(p.holds.map((h) => h.why).join(" ")).toContain("eval pool: 9 of 10 accounts free");
   });
 });
 
@@ -226,17 +299,28 @@ describe("the scored Deadmines groups' pins", () => {
   const PINS = {
     deadmines: { definition: "sha256:372bc06840e0ba5d", staging: "sha256:cbaccd62b7f6e2b1", agents: 5, characters: 1, runs: 5 },
     "deadmines-solo": { definition: "sha256:875505ed52060e76", staging: "sha256:cbaccd62b7f6e2b1", agents: 1, characters: 5, runs: 1 },
+    // The raids' staging is their probes' (onyxia@2, naxxramas@2), hash for hash (below).
+    "onyxia-solo": { definition: "sha256:9fb0b1b5d98f319f", staging: "sha256:d22584a6dec9117c", agents: 1, characters: 10, runs: 1 },
+    "naxxramas-solo": { definition: "sha256:f19e23b2a0b51b7a", staging: "sha256:9049f92ae7b2684d", agents: 1, characters: 10, runs: 1 },
   } as const;
 
-  test("hold for both ids, from the definition through the fleet's launch file to the stamped tuple", () => {
+  test("a raid is staged exactly as its probe was", () => {
+    for (const [id, probe] of [["onyxia-solo", "onyxia@2"], ["naxxramas-solo", "naxxramas@2"]] as const) {
+      const def = campaignDefinitionSchema.parse(JSON.parse(readFileSync(join(import.meta.dir, "..", "runner", "campaigns", `${probe}.json`), "utf8")));
+      expect(stagingHash(taskDefinition(id))).toBe(stagingHash(def));
+    }
+  });
+
+  test("hold for every id, from the definition through the fleet's launch file to the stamped tuple", () => {
     const cfg = fleet({ son: { ...SON, deadmines: true } }, { worlds: "evals", rehearsed: ["deadmines"] });
     const entry: RosterModel = { name: "son", model: "sonnet", driver: "claude-code", effort: "max", tier: "t3", deadmines: true };
-    for (const id of ["deadmines", "deadmines-solo"] as const) {
+    for (const id of ["deadmines", "deadmines-solo", "onyxia-solo", "naxxramas-solo"] as const) {
       const pin = PINS[id];
       expect(taskHash(id)).toBe(pin.definition);
       expect(stagingHash(taskDefinition(id))).toBe(pin.staging);
       expect(taskLaunchFile(id)).toMatchObject({ episode: id, hash: pin.definition, staging: pin.staging });
-      const pick = plan(cfg, owing(entry, cfg.policy, id === "deadmines")).picks.find((x) => x.job.episode === id)!;
+      const runs = id === "deadmines" ? owing(entry, cfg.policy, true) : owing(entry, cfg.policy, false, id);
+      const pick = plan(cfg, runs).picks.find((x) => x.job.episode === id)!;
       const spawn = jobSpawn(pick.job, cfg.roster, pick.account, STAMP);
       expect(spawn.entries).toHaveLength(pin.runs);
       const specs = resolve(spawn.entries, STAMP);

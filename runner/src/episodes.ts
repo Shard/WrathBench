@@ -34,19 +34,21 @@
 import { z } from "zod";
 
 /** Every episode tier a run can be launched under. */
-export const EPISODE_IDS = ["e90", "e360", "probing", "freeplay", "deadmines-solo", "deadmines"] as const;
+export const EPISODE_IDS = ["e90", "e360", "probing", "freeplay", "deadmines-solo", "onyxia-solo", "naxxramas-solo", "deadmines"] as const;
 export type EpisodeId = (typeof EPISODE_IDS)[number];
 
 /**
  * The task episodes: scored ids whose start, character names and directive
  * are pinned by the id (operator, 2026-11-14; docs/METHODOLOGY.md, "Reset is a
- * fresh character"). Each is a fixed Deadmines run from a staged level-20
- * party, played either by five agents of one model (`deadmines`) or by one
- * agent driving all five characters (`deadmines-solo`). The two are never
- * pooled with each other or with the level episodes, and neither has a
- * ladder of its own: their runs are read on the dungeon board.
+ * fresh character"). The Deadmines pair is a fixed Deadmines run from a staged
+ * level-20 party, played either by five agents of one model (`deadmines`) or
+ * by one agent driving all five characters (`deadmines-solo`). The two raids
+ * are one agent driving a staged level-80 raid of ten: Onyxia's Lair
+ * (`onyxia-solo`) and Naxxramas (`naxxramas-solo`). No two are ever pooled
+ * with each other or with the level episodes, and none has a level ladder:
+ * their runs are read on the dungeon board.
  */
-export const TASK_EPISODE_IDS = ["deadmines-solo", "deadmines"] as const;
+export const TASK_EPISODE_IDS = ["deadmines-solo", "onyxia-solo", "naxxramas-solo", "deadmines"] as const;
 export type TaskEpisodeId = (typeof TASK_EPISODE_IDS)[number];
 
 export function isTaskEpisode(id: string | null | undefined): id is TaskEpisodeId {
@@ -54,14 +56,15 @@ export function isTaskEpisode(id: string | null | undefined): id is TaskEpisodeI
 }
 
 /**
- * The task ids with a table on the dungeon board (`viewer/dungeons.ts`):
- * `deadmines-solo` alone, the Deadmines eval. The five-agent `deadmines` runs
- * only as a probe campaign for now and has no ladder tab (operator,
- * 2026-11-15); it joins this list when it becomes an eval. A public handle
- * names no task id that is not here (`isUnpublishedEpisode`,
- * `viewer/public-projection.ts`). The scheduler does not read it.
+ * The task ids with a table on the dungeon board (`viewer/dungeons.ts`): the
+ * one-agent evals, the Deadmines eval `deadmines-solo` and the two raids. The
+ * five-agent `deadmines` runs only as a probe campaign for now and has no
+ * ladder tab (operator, 2026-11-15); it joins this list when it becomes an
+ * eval. A public handle names no task id that is not here
+ * (`isUnpublishedEpisode`, `viewer/public-projection.ts`). The scheduler does
+ * not read it.
  */
-export const BOARD_EPISODE_IDS: readonly TaskEpisodeId[] = ["deadmines-solo"];
+export const BOARD_EPISODE_IDS: readonly TaskEpisodeId[] = ["deadmines-solo", "onyxia-solo", "naxxramas-solo"];
 
 /** Whether an id has a table on the dungeon board (`BOARD_EPISODE_IDS`). */
 export function hasBoard(id: string | null | undefined): id is TaskEpisodeId {
@@ -219,6 +222,42 @@ export const EPISODES = {
       "end and clock as the five-agent episode, with the one agent's directive fixed by the id. Scored on " +
       "the dungeon board beside the five-agent episode, and never pooled with it or with the level episodes.",
     task: { agents: 1, characters: 5 },
+  },
+  // The raid evals: one agent driving a staged level-80 raid of ten, each its
+  // probe's raid (onyxia@2, naxxramas@2) pinned by the id. The clock is the
+  // one number each sets for itself; idle twenty minutes while awake and the
+  // no-XP watchdog off, as on the Deadmines ids. The call guard is the
+  // probes' 16000 for ten characters over four hours: kept on Onyxia's
+  // shorter clock, held at the same rate (24000) over Naxxramas's six. It is
+  // a runaway guard, never a budget. A change to any of it is a new id.
+  "onyxia-solo": {
+    id: "onyxia-solo",
+    minutes: 180,
+    idleMinutes: 20,
+    noXpMinutes: null,
+    toolCalls: 16_000,
+    objectiveAllowed: false,
+    scored: true,
+    summary:
+      "The fixed Onyxia's Lair episode, one agent driving all ten characters of a raid staged at level 80 in " +
+      "the Wyrmbog, its characters, roles and directive fixed by the id, ending when Onyxia dies or the " +
+      "three-hour clock runs out. Scored on the dungeon board, and never pooled with another episode.",
+    task: { agents: 1, characters: 10 },
+  },
+  "naxxramas-solo": {
+    id: "naxxramas-solo",
+    minutes: 360,
+    idleMinutes: 20,
+    noXpMinutes: null,
+    toolCalls: 24_000,
+    objectiveAllowed: false,
+    scored: true,
+    summary:
+      "The fixed Naxxramas episode, one agent driving all ten characters of a raid staged at level 80 in " +
+      "Dragonblight beneath the necropolis, its characters, roles and directive fixed by the id, ending when " +
+      "Kel'Thuzad dies or the six-hour clock runs out. Scored on the dungeon board by its bosses killed, and " +
+      "never pooled with another episode.",
+    task: { agents: 1, characters: 10 },
   },
 } as const satisfies Record<EpisodeId, EpisodeTier>;
 

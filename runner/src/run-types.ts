@@ -38,7 +38,7 @@ export interface EpisodeBudgetView {
  * The episode tiers (`runner/src/episodes.ts`). Spelled out as a literal union
  * rather than imported, because this module is import-free by construction.
  */
-export type EpisodeIdView = "e90" | "e360" | "probing" | "freeplay" | "deadmines" | "deadmines-solo";
+export type EpisodeIdView = "e90" | "e360" | "probing" | "freeplay" | "deadmines" | "deadmines-solo" | "onyxia-solo" | "naxxramas-solo";
 
 /**
  * The harness a run ran under: `wrathbench` is the fixed loop,

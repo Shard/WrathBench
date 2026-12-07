@@ -124,18 +124,24 @@ export interface Witnesses {
 /*
  * Each promotion step is its own tier (operator, 2026-11-20): `t2` buys the
  * `e360`, `t3` the Deadmines evals on top — three attempts on each id
- * (operator, 2026-11-14), spent only once a counted `e360` has reached
+ * (operator, 2026-11-14) — and the raid evals (`ONYXIA_ATTEMPTS`,
+ * `NAXXRAMAS_ATTEMPTS`), every task id spent only once a counted `e360` has reached
  * `deadminesAtLevel` (operator, 2026-11-15), which is also what climbs `t2` to
  * `t3`, so even a declared `t3` waits on it. The five-agent id (`deadmines`)
  * is bought only where the roster entry opts in as well
  * (`RosterModel.deadmines`), because it needs five sessions on one credential
  * at once; `targetFor` applies both.
  */
+/** The `onyxia-solo` attempts `t3` buys per series. */
+export const ONYXIA_ATTEMPTS = 3;
+/** The `naxxramas-solo` attempts `t3` buys per series. */
+export const NAXXRAMAS_ATTEMPTS = 1;
+
 export const TIER_TABLE: Record<Tier, TierSpec> = {
-  t0: { runsPerEpisode: { e90: 1, e360: 0, deadmines: 0, "deadmines-solo": 0 }, promotesTo: null, climbsOn: null, label: "trial" },
-  t1: { runsPerEpisode: { e90: 3, e360: 0, deadmines: 0, "deadmines-solo": 0 }, promotesTo: "t2", climbsOn: "promotion", label: "standard" },
-  t2: { runsPerEpisode: { e90: 3, e360: 1, deadmines: 0, "deadmines-solo": 0 }, promotesTo: "t3", climbsOn: "deadmines", label: "long" },
-  t3: { runsPerEpisode: { e90: 3, e360: 1, deadmines: 3, "deadmines-solo": 3 }, promotesTo: null, climbsOn: null, label: "Deadmines" },
+  t0: { runsPerEpisode: { e90: 1, e360: 0, deadmines: 0, "deadmines-solo": 0, "onyxia-solo": 0, "naxxramas-solo": 0 }, promotesTo: null, climbsOn: null, label: "trial" },
+  t1: { runsPerEpisode: { e90: 3, e360: 0, deadmines: 0, "deadmines-solo": 0, "onyxia-solo": 0, "naxxramas-solo": 0 }, promotesTo: "t2", climbsOn: "promotion", label: "standard" },
+  t2: { runsPerEpisode: { e90: 3, e360: 1, deadmines: 0, "deadmines-solo": 0, "onyxia-solo": 0, "naxxramas-solo": 0 }, promotesTo: "t3", climbsOn: "deadmines", label: "long" },
+  t3: { runsPerEpisode: { e90: 3, e360: 1, deadmines: 3, "deadmines-solo": 3, "onyxia-solo": ONYXIA_ATTEMPTS, "naxxramas-solo": NAXXRAMAS_ATTEMPTS }, promotesTo: null, climbsOn: null, label: "Deadmines" },
 };
 
 /**

@@ -944,8 +944,9 @@ export function projectDungeons(d: DungeonsResponse): DungeonsResponse {
 export function projectEpisodes(e: EpisodesResponse): EpisodesResponse {
   return scrubPathsValue<EpisodesResponse>({
     // Every id but a task episode with no table (`isUnpublishedEpisode`):
-    // `deadmines-solo` is listed (operator delegated, 2026-11-15) and the
-    // five-agent `deadmines`, a probe-campaign id for now, is not.
+    // `deadmines-solo` is listed (operator delegated, 2026-11-15), as are the
+    // raid evals, and the five-agent `deadmines`, a probe-campaign id for
+    // now, is not.
     episodes: e.episodes.filter((t) => !isUnpublishedEpisode(t.id)).map((t) => ({
       id: t.id,
       minutes: t.minutes,

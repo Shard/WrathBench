@@ -1,6 +1,6 @@
 /**
- * The task episodes' pinned definitions (operator, 2026-11-14): what the id
- * `deadmines` or `deadmines-solo` fixes about a run beyond its clock and
+ * The task episodes' pinned definitions (operator, 2026-11-14): what a task
+ * id (`deadmines`, `deadmines-solo`, `onyxia-solo`, `naxxramas-solo`) fixes about a run beyond its clock and
  * watchdogs (`episodes.ts`) — the staged start, the party's characters and
  * roles, the directive each agent is given, and the end.
  *
@@ -17,6 +17,8 @@
 
 import deadminesJson from "../episodes/deadmines.json";
 import deadminesSoloJson from "../episodes/deadmines-solo.json";
+import naxxramasSoloJson from "../episodes/naxxramas-solo.json";
+import onyxiaSoloJson from "../episodes/onyxia-solo.json";
 import { campaignDefinitionSchema, campaignHash, isOneAgentArm, type CampaignDefinition } from "./campaign-def";
 import { EPISODES, type TaskEpisodeId } from "./episodes";
 
@@ -29,6 +31,8 @@ function parse(id: TaskEpisodeId, raw: unknown): CampaignDefinition {
 const DEFINITIONS: Record<TaskEpisodeId, CampaignDefinition> = {
   deadmines: parse("deadmines", deadminesJson),
   "deadmines-solo": parse("deadmines-solo", deadminesSoloJson),
+  "onyxia-solo": parse("onyxia-solo", onyxiaSoloJson),
+  "naxxramas-solo": parse("naxxramas-solo", naxxramasSoloJson),
 };
 
 /** The definition a task episode's id pins. */

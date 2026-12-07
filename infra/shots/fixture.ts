@@ -962,6 +962,11 @@ export const DUNGEON_PARTY = "fixture-dm-party";
 export const RAID_RUN = "fixture-raid";
 /** Five characters, one agent, whose program casts by guid and never sets a target: a fan-out probe, so private only. */
 export const UNTARGETED_RUN = "fixture-dm-untargeted";
+/** The raid evals' attempts, one agent driving ten (`onyxia-solo`, `naxxramas-solo`): scored fan-out runs with a board, so published. */
+export const ONYXIA_KILLED_RUN = "fixture-onyxia-killed";
+export const ONYXIA_SHORT_RUN = "fixture-onyxia-short";
+export const NAXXRAMAS_RUN = "fixture-naxxramas";
+export const NAXXRAMAS_SHORT_RUN = "fixture-naxxramas-short";
 const RAID_CHARACTERS = ["Tankraida", "Healraidb", "Healraidc", "Healraidd", "Mageraide", "Mageraidf", "Rogueraidg", "Rogueraidh", "Huntraidi", "Lockraidj"];
 /** Each raid character's class, after its name: warrior, priest, paladin, druid, two mages, two rogues, hunter, warlock. */
 const RAID_CLASSES = [1, 5, 2, 11, 8, 8, 4, 4, 3, 9];
@@ -988,6 +993,8 @@ interface FightScene {
   /** The members who heal and so never target the boss, by place. */
   healers: readonly number[];
   stacked: boolean;
+  /** The boss's health at the end of the second pull, where it does not die there: the lowest it is brought to. Zero, a kill, when left out. */
+  secondLow?: number;
 }
 const PARTY_SCENE: FightScene = { boss: FIGHT_BOSS, map: FIGHT_MAP, members: 5, healers: [1], stacked: false };
 /** A ten-character raid on its one boss, stacked behind it: the registry's Onyxia's Lair by map and entry. */
@@ -1061,7 +1068,7 @@ function fightRows(i: number, startedAt: number, scene: FightScene = PARTY_SCENE
   walk(FIGHT.release + 5, FIGHT.back - 5, { x: CENTRE.x + 60, y: CENTRE.y - 40 }, { x: CENTRE.x, y: CENTRE.y }, 0);
   state(FIGHT.back, { dead: false, ghost: false, hp: 200 });
   walk(FIGHT.back, FIGHT.pull2 - 10, FIGHT_DOOR, FIGHT_ROOM, FIGHT_MAP);
-  pull(FIGHT.pull2, FIGHT.kill, 100, 0, null);
+  pull(FIGHT.pull2, FIGHT.kill, 100, scene.secondLow ?? 0, null);
   state(FIGHT.kill + 2, { combat: false, hp: 190, target: null });
   walk(FIGHT.kill + 10, FIGHT.end, FIGHT_ROOM, FIGHT_ON, FIGHT_MAP);
   return rows.sort((a, b) => a.ts - b.ts);
@@ -1201,6 +1208,66 @@ function writeDungeonRuns(runsDir: string, now: number): Promise<void> {
       { model: "fixture/fanout-model", fanout: { characters: RAID_CHARACTERS.length, accounts: raidAccounts } },
       RAID_CHARACTERS.map((name, i) => ({ name, class: RAID_CLASSES[i]!, fight: i, scene: RAID_SCENE, enter: 6, ...(i === 0 ? { kills: [[RAID_SCENE.boss, 25]] as [number, number][] } : {}) })),
       { startedAt: now - 3 * 3_600_000, minutes: 40, reason: "episode-limit", fanout: true },
+    ),
+  );
+  // The raid evals, one agent driving the id's ten: Onyxia killed on the second pull, and brought to 31% and
+  // never killed; Naxxramas cleared through the Four Horsemen (all four, no wipe between), and a shorter run.
+  const raidEval = (id: "onyxia-solo" | "naxxramas-solo", model: string): Record<string, unknown> => {
+    const def = taskDefinition(id);
+    const members = def.party!.members;
+    const accounts = members.map((_, i) => `FIXTURE${i + 1}`);
+    return {
+      model,
+      episode: id,
+      directive: def.objective,
+      fanout: { characters: members.length, accounts, staged: members.map((m, i) => ({ character: m.character, account: accounts[i]! })) },
+      task: { definition: taskHash(id) },
+      watchdogs: { episodeMs: def.budget.episodeMs, idleMs: def.budget.idleMs, noXpMs: null },
+      maxToolCallsPerEpisode: def.budget.maxToolCalls,
+    };
+  };
+  const raidMembers = (id: "onyxia-solo" | "naxxramas-solo") => taskDefinition(id).party!.members;
+  /** Naxxramas entered (map 533); no fight track, so the instance the events name and nothing more. */
+  const NAXXRAMAS_SCENE: FightScene = { ...RAID_SCENE, boss: 15956, map: 533 };
+  const onyxiaScene = (secondLow?: number): FightScene => ({ ...RAID_SCENE, healers: [2, 3, 4], ...(secondLow === undefined ? {} : { secondLow }) });
+  writes.push(
+    writeDungeonRun(
+      runsDir,
+      ONYXIA_KILLED_RUN,
+      raidEval("onyxia-solo", "fixture/dungeon-model"),
+      raidMembers("onyxia-solo").map((m, i) => ({ name: m.character, class: m.class, fight: i, scene: onyxiaScene(), enter: 6, ...(i === 0 ? { kills: [[10184, 25]] as [number, number][] } : {}), deaths: [16], resurrects: [19] })),
+      { startedAt: now - 3.5 * 3_600_000, minutes: 26, reason: "kill-target", fanout: true, turnUsd: 0.9 },
+    ),
+  );
+  writes.push(
+    writeDungeonRun(
+      runsDir,
+      ONYXIA_SHORT_RUN,
+      raidEval("onyxia-solo", "fixture/second-model"),
+      raidMembers("onyxia-solo").map((m, i) => ({ name: m.character, class: m.class, fight: i, scene: onyxiaScene(31), enter: 6, deaths: [16, 40], resurrects: [19] })),
+      { startedAt: now - 4.5 * 3_600_000, minutes: 180, reason: "episode-limit", fanout: true, turnUsd: 0.2 },
+    ),
+  );
+  const naxx = (n: number): [number, number][] => {
+    const route: number[] = [15956, 15953, 15952, 15954, 15936, 16011, 16061, 16060, 30549, 16063, 16064, 16065, 16028, 15931, 15932, 15928, 15989, 15990];
+    return route.slice(0, n).map((e, i) => [e, 20 + i * 18]);
+  };
+  writes.push(
+    writeDungeonRun(
+      runsDir,
+      NAXXRAMAS_RUN,
+      raidEval("naxxramas-solo", "fixture/dungeon-model"),
+      raidMembers("naxxramas-solo").map((m, i) => ({ name: m.character, class: m.class, scene: NAXXRAMAS_SCENE, enter: 5, ...(i === 0 ? { kills: naxx(18) } : {}), deaths: [100], resurrects: [104] })),
+      { startedAt: now - 7 * 3_600_000, minutes: 20 + 17 * 18 + 1, reason: "kill-target", fanout: true, turnUsd: 2.1 },
+    ),
+  );
+  writes.push(
+    writeDungeonRun(
+      runsDir,
+      NAXXRAMAS_SHORT_RUN,
+      raidEval("naxxramas-solo", "fixture/second-model"),
+      raidMembers("naxxramas-solo").map((m, i) => ({ name: m.character, class: m.class, scene: NAXXRAMAS_SCENE, enter: 8, ...(i === 0 ? { kills: naxx(12) } : {}) })),
+      { startedAt: now - 8 * 3_600_000, minutes: 360, reason: "episode-limit", fanout: true, turnUsd: 0.3 },
     ),
   );
   // The party's fight again, with no target rows: the wipe a party wipe, the kill pulled where the combat began.

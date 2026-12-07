@@ -2376,8 +2376,8 @@ same store while the fleet is up: both would spawn jobs on the same accounts.
 One agent driving several characters (Shard/wrath-mcp#29). The fleet
 launches one as a party campaign's one-agent arm (docs/EPISODES.md,
 "One agent, the whole party"), on the party's pinned accounts, staged as the
-party is, and as a scored `deadmines-solo` attempt the policy draws; anything
-else is launched by hand.
+party is, and as a scored one-agent attempt the policy draws (`deadmines-solo`,
+`onyxia-solo`, `naxxramas-solo`); anything else is launched by hand.
 
 ```
 bun runner/src/run.ts --driver <driver> --model <id> [--objective "<text>"] [--credential <id>] \
@@ -2389,8 +2389,8 @@ bun runner/src/run.ts --driver <driver> --model <id> [--objective "<text>"] [--c
   them (the module holds one session per account). The run uses one model
   credential. Without the flags, or with a count of 1, the run is the
   single-character one, unchanged.
-- It is refused for a scored episode other than `deadmines-solo` (`e90`,
-  `e360`, `deadmines`), a party member and a continuation.
+- It is refused for a scored episode other than the one-agent task ids
+  (`e90`, `e360`, `deadmines`), a party member and a continuation.
 - The supervisor counts every account a live fan-out run's grant names
   (`config.fanout.accounts` in its `meta.json`) as held, pool accounts
   included, so the queue and the policy leave them alone and a roster waits

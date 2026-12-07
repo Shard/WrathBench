@@ -745,11 +745,12 @@ driver or by stamp), not a list of names.
 
 A fan-out run, one agent driving several characters, is withheld the same
 way: a probe's has no public form, since its run is no one character and its
-game side is per character. The exception is the one-agent Deadmines id: a
-run stamped `deadmines-solo` is published with its table, the ladder's
-Deadmines tab (operator delegated, 2026-11-15), by that id and no other
-(`isWithheldFanoutRun`), so another one-agent id would be its own call. What
-it publishes is the run's own: its row, its detail, entries, scratchpad and
+game side is per character. The exception is a one-agent eval with a board:
+a run stamped `deadmines-solo` is published with its table, the ladder's
+Deadmines tab (operator delegated, 2026-11-15), and so is one stamped
+`onyxia-solo` or `naxxramas-solo`, the raid evals' tabs, by those ids and no
+other (`isWithheldFanoutRun`, which reads `BOARD_EPISODE_IDS`), so another
+one-agent id is its own call. What it publishes is the run's own: its row, its detail, entries, scratchpad and
 a track with no points. Its detail carries neither the `fanout` list nor
 `fanoutLead`, so no character's session id, record or replay feed is
 published (a public handle answers none of those ids), and the run page names
@@ -862,7 +863,7 @@ pass leaves out, and who reads what is left:
   `countedLevel`, `lastEnded`, `lastReason` and the run ids; the roster table
   prints the counts and the target, and the run list is its own.
   `deadmines-solo` rides on a model row like any id (operator delegated,
-  2026-11-15): in `eligible`, `perEpisode` and the schedulable line, what it
+  2026-11-15), and so do the raid evals: in `eligible`, `perEpisode` and the schedulable line, what it
   still waits on included, and `episodes.json` lists it for the About page.
   The five-agent `deadmines` is on neither, since it runs only as a probe
   campaign for now and has no table (operator, 2026-11-15;

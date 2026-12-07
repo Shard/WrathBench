@@ -16,11 +16,11 @@ An id fixes the shape of the run — how long, what start state, which watchdogs
 whether the operator may steer. It fixes nothing about the model: the prompt,
 apart from the one sentence that states an eval's clock, the tools and the loop
 are identical across every id, and no model is ever told which one it is in.
-The two Deadmines ids fix one thing more, a directive and a staged party, and
-say so (below).
+The task episodes (the two Deadmines ids and the two raid ids) fix one thing
+more, a directive and a staged party, and say so (below).
 
-Four of the six ids are **scored** (`e90`, `e360`, and the Deadmines task
-episodes `deadmines-solo` and `deadmines`) and two are **steered**
+Six of the eight ids are **scored** (`e90`, `e360`, and the task episodes
+`deadmines-solo`, `deadmines`, `onyxia-solo` and `naxxramas-solo`) and two are **steered**
 (`probing`, `freeplay`). That split is the one that matters: a scored id fixes
 its own leash and forbids an objective, so its runs form a comparability group;
 a steered id lets an operator point the agent somewhere, which is exactly why it
@@ -187,6 +187,50 @@ other.
   decides.
   Attempts staged before the stager wrote the rested login share the hash
   with those after it.
+
+## `onyxia-solo` and `naxxramas-solo` — the raid evals
+
+Two task episodes of `deadmines-solo`'s shape on a staged level-80 raid of
+ten: one agent driving all ten characters, each id its own comparability
+group, never pooled with each other, with the Deadmines ids or with the level
+episodes. Everything above holds for them but what follows.
+
+- **The definition.** `runner/episodes/onyxia-solo.json` and
+  `naxxramas-solo.json`. Each is its probe's raid (onyxia@2, naxxramas@2):
+  the same ten characters in the same member order, roles and specs, the same
+  scenario and level, formed into a raid at staging, ten-player normal, and
+  the probe's one-agent objective as the directive, byte for byte. Only the
+  clock, the call guard and the attempt cap are the eval's. The staging hash
+  is the probe's (`infra/task-episodes-fleet.test.ts` pins both).
+- **Start state.** Staged on `dustwallow-lair` (Onyxia's Lair) and
+  `dragonblight-naxxramas` (Naxxramas) at level 80, each member in its raid
+  loadout (`infra/fixtures/raid-loadouts.ts`). The raid draws ten accounts
+  from the eval pool and plays on a world of its own.
+- **Duration.** Three hours on `onyxia-solo`, six on `naxxramas-solo`, from
+  launch, sleeping included. Stated to the model as the Deadmines ids state
+  theirs: "This run lasts three hours." / "This run lasts six hours."
+- **Watchdogs.** As the Deadmines ids': idle 20 minutes while awake, no-XP
+  off. Call guard 16000 on `onyxia-solo` (the probe's) and 24000 on
+  `naxxramas-solo` (the probe's rate held over six hours): a runaway guard.
+- **Ends.** `kill-target` on the end boss (Onyxia, entry 10184; Kel'Thuzad,
+  entry 15990), credited to any of the raid's characters, and the rest as on
+  the Deadmines ids. Cleared is the end killed with every route encounter
+  done: Onyxia alone, or Naxxramas's fifteen, the Four Horsemen counted once
+  all four die with no reset between (`viewer/dungeons.ts`).
+- **Who runs it.** `t3` buys three `onyxia-solo` attempts and one
+  `naxxramas-solo` attempt per series (`ONYXIA_ATTEMPTS`, `NAXXRAMAS_ATTEMPTS`
+  in `runner/src/models.ts`), behind the same witness as the Deadmines evals
+  (a counted `e360` at level 8) and the same holds: a codex row waits on
+  `policy.rehearsed` naming `codex`. A raid takes ten eval accounts, so with
+  a pool of ten it runs alone.
+- **Scoring.** Each a tab of the ladder beside the Deadmines one
+  (`?episode=onyxia-solo`, `?episode=naxxramas-solo`). Naxxramas orders as
+  the Deadmines board does: cleared first by time to clear, the rest by
+  bosses killed of the fifteen, then time to the last. Onyxia's route is
+  one boss, so its rows that did not kill her are ordered by the lowest
+  health their attempt brought her to, lower first
+  (`RANKS_BY_LOWEST_HEALTH`); that reading orders nothing on the other
+  boards.
 
 ## Defining a dungeon
 
@@ -826,7 +870,7 @@ evidence"):
 
 | lane | a pause | a stale run |
 |---|---|---|
-| `e90`, `e360`, `deadmines-solo`, `deadmines` | failed attempt, retried fresh | ended, retried fresh |
+| `e90`, `e360`, `deadmines-solo`, `deadmines`, `onyxia-solo`, `naxxramas-solo` | failed attempt, retried fresh | ended, retried fresh |
 | `probing` | failed attempt unless the campaign definition says `resume` | ended |
 | `freeplay` | resumed | ended; the next tick launches the next attempt on the same character |
 

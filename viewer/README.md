@@ -456,8 +456,9 @@ rather than present one character as the run: the run's own id opens no
 session. A
 public handle withholds the run and its characters' ids whole, as it does a
 run whose driver is not a model, and the publisher hands it back as withdrawn,
-unless the run is a `deadmines-solo` attempt (`isWithheldFanoutRun`): that
-one id's runs are published with its table (operator delegated, 2026-11-15),
+unless the run is an attempt of a one-agent eval with a board (`deadmines-solo`,
+`onyxia-solo`, `naxxramas-solo`; `isWithheldFanoutRun`): those ids' runs are
+published with their tables (operator delegated, 2026-11-15, for the first),
 the run's own detail, track, entries and scratchpad, without the `fanout`
 list or `fanoutLead`, so no character's session or feed is published.
 `roster.json`, the characters' session tokens, is never read.

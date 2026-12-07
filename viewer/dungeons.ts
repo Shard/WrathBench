@@ -1,9 +1,10 @@
 /**
  * The dungeon board's derivation (operator, 2026-11-14; docs/METHODOLOGY.md,
  * "The Deadmines evals, and rung 6"): a Deadmines episode read as attempts,
- * one table per id, a row per model condition. Only `deadmines-solo` has a
- * table (`BOARD_EPISODE_IDS`); the five-agent id derives the same way and
- * waits, dormant, until it is an eval. The bosses, the route and the end are
+ * one table per id, a row per model condition. The one-agent evals have a
+ * table (`BOARD_EPISODE_IDS`: `deadmines-solo` and the raids `onyxia-solo` and
+ * `naxxramas-solo`, read by the same rules over their own routes); the
+ * five-agent id derives the same way and waits, dormant, until it is an eval. The bosses, the route and the end are
  * the id's dungeon's (`boardDungeon`: its definition's staged scenario in the
  * registry, `runner/src/dungeons.ts`), so nothing below names a Deadmines
  * entry.
@@ -50,8 +51,9 @@
  * - **Stopped on** is shown and never orders anything (version 5): for an
  *   attempt not cleared, the route encounter it last pulled and never did,
  *   with the lowest health its clients read that boss at across its pulls
- *   (`stoppedOnOf`, off the members' fight tracks). Whether it ranks is the
- *   operator's to decide.
+ *   (`stoppedOnOf`, off the members' fight tracks). It orders nothing on
+ *   the Deadmines board; on Onyxia's, a one-boss raid, the lowest health
+ *   ranks the attempts that did not kill her (`RANKS_BY_LOWEST_HEALTH`).
  */
 
 import { partyAttempt } from "../runner/src/campaigns";
@@ -327,9 +329,26 @@ export function compareAttempts(a: DungeonAttemptView, b: DungeonAttemptView): n
   return b.bosses.length - a.bosses.length || (a.lastBossMs ?? inf) - (b.lastBossMs ?? inf);
 }
 
+/**
+ * The boards whose attempts that did not clear rank, after `compareAttempts`,
+ * by the lowest health their boss was brought to (`stoppedOn.lowestPct`,
+ * lower first; an attempt with no reading after every one with one). Onyxia's
+ * Lair alone: one boss, so an attempt that did not kill her has no bosses and
+ * no last boss to rank by. Every other board orders as `compareAttempts` does
+ * and never reads `stoppedOn`.
+ */
+export const RANKS_BY_LOWEST_HEALTH: readonly TaskEpisodeId[] = ["onyxia-solo"];
+
+/** The board's order over attempts for `episode`: `compareAttempts`, then the lowest boss health where the board ranks by it. */
+export function attemptOrder(episode: TaskEpisodeId): (a: DungeonAttemptView, b: DungeonAttemptView) => number {
+  if (!RANKS_BY_LOWEST_HEALTH.includes(episode)) return compareAttempts;
+  return (a, b) => compareAttempts(a, b) || (a.cleared ? 0 : (a.stoppedOn?.lowestPct ?? 101) - (b.stoppedOn?.lowestPct ?? 101));
+}
+
 /** One id's table: a row per condition, ordered. Only counted attempts are a row's evidence. */
 export function boardOf(episode: TaskEpisodeId, runs: readonly DungeonRun[]): DungeonBoardView {
   const dungeon = boardDungeon(episode);
+  const order = attemptOrder(episode);
   const mine = runs.filter((r) => r.run.episode === episode && r.run.episodeSource === "stamped");
   const byCondition = new Map<string, DungeonRun[]>();
   for (const r of mine) {
@@ -342,7 +361,7 @@ export function boardOf(episode: TaskEpisodeId, runs: readonly DungeonRun[]): Du
   for (const list of byCondition.values()) {
     const attempts = attemptsOf(list).map((members) => attemptOf(dungeon, members)).filter((a) => a.counted);
     if (attempts.length === 0) continue;
-    const ranked = [...attempts].sort((a, b) => compareAttempts(a, b) || (a.launchedAt ?? 0) - (b.launchedAt ?? 0));
+    const ranked = [...attempts].sort((a, b) => order(a, b) || (a.launchedAt ?? 0) - (b.launchedAt ?? 0));
     const r = list[0]!.run;
     rows.push({
       // One model whichever provider served it (operator, 2026-11-16).
@@ -362,7 +381,7 @@ export function boardOf(episode: TaskEpisodeId, runs: readonly DungeonRun[]): Du
       best: ranked[0]!,
     });
   }
-  rows.sort((a, b) => compareAttempts(a.best, b.best) || b.cleared - a.cleared || (a.model ?? "").localeCompare(b.model ?? "") || (a.effort ?? "").localeCompare(b.effort ?? ""));
+  rows.sort((a, b) => order(a.best, b.best) || b.cleared - a.cleared || (a.model ?? "").localeCompare(b.model ?? "") || (a.effort ?? "").localeCompare(b.effort ?? ""));
   return { episode, bosses: bossesOf(dungeon), rows };
 }
 
