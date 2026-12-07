@@ -548,12 +548,14 @@ function textOf(v: unknown): string {
 
 /**
  * A failed snippet's class: the error's name off the line after the harness's
- * `error (Nms)`, `timeout` for the snippet ceiling, else its first words.
+ * `error (Nms)`, `timeout` for the snippet ceiling, `SyntaxError` for the
+ * stack's sentence on a snippet that did not parse, else its first words.
  */
-function errorClass(text: string): string {
+export function errorClass(text: string): string {
   const lines = text.split("\n", 3);
   const body = (/^error \(\d+ms\)$/.test(lines[0] ?? "") ? lines[1] : lines[0]) ?? "";
   if (body.startsWith("snippet evaluation exceeded")) return "timeout";
+  if (body.startsWith("the snippet has a syntax error")) return "SyntaxError";
   const named = /^([A-Za-z_$][\w$]*(?:Error|Exception))\b/.exec(body) ?? /^([A-Za-z_$][\w$]{0,39}):/.exec(body);
   if (named !== null) return named[1]!;
   return body.split(/\s+/).slice(0, 3).join(" ").slice(0, 32) || "(empty)";
