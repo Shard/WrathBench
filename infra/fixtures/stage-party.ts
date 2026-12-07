@@ -553,14 +553,11 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
     sql ??= await connectDb();
     const scenario = SCENARIOS[req.scenario as keyof typeof SCENARIOS];
     const keys: readonly number[] = (scenario as Scenario).keys ?? [];
-    const members: Member[] = req.members.map((m, index) => ({
-      index,
-      id: m.member,
-      account: m.account,
-      character: m.character,
-      runId: m.runId,
-      loadout: stagedLoadout(m, req.level) as Loadout,
-    }));
+    const members: Member[] = req.members.map((m, index) => {
+      const loadout = stagedLoadout(m, req.level);
+      if (typeof loadout === "string") throw new StageFailure("request", `${m.member}: ${loadout}`, m.character);
+      return { index, id: m.member, account: m.account, character: m.character, runId: m.runId, loadout };
+    });
     for (const m of members) {
       // A loadout built for its one level (a raid's, a bracket's) drops trainer rows past a talent it does not take.
       if (m.loadout.level !== undefined) m.trainerRows = await readTrainerRows(sql, m.loadout, req.level);

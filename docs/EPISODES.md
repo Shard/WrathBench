@@ -181,9 +181,10 @@ other.
   and party or raid. The trainer's spells, read from the world DB at staging
   time, are fixed by the AzerothCore pin instead. That state entered the hash
   after the Deadmines ids were pinned, so the one state it leaves out is
-  theirs as pinned, a digest frozen in the code: any other state is hashed
-  whole, and a change to how the Deadmines party is staged takes the state
-  into its hash and fails the pin test, a split only the operator decides.
+  theirs as staged when it did, a digest frozen in the code: any other state
+  is hashed whole, and a change to how the Deadmines party is staged takes
+  the state into its hash and fails the pin test, a split only the operator
+  decides.
   Attempts staged before the stager wrote the rested login share the hash
   with those after it.
 

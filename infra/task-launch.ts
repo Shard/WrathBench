@@ -18,9 +18,11 @@ import { SCENARIOS, type Scenario } from "./fixtures/scenarios";
 
 /**
  * The staged state (`stagedState`) of the scored Deadmines groups, both ids,
- * as `stateDigest` gives it: the state their staging hash was pinned with
- * (`sha256:cbaccd62b7f6e2b1`, infra/task-episodes-fleet.test.ts) before the
- * hash read the state at all, so it is the one state the hash leaves out.
+ * as `stateDigest` gives it: their state as the stager stages it when the
+ * state entered the hash, and the one state the hash leaves out, so their
+ * staging hash stays `sha256:cbaccd62b7f6e2b1` (infra/task-episodes-fleet.test.ts).
+ * That pin predates the rested login, which the hash never saw, so attempts
+ * staged before and after it share the hash; this constant includes it.
  *
  * Why the exception, and why it is safe. The hash once covered the scenario
  * and the loadouts alone, and the scored groups' runs are stamped with that;
