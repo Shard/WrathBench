@@ -28,6 +28,7 @@ wiki/          Tooling to build the wiki bundle from a local dump (MIT); the dum
 minimap/       Local minimap extraction tooling; generated assets stay in data/ (MIT)
 collector/     Tails recorded runs into ClickHouse, the viewer's derived store (MIT)
 infra/         Compose files, Dockerfiles, fleet and smoke scripts (original WrathBench portions MIT)
+integrations/  Standalone adapters over the run export (docs/RUN-EXPORT.md), in no workspace: wandb/ (MIT)
 docs/          Documentation (MIT)
 deps/          Submodule: the pinned AzerothCore tree
 data/          Gitignored. Server data directory, wiki dump, runs, sqlite stores

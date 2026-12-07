@@ -12,7 +12,9 @@
 
 import { join } from "node:path";
 import type { SessionHandle } from "@wrathbench/inspector";
-import type { CharacterMarks } from "./dungeons";
+import type { ResultRun } from "./api-types";
+import type { TaskEpisodeId } from "../runner/src/episodes";
+import { boardDungeon, type CharacterMarks, type DungeonRun } from "./dungeons";
 import { fanoutSession, fanoutSessions, isFanoutRun, runSession } from "./runs-source";
 
 const KINDS = ["kill", "death", "resurrect", "instance"] as const;
@@ -57,4 +59,19 @@ export async function dungeonMarksOf(runsDir: string, runId: string, o: { ended:
   }
   if (o.ended) ended.set(key, marks);
   return marks;
+}
+
+/**
+ * Task-episode result rows with their characters' marks, in their episode's
+ * dungeon: what the board derives its attempts from (`attemptsOf`,
+ * `attemptOf`). The board's route and the run export (`infra/run-export.ts`)
+ * both read through this, so an exported row's attempt is the board's.
+ */
+export async function dungeonRunsOf(runsDir: string, runs: readonly (ResultRun & { episode: TaskEpisodeId })[]): Promise<DungeonRun[]> {
+  return await Promise.all(
+    runs.map(async (run) => ({
+      run,
+      characters: await dungeonMarksOf(runsDir, run.runId, { ended: run.terminationReason !== null, character: run.character, map: boardDungeon(run.episode).map }),
+    })),
+  );
 }

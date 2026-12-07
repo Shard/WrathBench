@@ -20,6 +20,7 @@ docs
 dashboard
 collector
 minimap
+integrations
 infra/chart
 # Claude Code worktrees: whole checkouts with their node_modules, sent to the
 # daemon on every server build for nothing.
