@@ -56,6 +56,7 @@ import { FANOUT_SEP, fanoutCharacters, fanoutSessionDir, fanoutSessionId, isFano
 import { listBareSessions, sessionStoreOf, type BareSession } from "../runner/src/session-store";
 import { legacy05Session } from "./legacy05-source";
 import { runDir } from "../runner/src/run-list";
+import { hasBoard } from "../runner/src/episodes";
 
 /** The session record's directory inside a run directory (`runner/src/session-record.ts`). */
 export const SESSION_DIR = "session";
@@ -72,25 +73,21 @@ export function isFanoutRun(runsDir: string, runId: string): boolean {
 }
 
 /**
- * The one episode id whose fan-out runs a public handle publishes:
- * `deadmines-solo`, one agent driving the staged party, whose table and runs
- * went public at the v1 cutover (operator delegated, 2026-11-15). By id, not
- * by agent count, so another one-agent task id is withheld until it is
- * decided on its own.
- */
-export const PUBLISHED_FANOUT_EPISODE = "deadmines-solo";
-
-/**
  * Whether a public handle withholds a run for being fan-out: every fan-out
- * run but one stamped `PUBLISHED_FANOUT_EPISODE` in its meta.json, the file
- * `isFanoutRunDir` reads. A probe's fan-out square is stamped `probing`, so
- * it stays withheld.
+ * run but one stamped, in its meta.json (the file `isFanoutRunDir` reads),
+ * with a task id that has a table on the dungeon board (`hasBoard`):
+ * `deadmines-solo`, one agent driving the staged party, whose table and runs
+ * went public at the v1 cutover (operator delegated, 2026-11-15). By the
+ * board, not by agent count, so another one-agent task id is withheld until
+ * it is given a table, the one list a public handle names task ids from. A
+ * probe's fan-out square is stamped `probing`, so it stays withheld.
  */
 export function isWithheldFanoutRun(runsDir: string, runId: string): boolean {
   if (!isFanoutRun(runsDir, runId)) return false;
   try {
     const meta = JSON.parse(readFileSync(join(runsDir, runId, "meta.json"), "utf8")) as { config?: { episode?: unknown } } | null;
-    return meta?.config?.episode !== PUBLISHED_FANOUT_EPISODE;
+    const episode = meta?.config?.episode;
+    return !(typeof episode === "string" && hasBoard(episode));
   } catch {
     return true;
   }
