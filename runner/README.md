@@ -1438,7 +1438,13 @@ was refused, `[Alfa, Bravo]` after the status, as the stack's hint lines
 do), moves that replaced one another, `wake` calls, what
 changed for the character, and the routines' last console entries (at most
 20, in at most 2,000 characters, since one log call can print an object over
-many lines). A routine row that ended more than five minutes ago, once a
+many lines). The header states the episode clock against its limit,
+`[wake 3 · slept 4m05s · time 0h36m of 4h · woke for: …]`, minutes rounded
+down, on a run whose prompt states its clock (`wakeClockLimit`: an eval, a
+task episode, a probe with an objective; never freeplay or a probe without
+one), read from `Watchdogs.elapsedMs`, the clock `episode-limit` ends the run
+on, which a resume continues from the pause's mark (`ProgramWake.useClock`,
+operator 2026-12-07). A routine row that ended more than five minutes ago, once a
 kept block or a routine tool showed it ended, is counted on one line
 (`freshRoutines`, `ROUTINE_ROW_STALE_MS`). Two lines are on the failure path
 only. For a single character:

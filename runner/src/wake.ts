@@ -102,6 +102,8 @@ import { renderRoutines, routineDetailKey, routinesInView, type ActionHintNote, 
 import { corpseHostiles, durabilityLine, PLAYER_FLAGS_GHOST, renderNotices, wornReadings, type DurabilityLevel, type SnapshotLike } from "./context";
 import type { HarnessNotice } from "./sandbox/host";
 import { damageTaken, DEATH_WINDOW_MS, type DeathCause } from "./sandbox/snippet-delta";
+import { episodeSection, probingClockSentence, steeringOf } from "./prompt";
+import type { EpisodeId } from "./episodes";
 
 /** The program loop's workspace, in the run directory: files, versions, registry and memory. */
 export const PROGRAM_DIR = "program";
@@ -542,6 +544,8 @@ export interface WakeView {
   endedShown?: ReadonlySet<string> | undefined;
   /** Worn items that crossed into low or broken since the last wake, as entries (`wornCrossings`). */
   worn?: readonly string[] | undefined;
+  /** The episode clock spent and its limit, on a run whose prompt states its clock (`wakeClockLimit`). */
+  clock?: { elapsedMs: number; limitMs: number } | undefined;
 }
 
 /** An ended run as `ProgramWake` remembers it shown: name, character and start. */
@@ -607,6 +611,36 @@ export function sleptWords(ms: number): string {
   return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`;
 }
 
+/** "0h36m", "1h05m": a clock in whole minutes, rounded down, so elapsed time is never overstated. */
+export function hmWords(ms: number): string {
+  const m = Math.max(0, Math.floor(ms / 60_000));
+  return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`;
+}
+
+/** The header's clock clause: "time 0h36m of 4h", "time 1h05m of 1h30m". */
+export function clockClause(c: { elapsedMs: number; limitMs: number }): string {
+  const limit = c.limitMs % 3_600_000 === 0 ? `${c.limitMs / 3_600_000}h` : hmWords(c.limitMs);
+  return `time ${hmWords(c.elapsedMs)} of ${limit}`;
+}
+
+/**
+ * The limit a run's wake blocks measure its clock against: the enforced
+ * episode limit (`watchdogs.episodeMs`), on a run whose prompt states a
+ * clock (an eval, a task episode, a probe with an objective; operator,
+ * 2026-12-07), else null. The test is the one `buildSystemPrompt` makes for
+ * its tier sentence, so a run is told its elapsed time exactly when it was
+ * told its total: freeplay states no clock, and a probe without an objective
+ * keeps the prompt it has always hashed under, so neither is shown one here.
+ */
+export function wakeClockLimit(config: { episode?: EpisodeId | undefined; objective?: string | undefined; directive?: string | undefined; watchdogs: { episodeMs: number | null } }): number | null {
+  const limit = config.watchdogs.episodeMs;
+  if (limit === null || limit <= 0) return null;
+  const objective = steeringOf(config);
+  const steered = objective !== undefined && objective.trim().length > 0;
+  const stated = steered && config.episode === "probing" ? probingClockSentence(limit) : episodeSection(config.episode);
+  return stated === undefined ? null : limit;
+}
+
 const owner = (o: MoveOwner): string => ("routine" in o ? `routine ${o.routine}` : "your snippet");
 const point = (p: { x: number; y: number; z: number }): string => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})`;
 const ago = (now: number, ts: number): string => `${sleptWords(now - ts)} ago`;
@@ -645,7 +679,7 @@ export function renderWake(v: WakeView): string {
       : v.fired === "stopped"
         ? "the run is ending"
         : namedReasons(v.reasons);
-  const lines: string[] = [`[wake ${v.n} · slept ${sleptWords(v.sleptMs)} · woke for: ${why}]`];
+  const lines: string[] = [`[wake ${v.n} · slept ${sleptWords(v.sleptMs)}${v.clock !== undefined ? ` · ${clockClause(v.clock)}` : ""} · woke for: ${why}]`];
 
   // Every routine as it stands, in the stack's own words, but for ends long past that the model was shown; and the stall fact.
   const fresh = freshRoutines(v.facts.routines, v.now, v.shown, v.endedShown);
@@ -1004,6 +1038,8 @@ export class ProgramWake {
   private readonly wornReported = new Map<string, Map<string, DurabilityLevel>>();
   /** Ended runs the model was shown ended, in a kept block or a routine tool's answer (`endedRunKey`). */
   private readonly endedShown = new Set<string>();
+  /** The episode clock and its limit, once the watchdogs exist (`useClock`). */
+  private clock: { elapsedMs: () => number; limitMs: number } | undefined;
   private readonly now: () => number;
   private readonly sleepFn: (ms: number) => Promise<void>;
 
@@ -1074,6 +1110,17 @@ export class ProgramWake {
   /** Where a death wake reads what killed the character: the sandbox, made after this. At fan-out it is asked per character. */
   useDeathCause(read: (character?: string) => Promise<DeathCause | null>): void {
     this.deathCause = read;
+  }
+
+  /**
+   * The clock every block states in its header against `limitMs`: the
+   * watchdogs' episode clock, made after this, which `episode-limit` ends the
+   * run on and a resume continues from the pause's mark, so it is play time
+   * and never calendar time across a pause. A run with no limit its prompt
+   * states (`wakeClockLimit`) never calls this, and its blocks say nothing.
+   */
+  useClock(elapsedMs: () => number, limitMs: number): void {
+    this.clock = { elapsedMs, limitMs };
   }
 
   /** Where a fan-out wake reads every character's worn items: the sandbox, made after this. */
@@ -1489,6 +1536,7 @@ export class ProgramWake {
         ...(this.endedShown.size > 0 ? { endedShown: this.endedShown } : {}),
         ...(crossings.length > 0 ? { worn: crossings } : {}),
         ...(condition.length > 0 ? { condition } : {}),
+        ...(this.clock !== undefined ? { clock: { elapsedMs: this.clock.elapsedMs(), limitMs: this.clock.limitMs } } : {}),
       }),
     );
     if (o.kept) {

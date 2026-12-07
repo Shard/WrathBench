@@ -340,8 +340,13 @@ character's death refused or cut short are none, and neither wake it nor are
 recorded as one (operator, 2026-11-18). What it was already shown in
 a tool result wakes no later sleep. The wake block is facts in fixed wording:
 every routine as it stands, new errors and refusals with their hints, what
-changed for the character, and the routines' last console lines, capped. A
-routine that ended more than five minutes ago, once a block the model keeps
+changed for the character, and the routines' last console lines, capped. Its
+header states the run's elapsed time against its limit (`time 0h36m of 4h`)
+wherever the prompt states that limit, so on freeplay and on a probe without
+an objective it does not: a model told only the total misjudged the time it
+had spent, noting more than twice what had passed. The clock is the one the
+episode limit ends the run on, which a resume continues, so it is time played
+and never time across a pause (operator, 2026-12-07). A routine that ended more than five minutes ago, once a block the model keeps
 or a routine tool showed it ended, is counted on one line rather than listed
 (operator, 2026-11-18). A worn item that crosses into low or broken, by the
 HUD durability line's thresholds, is reported at the next wake, once per
