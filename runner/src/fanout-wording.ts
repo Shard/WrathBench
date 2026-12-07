@@ -6,7 +6,8 @@
  *
  * A COPY of the stack's plain default (`PLAIN_FANOUT_RENDER` in
  * `@wrathbench/mcp/fanout`), owned here so a stack bump cannot move scored
- * model surface silently: `deadmines-solo` is scored on it. Its texts are
+ * model surface silently: the one-agent evals (`deadmines-solo`, `onyxia-solo`,
+ * `naxxramas-solo`) are scored on it. Its texts are
  * today's stack default, byte for byte, and `runner/test/fanout-wording.test.ts`
  * holds them to literal goldens and to the stack's own output. The freeze is
  * PENDING: whether this wording stands for the series waits on the

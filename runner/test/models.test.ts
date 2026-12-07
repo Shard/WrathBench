@@ -585,9 +585,9 @@ describe("paid and free", () => {
     expect(effectiveTier("t2", all)).toBe("t2");
     expect(effectiveTier("t3", all)).toBe("t3");
     expect(TIER_TABLE[effectiveTier("t1", all)].promotesTo).toBeNull();
-    // t2 buys the e360 and no Deadmines; t3 buys both.
-    expect(TIER_TABLE.t2.runsPerEpisode).toEqual({ e90: 3, e360: 1, deadmines: 0, "deadmines-solo": 0 });
-    expect(TIER_TABLE.t3.runsPerEpisode).toEqual({ e90: 3, e360: 1, deadmines: 3, "deadmines-solo": 3 });
+    // t2 buys the e360 and no group eval; t3 buys both, the raids among them.
+    expect(TIER_TABLE.t2.runsPerEpisode).toEqual({ e90: 3, e360: 1, deadmines: 0, "deadmines-solo": 0, "onyxia-solo": 0, "naxxramas-solo": 0 });
+    expect(TIER_TABLE.t3.runsPerEpisode).toEqual({ e90: 3, e360: 1, deadmines: 3, "deadmines-solo": 3, "onyxia-solo": 3, "naxxramas-solo": 1 });
   });
 
   test("a refused scored launch leaves the projection as it was, so an open gate re-picks it every tick; a closed one holds it and says why", () => {
@@ -1390,13 +1390,25 @@ describe("promotion and the Deadmines witness", () => {
     const l7 = at([e90, countedFact(entry, "e360", 7, { i: 2 })]);
     expect(l7).toMatchObject({ tier: "t2", earnedDeadmines: false, eligible: ["e90", "e360"] });
     expect(l7.perEpisode["deadmines-solo"]!.target).toBe(0);
+    expect(l7.perEpisode["onyxia-solo"]!.target).toBe(0);
+    expect(l7.perEpisode["naxxramas-solo"]!.target).toBe(0);
     const l8 = at([e90, countedFact(entry, "e360", 8, { i: 2 })]);
     // The e360 witness climbs a t1 the second rung (operator, 2026-11-20).
-    expect(l8).toMatchObject({ tier: "t3", earnedDeadmines: true, status: "promoted", eligible: ["e90", "e360", "deadmines-solo"] });
+    expect(l8).toMatchObject({ tier: "t3", earnedDeadmines: true, status: "promoted", eligible: ["e90", "e360", "deadmines-solo", "onyxia-solo", "naxxramas-solo"] });
     expect(l8.perEpisode["deadmines-solo"]!.target).toBe(3);
+    // The raid evals open on the same witness: three Onyxia attempts, one Naxxramas.
+    expect(l8.perEpisode["onyxia-solo"]!.target).toBe(3);
+    expect(l8.perEpisode["naxxramas-solo"]!.target).toBe(1);
     // The five-agent id still wants the entry's opt-in.
     expect(l8.perEpisode.deadmines!.target).toBe(0);
-    expect(projectModel({ ...entry, tier: "t1", deadmines: true }, [e90, countedFact(entry, "e360", 8, { i: 2 })], policy, { now: Date.UTC(2026, 10, 15, 12) }).eligible).toEqual(["e90", "e360", "deadmines-solo", "deadmines"]);
+    expect(projectModel({ ...entry, tier: "t1", deadmines: true }, [e90, countedFact(entry, "e360", 8, { i: 2 })], policy, { now: Date.UTC(2026, 10, 15, 12) }).eligible).toEqual([
+      "e90",
+      "e360",
+      "deadmines-solo",
+      "onyxia-solo",
+      "naxxramas-solo",
+      "deadmines",
+    ]);
   });
 
   test("level 8 on e90, or on an uncounted e360, is no Deadmines witness", () => {
@@ -1423,7 +1435,9 @@ describe("promotion and the Deadmines witness", () => {
     const t3 = at([countedFact(entry, "e90", 6, { i: 1 })], "t3");
     expect(t3).toMatchObject({ tier: "t3", earnedDeadmines: false, eligible: ["e90", "e360"] });
     expect(t3.perEpisode["deadmines-solo"]!.target).toBe(0);
-    expect(at([countedFact(entry, "e90", 6, { i: 1 }), countedFact(entry, "e360", 8, { i: 2 })], "t3").eligible).toEqual(["e90", "e360", "deadmines-solo"]);
+    expect(t3.perEpisode["onyxia-solo"]!.target).toBe(0);
+    expect(t3.perEpisode["naxxramas-solo"]!.target).toBe(0);
+    expect(at([countedFact(entry, "e90", 6, { i: 1 }), countedFact(entry, "e360", 8, { i: 2 })], "t3").eligible).toEqual(["e90", "e360", "deadmines-solo", "onyxia-solo", "naxxramas-solo"]);
     const trial = at([countedFact(entry, "e90", 6, { i: 1 }), countedFact(entry, "e360", 8, { i: 2 })], "t0");
     expect(trial).toMatchObject({ tier: "t0", earnedPromotion: true, earnedDeadmines: true, eligible: ["e90"] });
   });
@@ -1439,9 +1453,13 @@ describe("promotion and the Deadmines witness", () => {
   test("the verdict says what the Deadmines evals wait on, and stops once they are open", () => {
     const e90 = countedFact(entry, "e90", 5, { i: 1 });
     const waiting = at([e90, countedFact(entry, "e360", 7, { i: 2 })]);
-    expect(schedulability(waiting, new Set(), policy).why).toContain("not yet on deadmines-solo: the Deadmines evals are t3's: a t1 climbs to t3 on level 8 in a counted e360");
+    expect(schedulability(waiting, new Set(), policy).why).toContain(
+      "not yet on deadmines-solo, onyxia-solo, naxxramas-solo: the group evals are t3's: a t1 climbs to t3 on level 8 in a counted e360",
+    );
     // A declared t3 waits on the same witness; a declared t2 is a pin and waits on nothing.
-    expect(schedulability(at([e90, countedFact(entry, "e360", 7, { i: 2 })], "t3"), new Set(), policy).why).toContain("not yet on deadmines-solo: the Deadmines evals open on level 8 in a counted e360");
+    expect(schedulability(at([e90, countedFact(entry, "e360", 7, { i: 2 })], "t3"), new Set(), policy).why).toContain(
+      "not yet on deadmines-solo, onyxia-solo, naxxramas-solo: the group evals open on level 8 in a counted e360",
+    );
     expect(schedulability(at([e90, countedFact(entry, "e360", 7, { i: 2 })], "t2"), new Set(), policy).why).not.toContain("deadmines");
     const open = at([e90, countedFact(entry, "e360", 8, { i: 2 })]);
     expect(schedulability(open, new Set(), policy).why).not.toContain("not yet on deadmines-solo");

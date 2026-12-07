@@ -12,6 +12,7 @@
     "z": 53.43,
     "radius": 16
   },
+  "portal": { "x": -4769, "y": -3752, "z": 54 },
   "exit": { "trigger": 1064, "x": 29.24, "y": -22.18, "z": 10.53 },
   "level": 80,
   "staged": "dustwallow-lair",

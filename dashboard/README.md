@@ -161,7 +161,8 @@ re-rooted on its first one there and without the rungs counted from a
 character's start.
 
 The Deadmines eval is a tab of the ladder page, labelled "deadmines"
-(`?episode=deadmines-solo`), not a tier: its runs are read on the dungeon
+(`?episode=deadmines-solo`), and each raid eval one beside it ("onyxia",
+"naxxramas"), not a tier: their runs are read on the dungeon
 board (`/api/dungeons`, derived in `viewer/dungeons.ts`), and
 `/api/ladder` refuses the id. The tab shows the id's table as the viewer
 ordered it, under the shell's series, and above it the scatter's idiom for an
@@ -177,7 +178,10 @@ named as the board serves them (`DungeonBoardView.bosses`, from the dungeon
 registry, `runner/dungeons/`) so the page keeps no list of its own,
 and an attempt is cleared when it killed all seven and ended on VanCleef's
 kill; Cookie, off the route, is an optional extra with a column of its own
-that orders nothing (operator, 2026-11-20). None of the tier's other controls is shown: a board
+that orders nothing (operator, 2026-11-20). The raid tabs count their own
+routes (Onyxia's one, Naxxramas's fifteen) and have no optional column; on
+Onyxia's, whose attempts that did not kill her are ordered by the lowest
+health they brought her to, the bosses cell's tooltip names it. None of the tier's other controls is shown: a board
 row is one attempt, not a mean over an entry's runs, so the filters and the
 Pareto toggle have nothing to narrow, and the chart already names its fronts.
 Both builds show it. The five-agent

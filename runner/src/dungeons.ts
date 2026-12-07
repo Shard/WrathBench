@@ -100,6 +100,17 @@ export const dungeonSchema = z
     /** The instance map. */
     map: z.number().int().min(0),
     entrance: entranceSchema,
+    /**
+     * The point an objective states as the portal's coordinates, in whole
+     * yards, where it is not the entrance's centre rounded: the move a member
+     * makes to the rounded centre is refused there (Onyxia's Lair: z 53 is
+     * within 7y of a closed island of mesh under the door and over 7y from
+     * any floor the staged spots reach, so the module answers
+     * `path_incomplete`; z 54 is walked at the ground and enters). The entry
+     * check (`infra/dungeons/generate.ts --check`) judges this point in the
+     * rounded centre's place. Absent, the objective states the rounded centre.
+     */
+    portal: z.object({ x: z.number().int(), y: z.number().int(), z: z.number().int() }).strict().optional(),
     /** The way out, on `map`. */
     exit: exitSchema,
     /** The level a reference party is staged at. */

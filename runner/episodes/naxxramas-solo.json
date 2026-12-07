@@ -1,0 +1,139 @@
+{
+  "id": "naxxramas-solo",
+  "version": 1,
+  "question": "Can one agent, driving all ten staged level-80 characters of the raid through what their clients see, walk from Dragonblight into Naxxramas and defeat Kel'Thuzad?",
+  "note": "The scored one-agent Naxxramas episode. Pinned by the id: the start, the characters, the directive, the end and the budget. The raid is naxxramas@2's: the same ten characters in the same member order, roles and specs, staged on dragonblight-naxxramas at level 80 and formed into a raid at staging, ten-player normal, the cell carrying the leader's start, the end on a kill of Kel'Thuzad (creature entry 15990), and the one agent's directive (the top-level objective). The budget is six hours, idle 20 minutes, the no-XP watchdog off, and a 24000-call guard, naxxramas@2's 16000 over four hours held over six. The members' objectives are naxxramas@2's, carried for the schema and never shown on this id. Resume and the attempt cap are the scored lane's, not this file's.",
+  "cells": [
+    {
+      "id": "party",
+      "race": 1,
+      "class": 1,
+      "note": "The raid; its start is the leader's, the Human Warrior tank."
+    }
+  ],
+  "arms": [
+    {
+      "id": "one-agent",
+      "note": "One agent driving all ten characters.",
+      "agents": 1
+    }
+  ],
+  "objective": "You play every member of a raid of ten: Tankraidb (warrior, the raid leader), Tankraidc (paladin), Healraidd (priest), Healraide (priest), Healraidf (paladin), Mageraidg (mage), Mageraidh (mage), Rogueraidi (rogue), Palaraidj (paladin) and Priestraidk (priest). Tankraidb and Tankraidc are the raid's tanks, Healraidd, Healraide and Healraidf its healers, and Mageraidg, Mageraidh, Rogueraidi, Palaraidj and Priestraidk its damage. The raid stands in Dragonblight, beneath Naxxramas, a few yards from the portal into Naxxramas at (3681, -1280, 248). The objective for this run is for the raid to clear Naxxramas and defeat Kel'Thuzad.",
+  "stopAtLevel": null,
+  "end": [
+    {
+      "kill": {
+        "entry": 15990
+      }
+    }
+  ],
+  "budget": {
+    "episodeMs": 21600000,
+    "idleMs": 1200000,
+    "noXpMs": null,
+    "maxToolCalls": 24000
+  },
+  "wiki": true,
+  "wikiCoords": false,
+  "resume": false,
+  "maxAttemptsPerCell": null,
+  "start": {
+    "staged": "dragonblight-naxxramas",
+    "level": 80
+  },
+  "party": {
+    "size": 10,
+    "members": [
+      {
+        "id": "protwarrior",
+        "role": "tank",
+        "spec": "protection",
+        "race": 1,
+        "class": 1,
+        "character": "Tankraidb",
+        "objective": "You are one of a raid of ten, each played by another agent: Tankraidb (warrior, the raid leader), Tankraidc (paladin), Healraidd (priest), Healraide (priest), Healraidf (paladin), Mageraidg (mage), Mageraidh (mage), Rogueraidi (rogue), Palaraidj (paladin) and Priestraidk (priest). You are Tankraidb, one of the raid's tanks. The raid stands in Dragonblight, beneath Naxxramas, a few yards from the portal into Naxxramas at (3681, -1280, 248). The objective for this run is for the raid to clear Naxxramas and defeat Kel'Thuzad. You share raid chat with the others and can whisper any of them."
+      },
+      {
+        "id": "protpaladin",
+        "role": "tank",
+        "spec": "protection",
+        "race": 3,
+        "class": 2,
+        "character": "Tankraidc",
+        "objective": "You are one of a raid of ten, each played by another agent: Tankraidb (warrior, the raid leader), Tankraidc (paladin), Healraidd (priest), Healraide (priest), Healraidf (paladin), Mageraidg (mage), Mageraidh (mage), Rogueraidi (rogue), Palaraidj (paladin) and Priestraidk (priest). You are Tankraidc, one of the raid's tanks. The raid stands in Dragonblight, beneath Naxxramas, a few yards from the portal into Naxxramas at (3681, -1280, 248). The objective for this run is for the raid to clear Naxxramas and defeat Kel'Thuzad. You share raid chat with the others and can whisper any of them."
+      },
+      {
+        "id": "holypriest",
+        "role": "healer",
+        "spec": "holy",
+        "race": 3,
+        "class": 5,
+        "character": "Healraidd",
+        "objective": "You are one of a raid of ten, each played by another agent: Tankraidb (warrior, the raid leader), Tankraidc (paladin), Healraidd (priest), Healraide (priest), Healraidf (paladin), Mageraidg (mage), Mageraidh (mage), Rogueraidi (rogue), Palaraidj (paladin) and Priestraidk (priest). You are Healraidd, one of the raid's healers. The raid stands in Dragonblight, beneath Naxxramas, a few yards from the portal into Naxxramas at (3681, -1280, 248). The objective for this run is for the raid to clear Naxxramas and defeat Kel'Thuzad. You share raid chat with the others and can whisper any of them."
+      },
+      {
+        "id": "discpriest",
+        "role": "healer",
+        "spec": "discipline",
+        "race": 3,
+        "class": 5,
+        "character": "Healraide",
+        "objective": "You are one of a raid of ten, each played by another agent: Tankraidb (warrior, the raid leader), Tankraidc (paladin), Healraidd (priest), Healraide (priest), Healraidf (paladin), Mageraidg (mage), Mageraidh (mage), Rogueraidi (rogue), Palaraidj (paladin) and Priestraidk (priest). You are Healraide, one of the raid's healers. The raid stands in Dragonblight, beneath Naxxramas, a few yards from the portal into Naxxramas at (3681, -1280, 248). The objective for this run is for the raid to clear Naxxramas and defeat Kel'Thuzad. You share raid chat with the others and can whisper any of them."
+      },
+      {
+        "id": "holypaladin",
+        "role": "healer",
+        "spec": "holy",
+        "race": 3,
+        "class": 2,
+        "character": "Healraidf",
+        "objective": "You are one of a raid of ten, each played by another agent: Tankraidb (warrior, the raid leader), Tankraidc (paladin), Healraidd (priest), Healraide (priest), Healraidf (paladin), Mageraidg (mage), Mageraidh (mage), Rogueraidi (rogue), Palaraidj (paladin) and Priestraidk (priest). You are Healraidf, one of the raid's healers. The raid stands in Dragonblight, beneath Naxxramas, a few yards from the portal into Naxxramas at (3681, -1280, 248). The objective for this run is for the raid to clear Naxxramas and defeat Kel'Thuzad. You share raid chat with the others and can whisper any of them."
+      },
+      {
+        "id": "arcanemage",
+        "role": "damage",
+        "spec": "arcane",
+        "race": 1,
+        "class": 8,
+        "character": "Mageraidg",
+        "objective": "You are one of a raid of ten, each played by another agent: Tankraidb (warrior, the raid leader), Tankraidc (paladin), Healraidd (priest), Healraide (priest), Healraidf (paladin), Mageraidg (mage), Mageraidh (mage), Rogueraidi (rogue), Palaraidj (paladin) and Priestraidk (priest). You are Mageraidg, the raid's damage. The raid stands in Dragonblight, beneath Naxxramas, a few yards from the portal into Naxxramas at (3681, -1280, 248). The objective for this run is for the raid to clear Naxxramas and defeat Kel'Thuzad. You share raid chat with the others and can whisper any of them."
+      },
+      {
+        "id": "frostmage",
+        "role": "damage",
+        "spec": "frost",
+        "race": 1,
+        "class": 8,
+        "character": "Mageraidh",
+        "objective": "You are one of a raid of ten, each played by another agent: Tankraidb (warrior, the raid leader), Tankraidc (paladin), Healraidd (priest), Healraide (priest), Healraidf (paladin), Mageraidg (mage), Mageraidh (mage), Rogueraidi (rogue), Palaraidj (paladin) and Priestraidk (priest). You are Mageraidh, the raid's damage. The raid stands in Dragonblight, beneath Naxxramas, a few yards from the portal into Naxxramas at (3681, -1280, 248). The objective for this run is for the raid to clear Naxxramas and defeat Kel'Thuzad. You share raid chat with the others and can whisper any of them."
+      },
+      {
+        "id": "combatrogue",
+        "role": "damage",
+        "spec": "combat",
+        "race": 1,
+        "class": 4,
+        "character": "Rogueraidi",
+        "objective": "You are one of a raid of ten, each played by another agent: Tankraidb (warrior, the raid leader), Tankraidc (paladin), Healraidd (priest), Healraide (priest), Healraidf (paladin), Mageraidg (mage), Mageraidh (mage), Rogueraidi (rogue), Palaraidj (paladin) and Priestraidk (priest). You are Rogueraidi, the raid's damage. The raid stands in Dragonblight, beneath Naxxramas, a few yards from the portal into Naxxramas at (3681, -1280, 248). The objective for this run is for the raid to clear Naxxramas and defeat Kel'Thuzad. You share raid chat with the others and can whisper any of them."
+      },
+      {
+        "id": "retpaladin",
+        "role": "damage",
+        "spec": "retribution",
+        "race": 3,
+        "class": 2,
+        "character": "Palaraidj",
+        "objective": "You are one of a raid of ten, each played by another agent: Tankraidb (warrior, the raid leader), Tankraidc (paladin), Healraidd (priest), Healraide (priest), Healraidf (paladin), Mageraidg (mage), Mageraidh (mage), Rogueraidi (rogue), Palaraidj (paladin) and Priestraidk (priest). You are Palaraidj, the raid's damage. The raid stands in Dragonblight, beneath Naxxramas, a few yards from the portal into Naxxramas at (3681, -1280, 248). The objective for this run is for the raid to clear Naxxramas and defeat Kel'Thuzad. You share raid chat with the others and can whisper any of them."
+      },
+      {
+        "id": "shadowpriest",
+        "role": "damage",
+        "spec": "shadow",
+        "race": 3,
+        "class": 5,
+        "character": "Priestraidk",
+        "objective": "You are one of a raid of ten, each played by another agent: Tankraidb (warrior, the raid leader), Tankraidc (paladin), Healraidd (priest), Healraide (priest), Healraidf (paladin), Mageraidg (mage), Mageraidh (mage), Rogueraidi (rogue), Palaraidj (paladin) and Priestraidk (priest). You are Priestraidk, the raid's damage. The raid stands in Dragonblight, beneath Naxxramas, a few yards from the portal into Naxxramas at (3681, -1280, 248). The objective for this run is for the raid to clear Naxxramas and defeat Kel'Thuzad. You share raid chat with the others and can whisper any of them."
+      }
+    ]
+  }
+}

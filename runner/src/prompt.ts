@@ -424,9 +424,12 @@ export function episodeSection(episode: EpisodeId | undefined): string | undefin
       return undefined;
     case "deadmines":
     case "deadmines-solo":
+    case "onyxia-solo":
+    case "naxxramas-solo":
       // A task episode states its clock in the words a probe with an objective
-      // does, so its prompt is byte for byte the one its rehearsal ran on
-      // (deadmines@5's one-agent arm, @4's members).
+      // does, so its prompt is the one its rehearsal ran on (deadmines@5's
+      // one-agent arm, @4's members; onyxia@2's and naxxramas@2's one-agent
+      // arm, but for the raids' own clocks).
       return probingClockSentence(EPISODES[episode].minutes * 60_000);
   }
 }

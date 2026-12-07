@@ -571,7 +571,8 @@ The images (`infra/docker/`) and two ways to run them. The Helm chart (`infra/ch
 The core is stock AzerothCore, pinned by commit — no playerbots fork, so there
 is one dependency tree. A party's members are agents too: five loops of one
 model, a character each (`docs/proposals/GROUP-PLAY.md`), or on
-`deadmines-solo` one agent driving all five (fan-out), never server-side bots.
+`deadmines-solo` one agent driving all five (fan-out), and on the raid evals
+one agent driving ten, never server-side bots.
 
 The worldserver image (`infra/docker/server.Dockerfile`) is a close adaptation of upstream AzerothCore's own multi-stage Dockerfile with the build context at our repo root: it copies the pinned submodule plus `wrath-mcp/module/` as `modules/mod-wrathbench` and keeps upstream's stage names, base image, toolchain, runtime user and filesystem layout, so upstream docker fixes diff cleanly against ours at each submodule bump. Two departures: `-DWITHOUT_GIT=1`, because a submodule checkout has no usable `.git` (version strings read `unknown`; the submodule pointer and `infra/PINS.md` are the pin), and a 10G ccache mount, because upstream's 1G thrashes on a full core build and module iteration is the hot path. RelWithDebInfo is kept because symbols matter when the module crashes the worldserver. A `db-import` target is built alongside because upstream's boot flow expects it.
 
@@ -819,7 +820,8 @@ A scored level episode starts a freshly created level-1 character of the race an
   resume tells the model, null (`runner/src/run-reader.ts`). Where a reader
   needs one figure, the listing's level and the scheduler's best level, it
   takes the lead: the character with the highest level, its xp beside it.
-  The public site publishes no fan-out run but a `deadmines-solo` attempt,
+  The public site publishes no fan-out run but an attempt of a one-agent
+  eval with a board (`deadmines-solo`, `onyxia-solo`, `naxxramas-solo`),
   and that one without its characters' sessions (docs/PUBLIC-DASHBOARD.md,
   "Runs that are never published"). A run has one layout or the other,
   never both.

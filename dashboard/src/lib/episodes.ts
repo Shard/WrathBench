@@ -46,18 +46,21 @@ export function episodeParam(raw: string | string[] | undefined, fallback: Episo
 }
 
 /**
- * The dungeon board's ids, offered as tabs beside the ladder's: the one
- * Deadmines eval, one agent driving the party. The five-agent `deadmines`
- * runs only as a probe campaign for now and has no tab (operator,
- * 2026-11-15); it joins here when it becomes an eval.
+ * The dungeon board's ids, offered as tabs beside the ladder's: the one-agent
+ * evals, one agent driving the party or the raid (the Deadmines, Onyxia's
+ * Lair, Naxxramas). The five-agent `deadmines` runs only as a probe campaign
+ * for now and has no tab (operator, 2026-11-15); it joins here when it
+ * becomes an eval.
  */
-export const DUNGEON_CHOICES = ["deadmines-solo"] as const satisfies readonly EpisodeIdView[];
+export const DUNGEON_CHOICES = ["deadmines-solo", "onyxia-solo", "naxxramas-solo"] as const satisfies readonly EpisodeIdView[];
 
 export type DungeonChoice = (typeof DUNGEON_CHOICES)[number];
 
 /** Each dungeon tab's label, a row per board id. */
 const DUNGEON_LABELS: Record<DungeonChoice, string> = {
   "deadmines-solo": "deadmines",
+  "onyxia-solo": "onyxia",
+  "naxxramas-solo": "naxxramas",
 };
 
 /** A dungeon tab's label: "deadmines" for `deadmines-solo`. */

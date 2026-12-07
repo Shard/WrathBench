@@ -61,21 +61,64 @@ function refused(argv: string[]): string {
   throw new Error(`launch was accepted: ${argv.join(" ")}`);
 }
 
+const DEADMINES_IDS = ["deadmines-solo", "deadmines"] as const;
+/**
+ * Each raid eval and its probe. `door` is where the eval's directive differs
+ * from the probe's, the only place (operator, 2026-12-07): Onyxia's portal
+ * stated at z 54 where onyxia@2 states 53, which the module refuses
+ * (`portal`, runner/dungeons/onyxias-lair.json).
+ */
+const RAIDS = [
+  { id: "onyxia-solo", probe: "onyxia@2.json", minutes: 180, toolCalls: 16_000, clock: "This run lasts three hours.", door: ["(-4769, -3752, 53)", "(-4769, -3752, 54)"] },
+  { id: "naxxramas-solo", probe: "naxxramas@2.json", minutes: 360, toolCalls: 24_000, clock: "This run lasts six hours.", door: null },
+] as const;
+const probeOf = (file: string) => campaignDefinitionSchema.parse(JSON.parse(readFileSync(join(ROOT, file), "utf8"))) as CampaignDefinition;
+/** The probe's directive as the eval states it: byte for byte, but for the door's coordinates where the eval restates them. */
+const directiveOf = (r: (typeof RAIDS)[number]): string => {
+  const text = probeOf(r.probe).objective!;
+  if (r.door === null) return text;
+  expect(text.split(r.door[0]).length).toBe(2);
+  return text.replace(r.door[0], r.door[1]);
+};
+
 describe("the pinned definitions", () => {
   test("each holds together with its row in the episode table", () => {
+    expect([...TASK_EPISODE_IDS].sort()).toEqual([...DEADMINES_IDS, ...RAIDS.map((r) => r.id)].sort());
     for (const id of TASK_EPISODE_IDS) {
       expect(taskDefinitionProblem(id)).toBeNull();
       expect(taskDefinition(id).id).toBe(id);
       expect(isScoredEpisode(id)).toBe(true);
       expect(isLevelEpisode(id)).toBe(false);
-      expect(EPISODES[id]).toMatchObject({ minutes: 240, idleMinutes: 20, noXpMinutes: null, toolCalls: 8000, objectiveAllowed: false, scored: true });
+      expect(EPISODES[id]).toMatchObject({ idleMinutes: 20, noXpMinutes: null, objectiveAllowed: false, scored: true });
     }
+    for (const id of DEADMINES_IDS) expect(EPISODES[id]).toMatchObject({ minutes: 240, toolCalls: 8000 });
+    for (const r of RAIDS) expect(EPISODES[r.id]).toMatchObject({ minutes: r.minutes, toolCalls: r.toolCalls, task: { agents: 1, characters: 10 } });
     expect(EPISODES.deadmines.task).toEqual({ agents: 5, characters: 1 });
     expect(EPISODES["deadmines-solo"].task).toEqual({ agents: 1, characters: 5 });
   });
 
+  test("a raid's party, start, end and directive are its probe's byte for byte, Onyxia's door apart; only the clock, the guard and the attempt cap are the eval's", () => {
+    for (const r of RAIDS) {
+      const probe = probeOf(r.probe);
+      const def = taskDefinition(r.id);
+      expect(def.party).toEqual(probe.party!);
+      expect(def.start).toEqual(probe.start!);
+      expect(def.end).toEqual(probe.end);
+      expect(def.cells).toEqual(probe.cells);
+      expect(def.objective).toBe(directiveOf(r));
+      expect(def.wiki).toBe(probe.wiki);
+      expect(def.wikiCoords).toBe(probe.wikiCoords);
+      expect(def.resume).toBe(false);
+      expect(def.maxAttemptsPerCell).toBeNull();
+      expect(def.arms).toEqual([{ id: "one-agent", note: "One agent driving all ten characters.", agents: 1 }]);
+      expect(def.budget).toEqual({ ...probe.budget, episodeMs: r.minutes * 60_000, maxToolCalls: r.toolCalls });
+      // The probe's operator notes do not carry over: no word of what the route does not count.
+      expect(def.note).not.toContain("nothing on the route counts it");
+    }
+  });
+
   test("the party, start and end are the rehearsals', and the directives their texts byte for byte", () => {
-    for (const id of TASK_EPISODE_IDS) {
+    for (const id of DEADMINES_IDS) {
       const def = taskDefinition(id);
       expect(def.party).toEqual(v4.party!);
       expect(def.party).toEqual(v5.party!);
@@ -121,6 +164,20 @@ describe("the prompt", () => {
       }
     }
     expect(buildSystemPrompt(v5.objective!, "deadmines-solo")).toContain("This run lasts four hours.");
+  });
+
+  test("a raid run renders its probe's prompt at the eval's own clock, on every harness and loop", () => {
+    for (const r of RAIDS) {
+      const clock = r.minutes * 60_000;
+      for (const harness of ["wrathbench", "claude-code", "codex"] as const) {
+        for (const program of [undefined, programPromptOf({ loop: "program", yield: true })]) {
+          expect(buildSystemPrompt(taskDefinition(r.id).objective!, r.id, harness, true, clock, program)).toBe(
+            buildSystemPrompt(directiveOf(r), "probing", harness, true, clock, program),
+          );
+        }
+      }
+      expect(buildSystemPrompt(taskDefinition(r.id).objective!, r.id)).toContain(r.clock);
+    }
   });
 
   test("the directive steers the prompt and is no objective: the run stays scored", () => {
@@ -199,10 +256,20 @@ describe("what a task episode's config must be", () => {
     expect(taskEpisodeRefusal({ episode: "deadmines-solo", directive: "d", fanout, party })).toBe(
       "--episode deadmines-solo is one agent driving the party; a party member is --episode deadmines",
     );
-    expect(taskEpisodeRefusal({ episode: "deadmines", directive: "d", fanout })).toBe("--episode deadmines is 5 agents of one character each; fan-out is --episode deadmines-solo");
-    expect(() => loadRunConfig({ ...base, episode: "deadmines", directive: "d", fanout })).toThrow(
-      "fan-out (--max-characters above 1) is a probe's, a freeplay run's or --episode deadmines-solo's; --episode deadmines is five agents of one character each",
+    expect(taskEpisodeRefusal({ episode: "deadmines", directive: "d", fanout })).toBe(
+      "--episode deadmines is 5 agents of one character each; fan-out is --episode deadmines-solo, --episode onyxia-solo or --episode naxxramas-solo",
     );
+    expect(() => loadRunConfig({ ...base, episode: "deadmines", directive: "d", fanout })).toThrow(
+      "fan-out (--max-characters above 1) is a probe's, a freeplay run's, --episode deadmines-solo's, --episode onyxia-solo's or --episode naxxramas-solo's; --episode deadmines is five agents of one character each",
+    );
+  });
+
+  test("a raid id is one agent driving ten characters", () => {
+    const ten = { characters: 10, accounts: Array.from({ length: 10 }, (_, i) => `EVAL${String(i + 1).padStart(2, "0")}`) };
+    for (const episode of ["onyxia-solo", "naxxramas-solo"] as const) {
+      expect(taskEpisodeRefusal({ episode, directive: "d", fanout: ten })).toBeNull();
+      expect(taskEpisodeRefusal({ episode, directive: "d", fanout })).toContain("grants 5");
+    }
   });
 });
 
@@ -221,7 +288,7 @@ describe("the public projection of the task episodes", () => {
     const episodes = projectEpisodes({ episodes: ["e90", "deadmines-solo", "deadmines"].map(tier), untiered: 0, now: 1 } as unknown as Parameters<typeof projectEpisodes>[0]);
     expect(episodes.episodes.map((e) => e.id)).toEqual(["e90", "deadmines-solo"]);
     // What a t3 model's Deadmines eval waits on is as public as the eval (operator, 2026-11-15).
-    const wait = "; not yet on deadmines-solo: the Deadmines evals open on level 8 in a counted e360, on a tier that buys them";
+    const wait = "; not yet on deadmines-solo: the group evals open on level 8 in a counted e360, on a tier that buys them";
     const stats = { counted: 1, attempts: 1, extras: 0, target: 3, bestLevel: null };
     const row = (why: string) => ({
       name: "m", model: "m", effort: null, platform: null, harness: "wrathbench", billing: "metered", declaredTier: "t3", tier: "t3",

@@ -501,6 +501,16 @@ its call ceiling makes the attempt not cleared, since the model stopped; a
 provider's refusal is one rung of the cooling ladder per attempt, however
 many members met it.
 
+**The raid evals are two more one-agent task ids, never pooled** (operator,
+2026-12-07). `onyxia-solo` and `naxxramas-solo` are one agent driving a staged
+level-80 raid of ten, each its probe's raid (onyxia@2, naxxramas@2) with the
+probe's directive (Onyxia's door stated a yard higher, z 54 for 53, a point
+the module's move enters from every staged spot), pinned by the id, on a
+three-hour and a six-hour clock.
+Each is its own comparability group, never ranked against the other, the
+Deadmines ids or the level episodes, and each ends cleared only on its end
+boss's kill with every encounter on its route done.
+
 **Every scored attempt plays on a world of its own; freeplay shares one**
 (operator, 2026-11-14). An `e90` or `e360` attempt, a probe and a party each
 play on a short-lived world made for the attempt, a worldserver over a
@@ -550,15 +560,16 @@ like a request that got no answer at all, it pauses the run
 roster entry, denominated in runs, and the only thing that sets a run count.
 Each promotion step is its own tier (operator, 2026-11-20): `t0` trial (one
 `e90`, held), `t1` standard (three), `t2` long (three plus one `e360`), `t3`
-Deadmines (`t2`'s runs and three `deadmines-solo` attempts). The five-agent
+group (`t2`'s runs, three `deadmines-solo` attempts, three `onyxia-solo`
+attempts and one `naxxramas-solo` attempt; operator, 2026-12-07). The five-agent
 `deadmines` runs only where the roster entry opts in as well, because it needs
 five sessions on one credential at once, which is a fact about the lane and not
 the model (operator, 2026-11-14). Promotion is a threshold applied to every
 model alike, never a judgement: one counted `e90` reaching level 5 climbs `t1`
 to `t2`, and one counted `e360` reaching level 8 climbs it on to `t3`. That
-same witness is the door to the Deadmines evals: the attempts `t3` buys are
+same witness is the door to every task eval: the attempts `t3` buys are
 spent only once a counted `e360` reaches level 8, and no tier stands in for
-that (operator, 2026-11-15). Only a declared `t1` climbs. A declared `t0`
+that (operator, 2026-11-15; the raids, operator, 2026-12-07). Only a declared `t1` climbs. A declared `t0`
 holds the ladder, and a declared `t2` or `t3` is the operator's pin and stays
 where it was put, so a `t2` entry runs its `e360` and never the Deadmines evals
 (operator, 2026-11-20). The model is told none of this. Billing buys no runs and
@@ -662,6 +673,17 @@ from these evals: a staged dungeon is a different measurement from the climb
 (operator, 2026-11-15). More agents in the freeplay world come after v1; until
 the recording can tell a party of agents killing a dungeon's final boss inside
 its instance, the rung reads "not instrumented".
+
+**The raid evals** (operator, 2026-12-07). Each is shown as the Deadmines
+eval is, on a ladder tab of its own with a chart, a row per model condition on
+its best attempt with "k of n cleared". Naxxramas orders as the Deadmines does:
+cleared rows first by time to clear, the rest by encounters done of its
+fifteen, then time to the last; the Four Horsemen are one encounter, done when
+all four die with no reset between. Onyxia's route is one boss, so its rows
+that did not kill her are ordered by the lowest health any member's client
+read her at across the attempt's pulls, lower first; that reading orders no
+other board. Deaths and wipes are shown and never order a row. No milestone
+rung reads either.
 
 **The character is the universal unit, and a scored run is a character of one
 attempt** (2026-09-16). Every run belongs to a character, so the scored case is

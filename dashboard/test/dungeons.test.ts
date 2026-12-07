@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { DungeonAttemptView, DungeonBossView, DungeonRowView } from "../src/api/client";
-import { boardRoute, bossesText, bossesTitle, dungeonPoints, dungeonViewParam } from "../src/lib/dungeons";
+import { BOARD_TEXT, boardRoute, bossesText, bossesTitle, dungeonPoints, dungeonViewParam } from "../src/lib/dungeons";
 
 /** The Deadmines board's bosses as the viewer serves them, invented names. */
 const BOSSES: DungeonBossView[] = [
@@ -89,6 +89,23 @@ describe("Cookie (operator, 2026-11-20)", () => {
     expect(ROUTE.names.has(645)).toBe(false);
     expect(bossesText(attempt({ bosses: [644, 643, 642, 1763, 646, 647, 639], cookie: true }), ROUTE)).toBe("7/7");
     expect(bossesTitle(attempt({ bosses: [644, 642] }), ROUTE)).toBe("Boss 1, Boss 3");
+  });
+});
+
+describe("the raid boards", () => {
+  test("Onyxia's bosses tooltip says the lowest health she was brought to, which its order reads; the Deadmines' never does", () => {
+    const ony = boardRoute({ bosses: [{ entry: 10184, name: "Onyxia" }] });
+    const short = attempt({ bosses: [], stoppedOn: { entry: 10184, lowestPct: 23.4 } });
+    expect(BOARD_TEXT["onyxia-solo"].lowestHealth).toBe(true);
+    expect(bossesText(short, ony)).toBe("0/1");
+    expect(bossesTitle(short, ony, true)).toBe("no boss killed; Onyxia at 23% at the lowest");
+    expect(bossesTitle(attempt({ bosses: [], stoppedOn: { entry: 10184, lowestPct: null } }), ony, true)).toBe("no boss killed");
+    expect(bossesTitle(short, ony)).toBe("no boss killed");
+    expect(BOARD_TEXT["deadmines-solo"].lowestHealth).toBeUndefined();
+    expect(BOARD_TEXT["naxxramas-solo"].lowestHealth).toBeUndefined();
+    // Neither raid has a boss off its route, so neither has the optional column.
+    expect(BOARD_TEXT["onyxia-solo"].optional).toBeUndefined();
+    expect(BOARD_TEXT["naxxramas-solo"].optional).toBeUndefined();
   });
 });
 

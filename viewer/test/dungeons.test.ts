@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_POLICY, projectModel } from "../../runner/src/models";
 import type { RunFact } from "../../runner/src/run-fact";
-import { attemptOf, boardDungeon, boardOf, compareAttempts, costOf, wipesOf, type CharacterMarks, type DungeonRun } from "../dungeons";
+import { attemptOf, attemptOrder, boardDungeon, boardOf, compareAttempts, costOf, RANKS_BY_LOWEST_HEALTH, wipesOf, type CharacterMarks, type DungeonRun } from "../dungeons";
 import { dungeonById, routeOf, type Dungeon } from "../../runner/src/dungeons";
 import { projectDungeons } from "../public-projection";
 import type { CostFigure, ResultRun } from "../api-types";
@@ -241,6 +241,53 @@ describe("the boss an attempt stopped on", () => {
     expect([low.bosses, low.lastBossMs]).toEqual([high.bosses, high.lastBossMs]);
     expect(compareAttempts(low, high)).toBe(0);
     expect(compareAttempts(high, low)).toBe(0);
+    // Nor on the Deadmines board's own order, nor on Naxxramas's: only Onyxia's reads it.
+    expect(attemptOrder("deadmines-solo")).toBe(compareAttempts);
+    expect(attemptOrder("naxxramas-solo")).toBe(compareAttempts);
+    expect(RANKS_BY_LOWEST_HEALTH).toEqual(["onyxia-solo"]);
+  });
+
+  test("ranks Onyxia's board: the kills by time to kill, then the rest by the lowest health she was brought to", () => {
+    const raid = (id: string, model: string, reason: string, fight: FightTrack, kills: CharacterMarks["kills"] = []) =>
+      solo(id, reason, [marks("x", { fight, kills })], { episode: "onyxia-solo", model, endedAt: T0 + 180 * MIN });
+    const runs = [
+      raid("unread", "m-unread", "episode-limit", pulls([null])),
+      raid("high", "m-high", "episode-limit", pulls([84, 61])),
+      raid("low", "m-low", "episode-limit", pulls([84, 23, 60])),
+      raid("slow", "m-slow", "kill-target", pulls([70, 0], 45), [kill(10184, 45)]),
+      raid("fast", "m-fast", "kill-target", pulls([0], 12), [kill(10184, 12)]),
+    ];
+    const board = boardOf("onyxia-solo", runs);
+    expect(board.bosses).toEqual([{ entry: 10184, name: "Onyxia" }]);
+    expect(board.rows.map((r) => [r.best.runIds[0], r.best.cleared, r.best.stoppedOn?.lowestPct ?? null])).toEqual([
+      ["fast", true, null],
+      ["slow", true, null],
+      ["low", false, 23],
+      ["high", false, 61],
+      ["unread", false, null],
+    ]);
+    // Within one condition the best attempt is the lowest too.
+    const one = boardOf("onyxia-solo", runs.slice(0, 3).map((r) => ({ ...r, run: { ...r.run, model: "m" } })));
+    expect(one.rows.map((r) => [r.n, r.best.runIds[0]])).toEqual([[3, "low"]]);
+  });
+});
+
+describe("the Naxxramas board", () => {
+  const NAXX_ROUTE = [15956, 15953, 15952, 15954, 15936, 16011, 16061, 16060, 30549, 16028, 15931, 15932, 15928, 15989, 15990];
+  /** Kills in route order a minute apart, the Four Horsemen as their four. */
+  const naxx = (n: number): CharacterMarks["kills"] =>
+    [15956, 15953, 15952, 15954, 15936, 16011, 16061, 16060, 30549, 16063, 16064, 16065, 16028, 15931, 15932, 15928, 15989, 15990].slice(0, n).map((e, i) => kill(e, 10 + i));
+  const run = (id: string, model: string, reason: string, n: number) => solo(id, reason, [marks("x", { kills: naxx(n) })], { episode: "naxxramas-solo", model, endedAt: T0 + 360 * MIN });
+
+  test("counts fifteen bosses, the Horsemen once all four died, and orders by bosses then the time to the last", () => {
+    const board = boardOf("naxxramas-solo", [run("eight", "a", "episode-limit", 8), run("horsemen", "b", "episode-limit", 12), run("three-of-four", "c", "episode-limit", 11), run("clear", "d", "kill-target", 18)]);
+    expect(board.bosses!.filter((b) => b.optional !== true).map((b) => b.entry)).toEqual(NAXX_ROUTE);
+    expect(board.rows.map((r) => [r.best.runIds[0], r.best.cleared, r.best.bosses.length])).toEqual([
+      ["clear", true, 15],
+      ["horsemen", false, 9],
+      ["eight", false, 8],
+      ["three-of-four", false, 8],
+    ]);
   });
 });
 

@@ -729,7 +729,7 @@ function DungeonBoard(props: { board: DungeonBoardView; episode: DungeonChoice; 
                 </td>
               </tr>
             </Show>
-            <For each={series.kept()}>{(row) => <DungeonRow row={row} route={props.view.route} optional={text().optional} hovered={hovered()} onHover={setHovered} />}</For>
+            <For each={series.kept()}>{(row) => <DungeonRow row={row} route={props.view.route} optional={text().optional} lowestHealth={text().lowestHealth === true} hovered={hovered()} onHover={setHovered} />}</For>
           </tbody>
         </table>
       </div>
@@ -737,7 +737,7 @@ function DungeonBoard(props: { board: DungeonBoardView; episode: DungeonChoice; 
   );
 }
 
-function DungeonRow(props: { row: DungeonRowView; route: BoardRoute; optional: BoardText["optional"]; hovered: string | null; onHover: (key: string | null) => void }) {
+function DungeonRow(props: { row: DungeonRowView; route: BoardRoute; optional: BoardText["optional"]; lowestHealth: boolean; hovered: string | null; onHover: (key: string | null) => void }) {
   const r = (): DungeonRowView => props.row;
   const key = (): string => boardRowKey(props.row);
   const effort = (): string | null => effortLabel(r().effort);
@@ -764,7 +764,7 @@ function DungeonRow(props: { row: DungeonRowView; route: BoardRoute; optional: B
       <td class="right mono" title={attemptTitle(r().best)}>
         {clearTimeText(r().best)}
       </td>
-      <td class="right mono" title={bossesTitle(r().best, props.route)}>
+      <td class="right mono" title={bossesTitle(r().best, props.route, props.lowestHealth)}>
         {bossesText(r().best, props.route)}
       </td>
       <Show when={props.optional}>

@@ -296,8 +296,10 @@ describe("the shared episode param", () => {
     }
     expect(dungeonParam("e90")).toBeNull();
     expect(dungeonParam(undefined)).toBeNull();
-    expect(DUNGEON_CHOICES).toEqual(["deadmines-solo"]);
+    expect(DUNGEON_CHOICES).toEqual(["deadmines-solo", "onyxia-solo", "naxxramas-solo"]);
     expect(dungeonLabel("deadmines-solo")).toBe("deadmines");
+    expect(dungeonLabel("onyxia-solo")).toBe("onyxia");
+    expect(dungeonLabel("naxxramas-solo")).toBe("naxxramas");
     // The five-agent id's old tab link lands on the one tab.
     expect(dungeonParam("deadmines")).toBeNull();
     expect(dungeonRedirect("deadmines")).toBe("deadmines-solo");

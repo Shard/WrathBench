@@ -91,18 +91,18 @@ describe("the lists read off the table", () => {
   // Each pinned to the literal it replaced, so reading it off the table moved
   // nothing for the ids there are.
   test("the one-agent and the party task ids", () => {
-    expect(FANOUT_EPISODE_IDS).toEqual(["deadmines-solo"]);
+    expect(FANOUT_EPISODE_IDS).toEqual(["deadmines-solo", "onyxia-solo", "naxxramas-solo"]);
     expect(PARTY_EPISODE_IDS).toEqual(["deadmines"]);
-    expect(EPISODE_IDS.filter((id) => isFanoutEpisode(id))).toEqual(["deadmines-solo"]);
+    expect(EPISODE_IDS.filter((id) => isFanoutEpisode(id))).toEqual(["deadmines-solo", "onyxia-solo", "naxxramas-solo"]);
     expect(isFanoutEpisode(undefined)).toBe(false);
   });
 
   test("the policy's episodes are the scored ids, in the order they were listed", () => {
-    expect(POLICY_EPISODES).toEqual(["e90", "e360", "deadmines-solo", "deadmines"]);
+    expect(POLICY_EPISODES).toEqual(["e90", "e360", "deadmines-solo", "onyxia-solo", "naxxramas-solo", "deadmines"]);
   });
 
   test("the ids that play on a world of their own", () => {
-    expect(EPISODE_IDS.filter((id) => playsOnOwnWorld(id))).toEqual(["e90", "e360", "probing", "deadmines-solo", "deadmines"]);
+    expect(EPISODE_IDS.filter((id) => playsOnOwnWorld(id))).toEqual(["e90", "e360", "probing", "deadmines-solo", "onyxia-solo", "naxxramas-solo", "deadmines"]);
     for (const e of ["freeplay", undefined, null, "e90x"]) expect(playsOnOwnWorld(e)).toBe(false);
   });
 });

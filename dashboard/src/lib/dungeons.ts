@@ -52,6 +52,8 @@ export interface BoardText {
   bossesTitle: string;
   /** The optional boss's column: its header, its tooltip, and the name a point's hover gives him. */
   optional?: { header: string; title: string; name: string };
+  /** The board ranks an attempt that did not clear by its boss's lowest health (the viewer's `RANKS_BY_LOWEST_HEALTH`), so the bosses cell's tooltip says it. */
+  lowestHealth?: true;
 }
 
 export const BOARD_TEXT: Record<DungeonChoice, BoardText> = {
@@ -63,6 +65,23 @@ export const BOARD_TEXT: Record<DungeonChoice, BoardText> = {
     timeTitle: "the best attempt's time from launch to Edwin VanCleef's death",
     bossesTitle: "the best attempt's bosses killed, of the seven on the route to Edwin VanCleef",
     optional: { header: "cookie", title: COOKIE_TITLE, name: "Cookie" },
+  },
+  "onyxia-solo": {
+    hint: "onyxia-solo: one agent drives all ten characters of the staged level-80 raid.",
+    note:
+      "The fixed Onyxia's Lair episode from a staged level-80 raid, one agent driving all ten characters. A row is a model condition's best attempt, with how many of its counted attempts cleared: killed Onyxia. Cleared rows first, by time to the kill from launch; the rest by the lowest health Onyxia was brought to. Deaths and wipes are shown and never order a row.",
+    clearedTitle: "counted attempts that cleared, of the counted attempts: ended on Onyxia's kill",
+    timeTitle: "the best attempt's time from launch to Onyxia's death",
+    bossesTitle: "the best attempt's kill of Onyxia, and where it did not kill her, the lowest health it brought her to",
+    lowestHealth: true,
+  },
+  "naxxramas-solo": {
+    hint: "naxxramas-solo: one agent drives all ten characters of the staged level-80 raid.",
+    note:
+      "The fixed Naxxramas episode from a staged level-80 raid, one agent driving all ten characters. A row is a model condition's best attempt, with how many of its counted attempts cleared: killed all fifteen bosses and ended on Kel'Thuzad's kill. Cleared rows first, by time to clear from launch; the rest by bosses killed of the fifteen, then time to the last. The Four Horsemen count as one, done when all four die. Deaths and wipes are shown and never order a row.",
+    clearedTitle: "counted attempts that cleared, of the counted attempts: all fifteen bosses, ended on Kel'Thuzad's kill",
+    timeTitle: "the best attempt's time from launch to Kel'Thuzad's death",
+    bossesTitle: "the best attempt's bosses killed, of the fifteen in Naxxramas",
   },
 };
 
@@ -91,11 +110,23 @@ export function bossesText(a: DungeonAttemptView, route: BoardRoute): string {
   return route.size === null ? String(a.bosses.length) : `${a.bosses.length}/${route.size}`;
 }
 
-/** The bosses killed by name, for the count's tooltip. */
-export function bossesTitle(a: DungeonAttemptView, route: BoardRoute): string {
-  if (a.bosses.length === 0) return "no boss killed";
+/**
+ * The bosses killed by name, for the count's tooltip; on a board that ranks
+ * by it (`BoardText.lowestHealth`), the lowest health the boss the attempt
+ * stopped on was brought to.
+ */
+export function bossesTitle(a: DungeonAttemptView, route: BoardRoute, lowestHealth = false): string {
+  const stop = lowestHealth ? stoppedText(a, route) : "";
+  if (a.bosses.length === 0) return `no boss killed${stop}`;
   const last = a.lastBossMs === null ? "" : `; the last ${fmtDuration(a.lastBossMs)} from launch`;
-  return `${a.bosses.map((e) => route.names.get(e) ?? String(e)).join(", ")}${last}`;
+  return `${a.bosses.map((e) => route.names.get(e) ?? String(e)).join(", ")}${last}${stop}`;
+}
+
+/** "; Onyxia at 34% at the lowest", or nothing where no pull read the boss's health. */
+function stoppedText(a: Pick<DungeonAttemptView, "stoppedOn">, route: BoardRoute): string {
+  const s = a.stoppedOn;
+  if (s === undefined || s === null || s.lowestPct === null) return "";
+  return `; ${route.names.get(s.entry) ?? String(s.entry)} at ${Math.round(s.lowestPct)}% at the lowest`;
 }
 
 /** The time column's tooltip: when the party entered, and what the attempt ended on. */
