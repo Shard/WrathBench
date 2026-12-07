@@ -2646,7 +2646,8 @@ resets. So the fleet reads each credential's usage and stops short of the top:
   is the harness's doing: no rung on either ladder, no streak;
 - a window at 100% — or a `quota-exhausted` pause — holds every launch on the
   credential, scored, freeplay or probe, until it resets, capped at seven
-  days, with or without a usage budget. A probe is held only by that.
+  days, with or without a usage budget. A probe is held only by that. A
+  per-model window at 100% holds only its family's launches (below).
 
 The readings: the codex driver reads the thread's rollout after each turn, the
 claude-code driver the CLI's `rate_limit_event` frames, and each records the
@@ -2677,9 +2678,19 @@ Go read is classified, and a change of class is logged:
 - a response a run on it saw billed to the balance (`overage`): that
   credential is held until a read at least a minute later shows every window
   with room. The run marks its allowance spent, so a live freeplay run pauses
-  at its turn boundary like any spent window; a live scored run finishes. A Claude per-model weekly
-cap (a refusal naming `seven_day_opus`, say) is a window of its own that holds
-only that family's launches.
+  at its turn boundary like any spent window; a live scored run finishes.
+
+A Claude per-model cap is a window of its own that holds only that family's
+launches: a rejected frame naming `seven_day_opus`, say, or the CLI refusing
+the run's model for usage credits (its API error `model_requires_usage_credits`,
+whose 429 says to switch to another model). The family is the run's model's
+first word past `claude-` (`claude-opus-…` and `opus` are `opus`); the window
+ends at the refusal's own reset, else at its stated length. The refused run's
+pause records it spent, the credential's own windows stay as last read, and
+it is carried past other runs' later readings of the credential until it ends,
+so the refused model is not launched into it again while the rest run.
+A reading's window whose reset has passed holds nothing and `--status` no
+longer prints it.
 
 `--status` prints one line per credential: slots in use, the budget and what
 it has used (the windows with their percent and reset, today's spend or

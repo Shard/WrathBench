@@ -11,6 +11,10 @@
  *               per user message, then a `result`.
  *   limit       first turn ends with the CLI's usage-limit `result`.
  *   limit-exit  writes the usage-limit line to stderr and exits non-zero.
+ *   model-credits
+ *               first turn is the CLI's refusal of the model alone for usage
+ *               credits: a typed API-error `assistant` envelope, then an
+ *               errored `result`.
  *   silent      ends the turn with a `result` and no assistant output.
  *   stubborn    pauses the run with a usage-limit result, then ignores SIGTERM
  *               and keeps running: the shape that used to leave an orphaned CLI
@@ -302,6 +306,34 @@ for await (const chunk of Bun.stdin.stream()) {
       await new Promise(() => {
         /* never resolves: only a SIGKILL ends this */
       });
+    }
+
+    // The CLI's refusal of the model alone for usage credits: an `assistant`
+    // envelope typed `model_requires_usage_credits` with its `rate_limit_info`
+    // record ($WB_FAKE_REFUSAL_RESET, epoch s), then an errored `result` with
+    // the 429's words ($WB_FAKE_REFUSAL_TEXT replaces them).
+    if (mode === "model-credits" && turn === 1) {
+      const text = Bun.env["WB_FAKE_REFUSAL_TEXT"] ?? "API Error: 429 You've reached your usage limit for this model. Switch to another model to keep going.";
+      const reset = Bun.env["WB_FAKE_REFUSAL_RESET"];
+      emit({
+        type: "assistant",
+        message: { id: "msg-refused", role: "assistant", content: [{ type: "text", text }] },
+        session_id: "fake-session",
+        error: "rate_limit",
+        is_api_error_message: true,
+        api_error: "model_requires_usage_credits",
+        api_error_params: {
+          rate_limit_info: {
+            status: "rejected",
+            ...(reset !== undefined ? { resetsAt: Number(reset) } : {}),
+            rateLimitType: "seven_day_overage_included",
+            overageStatus: "rejected",
+            overageDisabledReason: "org_level_disabled",
+          },
+        },
+      });
+      emit({ type: "result", subtype: "success", is_error: true, result: text, num_turns: 1, duration_ms: 5, session_id: "fake-session" });
+      continue;
     }
 
     if (mode === "limit" && turn === 1) {

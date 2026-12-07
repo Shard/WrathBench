@@ -63,6 +63,18 @@ export interface UsageWindow {
   family?: string;
 }
 
+/**
+ * A quota refusal of one model family, not of the credential: a Claude CLI
+ * refusing the run's model for its own allowance while the credential's other
+ * families still run (`claudeModelRefusal`, adapter-claude.ts). The family is
+ * matched as `windowApplies` matches it; the length is the window the refusal
+ * named, or null when it named none.
+ */
+export interface QuotaScope {
+  family: string;
+  windowMinutes: number | null;
+}
+
 /** One observation of a credential's windows. */
 export interface SubscriptionUsage {
   /** The credential the reading is of (`usageKeyOf`). */
@@ -302,10 +314,17 @@ export function windowLabel(w: UsageWindow): string {
 /**
  * "5h 82% (resets 2026-…Z)" — operator-only wording; never for a public
  * surface. A reset past the seven-day ceiling is named as the window's, with
- * the instant it stops counting beside it.
+ * the instant it stops counting beside it. Given `now`, a window that has
+ * already ended is left out, as the gate leaves it out (`liveWindows`): a
+ * reading's old reset is not a current figure.
  */
-export function describeWindows(windows: readonly UsageWindow[], observedAt: number): string {
+export function describeWindows(windows: readonly UsageWindow[], observedAt: number, now?: number): string {
   return windows
+    .filter((w) => {
+      if (now === undefined) return true;
+      const end = windowEndsAt(w, observedAt);
+      return end === null || end > now;
+    })
     .map((w) => {
       const end = windowEndsAt(w, observedAt);
       const iso = (t: number): string => new Date(t).toISOString();
@@ -433,10 +452,15 @@ export class SubscriptionUsageTracker {
    * window refused it, the reading only which is fullest — and is recorded as
    * one spent window of unknown length ending then. `model` scopes the guess
    * to the windows that bind it (`windowApplies`).
+   *
+   * `scope` is given when the CLI said the refusal was of the run's model
+   * alone (`QuotaScope`): what is spent is then that family's window, never the
+   * credential's (`familyQuotaReset`).
    */
-  quotaReset(now: number, statedReset?: number, model?: string | null): number | undefined {
+  quotaReset(now: number, statedReset?: number, model?: string | null, scope?: QuotaScope): number | undefined {
     const u = this.last;
     const stated = statedReset === undefined ? undefined : capReset(statedReset, now);
+    if (scope !== undefined) return this.familyQuotaReset(now, statedReset, stated, scope);
     if (stated !== undefined) {
       this.record({
         credential: this.credential,
@@ -457,6 +481,37 @@ export class SubscriptionUsageTracker {
         windows: u.windows.map((w) => (w === spent ? { ...w, usedPercent: EXHAUSTED_PCT } : { ...w })),
       });
     }
+    return notBefore;
+  }
+
+  /**
+   * A refusal of one model family (`QuotaScope`): the spent window recorded is
+   * that family's alone, so the credential's other families stay open, and it
+   * is a scoped spent window, so `carrySpentScoped` keeps it beside later
+   * credential-wide readings until it ends. Its end is the stated reset, else
+   * a live window of that family the reading already holds, else the scope's
+   * own length from now; with none of those it is undefined and the pause
+   * falls back to the ladder. A credential-wide window is never marked spent here.
+   */
+  private familyQuotaReset(now: number, statedReset: number | undefined, stated: number | undefined, scope: QuotaScope): number | undefined {
+    const u = this.last;
+    let notBefore = stated;
+    if (notBefore === undefined && u !== undefined) {
+      const known = spentWindowOf({ ...u, windows: u.windows.filter((w) => w.family === scope.family) }, now, scope.family);
+      const end = known === undefined ? null : windowEndsAt(known, u.observedAt);
+      if (end !== null) notBefore = capReset(end, now);
+    }
+    if (notBefore === undefined && scope.windowMinutes !== null) notBefore = capReset(now + scope.windowMinutes * 60_000, now);
+    if (notBefore === undefined) return undefined;
+    // The reading's other windows, re-anchored to this observation's clock so none outlives its own end.
+    const kept = (u?.windows ?? [])
+      .filter((w) => !(w.family === scope.family && w.windowMinutes === scope.windowMinutes))
+      .map((w) => ({ ...w, resetsAt: windowEndsAt(w, u!.observedAt) }));
+    this.record({
+      credential: this.credential,
+      observedAt: now,
+      windows: [...kept, { usedPercent: EXHAUSTED_PCT, windowMinutes: scope.windowMinutes, resetsAt: stated !== undefined ? statedReset! : notBefore, family: scope.family }],
+    });
     return notBefore;
   }
 

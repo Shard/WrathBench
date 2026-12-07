@@ -5,11 +5,11 @@
  * server through the loopback bridge.
  */
 import { describe, expect, test } from "bun:test";
-import { chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { COMPACTED_NOTICE, COMPACTION_PENDING_NOTICE } from "../src/cli-compaction";
 import { comparabilityOf } from "../src/comparability";
-import { childEnv, claudeArgs, claudeRateLimitWindows, compactEnv, compactionRecord, DEFAULT_WIND_DOWN_GRACE_MS as CLAUDE_WIND_DOWN_GRACE_MS, detectLimit, mcpToolNames, runClaudeEpisode, thinkingEnv } from "../src/adapter-claude";
+import { childEnv, claudeArgs, claudeModelFamily, claudeModelRefusal, claudeRateLimitWindows, compactEnv, compactionRecord, DEFAULT_WIND_DOWN_GRACE_MS as CLAUDE_WIND_DOWN_GRACE_MS, detectLimit, mcpToolNames, runClaudeEpisode, thinkingEnv } from "../src/adapter-claude";
 import { DEFAULT_WIND_DOWN_GRACE_MS as CODEX_WIND_DOWN_GRACE_MS } from "../src/adapter-codex";
 import { DEFAULT_WIND_DOWN_GRACE_MS as PI_WIND_DOWN_GRACE_MS } from "../src/adapter-pi";
 import { END_REQUEST_FILE, END_REQUEST_POLL_MS, PARTY_END_GRACE_MS, readEndRequest, watchEndRequest, writeEndRequest } from "../src/end-request";
@@ -1344,6 +1344,80 @@ describe("claude driver: the subscription's usage windows", () => {
     const { trajectory, options } = setupEpisode("limit", { maxTurns: 3 }, { WB_FAKE_RATE_LIMITS: JSON.stringify(frames) });
     const outcome = await runClaudeEpisode(options);
     expect(outcome).toMatchObject({ kind: "paused", reason: "quota-exhausted", notBefore: reset * 1000 });
+    trajectory.close();
+  }, 20_000);
+
+  /** The refusal's record as the CLI's transcript spelled it (camel case), with the 429's frame fields beside it. */
+  const refusalFrame = {
+    apiError: "model_requires_usage_credits",
+    apiErrorParams: {
+      rate_limit_info: {
+        status: "rejected",
+        resetsAt: 1796806800,
+        rateLimitType: "seven_day_overage_included",
+        overageStatus: "rejected",
+        overageDisabledReason: "org_level_disabled",
+      },
+    },
+    error: "rate_limit",
+  };
+
+  test("a usage-credits refusal is the run's model's alone: its reset and a weekly window, read in either spelling", () => {
+    expect(claudeModelRefusal(refusalFrame)).toEqual({ resetAt: 1_796_806_800_000, windowMinutes: 10_080 });
+    // The stream-json envelope spells the same fields in snake case.
+    const stream = { type: "assistant", error: "rate_limit", api_error: refusalFrame.apiError, api_error_params: refusalFrame.apiErrorParams };
+    expect(claudeModelRefusal(stream)).toEqual({ resetAt: 1_796_806_800_000, windowMinutes: 10_080 });
+    // A refusal that names its family carries it; one with no record still is one.
+    expect(claudeModelRefusal({ api_error: "model_requires_usage_credits", api_error_params: { rate_limit_info: { rateLimitType: "seven_day_opus" } } })).toEqual({ windowMinutes: 10_080, family: "opus" });
+    expect(claudeModelRefusal({ api_error: "model_requires_usage_credits" })).toEqual({ windowMinutes: null });
+    // The credential's own limit, a long-context refusal, or a plain rate limit is not.
+    expect(claudeModelRefusal({ api_error: "usage_limit_reached", error: "rate_limit" })).toBeUndefined();
+    expect(claudeModelRefusal({ api_error: "long_context_credits_required" })).toBeUndefined();
+    expect(claudeModelRefusal({ error: "rate_limit" })).toBeUndefined();
+    expect(claudeModelRefusal(null)).toBeUndefined();
+    // Its record is no usage reading: a rate_limit_event of that type alone still records nothing.
+    expect(claudeRateLimitWindows(refusalFrame.apiErrorParams.rate_limit_info)).toBeUndefined();
+  });
+
+  test("a model id's family is its first word past the vendor's, with no table of names", () => {
+    expect(claudeModelFamily("claude-opus-5-5")).toBe("opus");
+    expect(claudeModelFamily("anthropic/claude-sonnet-5.5")).toBe("sonnet");
+    expect(claudeModelFamily("claude-3-7-sonnet-20250219")).toBe("sonnet");
+    expect(claudeModelFamily("opus")).toBe("opus");
+    expect(claudeModelFamily("opus[1m]")).toBe("opus");
+    expect(claudeModelFamily("opusplan")).toBe("opus");
+    expect(claudeModelFamily("Claude-Haiku-5-5")).toBe("haiku");
+    // An id with no such word is its own family.
+    expect(claudeModelFamily("claude-5")).toBe("claude-5");
+  });
+
+  test("a usage-credits refusal pauses on the refusal's reset and spends only the run's family's window", async () => {
+    const reset = Math.floor((Date.now() + 30 * 3_600_000) / 1000);
+    const { trajectory, options, runDir } = setupEpisode("model-credits", { maxTurns: 3 }, { WB_FAKE_REFUSAL_RESET: String(reset) });
+    // Another run's reading of the credential: the week credential-wide at 57%.
+    const other = join(options.config.runsDir, "other-run");
+    mkdirSync(other, { recursive: true });
+    const week = { usedPercent: 57, windowMinutes: 10_080, resetsAt: Date.now() + 80 * 3_600_000 };
+    writeFileSync(join(other, "meta.json"), JSON.stringify({ subscriptionUsage: { credential: "claude-1", observedAt: Date.now() - 60_000, windows: [week] } }));
+    const outcome = await runClaudeEpisode(options);
+    expect(outcome).toMatchObject({ kind: "paused", reason: "quota-exhausted", notBefore: reset * 1000 });
+    const u = readMeta(runDir)!.subscriptionUsage!;
+    // The credential's week is left as it was read; the spent window is the family's.
+    expect(u.windows.filter((w) => w.family === undefined).map((w) => w.usedPercent)).toEqual([57]);
+    expect(u.windows.filter((w) => w.family !== undefined)).toEqual([{ usedPercent: 100, windowMinutes: 10_080, resetsAt: reset * 1000, family: "opus" }]);
+    trajectory.close();
+  }, 20_000);
+
+  test("a usage-credits refusal is a spent quota whatever its words, and the turn's result is still recorded", async () => {
+    const reset = Math.floor((Date.now() + 5 * 3_600_000) / 1000);
+    const { trajectory, options, runDir } = setupEpisode(
+      "model-credits",
+      { maxTurns: 3 },
+      { WB_FAKE_REFUSAL_RESET: String(reset), WB_FAKE_REFUSAL_TEXT: "API Error: 429 this model needs usage credits" },
+    );
+    const outcome = await runClaudeEpisode(options);
+    expect(outcome).toMatchObject({ kind: "paused", reason: "quota-exhausted", notBefore: reset * 1000 });
+    expect(readTrajectory(runDir).some((r) => r.t === "claude_result" && r["isError"] === true)).toBe(true);
     trajectory.close();
   }, 20_000);
 

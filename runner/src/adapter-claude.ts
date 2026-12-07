@@ -375,6 +375,64 @@ export function claudeRateLimitWindows(info: unknown): UsageWindow[] | undefined
   return windows.length > 0 ? windows : undefined;
 }
 
+/** A refusal of the run's model alone (`claudeModelRefusal`): what the CLI said of it. */
+export interface ClaudeModelRefusal {
+  /** The refusal's reset (epoch ms), when its record has one. */
+  resetAt?: number;
+  /** The window it names by length (`seven_day…` a week, `five_hour` five hours), or null when it names none. */
+  windowMinutes: number | null;
+  /** The family it names itself (`seven_day_opus`), when it names one; otherwise the run's model's. */
+  family?: string;
+}
+
+/**
+ * Whether a stream-json `assistant` envelope is the CLI's refusal of the
+ * model for usage credits: `api_error: "model_requires_usage_credits"` — "the
+ * model runs on usage credits for this account, and credits are off or the
+ * included allowance is used up", in the CLI's own words — with its
+ * `api_error_params.rate_limit_info` record (`rateLimitType` typically
+ * `seven_day_overage_included`, `resetsAt` in epoch seconds). The stream spells
+ * the fields in snake case and the CLI's transcript in camel case; both are read.
+ *
+ * It is the typed cause, not the 429's words, that says the refusal is of one
+ * model: the credential's other models still run, so the spent window it
+ * records binds only the run's family. A `usage_limit_reached` or a plain
+ * usage-limit text is the credential's, and is not this. Of the record, only
+ * the reset and the window's length are kept (operator, 2026-10-16), never the
+ * overage or credit fields.
+ */
+export function claudeModelRefusal(msg: unknown): ClaudeModelRefusal | undefined {
+  if (msg === null || typeof msg !== "object") return undefined;
+  const m = msg as Record<string, unknown>;
+  if ((m["api_error"] ?? m["apiError"]) !== "model_requires_usage_credits") return undefined;
+  const params = m["api_error_params"] ?? m["apiErrorParams"];
+  const raw = params !== null && typeof params === "object" ? (params as Record<string, unknown>)["rate_limit_info"] : undefined;
+  const info = raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const resets = info["resetsAt"];
+  const type = info["rateLimitType"];
+  const family = claudeFamilyOfType(type);
+  return {
+    ...(typeof resets === "number" && Number.isFinite(resets) && resets > 0 ? { resetAt: resets * 1000 } : {}),
+    windowMinutes: type === "five_hour" ? 300 : typeof type === "string" && type.startsWith("seven_day") ? 10_080 : null,
+    ...(family !== undefined ? { family } : {}),
+  };
+}
+
+/**
+ * The family a Claude model id names, as `windowApplies` matches a scoped
+ * window against a launch's model: its first word that is neither `claude`
+ * nor a vendor prefix (`claude-opus-5-5`, `anthropic/claude-opus-5.5`, `opus`,
+ * `opusplan`, `opus[1m]` → `opus`; `claude-3-7-sonnet-…` → `sonnet`). No
+ * table of names: an id with no such word is its own family, so the window it
+ * spends binds that id and nothing wider.
+ */
+export function claudeModelFamily(model: string): string {
+  const id = model.toLowerCase().replace(/\[1m\]$/, "");
+  const word = id.split(/[^a-z]+/).find((w) => w.length > 1 && w !== "claude" && w !== "anthropic");
+  if (word === undefined) return id;
+  return word.length > "plan".length && word.endsWith("plan") ? word.slice(0, -"plan".length) : word;
+}
+
 // ------------------------------------------------------------------- stream
 
 /**
@@ -1214,9 +1272,20 @@ export async function runClaudeEpisode(o: ClaudeEpisodeOptions): Promise<LoopOut
   const usage = new SubscriptionUsageTracker(usageKeyOf(config, DEFAULT_CLAUDE_TOKEN_ENV)!, (u) => trajectory.recordSubscriptionUsage(u, turn));
   // The credential's newest reading from before this run (`SubscriptionUsageTracker.seed`).
   usage.seed(newestCredentialUsage(config.runsDir, usage.credential, launchContextOf(process.env)?.subscriptionUsage));
-  /** A spent quota's pause, waiting for its window's reset when one is known. */
+  /**
+   * A spent quota's pause, waiting for its window's reset when one is known.
+   * When this turn's API error said the refusal was of the run's model alone
+   * (`claudeModelRefusal`), the spent window is that family's, with the
+   * refusal's own reset, and the credential's other families stay open.
+   */
   const quotaPause = (l: { reason: PauseReason; detail: string; resetAt?: number }): Promise<LoopOutcome> => {
-    const notBefore = l.reason === "quota-exhausted" ? usage.quotaReset(Date.now(), l.resetAt, cliModel ?? config.model) : undefined;
+    const model = cliModel ?? config.model;
+    const refusal = modelRefusal;
+    const family = refusal === undefined ? undefined : (refusal.family ?? (model !== undefined ? claudeModelFamily(model) : undefined));
+    // A model refusal with no model to scope it to records nothing: never the credential's window.
+    const scoped = refusal === undefined || family !== undefined;
+    const scope = refusal !== undefined && family !== undefined ? { family, windowMinutes: refusal.windowMinutes } : undefined;
+    const notBefore = l.reason === "quota-exhausted" && scoped ? usage.quotaReset(Date.now(), refusal?.resetAt ?? l.resetAt, model, scope) : undefined;
     return notBefore !== undefined
       ? pause(l.reason, `${l.detail} (usage window resets ${new Date(notBefore).toISOString()})`, notBefore)
       : pause(l.reason, l.detail);
@@ -1300,6 +1369,12 @@ export async function runClaudeEpisode(o: ClaudeEpisodeOptions): Promise<LoopOut
   wakeReader = (): void => queue.push({ type: WAKE_TYPE });
   const stderrChunks: string[] = [];
   let limit: { reason: PauseReason; detail: string; resetAt?: number } | null = null;
+  /**
+   * This turn's refusal of the run's model for usage credits, off its
+   * `assistant` envelope. Held beside `limit` rather than as it: the read loop
+   * leaves on a `limit`, and the turn's `result` (its cost) is still to come.
+   */
+  let modelRefusal: ClaudeModelRefusal | undefined;
 
   const stdoutTask = (async () => {
     for await (const line of readLines(proc.stdout)) {
@@ -1564,6 +1639,7 @@ export async function runClaudeEpisode(o: ClaudeEpisodeOptions): Promise<LoopOut
       // Read this turn's stream until its `result` message.
       let turnEnded = false;
       let sawOutput = false;
+      modelRefusal = undefined;
       // From here the driver can observe a `result`, which is what makes a
       // wind-down worth attempting rather than an immediate kill.
       turnInFlight = true;
@@ -1647,6 +1723,7 @@ export async function runClaudeEpisode(o: ClaudeEpisodeOptions): Promise<LoopOut
             break;
           }
           case "assistant": {
+            modelRefusal = claudeModelRefusal(msg) ?? modelRefusal;
             const blocks = assistantBlocks(msg);
             const text = blocks
               .filter((b) => b.type === "text" && typeof b.text === "string")
@@ -1768,6 +1845,10 @@ export async function runClaudeEpisode(o: ClaudeEpisodeOptions): Promise<LoopOut
             if (msg["is_error"] === true) thread?.reset();
             // Gated on is_error: a successful turn's text is model output.
             if (msg["is_error"] === true) limit ??= detectLimit(resultText);
+            // A refusal of the model for usage credits is a spent quota whatever its words say.
+            if (msg["is_error"] === true && limit === null && modelRefusal !== undefined) {
+              limit = { reason: "quota-exhausted", detail: (resultText.trim() || "model_requires_usage_credits").slice(0, 400) };
+            }
             if (msg["is_error"] === true && limit === null) {
               pendingNotices.push({
                 ts: Date.now(),
@@ -1822,7 +1903,8 @@ export async function runClaudeEpisode(o: ClaudeEpisodeOptions): Promise<LoopOut
       if (!turnEnded) {
         // The process died. Window exhaustion is a pause; anything else while
         // nothing has ended the episode is an adapter error.
-        const detected = detectLimit(stderrChunks.join("\n"));
+        const detected =
+          detectLimit(stderrChunks.join("\n")) ?? (modelRefusal !== undefined ? { reason: "quota-exhausted" as const, detail: "model_requires_usage_credits" } : null);
         if (detected !== null) return quotaPause(detected);
         const code = await proc.exited;
         return terminate(

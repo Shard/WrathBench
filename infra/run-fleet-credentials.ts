@@ -706,7 +706,7 @@ export function credentialStatuses(o: {
         : c.budget?.kind === "runs"
           ? `${o.gate.runsToday(c.id)} of ${c.budget.perDay} runs today`
           : u !== undefined && u.windows.length > 0
-            ? describeWindows(u.windows, u.observedAt)
+            ? describeWindows(u.windows, u.observedAt, o.gate.now) || null
             : null;
     const scoredHold = o.gate.holdReasonOf(c.id, "e90");
     const freeplayHold = o.gate.holdReasonOf(c.id, "freeplay");
