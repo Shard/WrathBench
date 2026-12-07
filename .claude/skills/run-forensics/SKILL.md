@@ -1,6 +1,6 @@
 ---
 name: run-forensics
-description: Answer any question about a WrathBench run, live or past, with `bun wb inspect` — is it live, paused or ownerless, its level and xp (per character on a fan-out run), what it cost, what each request cost and how often it woke (a probe readout), snippets and errors, tool calls by name, a v1 run's events and calls, the scratchpad over time or at a moment, whether it is stuck, the module audit log, what the publisher last did, the worlds per eval. Use whenever a task needs run data, and always before writing a script that reads a run's session record, trajectory.jsonl, meta.json, a 0.5 run.sqlite, audit files or the publisher's state.
+description: Answer any question about a WrathBench run, live or past, with `bun wb inspect` — is it live, paused or ownerless, its level and xp (per character on a fan-out run), what it cost, what each request cost and how often it woke (a probe readout), snippets and errors, tool calls by name, a v1 run's events and calls, the scratchpad over time or at a moment, its program's versions, loads and routine starts and the diff from its seed, whether it is stuck, the module audit log, what the publisher last did, the worlds per eval. Use whenever a task needs run data, and always before writing a script that reads a run's session record, trajectory.jsonl, meta.json, a 0.5 run.sqlite, audit files or the publisher's state.
 ---
 
 # Run forensics
@@ -33,6 +33,9 @@ bun wb inspect session '<run-id>~Alfa' --since 30m                     # the sam
 bun wb inspect requests <run-id> [--since 1h] [--until 30m]            # per request: uncached/cached input, output, reasoning; per wake or turn; per hour; cost; stall minutes
 bun wb inspect requests <run-id> --at-level 5 --at-minutes 60,90 --json   # up to each cut from the start, as one JSON object for a script
 bun wb inspect messages <run-id> [--last 50] [--wakes] [--text]        # each turn's context message by part (wake, HUD, events, pad), the wake blocks, each message whole
+bun wb inspect program <run-id> [--last 20]           # the program workspace: files and sizes, what is loaded and running, each version's save, changes, loads, starts and errors
+bun wb inspect program <run-id> --version 7 [--full]  # one version's source, each file's first 80 lines unless --full
+bun wb inspect program <run-id> --diff-seed [--version 7] [--full]     # the newest (or that) version against the seed the run started with
 bun wb inspect audit <run-id>                         # module audit log: counts per kind, op/opcode and status
 bun wb inspect audit <run-id> --op WB_MOVE_RESULT --status target_off_mesh --last 20
 bun wb inspect audit <run-id> --summary --op move_path,WB_MOVE_RESULT   # move verdicts by op
@@ -145,7 +148,8 @@ files on either source) and starts from the newest reading before it.
 
 `live`, `run`, `trajectory`, `tools`, `pad`, `stuck`, `requests` and `messages`
 read ClickHouse, the store the collector tails runs into, and say so on a
-`source` line. `session` reads the session record's files, which the store
+`source` line; `program` reads its loads and starts there and the workspace
+itself (`program/`) off the files. `session` reads the session record's files, which the store
 does not hold whole. `audit` and `publisher` read the module's audit files
 and the publisher's state where they live, and `worlds` the world records under
 `data/worlds` and the database.
@@ -187,10 +191,26 @@ prints `per-turn  none for N of M snippet write(s)` when any went unsized.
   text: a snippet wrote the pad in between, an edit missed, or the rebuild
   disagrees with the newest write's reported size.
 
+## What `program` can say
+
+`vN` is the stack's deploy N: every save that changed a file keeps one, and a
+seed's or a continuation's files are kept as one when they first load. A
+version is timed by its save's load (or its result, when it loaded nothing),
+its loads and failed loads by the `deploy` records, its starts by the
+`start_routine` results and its ends and errors by the `routine` and
+`program_error` records. When the record's saves do not line up with the
+version directories (a lost trajectory, a copy without it) the `written` line
+says so, the directories' times stand in and what made each version is not
+shown. `--diff-seed` reads the seed from the version it loaded as, checked
+against the seed's hash; when the model saved before it first loaded, that
+version holds the edit too, so it reads the build's copy
+(`runner/src/modules/`, the runner pod's) or says it has none. A seed that
+carries `memory.json` cannot be checked from a version and reads `UNVERIFIED`.
+
 ## When the checkout is ahead of the deployed image
 
-`live`, `run`, `trajectory`, `tools`, `pad`, `stuck`, `session`, `requests` and
-`messages` run the runner pod's copy of `infra/inspect-run.ts`, `worlds`
+`live`, `run`, `trajectory`, `tools`, `pad`, `stuck`, `session`, `requests`,
+`messages` and `program` run the runner pod's copy of `infra/inspect-run.ts`, `worlds`
 its copy of `infra/inspect-worlds.ts` and `encounters` its copy of
 `infra/inspect-encounters.ts` (which imports the viewer's derivation, so it
 cannot be run from stdin into an older image: copy the ended run out and use

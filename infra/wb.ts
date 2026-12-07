@@ -359,6 +359,13 @@ export const ENTRIES: readonly Entry[] = [
   },
   {
     group: "inspect",
+    command: "program",
+    takes: "<run-id> [--last N] [--version N] [--diff-seed] [--full] [--files]",
+    summary: "the program workspace: its files and sizes, its versions (when each was saved, what changed, its loads and failed loads, the routines started on it and their errors), one version's source, or a diff against the run's seed; bounded unless --full",
+    ...inRunner("bun", INSPECT_RUN, "program"),
+  },
+  {
+    group: "inspect",
     command: "audit",
     takes: "<run-id> | --smoke <name> [--op X[,Y] [--status S] [--last N | --summary]] [--since D] [--until D]",
     summary: "the module audit log of a run or of a smoke's sessions (one session name at a time: group-a, mail-r), counts per op and status or the last records, reduced where it lives",

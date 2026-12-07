@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * `bun wb inspect live|run|trajectory|tools|pad|stuck|session|requests`: read-only views of the runs,
+ * `bun wb inspect live|run|trajectory|tools|pad|stuck|session|requests|messages|program`: read-only views of the runs,
  * every one bounded by default.
  *
  *   bun infra/inspect-run.ts live                      runs with a heartbeat, one line each
@@ -21,6 +21,9 @@
  *   bun infra/inspect-run.ts requests <run-id> [--since D] [--until D] [--at-level N[,N]] [--at-minutes N[,N]]
  *                                    [--stall D] [--price-at DAY] [--catalogue FILE] [--json]
  *                                                      tokens and cost per request, wakes, levels, turn-ins and stalls per hour
+ *   bun infra/inspect-run.ts program <run-id> [--last N] [--version N] [--diff-seed] [--full]
+ *                                                      the program workspace: its files, its versions with what
+ *                                                      loaded and ran on each, one version's source, the diff from its seed
  *
  * D is `90s`, `30m`, `2h`, `1d`, epoch ms or an ISO time. The runs directory is
  * `--runs-dir`, else WRATHBENCH_RUNS_DIR, else `data/runs`. Where a view takes
@@ -38,6 +41,10 @@
  * ring, and the trace, which the collector does not hold by design. A live
  * run's trace is two index lookups, never a walk; a run with no live owner is
  * walked in rowid windows (`scanByRowid`).
+ *
+ * `program` reads the workspace (`program/`: the files, each kept version and
+ * the routine registry) off the files, wherever the record comes from, and
+ * the trajectory's loads, saves and starts like any other view.
  *
  * A v1 run's session record is read off its files too, a fan-out run's one per
  * character (`sessions/<Character>/`): the marks its `events` stream holds,
@@ -68,6 +75,7 @@
  */
 
 import { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 
@@ -5696,6 +5704,738 @@ export async function inspectMessages(runId: string, opts: MessagesOptions, out:
   return 0;
 }
 
+// ------------------------------------------------------------------ inspect program
+
+/** runner/src/wake.ts `PROGRAM_DIR`: the run's program workspace, laid out by wrath-mcp/mcp/src/workspace.ts. */
+export const PROGRAM_DIR = "program";
+/** wrath-mcp/mcp/src/workspace.ts `MEMORY_PATH`: the program's memory, kept with the files and never in a version. */
+export const PROGRAM_MEMORY_PATH = "memory.json";
+/** The program tools that change a file: each one that succeeds keeps the files as a new version (`Workspace.snapshot`). */
+export const PROGRAM_FILE_TOOLS: readonly string[] = ["write_file", "edit_file", "delete_file"];
+const PROGRAM_TOOLS: readonly string[] = [...PROGRAM_FILE_TOOLS, "start_routine"];
+/** runner/src/seed.ts `SEED_MODULES_ENV`: where a launch reads seeds from in place of `runner/src/modules/`. */
+export const SEED_MODULES_ENV = "WRATHBENCH_SEED_MODULES";
+/** runner/src/seed.ts `SEED_MODULES_DIR`, from the repository root (the runner pod's working directory). */
+export const SEED_MODULES_DEFAULT = "runner/src/modules";
+
+/** A file operation's first result line (wrath-mcp/mcp/src/workspace.ts): what it did, to which path. */
+const SAVED_LINE = /^(created|wrote|edited|deleted) (.+?)(?: \(\d+ replacements?\))?(?: \(\d+ chars\))?$/;
+/** A save's second line when it loaded (wrath-mcp/mcp/src/sandbox/program-host.ts `load`). */
+const LOADED_LINE = /^loaded: deploy (\d+)/;
+const LOAD_FAILED_LINE = /^load failed, (?:deploy \d+ keeps running|nothing is loaded): /;
+/** `start_routine`'s answer: started, or already running on a save's code. */
+const STARTED_LINE = /^started (.+) on deploy (\d+)$/;
+const RESTARTED_BY_LINE = /^(.+) is running: your save restarted it from the top on deploy (\d+),/;
+
+/** Lines of one file `--version` prints before it says how many more there are; and of all the files together. */
+export const PROGRAM_FILE_LINES = 80;
+export const PROGRAM_TOTAL_LINES = 300;
+/** Diff lines `--diff-seed` prints before it says how many more there are. */
+export const PROGRAM_DIFF_LINES = 200;
+/** Past this many edits a file pair is summarised by its sizes, not diffed. */
+const DIFF_MAX_EDITS = 2_000;
+
+/** Keys sorted at every depth: runner/src/seed.ts `canonicalJson`, copied because this file imports nothing. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+/** A seed's identity: runner/src/seed.ts `seedHash`, copied because this file imports nothing, and pinned to it by the test. */
+export function seedHashOf(files: readonly { path: string; content: string }[], memory?: unknown): string {
+  const h = createHash("sha256");
+  for (const f of [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
+    h.update(`${f.path}\0${f.content.replace(/\r\n?/g, "\n")}\0`);
+  }
+  if (memory !== undefined && memory !== null) h.update(canonicalJson(memory));
+  return h.digest("hex");
+}
+
+/** One file of a version, or of the workspace: where it is and which stored content it links to. */
+interface ProgramFile {
+  abs: string;
+  ino: number;
+  bytes: number;
+}
+
+/** Every file under `dir` by its `/`-separated relative path, sorted; empty when there is no such directory. */
+function programFiles(dir: string): Map<string, ProgramFile> {
+  const out: [string, ProgramFile][] = [];
+  const walk = (abs: string, rel: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(abs, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const d of entries) {
+      const p = rel === "" ? d.name : `${rel}/${d.name}`;
+      const a = join(abs, d.name);
+      if (d.isDirectory()) walk(a, p);
+      else if (d.isFile()) {
+        const st = statSync(a);
+        out.push([p, { abs: a, ino: st.ino, bytes: st.size }]);
+      }
+    }
+  };
+  walk(dir, "");
+  return new Map(out.sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)));
+}
+
+/** The text of a file, cached by its stored content: a version's files are hard links into `store/`, so most are read once. */
+class TextCache {
+  private readonly byIno = new Map<number, string>();
+  text(f: ProgramFile): string {
+    const hit = this.byIno.get(f.ino);
+    if (hit !== undefined) return hit;
+    const t = readFileSync(f.abs, "utf8");
+    if (f.ino !== 0) this.byIno.set(f.ino, t);
+    return t;
+  }
+}
+
+/** What the record says happened to one version of the files. */
+export interface ProgramVersion {
+  n: number;
+  /** When it was kept: the save's result, the carried load, or the directory's time (`writtenFrom`). */
+  written: number | null;
+  /** What made it: `write_file main.ts`, `seeded`, `carried`. */
+  how: string | null;
+  /** Successful loads by cause: `save`, `carried`, `restart`. */
+  loads: Map<string, number>;
+  /** The exports its last successful load found. */
+  routines: string[] | null;
+  /** Why it did not load, when a load of it failed. */
+  failed: string | null;
+  starts: Map<string, number>;
+  /** Routines a save of it restarted from the top. */
+  restarted: Map<string, number>;
+  /** `start_routine` calls refused while it was the loaded version. */
+  refused: { label: string; error: string }[];
+  /** How its routines' runs ended, by state. */
+  ended: Map<string, number>;
+  lastError: string | null;
+  errors: number;
+  refusals: number;
+}
+
+function newVersion(n: number): ProgramVersion {
+  return { n, written: null, how: null, loads: new Map(), routines: null, failed: null, starts: new Map(), restarted: new Map(), refused: [], ended: new Map(), lastError: null, errors: 0, refusals: 0 };
+}
+
+/** The program's history off the trajectory: versions as the saves and loads made them, and what ran on each. */
+export interface ProgramScan {
+  versions: Map<number, ProgramVersion>;
+  /** Versions the record made, counting each successful file operation and each carried load. */
+  made: number;
+  /** A save whose load named another version than the count: the count is not the version, and the directories' times stand in. */
+  mismatch: boolean;
+  /** The version the carried load kept (a seed's or a continuation's files), or null. */
+  carried: number | null;
+  /** Failed loads by `save` or `carried` whose version the count could not place: placed by time when the count is off. */
+  failedAt: { at: number; by: string; error: string }[];
+  /** Sandbox restarts, and how many the program was blamed for. */
+  sandboxRestarts: number;
+  blamed: number;
+  /** `start_routine` refused with nothing loaded. */
+  refusedUnloaded: { label: string; error: string }[];
+}
+
+/** A routine as the stack labels it: `name`, or `name (Character)` at fan-out. */
+function routineLabel(name: unknown, character: unknown): string {
+  const n = typeof name === "string" ? name : "?";
+  return typeof character === "string" && character !== "" ? `${n} (${character})` : n;
+}
+
+/** The first line of an error text, or of a load's failure. */
+function firstLine(text: string): string {
+  return text.split("\n").find((l) => l.trim() !== "") ?? "";
+}
+
+function programReducer(): { fn: RecFn; done: () => ProgramScan } {
+  const s: ProgramScan = { versions: new Map(), made: 0, mismatch: false, carried: null, failedAt: [], sandboxRestarts: 0, blamed: 0, refusedUnloaded: [] };
+  const v = (n: number): ProgramVersion => {
+    let x = s.versions.get(n);
+    if (x === undefined) s.versions.set(n, (x = newVersion(n)));
+    return x;
+  };
+  let loadedNow: number | null = null;
+  const pendingStarts: string[] = [];
+  // A save keeps its version just before it loads it, and its result is written after (on a CLI driver, after the whole turn):
+  // the load's own time is when the version was kept, and a failed load's, in order, is its save's.
+  const saveLoadAt = new Map<number, number>();
+  const saveFailedAt: number[] = [];
+  const fn: RecFn = (r) => {
+    if (r.t === "tool_call") {
+      if (r.name() !== "start_routine") return;
+      const args = obj(r.parse()?.["args"]);
+      pendingStarts.push(routineLabel(args["name"], args["character"]));
+      return;
+    }
+    if (r.t === "tool_result") {
+      const name = r.name();
+      if (name === null || !PROGRAM_TOOLS.includes(name)) return;
+      const p = r.parse();
+      const text = textOf(p?.["text"]);
+      const lines = text.split("\n");
+      if (name === "start_routine") {
+        const asked = pendingStarts.shift() ?? "?";
+        const started = STARTED_LINE.exec(lines[0] ?? "");
+        if (started !== null) {
+          count(v(Number(started[2])).starts, started[1]!);
+          return;
+        }
+        if (RESTARTED_BY_LINE.test(lines[0] ?? "")) return;
+        if (r.isError()) {
+          const refusal = { label: asked, error: firstLine(text) };
+          if (loadedNow === null) s.refusedUnloaded.push(refusal);
+          else v(loadedNow).refused.push(refusal);
+        }
+        return;
+      }
+      const saved = SAVED_LINE.exec(lines[0] ?? "");
+      if (saved === null) return;
+      const n = ++s.made;
+      const ver = v(n);
+      ver.written = r.ts;
+      ver.how = `${name} ${saved[2]}`;
+      const loaded = LOADED_LINE.exec(lines[1] ?? "");
+      if (loaded !== null) {
+        if (Number(loaded[1]) !== n) s.mismatch = true;
+        ver.written = saveLoadAt.get(n) ?? r.ts;
+      }
+      if (LOAD_FAILED_LINE.test(lines[1] ?? "")) {
+        ver.failed = lines.slice(1).join("\n").replace(LOAD_FAILED_LINE, "");
+        ver.written = saveFailedAt.shift() ?? r.ts;
+      }
+      return;
+    }
+    if (r.t === "deploy") {
+      const p = obj(r.parse());
+      const at = typeof p["at"] === "number" ? p["at"] : r.ts;
+      const by = typeof p["by"] === "string" ? p["by"] : "?";
+      if (by === "carried") {
+        const n = ++s.made;
+        s.carried = n;
+        const ver = v(n);
+        ver.written = at;
+        ver.how = "carried";
+        if (p["ok"] === false) ver.failed = textOf(p["error"]);
+      }
+      if (p["ok"] === true && typeof p["deploy"] === "number") {
+        const ver = v(p["deploy"]);
+        count(ver.loads, by);
+        if (Array.isArray(p["routines"])) ver.routines = p["routines"].map(String);
+        if (by === "save" && !saveLoadAt.has(p["deploy"])) saveLoadAt.set(p["deploy"], at);
+        loadedNow = p["deploy"];
+      } else if (p["ok"] === false) {
+        const error = textOf(p["error"]);
+        if (by === "restart" && typeof p["running"] === "number") v(p["running"]).failed ??= error;
+        else if (by !== "restart") s.failedAt.push({ at, by, error });
+        if (by === "save") saveFailedAt.push(at);
+      }
+      return;
+    }
+    if (r.t === "routine") {
+      const p = obj(r.parse());
+      const event = p["event"];
+      if (event === "restart") {
+        s.sandboxRestarts++;
+        if (p["blamed"] === true) s.blamed++;
+      } else if (event === "restarted" && typeof p["deploy"] === "number") {
+        count(v(p["deploy"]).restarted, routineLabel(p["name"], p["character"]));
+      } else if (event === "ended" && typeof p["deploy"] === "number") {
+        const ver = v(p["deploy"]);
+        count(ver.ended, typeof p["state"] === "string" ? p["state"] : "?");
+        if (typeof p["error"] === "string") ver.lastError = `${routineLabel(p["name"], p["character"])}: ${firstLine(p["error"])}`;
+      }
+      return;
+    }
+    if (r.t === "program_error") {
+      const p = obj(r.parse());
+      if (typeof p["deploy"] !== "number" || p["deploy"] < 1) return;
+      const ver = v(p["deploy"]);
+      if (p["kind"] === "error") {
+        ver.errors++;
+        if (typeof p["error"] === "string") ver.lastError = `${p["name"] !== undefined ? `${routineLabel(p["name"], p["character"])}: ` : ""}${firstLine(p["error"])}`;
+      } else if (p["kind"] === "refusal") ver.refusals++;
+    }
+  };
+  return { fn, done: () => s };
+}
+
+/** What `program` asks of the store: the loads and the routines' records whole, and the program tools' calls and results. */
+const PROGRAM_SPEC: ReadSpec = {
+  kinds: {
+    deploy: { raw: "all" },
+    routine: { raw: "all" },
+    program_error: { raw: "all" },
+    tool_call: { row: { names: ["start_routine"] }, raw: "all" },
+    tool_result: { row: { names: PROGRAM_TOOLS }, raw: "all" },
+  },
+};
+
+export function scanProgram(path: string): ProgramScan {
+  const r = programReducer();
+  fileForward(path, r.fn);
+  return r.done();
+}
+
+// ---- a line diff, for --diff-seed
+
+export type DiffOp = "=" | "-" | "+";
+
+/**
+ * The shortest edit script from `a` to `b` (Myers), one op per line: `=` kept,
+ * `-` only in `a`, `+` only in `b`. Null past `maxEdits` edits, which a
+ * caller summarises by size instead.
+ */
+export function lineDiff(a: readonly string[], b: readonly string[], maxEdits = DIFF_MAX_EDITS): DiffOp[] | null {
+  let pre = 0;
+  while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++;
+  let suf = 0;
+  while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf++;
+  const A = a.slice(pre, a.length - suf);
+  const B = b.slice(pre, b.length - suf);
+  const N = A.length;
+  const M = B.length;
+  const max = N + M;
+  const off = max + 1;
+  const v = new Int32Array(2 * max + 3);
+  const trace: Int32Array[] = [];
+  let found = -1;
+  for (let d = 0; d <= Math.min(max, maxEdits); d++) {
+    trace.push(v.slice(off - d, off + d + 1));
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[off + k - 1]! < v[off + k + 1]!) ? v[off + k + 1]! : v[off + k - 1]! + 1;
+      let y = x - k;
+      while (x < N && y < M && A[x] === B[y]) {
+        x++;
+        y++;
+      }
+      v[off + k] = x;
+      if (x >= N && y >= M) {
+        found = d;
+        break;
+      }
+    }
+    if (found >= 0) break;
+  }
+  if (found < 0) return null;
+  const ops: DiffOp[] = [];
+  let x = N;
+  let y = M;
+  for (let d = found; d > 0; d--) {
+    // trace[d] is the frontier after d-1 edits, indexed from k = -d.
+    const at = (k: number): number => trace[d]![k + d]!;
+    const k = x - y;
+    const prevK = k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1;
+    const prevX = at(prevK);
+    const prevY = prevX - prevK;
+    while (x > prevX && y > prevY) {
+      ops.push("=");
+      x--;
+      y--;
+    }
+    ops.push(x === prevX ? "+" : "-");
+    x = prevX;
+    y = prevY;
+  }
+  while (x > 0 && y > 0) {
+    ops.push("=");
+    x--;
+    y--;
+  }
+  ops.reverse();
+  return [...Array<DiffOp>(pre).fill("="), ...ops, ...Array<DiffOp>(suf).fill("=")];
+}
+
+/** A file's lines, a final newline ending the last rather than starting one more. */
+function linesOf(text: string): string[] {
+  const lines = text.split("\n");
+  if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
+/** Unified hunks of `ops` over `a` and `b`, with `context` kept lines either side of each change. */
+export function unifiedHunks(a: readonly string[], b: readonly string[], ops: readonly DiffOp[], context = 3): string[] {
+  const rows: { op: DiffOp; ai: number; bi: number }[] = [];
+  let ai = 0;
+  let bi = 0;
+  for (const op of ops) {
+    rows.push({ op, ai, bi });
+    if (op !== "+") ai++;
+    if (op !== "-") bi++;
+  }
+  const out: string[] = [];
+  let i = 0;
+  while (i < rows.length) {
+    while (i < rows.length && rows[i]!.op === "=") i++;
+    if (i >= rows.length) break;
+    const start = Math.max(0, i - context);
+    let end = i;
+    // Extend while the next change is within two contexts of the last.
+    for (let j = i; j < rows.length; j++) {
+      if (rows[j]!.op !== "=") end = j;
+      else if (j - end > 2 * context) break;
+    }
+    const stop = Math.min(rows.length, end + context + 1);
+    const slice = rows.slice(start, stop);
+    const aLen = slice.filter((r) => r.op !== "+").length;
+    const bLen = slice.filter((r) => r.op !== "-").length;
+    const aStart = aLen === 0 ? slice[0]!.ai : slice[0]!.ai + 1;
+    const bStart = bLen === 0 ? slice[0]!.bi : slice[0]!.bi + 1;
+    out.push(`@@ -${aStart},${aLen} +${bStart},${bLen} @@`);
+    for (const r of slice) out.push(r.op === "=" ? ` ${a[r.ai]}` : r.op === "-" ? `-${a[r.ai]}` : `+${b[r.bi]}`);
+    i = stop;
+  }
+  return out;
+}
+
+/** Where a seeded run's seed reads from, and whether its files hash to the seed's. */
+type SeedBase = { files: Map<string, string>; from: string; verified: boolean; why: string | null } | { files: null; why: string };
+
+function textsOf(files: Map<string, ProgramFile>, cache: TextCache): Map<string, string> {
+  return new Map([...files].map(([p, f]) => [p, cache.text(f)]));
+}
+
+/**
+ * The seed's files: the version it loaded as (or, with no carried load on the
+ * record, the first version) when they hash to it, else the build's copy of
+ * the seed, else that carried version unverified.
+ */
+function seedBaseOf(seed: { id: string; hash: string; files: string[] }, carried: number | null, first: number | null, deploys: string, modulesDir: string, cache: TextCache): SeedBase {
+  const withMemory = seed.files.includes(PROGRAM_MEMORY_PATH);
+  const n = carried ?? first;
+  const label = carried !== null ? `v${carried}, the version it loaded as` : `v${first}, the first version`;
+  let why: string | null = null;
+  let kept: Map<string, string> | null = null;
+  if (n !== null) {
+    kept = textsOf(programFiles(join(deploys, String(n))), cache);
+    if (withMemory) why = `the seed carries ${PROGRAM_MEMORY_PATH}, which no version keeps, so v${n} cannot be checked against its hash`;
+    else {
+      const h = seedHashOf([...kept].map(([path, content]) => ({ path, content })));
+      if (h === seed.hash) return { files: kept, from: label, verified: true, why: null };
+      why = `v${n} hashes to ${h.slice(0, 12)}…, not the seed: the model saved before it first loaded`;
+    }
+  }
+  const root = join(modulesDir, seed.id, seed.hash.slice(0, 12));
+  const built = programFiles(join(root, "files"));
+  if (built.size > 0) {
+    let memory: unknown = null;
+    try {
+      memory = obj(JSON.parse(readFileSync(join(root, "module.json"), "utf8")))["memory"] ?? null;
+    } catch {
+      /* no manifest: hashed without memory */
+    }
+    const texts = textsOf(built, cache);
+    if (seedHashOf([...texts].map(([path, content]) => ({ path, content })), memory) === seed.hash) return { files: texts, from: `the build's copy, ${root}`, verified: true, why };
+  }
+  // A carried version is the seed's files unless the model's first save came first; the first version is only a candidate.
+  if (carried !== null && kept !== null) return { files: kept, from: label, verified: false, why };
+  return { files: null, why: `not here: ${why ?? "no version was kept from it"}; no build of it at ${root}` };
+}
+
+/** `+12 -3`, `added +30`, `removed -20`, `same`, or a size summary past the diff's limit. */
+function diffSummary(a: string[] | null, b: string[] | null, ops: DiffOp[] | null): string {
+  if (a === null) return `added +${b!.length}`;
+  if (b === null) return `removed -${a.length}`;
+  if (ops === null) return `${a.length} → ${b.length} lines, too far apart to diff here`;
+  const plus = ops.filter((o) => o === "+").length;
+  const minus = ops.filter((o) => o === "-").length;
+  return plus === 0 && minus === 0 ? "same" : `+${plus} -${minus}`;
+}
+
+export interface ProgramOptions extends Ctx {
+  last: number;
+  version: number | null;
+  diffSeed: boolean;
+  full: boolean;
+  seedModules: string;
+}
+
+export async function inspectProgram(runId: string, opts: ProgramOptions, out: Out): Promise<number> {
+  const dir = findRunDir(opts.runsDir, runId);
+  if (dir === null) {
+    out(`no run ${runId} under ${opts.runsDir} (nor its ${ARCHIVE_DIR}/)`);
+    return 1;
+  }
+  const meta = readMeta(dir);
+  const token = strikableToken(meta, runId);
+  const config = obj(meta?.["config"]);
+  const say = (text: string): void => out(cap(strike(text, token), opts.width));
+  const whole = (text: string): void => out(strike(text, token));
+  const programDir = join(dir, PROGRAM_DIR);
+  if (!existsSync(programDir)) {
+    say(`${runId} has no ${PROGRAM_DIR}/: ${config["loop"] === "snippet" ? "a snippet-loop run keeps no program" : "no program was ever written (a snippet-loop run, or one from before the program loop)"}`);
+    return 1;
+  }
+  const deploys = join(programDir, "deploys");
+  const dirs = new Map<number, number>();
+  try {
+    for (const name of readdirSync(deploys)) {
+      const n = Number(name);
+      if (Number.isInteger(n) && n >= 1) dirs.set(n, statSync(join(deploys, name)).mtimeMs);
+    }
+  } catch {
+    /* no versions kept yet */
+  }
+  const numbers = [...dirs.keys()].sort((a, b) => a - b);
+  const newest = numbers.length > 0 ? numbers[numbers.length - 1]! : null;
+
+  // The record: the trajectory's loads, saves, starts and ends.
+  const traj = join(dir, "trajectory.jsonl");
+  let scan: ProgramScan;
+  let source: string;
+  if (existsSync(traj)) {
+    const all: Window = { since: null, until: null };
+    const via = await viaFor(opts, runId, dir, all);
+    if (via.store !== null) {
+      const r = programReducer();
+      await storeRead(via.store, runId, PROGRAM_SPEC, all, via.ext.window, true, r.fn);
+      scan = r.done();
+    } else scan = scanProgram(traj);
+    source = via.line;
+  } else {
+    scan = programReducer().done();
+    source = "no trajectory.jsonl, so no loads or starts";
+  }
+  const mismatch = scan.mismatch || scan.made !== numbers.length;
+  const seed = obj(config["seed"]);
+  const seeded = typeof seed["id"] === "string" && typeof seed["hash"] === "string";
+  const continued = str(config["continuedFrom"]);
+  const version = (n: number): ProgramVersion => {
+    const x = scan.versions.get(n) ?? newVersion(n);
+    if (mismatch) {
+      // The count is not the version: the directory's time is when it was kept, and what made it is not known.
+      x.written = dirs.get(n) ?? null;
+      x.how = null;
+    }
+    if (x.how === "carried") x.how = seeded ? "seeded" : continued !== null ? `carried from ${continued}` : "carried";
+    return x;
+  };
+  if (mismatch) {
+    // A failed save or carried load is placed on the newest version kept by its time.
+    for (const f of scan.failedAt) {
+      const n = numbers.filter((m) => (dirs.get(m) ?? Infinity) <= f.at + 1).pop();
+      if (n !== undefined) {
+        const x = scan.versions.get(n) ?? newVersion(n);
+        x.failed ??= `${f.error} (placed by time)`;
+        scan.versions.set(n, x);
+      }
+    }
+  }
+  const cache = new TextCache();
+  const filesOf = (n: number): Map<string, ProgramFile> => programFiles(join(deploys, String(n)));
+  const charsOf = (files: Map<string, ProgramFile>): number => [...files.values()].reduce((sum, f) => sum + cache.text(f).length, 0);
+
+  say(`${runId}: the program workspace, UTC (vN is the stack's deploy N)`);
+  say(`source    the workspace's files (${PROGRAM_DIR}/); its record: ${source}`);
+
+  // The seed, or how the workspace started.
+  let base: SeedBase | null = null;
+  if (seeded) {
+    const s = { id: seed["id"] as string, hash: seed["hash"] as string, files: Array.isArray(seed["files"]) ? seed["files"].map(String) : [] };
+    base = seedBaseOf(s, scan.carried, numbers.length > 0 ? numbers[0]! : null, deploys, opts.seedModules, cache);
+    const ref = `${s.id}@${s.hash.slice(0, 12)}`;
+    const files = `${s.files.length} file(s): ${s.files.join(", ")}`;
+    say(`seed      ${ref}, ${files}`);
+    if (base.files === null) say(`          ${base.why}`);
+    else {
+      say(`          read from ${base.from}: ${base.verified ? "its files hash to the seed" : "UNVERIFIED"}`);
+      if (base.why !== null) say(`          ${base.why}`);
+    }
+  } else {
+    say(`seed      none: ${continued !== null ? `the workspace started from ${continued}'s files (a continuation), not a seed` : "the workspace started empty"}`);
+  }
+
+  if (opts.diffSeed) {
+    if (!seeded) return 0;
+    if (base === null || base.files === null) return 1;
+    const n = opts.version ?? newest;
+    if (n === null) {
+      say("diff      no version kept, so nothing to diff against the seed");
+      return 1;
+    }
+    if (!dirs.has(n)) {
+      say(`no version ${n}: the versions are ${numbers.length === 0 ? "none" : `v${numbers[0]}–v${newest}`}`);
+      return 1;
+    }
+    const target = textsOf(filesOf(n), cache);
+    const reg = readRegistry(programDir);
+    const loadedNote = reg?.deploy === n ? ", the loaded version" : reg?.deploy !== null && reg?.deploy !== undefined ? `; v${reg.deploy} is the loaded version` : "";
+    say(`diff      v${n}${n === newest ? ", the newest" : ""}${loadedNote}, against the seed: - the seed's lines, + v${n}'s`);
+    const paths = [...new Set([...base.files.keys(), ...target.keys()])].sort();
+    const body: string[] = [];
+    for (const p of paths) {
+      const a = base.files.has(p) ? linesOf(base.files.get(p)!) : null;
+      const b = target.has(p) ? linesOf(target.get(p)!) : null;
+      const ops = a !== null && b !== null ? lineDiff(a, b) : null;
+      say(`  ${p.padEnd(24)} ${diffSummary(a, b, ops)}`);
+      if (a !== null && b !== null && (ops === null || ops.every((o) => o === "="))) continue;
+      body.push(`--- ${a === null ? "/dev/null" : `seed/${p}`}`, `+++ ${b === null ? "/dev/null" : `v${n}/${p}`}`);
+      if (a === null) body.push(`@@ -0,0 +1,${b!.length} @@`, ...b!.map((l) => `+${l}`));
+      else if (b === null) body.push(`@@ -1,${a.length} +0,0 @@`, ...a.map((l) => `-${l}`));
+      else body.push(...unifiedHunks(a, b, ops!));
+    }
+    const shown = opts.full ? body : body.slice(0, PROGRAM_DIFF_LINES);
+    for (const l of shown) (opts.full ? whole : say)(l);
+    if (shown.length < body.length) say(`… ${body.length - shown.length} more diff line(s); --full prints them all, whole`);
+    return 0;
+  }
+
+  // The workspace as it stands.
+  const now = programFiles(join(programDir, "files"));
+  const code = [...now].filter(([p]) => p !== PROGRAM_MEMORY_PATH);
+  const memory = now.get(PROGRAM_MEMORY_PATH);
+  const total = code.reduce((sum, [, f]) => sum + cache.text(f).length, 0);
+  say(`files     ${PROGRAM_DIR}/files: ${code.length} file(s), ${fmtChars(total)} chars${memory !== undefined ? ` · ${PROGRAM_MEMORY_PATH} ${fmtChars(cache.text(memory).length)} chars (the program's memory; no version keeps it)` : ""}`);
+  const newestFiles = newest === null ? null : filesOf(newest);
+  for (const [p, f] of code.slice(0, 40)) {
+    const kept = newestFiles?.get(p);
+    const mark = newestFiles === null ? "" : kept === undefined ? "  not in any version" : kept.ino === f.ino || cache.text(kept) === cache.text(f) ? "" : `  differs from v${newest}`;
+    say(`  ${p.padEnd(28)} ${fmtChars(cache.text(f).length).padStart(6)}${mark}`);
+  }
+  if (code.length > 40) say(`  … ${code.length - 40} more`);
+
+  const reg = readRegistry(programDir);
+  if (reg !== null) {
+    const rows = reg.routines.slice(0, 8).map((r) => {
+      const when = r.state === "running" ? `since ${clock(r.startedAt)}` : r.endedAt !== null ? `at ${clock(r.endedAt)}` : "";
+      return `${routineLabel(r.name, r.character)} ${r.state} on v${r.deploy} ${when}${r.error !== null ? ` (${firstLine(r.error)})` : ""}${r.note !== null ? ` (${r.note})` : ""}`.trim();
+    });
+    const tried = reg.attempted > 0 && reg.attempted !== reg.deploy ? ` · last tried v${reg.attempted}${version(reg.attempted).failed !== null ? ", which failed to load" : ""}` : "";
+    say(`now       ${reg.deploy === null ? "nothing loaded" : `loaded v${reg.deploy}`}${tried} · ${rows.length === 0 ? "no routine has run" : rows.join(" · ")}${reg.routines.length > 8 ? ` · +${reg.routines.length - 8} more` : ""}`);
+  } else say("now       no registry.json: no load or routine was ever recorded");
+
+  if (opts.version !== null) {
+    const n = opts.version;
+    if (!dirs.has(n)) {
+      say(`no version ${n}: the versions are ${numbers.length === 0 ? "none" : `v${numbers[0]}–v${newest}`}`);
+      return 1;
+    }
+    const files = filesOf(n);
+    for (const l of versionLines(version(n), n > 1 && dirs.has(n - 1) ? filesOf(n - 1) : null, files, cache)) say(l);
+    let budget = opts.full ? Infinity : PROGRAM_TOTAL_LINES;
+    for (const [p, f] of files) {
+      const lines = linesOf(cache.text(f));
+      say(`--- v${n}/${p}  ${fmtChars(cache.text(f).length)} chars, ${lines.length} line(s)`);
+      const take = opts.full ? lines.length : Math.max(0, Math.min(lines.length, PROGRAM_FILE_LINES, budget));
+      budget -= take;
+      for (const l of lines.slice(0, take)) (opts.full ? whole : say)(l);
+      if (take < lines.length) say(`… ${lines.length - take} more line(s); --full prints every file whole`);
+    }
+    return 0;
+  }
+
+  // The history.
+  const loads = [...scan.versions.values()].reduce((n, x) => n + [...x.loads].filter(([by]) => by !== "restart").reduce((m, [, c]) => m + c, 0), 0);
+  const failed = numbers.filter((n) => version(n).failed !== null).length;
+  const starts = [...scan.versions.values()].reduce((n, x) => n + [...x.starts.values()].reduce((m, c) => m + c, 0), 0);
+  say(
+    `history   ${numbers.length} version(s) · ${loads} load(s), ${failed} version(s) failed to load · ${starts} routine start(s)` +
+      `${scan.sandboxRestarts > 0 ? ` · ${scan.sandboxRestarts} sandbox restart(s)${scan.blamed > 0 ? `, ${scan.blamed} blamed on the program` : ""}` : ""}`,
+  );
+  say(
+    mismatch
+      ? `written   at each version directory's time: the record's ${scan.made} save(s) and carried load(s) do not line up with ${numbers.length} version(s), so what made each is not shown`
+      : "written   at each save's result, or at the carried load",
+  );
+  for (const r of scan.refusedUnloaded.slice(-3)) say(`refused   start_routine ${r.label} with nothing loaded: ${r.error}`);
+  const shown = numbers.slice(-opts.last);
+  if (shown.length < numbers.length) say(`          the last ${shown.length}; --last N shows more, --version N one version's source`);
+  let prev: Map<string, ProgramFile> | null = shown.length > 0 && shown[0]! > 1 && dirs.has(shown[0]! - 1) ? filesOf(shown[0]! - 1) : null;
+  // Exports are named where they change: from the last version before the shown ones that loaded.
+  let exportsBefore: string[] | null = null;
+  for (const n of numbers) {
+    if (n >= (shown[0] ?? Infinity)) break;
+    exportsBefore = scan.versions.get(n)?.routines ?? exportsBefore;
+  }
+  for (const n of shown) {
+    const files = filesOf(n);
+    const x = version(n);
+    for (const l of versionLines(x, prev, files, cache, exportsBefore)) say(l);
+    exportsBefore = x.routines ?? exportsBefore;
+    prev = files;
+  }
+  return 0;
+}
+
+/** The routine registry the stack keeps beside the files (wrath-mcp/mcp/src/sandbox/program-host.ts `persist`), read loosely. */
+interface RegistryView {
+  deploy: number | null;
+  attempted: number;
+  routines: { name: string; character: string | null; deploy: number; startedAt: number; endedAt: number | null; state: string; error: string | null; note: string | null }[];
+}
+
+function readRegistry(programDir: string): RegistryView | null {
+  let raw: Record<string, unknown>;
+  try {
+    raw = obj(JSON.parse(readFileSync(join(programDir, "registry.json"), "utf8")));
+  } catch {
+    return null;
+  }
+  const rows = Array.isArray(raw["routines"]) ? raw["routines"].map(obj) : [];
+  return {
+    deploy: typeof raw["deploy"] === "number" ? raw["deploy"] : null,
+    attempted: typeof raw["attempted"] === "number" ? raw["attempted"] : 0,
+    routines: rows.map((r) => ({
+      name: typeof r["name"] === "string" ? r["name"] : "?",
+      character: str(r["character"]),
+      deploy: typeof r["deploy"] === "number" ? r["deploy"] : 0,
+      startedAt: typeof r["startedAt"] === "number" ? r["startedAt"] : Number.NaN,
+      endedAt: typeof r["endedAt"] === "number" ? r["endedAt"] : null,
+      state: typeof r["state"] === "string" ? r["state"] : "?",
+      error: str(obj(r["error"])["text"]),
+      note: str(r["note"]),
+    })),
+  };
+}
+
+/** `name ×2` for counts above one, in insertion order. */
+function counted(m: Map<string, number>): string {
+  return [...m].map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)).join(", ");
+}
+
+/**
+ * One version's lines: when and how it was kept, its size and what changed,
+ * then what loaded and ran on it. Its exports are named when they differ from
+ * `exportsBefore`, the last loaded version's before it (null: name them).
+ */
+function versionLines(x: ProgramVersion, prev: Map<string, ProgramFile> | null, files: Map<string, ProgramFile>, cache: TextCache, exportsBefore: string[] | null = null): string[] {
+  const chars = [...files.values()].reduce((sum, f) => sum + cache.text(f).length, 0);
+  const changes: string[] = [];
+  for (const [p, f] of files) {
+    const before = prev?.get(p);
+    if (prev === null) changes.push(`${p} ${fmtChars(cache.text(f).length)}`);
+    else if (before === undefined) changes.push(`+${p} ${fmtChars(cache.text(f).length)}`);
+    else if (before.ino !== f.ino && cache.text(before) !== cache.text(f)) changes.push(`~${p} ${fmtChars(cache.text(before).length)}→${fmtChars(cache.text(f).length)}`);
+  }
+  for (const p of prev?.keys() ?? []) if (!files.has(p)) changes.push(`-${p}`);
+  const head = `  v${String(x.n).padEnd(4)} ${x.written === null ? "?".padEnd(14) : clock(x.written)}  ${(x.how ?? "").padEnd(24)} ${fmtChars(chars).padStart(6)}  ${changes.length === 0 ? "no change" : changes.join(" · ")}`;
+  const parts: string[] = [];
+  const loaded = [...x.loads].filter(([by]) => by !== "restart");
+  const restarts = x.loads.get("restart") ?? 0;
+  const sameExports = x.routines !== null && exportsBefore !== null && x.routines.join("\0") === exportsBefore.join("\0");
+  const exports = x.routines === null || sameExports ? "" : `: ${x.routines.length === 0 ? "exports no routine" : x.routines.join(", ")}`;
+  if (loaded.length > 0) parts.push(`loaded${loaded.length === 1 && loaded[0]![0] === "save" && loaded[0]![1] === 1 ? "" : ` (${counted(new Map(loaded))})`}${exports}`);
+  if (restarts > 0) parts.push(`reloaded after a sandbox restart ×${restarts}`);
+  if (x.failed !== null) parts.push(`LOAD FAILED: ${firstLine(x.failed)}`);
+  if (x.starts.size > 0) parts.push(`started ${counted(x.starts)}`);
+  if (x.restarted.size > 0) parts.push(`restarted by the save ${counted(x.restarted)}`);
+  if (x.refused.length > 0) parts.push(`start refused ×${x.refused.length}: ${x.refused[x.refused.length - 1]!.label}: ${x.refused[x.refused.length - 1]!.error}`);
+  if (x.ended.size > 0) parts.push(`ended ${counted(x.ended)}`);
+  if (x.errors > 0 || x.refusals > 0) parts.push([x.errors > 0 ? `${x.errors} error(s)` : "", x.refusals > 0 ? `${x.refusals} refusal(s)` : ""].filter(Boolean).join(", "));
+  if (x.lastError !== null) parts.push(`last error ${x.lastError}`);
+  return parts.length === 0 ? [head] : [head, `          ${parts.join(" · ")}`];
+}
+
 const USAGE = `usage: bun infra/inspect-run.ts live
        bun infra/inspect-run.ts run <run-id> [--since D] [--until D]
        bun infra/inspect-run.ts trajectory <run-id> [--last N | --next N] [--errors] [--grep RE] [--all] [--since D] [--until D]
@@ -5705,6 +6445,7 @@ const USAGE = `usage: bun infra/inspect-run.ts live
        bun infra/inspect-run.ts session <run-id> [--stream events|calls] [--character NAME] [--kind K[,K]] [--grep RE] [--last N | --next N] [--since D] [--until D]
        bun infra/inspect-run.ts requests <run-id> [--since D] [--until D] [--at-level N[,N]] [--at-minutes N[,N]] [--stall D] [--price-at DAY] [--catalogue FILE] [--json]
        bun infra/inspect-run.ts messages <run-id> [--since D] [--until D] [--last N] [--wakes] [--text]
+       bun infra/inspect-run.ts program <run-id> [--last N] [--version N] [--diff-seed] [--full]
 common: [--runs-dir DIR] (else WRATHBENCH_RUNS_DIR, else data/runs) [--width N] [--files]; D is 90s, 30m, 2h, 1d, epoch ms or ISO
 <run-id> may be a fan-out character's session id, <run-id>~<Name>: session reads that character alone (--character), the rest the run
 --next N: the first N items from --since (or the file's start) instead of the last N
@@ -5713,7 +6454,9 @@ stuck: with no run id, every run with a live owner; --window and --max-gap are d
 session: a v1 run's record, events by default; a fan-out run's characters together unless --character; --kind key shows the restating rows
 requests: per request, wake and hour over the run (or --since/--until) and up to each cut from its start: --at-level (the first character to reach it),
   --at-minutes (active minutes, pauses left out); --stall is the shortest stall (default 5m); --price-at re-prices at that day's rates; --json for a script
-messages: each request's context message by part (turn, wake, notices, hud, events, pad) in characters, the last N and their mean; --wakes prints the wake blocks, --text each message whole`;
+messages: each request's context message by part (turn, wake, notices, hud, events, pad) in characters, the last N and their mean; --wakes prints the wake blocks, --text each message whole
+program: the workspace's files and its last N versions (vN is the stack's deploy N): when each was kept, what changed, its loads, starts and errors;
+  --version N prints that version's source, --diff-seed diffs the newest (or --version N) against the run's seed; both bounded unless --full`;
 
 /** `inspect stuck`'s threshold flags, each with the threshold it sets and whether it is a duration. */
 const STUCK_FLAGS: readonly (readonly [string, keyof StuckThresholds, "duration" | "count"])[] = [
@@ -5746,6 +6489,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   session: ["--stream", "--character", "--kind", "--grep", "--last", "--next", "--since", "--until"],
   requests: ["--since", "--until", "--at-level", "--at-minutes", "--stall", "--price-at", "--catalogue", "--json"],
   messages: ["--since", "--until", "--last", "--wakes", "--text"],
+  program: ["--last", "--version", "--diff-seed", "--full"],
 };
 const COMMON_FLAGS = new Set(["--runs-dir", "--width", "--files"]);
 const VALUED = new Set([
@@ -5765,6 +6509,7 @@ const VALUED = new Set([
   "--stall",
   "--price-at",
   "--catalogue",
+  "--version",
   ...STUCK_FLAGS.map(([f]) => f),
 ]);
 
@@ -5824,7 +6569,7 @@ export async function main(
       continue;
     }
     if (!COMMON_FLAGS.has(a) && !allowed.includes(a)) {
-      err(`${VALUED.has(a) || a === "--errors" || a === "--all" || a === "--json" ? `${a} does not apply to ${command}` : `unknown flag ${a}`}\n${USAGE}`);
+      err(`${VALUED.has(a) || a === "--errors" || a === "--all" || a === "--json" || a === "--diff-seed" || a === "--full" ? `${a} does not apply to ${command}` : `unknown flag ${a}`}\n${USAGE}`);
       return 2;
     }
     if (VALUED.has(a)) {
@@ -5943,6 +6688,18 @@ export async function main(
       );
     }
     if (command === "tools") return await inspectTools(runId, { ...base, ...window }, out);
+    if (command === "program") {
+      let version: number | null = null;
+      if (flags.has("--version")) {
+        version = Number(flags.get("--version"));
+        if (!Number.isInteger(version) || version < 1) {
+          err("--version is a version's number, a whole number from 1");
+          return 2;
+        }
+      }
+      const seedModules = env[SEED_MODULES_ENV] !== undefined && env[SEED_MODULES_ENV] !== "" ? env[SEED_MODULES_ENV]! : SEED_MODULES_DEFAULT;
+      return await inspectProgram(runId, { ...base, last: last ?? DEFAULT_LAST, version, diffSeed: flags.has("--diff-seed"), full: flags.has("--full"), seedModules }, out);
+    }
     if (command === "messages") return await inspectMessages(runId, { ...base, ...window, last: last ?? DEFAULT_LAST, wakes: flags.has("--wakes"), text: flags.has("--text") }, out);
     if (command === "pad") {
       const at = times["--at"];
