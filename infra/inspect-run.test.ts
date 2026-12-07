@@ -27,6 +27,7 @@ import {
   clickhouseConfigOf,
   clickhouseStore,
   compact,
+  errorClass,
   extentSql,
   FIRST_PAGE_LINES,
   freshness,
@@ -599,5 +600,13 @@ describe("what it shares with the viewer and the collector", () => {
   test("the collector's table split and its name for a line that is not a record", () => {
     expect([...TURN_KINDS].sort()).toEqual([...COLLECTOR_TURN_KINDS].sort());
     expect(unparseableRow({ runId: "r", lineNo: 0, ingestedAt: 0 }, "x")["kind"]).toBe(UNPARSEABLE);
+  });
+});
+
+describe("errorClass", () => {
+  test("a snippet that did not parse is a SyntaxError; others are named as they read", () => {
+    expect(errorClass("error (3ms)\nthe snippet has a syntax error and did not run:\n  Unexpected ; at line 2:11 — const b = ;")).toBe("SyntaxError");
+    expect(errorClass("error (3ms)\nAggregateError: Parse error\n  Unexpected .")).toBe("AggregateError");
+    expect(errorClass("error (30000ms)\nsnippet evaluation exceeded 30000ms and was abandoned")).toBe("timeout");
   });
 });

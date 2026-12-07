@@ -709,8 +709,7 @@ describe("error rendering (2026-08 audit fixes)", () => {
     // reports as line 3 because of the one-line compile wrapper.
     const res = await host.evalSnippet("const ok = 1;\nconst x = {;\nlet y ==== 4;");
     expect(res.ok).toBe(false);
-    expect(res.error).toContain("AggregateError");
-    // Not the bare "AggregateError: Parse error" the models used to get:
+    // Not a bare "Parse error": the parser's own lines (the stack's tests hold the sentence above them).
     expect(res.error).toContain('Expected identifier but found ";"');
     expect(res.error).toContain("at line 2");
     expect(res.error).toContain("const x = {;");
