@@ -82,7 +82,7 @@ import { chooseCharacterNote, continuedSessionNote, freshCharacterNote, invalidS
 import { CLIENT_CACHE_FILE, ClientCacheStore } from "@wrathbench/mcp/client-cache";
 import { SandboxHost } from "./sandbox/host";
 import { Workspace } from "@wrathbench/mcp/workspace";
-import { PROGRAM_DIR, ProgramWake } from "./wake";
+import { PROGRAM_DIR, ProgramWake, wakeClockLimit } from "./wake";
 import { EpisodicLog } from "./episodic";
 import { Scratchpad } from "@wrathbench/mcp/scratchpad";
 import { liveOwnerOf, RESUME_REFUSED_EXIT } from "./models";
@@ -1111,6 +1111,9 @@ async function main(): Promise<void> {
   if (resumed && elapsedBeforeMs > 0) {
     console.error(`[wrathbench] episode clock resumes at ${Math.round(elapsedBeforeMs / 60_000)}m`);
   }
+  // Every wake block states this clock against the limit, on a run whose prompt states its clock (operator, 2026-12-07).
+  const wakeLimitMs = wakeClockLimit(config);
+  if (programWake !== undefined && wakeLimitMs !== null) programWake.useClock(() => watchdogs.elapsedMs(), wakeLimitMs);
 
   const metaNow = (): RunMeta => ({
     runId: config.runId,
