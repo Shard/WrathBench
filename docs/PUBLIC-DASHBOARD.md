@@ -748,9 +748,10 @@ way: a probe's has no public form, since its run is no one character and its
 game side is per character. The exception is a one-agent eval with a board:
 a run stamped `deadmines-solo` is published with its table, the ladder's
 Deadmines tab (operator delegated, 2026-11-15), and so is one stamped
-`onyxia-solo` or `naxxramas-solo`, the raid evals' tabs, by those ids and no
-other (`isWithheldFanoutRun`, which reads `BOARD_EPISODE_IDS`), so another
-one-agent id is its own call. What it publishes is the run's own: its row, its detail, entries, scratchpad and
+`onyxia-solo` or `naxxramas-solo`, the raid evals' tabs (operator,
+2026-12-07: the call another one-agent id needed, made for the raids), by
+those ids and no other (`isWithheldFanoutRun`, which reads
+`BOARD_EPISODE_IDS`). What it publishes is the run's own: its row, its detail, entries, scratchpad and
 a track with no points. Its detail carries neither the `fanout` list nor
 `fanoutLead`, so no character's session id, record or replay feed is
 published (a public handle answers none of those ids), and the run page names
