@@ -37,6 +37,7 @@
 import { isEndReason } from "./end-conditions";
 import { z } from "zod";
 import { driverHasCompactWindow, launchLoopOf, refuseTenantAccount, runsProgramLoop, wakeOnResultRefusal } from "./config";
+import { seededLaunchRefusal } from "./seed";
 import { DEFAULT_DRIVER, entryOf, isDriver } from "./drivers";
 import type { RunPodsMode } from "./models";
 import {
@@ -308,6 +309,19 @@ export function campaignPairRefusals(
           ? wakeOnResultRefusal({ wakeOnResult: true, episode: "probing", driver: d, loop: launchLoopOf({ driver: d, ...(arm.agents === 1 ? { fanout: true } : {}) }, { loop }).loop })
           : `--wake-on-result runs on claude-code and codex; ${d} is neither`;
         if (refusal !== null) reasons.push(`arm ${arm.id} sets --wake-on-result, and ${a.model} runs on the ${d} driver: ${refusal}`);
+      }
+      // `--seed` as its launch refuses it (`seededLaunchRefusal`): the program loop, one character, a driver of ours.
+      if (armArg(arm, "seed") !== undefined) {
+        const loop = askedLoop === "program" || askedLoop === "snippet" ? askedLoop : undefined;
+        const refusal = isDriver(d)
+          ? seededLaunchRefusal({
+              episode: "probing",
+              driver: d,
+              loop: launchLoopOf({ driver: d, ...(arm.agents === 1 ? { fanout: true } : {}) }, { loop }).loop,
+              ...(arm.agents === 1 ? { fanout: { characters: 2, accounts: [] } } : {}),
+            })
+          : `--seed fills a workspace of ours; ${d} is not a driver of ours`;
+        if (refusal !== null) reasons.push(`arm ${arm.id} sets --seed, and ${a.model} runs on the ${d} driver: ${refusal}`);
       }
       // A one-agent arm is a fan-out run, which a route driver refuses at launch.
       const driver = entry.driver ?? DEFAULT_DRIVER;

@@ -71,6 +71,7 @@ import { DRIVER_ADAPTERS, type LaunchInputs } from "./driver-adapters";
 import { DEFAULT_DRIVER, DRIVER_TABLE, entryOf, inProcessRunPodRefusal, isDriver, RUN_POD_STAMP_ENV, type Driver, DRIVERS } from "./drivers";
 import { LAUNCH_CONTEXT_ENV, launchContextOf, launchOwners } from "./launch-context";
 import { referenceProgramPath, resolveReferenceLaunch } from "./reference-program";
+import { loadSeed, SeedLaunchError, seededLaunchRefusal, seedModulesDir, seedProgramFiles, seedRefOf, type LoadedSeed } from "./seed";
 import { parseRouting, type RoutingSpec } from "./routing";
 import { providerOfModel } from "./credential-slots";
 import { LOCAL_WITHOUT_SERVING, parseServing, parseServingLabels, type ServingLabels, type ServingSpec } from "./serving";
@@ -78,7 +79,7 @@ import { episodeOverrideOf, launchCompactWindow, assertNoTenantAccount, launchLo
 import { MIN_TOKEN_LENGTH } from "./session-token";
 import { STALL_PAUSE, SUBSCRIPTION_PAUSE } from "./lapse";
 import { runLoop, type StopRequest } from "./loop";
-import { chooseCharacterNote, continuedSessionNote, freshCharacterNote, invalidStartNote, resumeSessionNote, stagedCharacterNote } from "./prompt";
+import { chooseCharacterNote, continuedSessionNote, freshCharacterNote, invalidStartNote, resumeSessionNote, stagedCharacterNote, workspaceFilesNote } from "./prompt";
 import { CLIENT_CACHE_FILE, ClientCacheStore } from "@wrathbench/mcp/client-cache";
 import { SandboxHost } from "./sandbox/host";
 import { Workspace } from "@wrathbench/mcp/workspace";
@@ -346,8 +347,27 @@ export function configFromArgs(
     ...(probe ?? {}),
   });
   const id = c.runId ?? runId;
+  // The files the workspace starts with (`--seed`, a probe arm's): refused on
+  // any other launch before the seed is looked for, then read and checked
+  // (`loadSeed`). Identity from here on, like the rest.
+  const seed = seedFromArgs(args["seed"], c, env);
   // The world its launcher made for it, else the shared one: identity from here on.
-  return { ...c, runId: id, token: c.token ?? newSessionToken(), world: worldPointerOf(join(c.runsDir, id)) ?? SHARED_WORLD };
+  return { ...c, ...(seed !== undefined ? { seed } : {}), runId: id, token: c.token ?? newSessionToken(), world: worldPointerOf(join(c.runsDir, id)) ?? SHARED_WORLD };
+}
+
+/**
+ * `--seed <id>@<hash12>`: the seed a fresh launch's workspace starts with, or
+ * undefined when the launch names none. A launch that may not carry one
+ * (`seededLaunchRefusal`) or names one this build does not hold, or holds
+ * changed, is a `SeedLaunchError`, which exits 2 before anything is written.
+ */
+function seedFromArgs(v: string | boolean | undefined, c: RunConfig, env: Readonly<Record<string, string | undefined>>): RunConfig["seed"] {
+  if (v === undefined) return undefined;
+  const refused = seededLaunchRefusal(c);
+  if (refused !== null) throw new SeedLaunchError(refused);
+  const load = loadSeed(typeof v === "string" ? v : "", seedModulesDir(env));
+  if (!load.ok) throw new SeedLaunchError(`--seed refused: ${load.reason}`);
+  return load.loaded.seed;
 }
 
 /**
@@ -599,6 +619,11 @@ async function main(): Promise<void> {
       process.exit(2);
     }
   }
+  // A seed is a fresh workspace's; a resumed run keeps the one it launched with.
+  if (args["resume"] !== undefined && args["seed"] !== undefined) {
+    console.error("--seed fills a fresh run's workspace; a resumed run keeps the files it has, and the seed it launched with");
+    process.exit(2);
+  }
   if (args["episode"] !== undefined && !isEpisodeId(args["episode"])) {
     console.error(`unknown --episode ${String(args["episode"])} (one of: ${EPISODE_IDS.join(", ")})`);
     process.exit(2);
@@ -683,7 +708,7 @@ async function main(): Promise<void> {
     try {
       config = configFromArgs(rawArgs);
     } catch (err) {
-      if (!(err instanceof CampaignLaunchError)) throw err;
+      if (!(err instanceof CampaignLaunchError) && !(err instanceof SeedLaunchError)) throw err;
       console.error(err.message);
       process.exit(2);
     }
@@ -726,6 +751,20 @@ async function main(): Promise<void> {
     }
     config = ref.config;
     launchInputs = { reference: ref.program };
+  }
+  /**
+   * The files a fresh seeded launch writes into its workspace, read again here
+   * before anything is written: the build's copy must still be the one the
+   * config names (`loadSeed` checks its hash), or the launch is refused.
+   */
+  let seedFiles: LoadedSeed | undefined;
+  if (!resumed && config.seed !== undefined) {
+    const load = loadSeed(seedRefOf(config.seed), seedModulesDir());
+    if (!load.ok || load.loaded.seed.hash !== config.seed.hash) {
+      console.error(`[wrathbench] --seed refused: ${load.ok ? `${seedRefOf(config.seed)} changed after the launch read it` : load.reason}`);
+      process.exit(2);
+    }
+    seedFiles = load.loaded;
   }
   /**
    * The character the operator staged for this run (`--character`, through
@@ -857,6 +896,9 @@ async function main(): Promise<void> {
   // (`ProgramHost`, a workspace filled before it). A snippet-loop predecessor
   // has none, and the workspace starts empty.
   const carriedFiles = continuation !== undefined && config.loop === "program" ? carryProgramFiles(continuation.dir, runDir) : false;
+  // A seeded probe's files, written the same way before the same first start,
+  // which loads them as it loads a continuation's: nothing starts by itself.
+  if (seedFiles !== undefined) seedProgramFiles(runDir, PROGRAM_DIR, seedFiles);
 
   // driver: its launch preflight (`driver-adapters.ts`) checks the key or the
   // lane, redacts the credential, names a CLI lane in the config the run
@@ -1032,8 +1074,10 @@ async function main(): Promise<void> {
    */
   const programWake =
     config.loop === "program"
-      ? new ProgramWake({ trajectory, counts: () => (session?.signals ?? fanoutSignals)?.counts() ?? { deaths: 0, quests: 0 }, wakesBefore: resumeWakes })
+      ? new ProgramWake({ trajectory, counts: () => (session?.signals ?? fanoutSignals)?.counts() ?? { deaths: 0, quests: 0 }, wakesBefore: resumeWakes, ...(config.seed !== undefined ? { seeded: true } : {}) })
       : undefined;
+  /** How a seeded workspace's first load went (`loadCarried`): latched off the program's facts for the first turn's line. */
+  let seedLoad: { ok: true } | { ok: false; error: string } | undefined;
   if (programWake !== undefined && session !== undefined) session.signals.onDeath = (ts) => programWake.onDeath(ts);
   // A fan-out run's characters share one drain, and any one's death wakes, by name.
   if (programWake !== undefined && fanoutSignals !== undefined) fanoutSignals.onDeath = (ts, character) => programWake.onDeath(ts, character);
@@ -1049,7 +1093,21 @@ async function main(): Promise<void> {
       trajectory.append({ t: "harness", ...n });
       programWake?.onNotice(n);
     },
-    ...(programWake !== undefined ? { program: { workspace: new Workspace(join(runDir, PROGRAM_DIR)), onFact: programWake.onFact } } : {}),
+    ...(programWake !== undefined
+      ? {
+          program: {
+            workspace: new Workspace(join(runDir, PROGRAM_DIR)),
+            onFact:
+              config.seed === undefined
+                ? programWake.onFact
+                : (f: Parameters<ProgramWake["onFact"]>[0]) => {
+                    if (seedLoad === undefined && f.kind === "loaded" && f.by === "carried") seedLoad = { ok: true };
+                    if (seedLoad === undefined && f.kind === "load_failed" && f.by === "carried") seedLoad = { ok: false, error: f.error };
+                    programWake.onFact(f);
+                  },
+          },
+        }
+      : {}),
     clientCache,
     ...(session !== undefined ? { session } : {}),
     ...(config.fanout !== undefined ? { fanout: { maxCharacters: config.fanout.characters }, signals: fanoutSignals } : {}),
@@ -1451,7 +1509,26 @@ async function main(): Promise<void> {
     });
   };
 
-  const initialNotices = roster !== undefined && config.fanout !== undefined
+  /*
+   * A seeded workspace is loaded before the first request, so the first turn
+   * can say what it holds and whether it loaded: the sandbox's first start
+   * loads it (`loadCarried`) and starts nothing, as a resume's start does its
+   * program. A start that fails leaves the files unloaded, and the line says
+   * they did not load.
+   */
+  if (!resumed && config.seed !== undefined && programWake !== undefined) {
+    try {
+      await sandbox.start();
+    } catch (err) {
+      seedLoad ??= { ok: false, error: `the sandbox did not start (${err instanceof Error ? err.message : String(err)})` };
+    }
+    seedLoad ??= { ok: false, error: "the sandbox reported no load" };
+  }
+  const seedNotices =
+    !resumed && config.seed !== undefined && seedLoad !== undefined
+      ? [{ ts: Date.now(), kind: "session_note", text: workspaceFilesNote({ files: config.seed.files, ...(seedLoad.ok ? {} : { loadError: seedLoad.error }) }) } as const]
+      : [];
+  const launchNotices = roster !== undefined && config.fanout !== undefined
       ? [
           {
             ts: Date.now(),
@@ -1511,6 +1588,8 @@ async function main(): Promise<void> {
                   }),
           } as const,
         ];
+  // The seeded workspace's line follows the session note; every other run's notices are as they were.
+  const initialNotices = seedNotices.length > 0 ? [...launchNotices, ...seedNotices] : launchNotices;
 
   // A party's end, reached by another member first: the roster asks this run
   // to follow it, and the watchdogs end it the way its own end would — the

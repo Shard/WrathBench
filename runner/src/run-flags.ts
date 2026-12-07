@@ -65,6 +65,7 @@ export const RUN_FLAGS = [
   "serving-labels-json",
   "run-id",
   "runs-dir",
+  "seed",
   "snippet-timeout-ms",
   "state-interval-ms",
   "step-interval-ms",

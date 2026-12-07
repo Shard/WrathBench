@@ -5,7 +5,8 @@
  * the episode, the harness, the reasoning effort, whether the reference wiki
  * was served, the compaction window, the agent loop and its `yield` tool; and
  * what is being tested, its subject kind and a local build's `serving`
- * (operator, 2026-11-14, `runner/src/serving.ts`). Two runs that differ in any
+ * (operator, 2026-11-14, `runner/src/serving.ts`); and the files a probe
+ * run's workspace started with, its `seed`. Two runs that differ in any
  * of these are two rows, never one. The prompt hash is deliberately not in the
  * key: every in-series prompt patch moves it, the series already absorbs
  * those, and a fix commit does not restart evidence (docs/METHODOLOGY.md,
@@ -62,6 +63,8 @@ export interface RunCondition {
   serving?: { weights: string; quant: string; runtime: string };
   /** The agent an external run declared, as stamped; absent on every run of ours. */
   agent?: { name: string | null; version: string | null };
+  /** The files a probe run's workspace started with, by id and the head of their hash; absent on every run that started empty. */
+  seed?: { id: string; hash12: string };
 }
 
 /** The stamped tuple, as far as the key reads it. Every field as it is stored. */
@@ -75,6 +78,7 @@ export interface ConditionTuple {
   serving?: { weights: string; quant: string; runtime: string };
   subject?: string;
   agent?: { name: string | null; version: string | null };
+  seed?: { id: string; hash: string };
 }
 
 /** A run's facts the key is made of: its tuple, and the four the reader already holds apart from it. */
@@ -122,6 +126,8 @@ export function conditionKey(f: ConditionFacts): string {
     subject: subjectOf(f),
     serving: t.serving ?? null,
     agent: t.agent ?? null,
+    // Absent, not null, on a run that started empty: the key of every such run stays as it was.
+    seed: t.seed !== undefined ? { id: t.seed.id, hash: t.seed.hash } : undefined,
   });
 }
 
@@ -137,6 +143,7 @@ export function conditionOf(f: ConditionFacts): RunCondition {
     subject: subjectOf(f),
     ...(t.serving !== undefined ? { serving: { weights: t.serving.weights, quant: t.serving.quant, runtime: t.serving.runtime } } : {}),
     ...(t.agent !== undefined ? { agent: { name: t.agent.name, version: t.agent.version } } : {}),
+    ...(t.seed !== undefined ? { seed: { id: t.seed.id, hash12: t.seed.hash.slice(0, 12) } } : {}),
   };
 }
 

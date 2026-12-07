@@ -62,6 +62,6 @@ export function goldenLaunches(dir: string): Record<string, string[]> {
 /** What the golden pins of one config: the tuple but its prompt hash and length, and the condition key. */
 export function goldenOf(config: RunConfig): { tuple: Omit<Comparability, "promptHash" | "promptChars">; condition: string } {
   const { promptHash: _h, promptChars: _c, ...tuple } = comparabilityOf(config, "0.6.0-golden", null, null);
-  const condition = conditionKey({ series: harnessSeries(tuple.harnessVersion), episode: tuple.episode, harness: tuple.harness, tuple: tuple as never });
+  const condition = conditionKey({ series: harnessSeries(tuple.harnessVersion), episode: tuple.episode ?? null, harness: tuple.harness, tuple: tuple as never });
   return { tuple, condition };
 }

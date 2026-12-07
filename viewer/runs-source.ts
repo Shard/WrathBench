@@ -94,6 +94,34 @@ export function isWithheldFanoutRun(runsDir: string, runId: string): boolean {
 }
 
 /**
+ * Whether a public handle withholds a run for its seeded workspace
+ * (`runner/src/seed.ts`): a run whose workspace started with files it did not
+ * write, whose trace would carry them in its `read_file` results, and every
+ * other run of a campaign that seeds an arm, its control included, since a
+ * seeded arm's results are read against them (operator, 2026-12-07: seeds and
+ * their results are private for now). A seeded run is a probe, so a run with
+ * no campaign is never one; the rest is read off the run's directory, its
+ * `campaign.json` (any arm carrying `--seed`) and its meta.json (`config.seed`,
+ * which a launch by hand may set without its campaign's arms saying so).
+ */
+export function isWithheldSeededRun(runsDir: string, runId: string, campaign: string | null | undefined): boolean {
+  if (campaign === null || campaign === undefined) return false;
+  const dir = join(runsDir, runId);
+  const read = (name: string): unknown => {
+    try {
+      return JSON.parse(readFileSync(join(dir, name), "utf8")) as unknown;
+    } catch {
+      return null;
+    }
+  };
+  const file = read("campaign.json") as { arm?: { args?: unknown }; definition?: { arms?: { args?: unknown }[] } } | null;
+  const arms = [...(file?.definition?.arms ?? []), ...(file?.arm !== undefined ? [file.arm] : [])];
+  if (arms.some((a) => Array.isArray(a.args) && a.args.includes("--seed"))) return true;
+  const meta = read("meta.json") as { config?: { seed?: unknown } } | null;
+  return meta?.config?.seed !== undefined && meta.config.seed !== null;
+}
+
+/**
  * The bare sessions read beside a runs directory (`session-store.ts`), each
  * under its viewer id: none when no store is, and never one whose id a run
  * directory also has, since `runDir` opens the run for that id.

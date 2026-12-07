@@ -229,6 +229,14 @@ export const comparabilitySchema = z.object({
    */
   wakeOnResult: z.literal(true).optional(),
   /**
+   * The files a probe run's workspace started with (`RunConfig.seed`): the
+   * seed's id and the full hash of its files. A KEY: a run that starts with a
+   * working program is another condition from one that starts empty, and two
+   * seeds of different files are two conditions. ABSENT on every run that
+   * started empty, which is every run but a seeded probe arm's.
+   */
+  seed: z.object({ id: z.string(), hash: z.string().regex(/^[0-9a-f]{64}$/) }).strict().optional(),
+  /**
    * The agent an `external` run declared (`RunConfig.agent`): a KEY of that
    * harness's own group. ABSENT on every run of ours.
    */

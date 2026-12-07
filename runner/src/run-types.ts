@@ -88,6 +88,8 @@ export interface ComparabilityView {
   yield?: true;
   /** A probe arm: wakes raised while the model was awake rode its tool results, a key; absent when off. */
   wakeOnResult?: true;
+  /** A probe arm: the files the run's workspace started with, by id and hash, a key; absent on every run that started empty. */
+  seed?: { id: string; hash: string };
   /** A local build's weights, quantisation and runtime, a key; absent on a hosted run. */
   serving?: { weights: string; quant: string; runtime: string };
   /** What is being tested; stamped only when not `hosted` (`subjectOfConfig`). */

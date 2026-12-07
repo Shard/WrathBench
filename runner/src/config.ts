@@ -26,6 +26,7 @@ import { partyConfigSchema } from "./party";
 import { endConditionSchema } from "./end-conditions";
 import { tenantAccountRefusal } from "../../infra/tenant-accounts";
 import { MIN_TOKEN_LENGTH } from "./session-token";
+import { seedRefusal, seedSchema } from "./seed";
 import {
   DEFAULT_DRIVER,
   DRIVER_LIST,
@@ -844,6 +845,16 @@ export const runConfigSchema = z.object({
    */
   wakeOnResult: z.literal(true).optional(),
   /**
+   * The files the run's workspace started with (`--seed <id>@<hash12>`,
+   * `seed.ts`): the seed's id, the full hash of its files and the workspace
+   * paths it wrote. Copied in at a fresh launch before the sandbox's first
+   * start, which loads them and starts nothing. Absent on every run that
+   * started with an empty workspace; only on a probe, on the program loop,
+   * one character (`seedRefusal`). Identity: a resume keeps it and never
+   * copies again.
+   */
+  seed: seedSchema.optional(),
+  /**
    * Which backend the aggregator may route this run to, as the fleet config
    * declared it (`routing.ts`) — the DECLARED block, not the resolved one, so
    * a resumed run re-derives against the same rules rather than freezing a
@@ -1045,6 +1056,9 @@ export function loadRunConfig(raw: unknown): RunConfig {
   // Refused, never ignored: the arm is a probe's, on the program loop of a CLI driver.
   const wakeRefusal = wakeOnResultRefusal(config);
   if (wakeRefusal !== null) throw new Error(wakeRefusal);
+  // Refused, never ignored: a seed is a probe's, on the program loop, one character's.
+  const seeded = seedRefusal(config);
+  if (seeded !== null) throw new Error(seeded);
   // Refused, never ignored: one agent driving several characters is its own
   // measurement (operator, 2026-11-11), whose scored episodes are the task
   // ids one agent plays (`FANOUT_EPISODE_IDS`: `deadmines-solo`, operator

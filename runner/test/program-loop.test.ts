@@ -547,6 +547,10 @@ describe("renderWake", () => {
     expect(failed("restart")).toContain("load after the restart failed: main.ts:1 parse error");
     expect(failed("carried")).toContain("the carried files did not load: main.ts:1 parse error");
     expect(failed("carried")).not.toContain("restart");
+    // A seeded workspace's first load names the files as the ones it started with.
+    const seeded = renderWake(view({ seeded: true, facts: emptyFacts({ facts: [{ kind: "load_failed", ts: NOW - 1_000, error: "main.ts:1 parse error", running: null, by: "carried" }] }) }));
+    expect(seeded).toContain("the files your workspace started with did not load: main.ts:1 parse error");
+    expect(seeded).not.toContain("carried");
   });
 
   test("the same view is the same bytes; nothing running and the cap say so as facts", () => {

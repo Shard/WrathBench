@@ -727,3 +727,18 @@ export function resumeSessionNote(o: {
     `still alive and you can simply keep acting through \`sdk\`.`
   );
 }
+
+/**
+ * The first turn's line on a workspace that started with files the run did
+ * not write (`RunConfig.seed`, a probe arm's; operator, 2026-12-07): which
+ * files, sorted, and whether they loaded. Plain fact, one line, recommending
+ * nothing; the first turn says nothing else about them, and an unseeded run
+ * never sees it. `loadError` is the load's own error when the files did not
+ * load.
+ */
+export function workspaceFilesNote(o: { files: readonly string[]; loadError?: string | undefined }): string {
+  const files = [...o.files].sort().join(", ");
+  return o.loadError === undefined
+    ? `Your workspace already holds files: ${files}. They are loaded and nothing is running. They are yours to run, read, change or delete.`
+    : `Your workspace already holds files: ${files}. They did not load: ${o.loadError}. Nothing is running. They are yours to read, change or delete.`;
+}

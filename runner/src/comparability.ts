@@ -131,6 +131,8 @@ export function comparabilityOf(
     ...taskKeysOf(config),
     // A probe arm's key, and never beside a task episode's: last, for the same reason.
     ...(config.wakeOnResult === true ? { wakeOnResult: true as const } : {}),
+    // The files a probe's workspace started with: last of all, for the same reason.
+    ...(config.seed !== undefined ? { seed: { id: config.seed.id, hash: config.seed.hash } } : {}),
   };
 }
 
