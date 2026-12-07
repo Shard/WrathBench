@@ -18,7 +18,10 @@
  *   board's n is the scheduler's.
  * - **Cleared** is a counted attempt that killed all seven bosses on the
  *   route (`routeOf`) and ended on the kill of Edwin VanCleef
- *   (`kill-target`), operator 2026-11-20. One that killed VanCleef having
+ *   (`kill-target`), operator 2026-11-20: the ending and the definition's
+ *   end done, both, since a kill-target ending alone names no creature. A
+ *   boss is an encounter: one creature's kill, or every member's of an
+ *   encounter of several (`all`, `progressOf`). One that killed VanCleef having
  *   skipped a route boss is counted and not cleared, and ranks with the rest
  *   by bosses and the time to its last; so is one that ended on the clock, or
  *   because a member went idle or reached its call ceiling.
@@ -44,6 +47,11 @@
  *   n, shown from 1.
  * - **The order**: cleared rows first, by time to clear; then the rest by
  *   distinct bosses killed, more first, then by time to the last boss.
+ * - **Stopped on** is shown and never orders anything (version 5): for an
+ *   attempt not cleared, the route encounter it last pulled and never did,
+ *   with the lowest health its clients read that boss at across its pulls
+ *   (`stoppedOnOf`, off the members' fight tracks). Whether it ranks is the
+ *   operator's to decide.
  */
 
 import { partyAttempt } from "../runner/src/campaigns";
@@ -52,12 +60,13 @@ import { canonicalModelId } from "../infra/model-catalogue";
 import { type CostedRun, runCostReading } from "./run-cost";
 import { BOARD_EPISODE_IDS, type TaskEpisodeId } from "../runner/src/episodes";
 import { taskDefinition } from "../runner/src/task-episodes";
-import { dungeonByStaged, optionalOf, routeOf, type Dungeon } from "../runner/src/dungeons";
+import { creaturesOf, dungeonByStaged, optionalOf, routeOf, type Dungeon } from "../runner/src/dungeons";
+import { encountersOf, healthRead, resetsOf, setCreditsOf, type Encounter, type FightTrack } from "./encounters";
 import type { ResultRun } from "./api-types";
 import type { DungeonAttemptView, DungeonBoardView, DungeonBossView, DungeonRowView } from "./api-types-evals";
 
 /** The derivation's version: bumped when what a row says or how rows order changes. */
-export const DUNGEON_BOARD_VERSION = 4;
+export const DUNGEON_BOARD_VERSION = 5;
 
 /**
  * A task episode's dungeon: the registry's entry for the scenario its pinned
@@ -76,7 +85,7 @@ export function bossesOf(d: Dungeon): DungeonBossView[] {
   return d.bosses.map((b) => ({ entry: b.entry, name: b.name, ...(b.optional === true ? { optional: true as const } : {}) }));
 }
 
-/** One character's milestones, as its session record's `events` stream holds them. */
+/** One character's milestones, as its session record's `events` stream holds them, and its part in the boss fights. */
 export interface CharacterMarks {
   character: string;
   kills: { ts: number; victimGuid: string; entry: number | null }[];
@@ -84,6 +93,12 @@ export interface CharacterMarks {
   resurrects: number[];
   /** When the character first entered the instance, or null. */
   entered: number | null;
+  /**
+   * Its fight track (`encounters.ts`, off its trace and events): the boss
+   * pulls the attempt's lowest boss health is read from. Absent or null where
+   * none was read; the bosses, the clear and the order never read it.
+   */
+  fight?: FightTrack | null;
 }
 
 /** A task episode's run, with its characters' milestones (one on `deadmines`, five on `deadmines-solo`). */
@@ -128,23 +143,113 @@ export function attemptsOf(runs: readonly DungeonRun[]): DungeonRun[][] {
   return [...by.values()];
 }
 
-/** How many wipes the characters' deaths and resurrections make, for a party of `size`. */
-export function wipesOf(characters: readonly CharacterMarks[], size: number): number {
+/** When the characters' deaths and resurrections make a wipe, for a party of `size`: the death that left every one down, oldest first. */
+export function wipeTimesOf(characters: readonly CharacterMarks[], size: number): number[] {
   const events = characters.flatMap((c) => [...c.deaths.map((ts) => ({ ts, c: c.character, dead: true })), ...c.resurrects.map((ts) => ({ ts, c: c.character, dead: false }))]);
   events.sort((a, b) => a.ts - b.ts || Number(a.dead) - Number(b.dead));
   const dead = new Set<string>();
-  let wipes = 0;
+  const wipes: number[] = [];
   let wiped = false;
   for (const e of events) {
     if (e.dead) dead.add(e.c);
     else dead.delete(e.c);
     if (!wiped && dead.size >= size) {
-      wipes++;
+      wipes.push(e.ts);
       wiped = true;
     }
     if (wiped && dead.size < size) wiped = false;
   }
   return wipes;
+}
+
+/** How many wipes the characters' deaths and resurrections make, for a party of `size`. */
+export function wipesOf(characters: readonly CharacterMarks[], size: number): number {
+  return wipeTimesOf(characters, size).length;
+}
+
+/** Where an attempt got in its dungeon, from its characters' marks: what `attemptOf` and `bun wb inspect encounters` both read. */
+export interface DungeonProgress {
+  /** Each route encounter done, by its key entry, at when it was done. */
+  credited: Map<number, number>;
+  /** The route's encounters done, in the route's order. */
+  bosses: number[];
+  /** When the end was done, or null. */
+  endTs: number | null;
+  /** When the last route encounter was done, or null. */
+  lastBossTs: number | null;
+  /** The encounter the attempt stopped on (`DungeonAttemptView.stoppedOn`). */
+  stoppedOn: DungeonStop | null;
+}
+
+/** The route encounter an attempt last pulled and never did, and the lowest health any member's client read its boss at, over all its pulls. */
+export interface DungeonStop {
+  entry: number;
+  /** Percent; null for an encounter of several creatures, or where no pull read the boss's health. */
+  lowestPct: number | null;
+}
+
+/**
+ * An attempt's progress in `dungeon`, off its characters' marks. A route
+ * encounter of one creature is done at its first kill, as it always was; one
+ * of several (`all`) once every member died with no reset between
+ * (`setCreditsOf`: a party wipe, or a lost pull at one of them). The kills
+ * are the union over the characters, each victim once at its earliest.
+ */
+export function progressOf(dungeon: Dungeon, characters: readonly CharacterMarks[], size: number): DungeonProgress {
+  const route = routeOf(dungeon);
+  const sets = new Map(dungeon.bosses.flatMap((b) => (b.all === undefined ? [] : [[b.entry, { members: creaturesOf(b) }] as const])));
+  const members = new Set([...sets.values()].flatMap((s) => s.members));
+  const victims = new Map<string, { entry: number; ts: number }>();
+  // A member of an encounter of several can die more than once (a reset brings it back under the same guid), so each of its kills is kept.
+  const memberKills: { entry: number; ts: number }[] = [];
+  for (const k of characters.flatMap((c) => c.kills)) {
+    if (k.entry === null) continue;
+    if (members.has(k.entry)) {
+      memberKills.push({ entry: k.entry, ts: k.ts });
+      continue;
+    }
+    if (!route.includes(k.entry)) continue;
+    const prev = victims.get(k.victimGuid);
+    if (prev === undefined || k.ts < prev.ts) victims.set(k.victimGuid, { entry: k.entry, ts: k.ts });
+  }
+  const tracks = characters.map((c) => c.fight ?? null);
+  const encounters = tracks.some((t) => t !== null) ? encountersOf(tracks) : [];
+  const resets = sets.size === 0 ? [] : resetsOf(encounters, wipeTimesOf(characters, size));
+  const done = setCreditsOf([...victims.values(), ...memberKills], resets, sets);
+  const credited = new Map(route.filter((e) => done.has(e)).map((e) => [e, done.get(e)!] as const));
+  const bosses = route.filter((e) => credited.has(e));
+  // The last boss as it always was read: each victim on the route at its own kill; an encounter of several where it was done.
+  const times = [...[...victims.values()].map((v) => v.ts), ...[...sets.keys()].flatMap((k) => (credited.has(k) ? [credited.get(k)!] : []))];
+  return {
+    credited,
+    bosses,
+    endTs: credited.get(dungeon.end) ?? null,
+    lastBossTs: times.length === 0 ? null : Math.max(...times),
+    stoppedOn: stoppedOnOf(dungeon, encounters, credited),
+  };
+}
+
+/**
+ * The route encounter an attempt stopped on: of the route's encounters not
+ * done, the one pulled last (a pull of any member, for one of several), with
+ * the lowest health the party's clients read its boss at across all its
+ * pulls. A pull nobody's target read (`healthRead` false) says nothing of
+ * health. Null when every route encounter it pulled was done.
+ */
+export function stoppedOnOf(dungeon: Dungeon, encounters: readonly Encounter[], credited: ReadonlyMap<number, number>): DungeonStop | null {
+  const keyOf = new Map<number, number>();
+  for (const b of dungeon.bosses) if (b.optional !== true) for (const e of creaturesOf(b)) keyOf.set(e, b.entry);
+  let last: { key: number; pull: number } | null = null;
+  for (const e of encounters) {
+    const key = keyOf.get(e.entry);
+    if (key === undefined || credited.has(key)) continue;
+    if (last === null || e.pull >= last.pull) last = { key, pull: e.pull };
+  }
+  if (last === null) return null;
+  const key = last.key;
+  if (dungeon.bosses.find((b) => b.entry === key)?.all !== undefined) return { entry: key, lowestPct: null };
+  const read = encounters.filter((e) => e.entry === key && healthRead(e)).map((e) => e.low);
+  return { entry: key, lowestPct: read.length === 0 ? null : Math.min(...read) };
 }
 
 /** An attempt's cost: its member runs' readings summed, or null when any member has none. */
@@ -179,23 +284,15 @@ export function attemptOf(dungeon: Dungeon, members: readonly DungeonRun[]): Dun
   const launchedAt = Math.min(...runs.map((r) => r.startedAt ?? Number.POSITIVE_INFINITY));
   const characters = members.flatMap((m) => m.characters);
   const kills = characters.flatMap((c) => c.kills);
-  const bossKills = new Map<string, { entry: number; ts: number }>();
-  for (const k of kills) {
-    if (k.entry === null || !route.includes(k.entry)) continue;
-    const prev = bossKills.get(k.victimGuid);
-    if (prev === undefined || k.ts < prev.ts) bossKills.set(k.victimGuid, { entry: k.entry, ts: k.ts });
-  }
-  const bosses = [...new Set([...bossKills.values()].map((b) => b.entry))].sort((a, b) => route.indexOf(a) - route.indexOf(b));
+  const size = runs[0]?.party?.size ?? Math.max(characters.length, 1);
+  const progress = progressOf(dungeon, characters, size);
   const cookie = kills.some((k) => k.entry !== null && optional.includes(k.entry));
   const at = (ts: number | null): number | null => (ts === null || !Number.isFinite(launchedAt) ? null : Math.max(0, ts - launchedAt));
-  const endKill = [...bossKills.values()].filter((b) => b.entry === dungeon.end).sort((a, b) => a.ts - b.ts)[0];
   const ended = runs.some((r) => r.terminationReason === "kill-target");
-  const cleared = verdict.counted && ended && bosses.length === route.length;
-  // The kill as the server reported it; the member's end when no mark says so.
-  const clearTs = endKill?.ts ?? (ended ? (runs.find((r) => r.terminationReason === "kill-target")?.endedAt ?? null) : null);
-  const lastBoss = bossKills.size === 0 ? null : Math.max(...[...bossKills.values()].map((b) => b.ts));
+  // A clear is a kill-target ending with the definition's end done and every route encounter with it: a
+  // kill-target ending by itself says only that some kill end was met, never which creature's.
+  const cleared = verdict.counted && ended && progress.endTs !== null && progress.bosses.length === route.length;
   const entered = characters.map((c) => c.entered).filter((t): t is number => t !== null);
-  const size = runs[0]?.party?.size ?? Math.max(characters.length, 1);
   const own = runs.find((r) => r.terminationReason !== null && r.terminationReason !== "party-ended") ?? runs[0];
   return {
     runIds: runs.map((r) => r.runId).sort(),
@@ -205,10 +302,12 @@ export function attemptOf(dungeon: Dungeon, members: readonly DungeonRun[]): Dun
     live: verdict.live,
     cleared,
     reason: own?.terminationReason ?? null,
-    timeToClearMs: cleared ? at(clearTs) : null,
-    bosses,
+    // The end's kill as the server reported it, never the member run's own end.
+    timeToClearMs: cleared ? at(progress.endTs) : null,
+    bosses: progress.bosses,
     cookie,
-    lastBossMs: at(lastBoss),
+    lastBossMs: at(progress.lastBossTs),
+    stoppedOn: cleared ? null : progress.stoppedOn,
     enteredMs: at(entered.length === 0 ? null : Math.min(...entered)),
     deaths: characters.reduce((n, c) => n + c.deaths.length, 0),
     wipes: wipesOf(characters, size),

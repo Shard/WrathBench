@@ -929,6 +929,7 @@ export function projectDungeons(d: DungeonsResponse): DungeonsResponse {
           bosses: [...r.best.bosses],
           cookie: r.best.cookie,
           lastBossMs: r.best.lastBossMs,
+          ...(r.best.stoppedOn !== undefined ? { stoppedOn: r.best.stoppedOn === null ? null : { entry: r.best.stoppedOn.entry, lowestPct: r.best.stoppedOn.lowestPct } } : {}),
           enteredMs: r.best.enteredMs,
           deaths: r.best.deaths,
           wipes: r.best.wipes,

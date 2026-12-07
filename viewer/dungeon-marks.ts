@@ -1,7 +1,9 @@
 /**
  * A dungeon run's characters' milestones, for the dungeon board
  * (`dungeons.ts`): each character's kills, deaths, resurrections and first
- * entry into the dungeon's instance map, off its own session record's `events` stream. A
+ * entry into the dungeon's instance map, off its own session record's `events` stream,
+ * and its fight track (`fight-read.ts`, the trace's boss readings) for the
+ * lowest boss health an attempt reached. A
  * single-character run has one record (`session/`); a fan-out run one per
  * character (`sessions/<Character>/`), which the run tail does not read, so
  * this goes through the runs source's handles for both.
@@ -15,13 +17,14 @@ import type { SessionHandle } from "@wrathbench/inspector";
 import type { ResultRun } from "./api-types";
 import type { TaskEpisodeId } from "../runner/src/episodes";
 import { boardDungeon, type CharacterMarks, type DungeonRun } from "./dungeons";
+import { fightTrackOf } from "./fight-read";
 import { fanoutSession, fanoutSessions, isFanoutRun, runSession } from "./runs-source";
 
 const KINDS = ["kill", "death", "resurrect", "instance"] as const;
 
-/** One session's marks; `map` is the instance whose first entry counts. */
-async function marksOf(handle: SessionHandle, character: string, map: number): Promise<CharacterMarks> {
-  const out: CharacterMarks = { character, kills: [], deaths: [], resurrects: [], entered: null };
+/** One session's marks; `map` is the instance whose first entry counts, `key` names its fight track in the memo it shares with the run view (`fightTrackOf`). */
+async function marksOf(handle: SessionHandle, character: string, map: number, key: string, settled: boolean): Promise<CharacterMarks> {
+  const out: CharacterMarks = { character, kills: [], deaths: [], resurrects: [], entered: null, fight: await fightTrackOf(key, handle, settled) };
   let segments;
   try {
     segments = await handle.segments("events");
@@ -52,10 +55,10 @@ export async function dungeonMarksOf(runsDir: string, runId: string, o: { ended:
     marks = [];
     for (const s of fanoutSessions(runsDir, runId)) {
       const h = fanoutSession(runsDir, s.id);
-      if (h !== null) marks.push(await marksOf(h, s.character, o.map));
+      if (h !== null) marks.push(await marksOf(h, s.character, o.map, `${runsDir}\0${s.id}`, o.ended));
     }
   } else {
-    marks = [await marksOf(runSession(runsDir, runId), o.character ?? runId, o.map)];
+    marks = [await marksOf(runSession(runsDir, runId), o.character ?? runId, o.map, `${runsDir}\0${runId}`, o.ended)];
   }
   if (o.ended) ended.set(key, marks);
   return marks;

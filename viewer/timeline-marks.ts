@@ -15,13 +15,14 @@
  *   `clips.json` cut before this rule still lists them and still plays; a
  *   reader drops them here rather than drawing them.
  *
- * Pure, with no imports beyond types and the import-free kinds
- * (`runner/src/mark-kinds.ts`): the camera in `infra/`, the viewer and the
- * browser bundle all load it.
+ * Pure, with no imports beyond types, the import-free kinds
+ * (`runner/src/mark-kinds.ts`) and the import-free encounter rules
+ * (`encounters.ts`): the camera in `infra/`, the viewer and the browser
+ * bundle all load it.
  */
 
 import type { LevelUpFacts } from "./api-types";
-import type { Encounter } from "./encounters";
+import { resetsOf, setCreditsOf, type Encounter } from "./encounters";
 
 import { isChapter, MARK_KINDS, type MarkKind, type MarkRole } from "../runner/src/mark-kinds";
 
@@ -152,16 +153,23 @@ export interface AttemptBand {
  * boss mark at each kill, in place of the detail's own for the same boss so
  * one kill is one mark. `wipes` are the times the whole party was down with
  * no boss pulled, less the ones an encounter already ends on. `name` is the
- * registry's short name for an entry.
+ * registry's short name for one creature (`creatureName`).
+ *
+ * An encounter of several creatures (`sets`, the registry's `ENCOUNTER_SETS`)
+ * is one boss mark, where it was done (`setCreditsOf`), named for the
+ * encounter: a member's own kill is no chapter, while its pulls and wipes are
+ * marked as any boss's.
  */
 export function withEncounters(
   marks: readonly TimelineMark[],
   encounters: readonly Encounter[],
   wipes: readonly number[],
   name: (entry: number) => string | null,
+  sets: ReadonlyMap<number, { name: string; members: readonly number[] }> = new Map(),
 ): { marks: TimelineMark[]; attempts: AttemptBand[] } {
   if (encounters.length === 0 && wipes.length === 0) return { marks: [...marks], attempts: [] };
   const who = (e: Encounter): string => name(e.entry) ?? `boss ${e.entry}`;
+  const member = new Set([...sets.values()].flatMap((s) => s.members));
   const killed = encounters.filter((e) => e.outcome === "kill");
   // The detail's boss mark for a kill an encounter states: the same kill, told twice.
   const dup = (m: TimelineMark): boolean => m.kind === "boss" && killed.some((e) => Math.abs(e.end! - m.ts) <= 120_000 && (m.label === who(e) || m.label === `boss ${e.entry}`));
@@ -174,8 +182,20 @@ export function withEncounters(
       attempts.push({ from: e.pull, to: e.end, outcome: e.outcome });
     }
     if (e.end === null) continue;
-    if (e.outcome === "kill") out.push({ ts: e.end, kind: "boss", role: "chapter", label: `${who(e)} killed${n}` });
-    else out.push({ ts: e.end, kind: "wipe", role: "event", label: `${who(e)}${n} · ${lostLabel(e)}` });
+    if (e.outcome === "kill") {
+      if (!member.has(e.entry)) out.push({ ts: e.end, kind: "boss", role: "chapter", label: `${who(e)} killed${n}` });
+    } else out.push({ ts: e.end, kind: "wipe", role: "event", label: `${who(e)}${n} · ${lostLabel(e)}` });
+  }
+  if (sets.size > 0) {
+    const credits = setCreditsOf(
+      killed.map((e) => ({ ts: e.end!, entry: e.entry })),
+      resetsOf(encounters, wipes),
+      sets,
+    );
+    for (const [key, ts] of credits) {
+      const set = sets.get(key);
+      if (set !== undefined) out.push({ ts, kind: "boss", role: "chapter", label: `${set.name} killed` });
+    }
   }
   for (const ts of bossLessWipes(encounters, wipes)) out.push({ ts, kind: "wipe", role: "event", label: "party wipe" });
   return { marks: sortMarks(out), attempts };

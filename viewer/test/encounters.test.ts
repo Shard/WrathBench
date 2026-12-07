@@ -19,6 +19,8 @@ import {
   healthRead,
   lastEndedAt,
   partyWipesOf,
+  resetsOf,
+  setCreditsOf,
   type FightEventRow,
   type FightTrack,
   type FightTraceRow,
@@ -308,6 +310,49 @@ describe("withEncounters", () => {
   test("a boss killed on its first pull carries no pull number, and one with no registry name its entry", () => {
     const once = encountersOf([member({ flags: [[10, "c"], [42, "u"]], sights: falling(11, 40).map(([s, hp]) => [s, hp, OTHER] as [number, number, number]), kills: [[40, OTHER]] })]);
     expect(withEncounters([], once, [], name).marks.map((m) => m.label)).toEqual([`boss ${OTHER}`, `boss ${OTHER} killed`]);
+  });
+
+  test("an encounter of several creatures is one boss chapter, where the last of them died; its members' pulls and wipes are marked as any boss's", () => {
+    const [A, B] = [90011, 90012];
+    const sets = new Map([[A, { name: "Invented Pair", members: [A, B] }]]);
+    const names = (entry: number): string | null => ({ [A]: "Left", [B]: "Right" })[entry] ?? null;
+    // Pull 1: Left read to 40%, Right killed, the party wipes. Pull 2: both killed.
+    const one = member({ flags: [[10, "c"], [60, "d"], [200, "u"], [300, "c"], [342, "u"]], sights: [[11, 90, A], [30, 40, A], [301, 90, A]], kills: [[50, B], [330, A], [340, B]] });
+    const list = encountersOf([one]);
+    const { marks } = withEncounters([], list, [], names, sets);
+    expect(marks.filter((m) => m.kind === "boss").map((m) => [m.ts, m.label, m.role])).toEqual([[at(340), "Invented Pair killed", "chapter"]]);
+    expect(marks.filter((m) => m.kind === "wipe").map((m) => m.label)).toEqual(["Left · pull 1 · wipe at 40% · 1 of 1 down"]);
+    // Without the registry's sets, each creature's kill is its own chapter, as before.
+    expect(withEncounters([], list, [], names).marks.filter((m) => m.kind === "boss").map((m) => m.label)).toEqual(["Right killed · pull 1", "Left killed · pull 2", "Right killed · pull 2"]);
+  });
+});
+
+describe("setCreditsOf", () => {
+  const [A, B, C] = [90011, 90012, 90013];
+  const sets = new Map([[A, { members: [A, B, C] }]]);
+  const k = (s: number, entry: number) => ({ ts: at(s), entry });
+
+  test("a creature alone is done at its first kill; an encounter of several at the death that leaves all of them dead", () => {
+    expect(setCreditsOf([k(5, BOSS), k(9, BOSS)], [], sets)).toEqual(new Map([[BOSS, at(5)]]));
+    expect(setCreditsOf([k(10, A), k(20, C), k(20, C), k(30, B)], [], sets)).toEqual(new Map([[A, at(30)]]));
+    expect(setCreditsOf([k(10, A), k(20, C)], [], sets)).toEqual(new Map());
+  });
+
+  test("a reset between the deaths brings the dead back: a party wipe resets every encounter, a lost pull its own", () => {
+    const split = [k(10, A), k(20, C), k(50, B)];
+    expect(setCreditsOf(split, [{ ts: at(30) }], sets)).toEqual(new Map());
+    expect(setCreditsOf(split, [{ ts: at(30), entry: B }], sets)).toEqual(new Map());
+    // Another boss's lost pull is no reset of this one.
+    expect(setCreditsOf(split, [{ ts: at(30), entry: OTHER }], sets)).toEqual(new Map([[A, at(50)]]));
+    // A kill and a reset at one instant: the kill first.
+    expect(setCreditsOf(split, [{ ts: at(50) }], sets)).toEqual(new Map([[A, at(50)]]));
+    // After the reset, B's death at 50 counts with A's and C's again: done at the last of them.
+    expect(setCreditsOf([...split, k(60, A), k(61, C)], [{ ts: at(30) }], sets)).toEqual(new Map([[A, at(61)]]));
+  });
+
+  test("resetsOf: each party wipe, and the end of each pull lost", () => {
+    const list = encountersOf([member({ flags: [[10, "c"], [60, "d"], [200, "u"], [300, "c"], [342, "u"]], sights: [...falling(11, 50), ...falling(301, 340, 99)], kills: [[340]] })]);
+    expect(resetsOf(list, [at(900)])).toEqual([{ ts: at(900) }, { ts: at(60), entry: BOSS }]);
   });
 });
 

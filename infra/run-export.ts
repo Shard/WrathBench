@@ -70,6 +70,13 @@ export interface DungeonScore {
   /** From launch (the attempt's earliest start) to the end boss's kill; null unless cleared. */
   timeToClearMs: number | null;
   lastBossMs: number | null;
+  /**
+   * For an attempt not cleared, the route boss it last pulled and never
+   * killed, and the lowest health in percent its clients read it at across
+   * its pulls (`stoppedOn`, board version 5); null where there is none.
+   */
+  stoppedOnEntry: number | null;
+  stoppedOnLowestPct: number | null;
   enteredMs: number | null;
   deaths: number;
   wipes: number;
@@ -327,6 +334,8 @@ export async function exportRuns(src: ExportSource, filter: RunFilter = {}): Pro
         bossEntries: [...a.bosses],
         timeToClearMs: a.timeToClearMs,
         lastBossMs: a.lastBossMs,
+        stoppedOnEntry: a.stoppedOn?.entry ?? null,
+        stoppedOnLowestPct: a.stoppedOn?.lowestPct ?? null,
         enteredMs: a.enteredMs,
         deaths: a.deaths,
         wipes: a.wipes,

@@ -40,9 +40,12 @@ export type DungeonOverride = {
   /**
    * An encounter credited by spell (instance_encounters creditType 1) whose
    * boss still dies to the party: the creature to count its kill by, read
-   * from the instance script.
+   * from the instance script. With `all`, the encounter is several creatures
+   * the script credits once every one of them is dead: `all` lists them,
+   * `entry` among them as the encounter's key, and the boss row is named for
+   * the encounter (the registry's `all`, runner/src/dungeons.ts).
    */
-  credit?: readonly { encounter: number; entry: number; why: string }[];
+  credit?: readonly { encounter: number; entry: number; all?: readonly number[]; why: string }[];
   /** Encounters left off the boss list, replaced by `extra` or by nothing. */
   skip?: readonly { encounter: number; why: string }[];
   /** Bosses that are no encounter of the map's own, each placed before `before` (an entry on the list), all optional. */
@@ -257,6 +260,14 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     place: "in Dragonblight, beneath Naxxramas",
     from: "Dragonblight",
     entrance: { trigger: 5191, why: "four triggers around the portal circle lead in, 22y apart, all to the same hall; 5191, the east, is the lowest id" },
+    credit: [
+      {
+        encounter: 692,
+        entry: 30549,
+        all: [30549, 16063, 16064, 16065],
+        why: "The Four Horsemen are counted by the kills of all four, Baron Rivendare (30549), Sir Zeliek (16063), Thane Korth'azz (16064) and Lady Blaumeux (16065), keyed by the Baron's: instance_naxxramas.cpp sets BOSS_HORSEMAN done only once all four are dead, and the Baron then casts the credit spell, 59450; a wipe or a reset (NOT_STARTED) respawns the dead ones, so the four deaths count only with no reset between them.",
+      },
+    ],
     notes: ["The four wings can be taken in any order; Sapphiron opens once all four are done."],
     version: { version: 2, why: "naxxramas@1's one attempt is spent, and the level-80 kit has changed since: members are staged with riding and flying, at full health and mana" },
   },

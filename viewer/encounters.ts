@@ -404,3 +404,61 @@ export function bossPlaceAt(e: Encounter, ts: number): { map: number; x: number;
   }
   return { map: at[1], x: at[2], y: at[3] };
 }
+
+/**
+ * A moment a fight was lost, which brings an encounter of several back whole:
+ * a party wipe (no `entry`: every encounter's), or a pull of one creature
+ * that ended without its kill (a wipe or a reset at it: its encounter's).
+ */
+export interface FightReset {
+  ts: number;
+  entry?: number;
+}
+
+/** The resets `setCreditsOf` reads: each party wipe, and the end of each lost pull. */
+export function resetsOf(encounters: readonly Encounter[], partyWipes: readonly number[]): FightReset[] {
+  return [...partyWipes.map((ts) => ({ ts })), ...encounters.filter((e) => e.end !== null && e.outcome !== null && e.outcome !== "kill").map((e) => ({ ts: e.end!, entry: e.entry }))];
+}
+
+/**
+ * When each boss encounter was done, by its key entry, oldest kill first: a
+ * creature alone at its first kill, an encounter of several (`sets`, by its
+ * key: Naxxramas's Four Horsemen) at the kill that leaves every member dead,
+ * counting only the deaths since the last reset (`FightReset`) of a fight at
+ * it, since a reset brings the dead ones back (the core credits such an
+ * encounter only once all of them are dead together). A kill and a reset at
+ * one instant are the kill first: the last blow lands as the last member
+ * falls. Every member's client is told each kill, so the same kill twice is
+ * harmless. Pure: the registry's sets are the caller's to pass.
+ */
+export function setCreditsOf(
+  kills: readonly { ts: number; entry: number }[],
+  resets: readonly FightReset[],
+  sets: ReadonlyMap<number, { members: readonly number[] }>,
+): Map<number, number> {
+  const keyOf = new Map<number, number>();
+  for (const [key, s] of sets) for (const m of s.members) keyOf.set(m, key);
+  const steps = [...kills.map((k) => ({ ts: k.ts, kill: true as const, entry: k.entry })), ...resets.map((r) => ({ ts: r.ts, kill: false as const, entry: r.entry }))];
+  steps.sort((a, b) => a.ts - b.ts || Number(b.kill) - Number(a.kill));
+  const out = new Map<number, number>();
+  const dead = new Map<number, Set<number>>();
+  for (const s of steps) {
+    const key = s.entry === undefined ? undefined : (keyOf.get(s.entry) ?? s.entry);
+    if (!s.kill) {
+      if (key === undefined) dead.clear();
+      else dead.delete(key);
+      continue;
+    }
+    if (key === undefined || out.has(key)) continue;
+    const set = sets.get(key);
+    if (set === undefined) {
+      out.set(key, s.ts);
+      continue;
+    }
+    const down = dead.get(key) ?? new Set<number>();
+    down.add(s.entry!);
+    dead.set(key, down);
+    if (set.members.every((m) => down.has(m))) out.set(key, s.ts);
+  }
+  return out;
+}

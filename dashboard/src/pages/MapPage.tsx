@@ -60,7 +60,7 @@ import { createTimeline } from "../lib/timelinestore";
 import { createUrlSync, parseT, withT, type Origin } from "../lib/timeline";
 import { runMarks, startLevelOf, withEncounters } from "@viewer/timeline-marks";
 import { attemptStartAt, encountersOf, partyWipesOf } from "@viewer/encounters";
-import { bossName } from "@runner/dungeons";
+import { ENCOUNTER_SETS, creatureName } from "@runner/dungeons";
 import { RING_LOW, spreadStacked, bossPinAt, bossBarAt, fightClock, healthRing, isBossGuid, isInstanceMap, liveBossBar, ringKey, sameBossBar, type BossBar, type HealthRing, type SpreadPoint } from "../lib/encounters";
 import { UnitFrame } from "@wrathbench/inspector/views";
 import { InventoryPanel } from "@wrathbench/inspector/views";
@@ -2422,7 +2422,7 @@ export default function MapPage() {
    * included, whose bar had no marks): a pull, a wipe and a kill each a mark,
    * each attempt a stretch of the bar.
    */
-  const marks = createMemo(() => withEncounters(runOwnMarks(), encounters(), partyWipes(), bossName));
+  const marks = createMemo(() => withEncounters(runOwnMarks(), encounters(), partyWipes(), creatureName, ENCOUNTER_SETS));
   const startLevel = (): number | null => {
     const t = single();
     const d = replayDetail();

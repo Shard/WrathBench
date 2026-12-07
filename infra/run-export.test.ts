@@ -124,12 +124,14 @@ describe("export runs", () => {
     for (const row of board.boards.find((b) => b.episode === "deadmines-solo")!.rows) {
       for (const id of row.best.runIds) {
         const d = rows.find((r) => r.runId === id)!.score.dungeon!;
-        expect({ id, cleared: d.cleared, bosses: d.bossEntries, clear: d.timeToClearMs, last: d.lastBossMs, deaths: d.deaths, wipes: d.wipes, counted: d.attemptCounted }).toEqual({
+        expect({ id, cleared: d.cleared, bosses: d.bossEntries, clear: d.timeToClearMs, last: d.lastBossMs, stop: d.stoppedOnEntry, low: d.stoppedOnLowestPct, deaths: d.deaths, wipes: d.wipes, counted: d.attemptCounted }).toEqual({
           id,
           cleared: row.best.cleared,
           bosses: row.best.bosses,
           clear: row.best.timeToClearMs,
           last: row.best.lastBossMs,
+          stop: row.best.stoppedOn?.entry ?? null,
+          low: row.best.stoppedOn?.lowestPct ?? null,
           deaths: row.best.deaths,
           wipes: row.best.wipes,
           counted: row.best.counted,

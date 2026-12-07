@@ -38,7 +38,7 @@ bun wb inspect audit <run-id> --op WB_MOVE_RESULT --status target_off_mesh --las
 bun wb inspect audit <run-id> --summary --op move_path,WB_MOVE_RESULT   # move verdicts by op
 bun wb inspect audit --smoke edge-drop --op move_edge_drop --since 1h   # a smoke's own sessions, by the name `bun wb smoke` takes
 bun wb inspect publisher [<run-id>]                   # last flip, versions per run, the secret scan, last passes
-bun wb inspect encounters <run-id> [--json]           # boss pulls as the run view derives them: kill, wipe or reset, the boss's lowest health, who was down; party wipes no boss is named for
+bun wb inspect encounters <run-id> [--json] [--until T] # boss pulls as the run view derives them: kill, wipe or reset, the boss's lowest health, who was down; party wipes no boss is named for; per dungeon, the route bosses done and the one it stopped on, as the board reads them
 bun wb inspect worlds [--all]                         # the worlds per eval: state, runs, realm, boots, teardown, the boot hold, orphan schemas
 ```
 

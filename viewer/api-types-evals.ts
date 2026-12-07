@@ -260,7 +260,7 @@ export interface DungeonAttemptView {
   /** Counted as the scheduler counts it. */
   counted: boolean;
   live: boolean;
-  /** Counted, and ended on the kill of Edwin VanCleef. */
+  /** Counted, ended on a kill end, and the dungeon's end (Edwin VanCleef) killed with every route boss. */
   cleared: boolean;
   /** The verdict the attempt ended on (a member's own, never `party-ended`). */
   reason: string | null;
@@ -275,6 +275,16 @@ export interface DungeonAttemptView {
   cookie: boolean;
   /** When the last of the route's bosses died. */
   lastBossMs: number | null;
+  /**
+   * For an attempt not cleared, the route boss it last pulled and never
+   * killed (`entry`, an encounter of several by its key), with the lowest
+   * health in percent any member's client read it at across its pulls; that
+   * is null for an encounter of several creatures, or where no pull read the
+   * boss's health. Null when cleared, or when every route boss it pulled
+   * died. Shown, and never orders anything (board version 5). Absent from a
+   * body served before it.
+   */
+  stoppedOn?: { entry: number; lowestPct: number | null } | null;
   /** When the first character entered the instance. */
   enteredMs: number | null;
   deaths: number;

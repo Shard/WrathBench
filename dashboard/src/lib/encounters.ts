@@ -6,7 +6,7 @@
  * Pure, so what the map claims is testable without a browser.
  */
 
-import { BOSS_ENTRIES, bossName, dungeonsOnMap } from "@runner/dungeons";
+import { BOSS_ENTRIES, creatureName, dungeonsOnMap } from "@runner/dungeons";
 import { bossHealthAt, bossPlaceAt, encounterAt, lastEndedAt, type Encounter } from "@viewer/encounters";
 import { lostLabel } from "@viewer/timeline-marks";
 
@@ -54,7 +54,8 @@ export interface BossBar {
   result: { kind: "kill" | "lost"; text: string } | null;
 }
 
-const nameOf = (entry: number): string => bossName(entry) ?? `boss ${entry}`;
+/** A fight is one creature's: a member of an encounter of several is named as itself. */
+const nameOf = (entry: number): string => creatureName(entry) ?? `boss ${entry}`;
 
 /**
  * A replay's boss bar at `ts`: the encounter under way, or the one that

@@ -95,7 +95,14 @@ be seen in the data without the export's schema moving.
   bosses' creature entries in route order, time to clear (from launch to the
   end boss's kill), time to the last boss, time to first entering the
   instance, deaths, wipes, and the attempt's member runs and party. A party's
-  members carry the same attempt.
+  members carry the same attempt. A boss that is an encounter of several
+  creatures (Naxxramas's Four Horsemen) counts once, by its key entry, when
+  every member has died with no reset between. For an attempt not cleared,
+  `stoppedOnEntry` is the route boss it last pulled and never killed, and
+  `stoppedOnLowestPct` the lowest health in percent its clients read that
+  boss at across its pulls (null for an encounter of several creatures, or
+  where no pull read it); both are null when it cleared or every route boss
+  it pulled died. They are added in board version 5 and order nothing.
 - **`cost`**: the ladder's reading. That is the provider's charge
   (`basis: reported`) where there is one, else the price table over the
   run's tokens (`list-price`). `asIfMetered` marks a figure nobody paid. It
