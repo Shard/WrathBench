@@ -327,7 +327,10 @@ met by staging the key: the override names the item and why, the scenario
 carries it (`keys`), and the stager gives it to the leader with its supplies
 and reads it back off the saved inventory. A real player who has been there
 holds the same key. Which keys are staged, and the doors each one opens, are
-in each entry's note.
+in each entry's note. A door whose lock also takes lockpicking within the
+staged rogue's skill (5 x level) needs no key: the party stands on the
+approach's side of it and the rogue's Pick Lock opens it (the Violet Hold's,
+whose key is a quest's reward).
 
 Run it by hand from a checkout with the pinned core and the server data
 directory: `bun infra/dungeons/generate.ts` for every instance,
@@ -349,11 +352,15 @@ the creature for an encounter credited by spell; skipped, extra and optional
 bosses (one an event or an unstaged item summons, or another wing's met on
 the way); the keys; a staging anchor and way out where no trigger out lands
 near the door (Stratholme's main gate), or where the floor it lands on is on
-a hostile patrol (Razorfen Kraul); the approach where a shut door stands
+a hostile patrol (Razorfen Kraul, whose spots stand on the walk in's own floor
+south of the patrols: a rise beside the walk passed the door's route but its
+face down to the walk was a fall the drop guard refused, and the floor search
+never leaves the floor an anchor names, so an anchor is put on the walk in);
+the approach where a shut door stands
 near the entrance and the walk from the graveyard is on no navmesh (the
 Arcatraz, reached in flight); spots left where the approach would not have
-them, where the door asks what the party lacks (the Violet Hold) or the
-approach's side is in a patrol's reach (three Scarlet Monastery wings); a longer clock (Blackrock Depths,
+them, where the approach's side is in a patrol's reach (three Scarlet
+Monastery wings); a longer clock (Blackrock Depths,
 six hours); and Blackrock Spire's party of five where `MapDifficulty.dbc`
 caps it at fifteen. Which bosses are on the route is coarse below 80 (every
 encounter of the wing unless an override says otherwise): no board reads a

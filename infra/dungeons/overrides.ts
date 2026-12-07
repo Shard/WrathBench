@@ -88,7 +88,11 @@ export type DungeonOverride = {
    * the instance lands near its door, or where the floor round its landing
    * and under the door holds no spot clear of hostile creatures but another
    * floor beside the door does: a point on the door's map the floor search
-   * starts from, and the trigger that leads out (`exit`).
+   * starts from, and the trigger that leads out (`exit`). The search never
+   * leaves the floor the anchor stands on, and the entry check judges only
+   * each spot's move of the door, so the anchor stands on the walk in's own
+   * floor: a rise beside it can pass that move and still be a fall the drop
+   * guard refuses on every move down to the walk (razorfen-kraul@2).
    */
   anchor?: { x: number; y: number; z: number; exit: number; why: string };
   /**
@@ -186,7 +190,6 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "dalaran-hold",
     place: "in Dalaran",
     from: "Dalaran",
-    doors: "the Violet Hold's door (193019), between the walk in from Dalaran and the portal, asks the Violet Hold Key (42482) or lockpicking 365, or its button (193020), which side of it the data does not say, and no key is staged for it, so the spots stay where the way out lands a party",
     skip: [
       { encounter: 541, why: "the first prisoner is drawn at random from six (instance_violet_hold.cpp urand(BOSS_MORAGG, BOSS_ZURAMAT)); instance_encounters names only Erekem" },
       { encounter: 543, why: "the second prisoner is drawn from the same six; instance_encounters names only Moragg" },
@@ -199,7 +202,14 @@ export const OVERRIDES: readonly DungeonOverride[] = [
       { entry: 29315, before: 31134, why: "Erekem, one of the six prisoners" },
       { entry: 29316, before: 31134, why: "Moragg, one of the six prisoners" },
     ],
-    notes: ["Two of the six prisoners are released in a run, so all six are optional and only Cyanigosa is on the route; the waves start at Lieutenant Sinclari's word."],
+    notes: [
+      "Two of the six prisoners are released in a run, so all six are optional and only Cyanigosa is on the route; the waves start at Lieutenant Sinclari's word.",
+      "The Violet Hold's door (193019), on the walk in from Dalaran, is locked (lock 1687: the Violet Hold Key, 42482, or lockpicking 365) and no key is staged (the key is quest 13159's reward), so the rogue's Pick Lock opens it (lockpicking 400 at 80), each time for about 5 seconds (its template's auto-close, 5000 ms); the lever that also opens it (193020, no lock) stands 12y inside it, on the portal's side.",
+    ],
+    version: {
+      version: 2,
+      why: "violet-hold@1 stood the party past the Violet Hold's door (193019), between it and the portal, where no player arriving stands; the party now stands on the Dalaran side of it, and the staged rogue, who picks locks at the level's cap since violet-hold@1 was written, opens it",
+    },
   },
   {
     id: "gundrak",
@@ -322,15 +332,15 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     place: "in the Barrens",
     from: "the Barrens",
     anchor: {
-      x: -4460,
-      y: -1741,
-      z: 102,
+      x: -4478,
+      y: -1840,
+      z: 87,
       exit: 242,
-      why: "the floor round where it lands a party, and under the door, is on a Razorfen Servitor's patrol (creature 20952, its path ending 5y from the landing), so no spot there is clear of it at 24, and the thorn tunnel beside the door is joined to the door's floor only over the canopy above it, a route the module's drop guard refuses; the spots stand instead on the rise 85y east of the door, clear of the patrol, from which each member's route down to the door passes the guard by more than a yard",
+      why: "the walk in from the graveyard follows one floor north to the door, and four Razorfen Servitors (creature 6132, spawns 20949 to 20952, two patrolling from under the door to 75y south of it and two wandering beside that path) hold it to about 175y south of the door, so no spot on it nearer is clear of them at 24; the thorn tunnel beside the door is joined to the door's floor only over the canopy above it, and the rises either side of the walk stand 10 to 15y over it, their faces to it a fall the module's drop guard refuses or passes by under a yard (the rise 85y south-east of the door, razorfen-kraul@2's, cost a live party its first moves); so the spots stand on the walk's own floor south of the Servitors, from which each member walks north into them as a party arriving does",
     },
-    anchorMax: { yards: 95, why: "the tunnel floor is cut from the door's floor by a gap in the navmesh, and the door's floor is on a Razorfen Servitor's patrol" },
-    distance: "about 85 yards",
-    version: { version: 2, why: "the party is staged about 85 yards east of the portal, clear of a Razorfen Servitor's patrol, so razorfen-kraul@1's \"a few yards\" from it is no longer true" },
+    anchorMax: { yards: 190, why: "the walk in is held by the Servitors' patrols to about 175y south of the door, and every floor nearer that is clear of them is a rise off the walk" },
+    distance: "about 185 yards",
+    version: { version: 3, why: "razorfen-kraul@2 stood the party on a rise about 14 yards over the walk in, from which a move down to it was a fall the module refused; the party now stands on the walk in's own floor about 185 yards south of the portal, clear of the Razorfen Servitors that hold the walk nearer it" },
   },
   {
     id: "scarlet-monastery-graveyard",
