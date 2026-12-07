@@ -81,7 +81,7 @@ import { isChatGptFamily, isClaudeFamily } from "../runner/src/drivers";
 import { DEFAULT_POLICY, isStandingPause, modelStates, planNextJobs, schedulability, wantsIdle, type ModelState, type SchedulingPolicy, entryOwnsRun, isCounted } from "../runner/src/models";
 import { IDLE_MODES, TIERS, type RosterModel } from "../runner/src/roster-entry";
 import type { RunFact } from "../runner/src/run-fact";
-import { campaignSquares, campaignWork, type Campaign } from "../runner/src/campaigns";
+import { campaignSquares, campaignWork, type Campaign, type ProbeRun } from "../runner/src/campaigns";
 import { EPISODE_IDS, EPISODES, watchdogsFor, type EpisodeId } from "../runner/src/episodes";
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -99,7 +99,7 @@ import { readRunFacts } from "../runner/src/run-fact";
 import { listRuns } from "../runner/src/run-list";
 import { STALL_PAUSE } from "../runner/src/lapse";
 import { tempDirs } from "./temp-dirs";
-import { formatModels } from "./run-fleet-status";
+import { formatModels, formatSettledCampaigns, settledCampaignNote } from "./run-fleet-status";
 
 const tempDir = tempDirs();
 
@@ -3997,5 +3997,77 @@ describe("one character per model: a paused run holds its own way back, never a 
     const v = verdictOf(states, "haiku-longclock");
     expect(v.why).toContain(`no freeplay session: ${e90.runId} plays this model (one character per model)`);
     expect(wantsIdle(v, states.find((s) => s.name === "haiku-longclock")!)).toBe(false);
+  });
+});
+
+describe("an enabled campaign with nothing left to launch says so", () => {
+  const ONE = definition({ id: "spent-probe", cells: [{ id: "party", race: 1, class: 1 }], maxAttemptsPerCell: 1 });
+  const TWO = definition({ id: "met-probe", maxAttemptsPerCell: 3 });
+  const catalog = Object.keys(ROSTER_BASE);
+  const campaignsOf = (rows: Record<string, unknown>, def = ONE): Campaign[] => joined([def], rows).campaigns;
+  const run = (campaign: string, cell: string, over: { counted?: boolean; live?: boolean; ref?: string; version?: number } = {}): ProbeRun => ({
+    campaign,
+    version: over.version ?? 1,
+    cell,
+    ref: over.ref ?? "glm",
+    arm: "base",
+    counted: over.counted ?? false,
+    live: over.live ?? false,
+  });
+
+  test("a square out of launches names its cap and tally, and only a new version launches again", () => {
+    const campaigns = campaignsOf({ "spent-probe": { version: 1, assignments: [{ model: "glm" }] } });
+    expect(formatSettledCampaigns(campaigns, catalog, [run("spent-probe", "party")])).toEqual([
+      "campaign spent-probe@1: done — party/base for glm has had its 1 launch(es) (0/1 counted, 1 launched); nothing spawns (point version at a newer one for more)",
+    ]);
+    // Its pinned account's row points at that line rather than reading as a disabled job.
+    const config = parseFleet(fleetJson([], { "campaign-defs": defsBlock(ONE), campaigns: { "spent-probe": { version: 1, assignments: [{ model: "glm" }], account: "PROBE" } } }));
+    expect(settledCampaignNote(config, "probe", [run("spent-probe", "party")])).toBe("campaign spent-probe@1 done — every square settled, nothing spawns");
+    expect(settledCampaignNote(config, "PROBE", [])).toBeUndefined();
+    expect(settledCampaignNote(config, "RUNNER", [run("spent-probe", "party")])).toBeUndefined();
+  });
+
+  test("a runsPerCell over the definition's cap is said to be never met under this version", () => {
+    const campaigns = campaignsOf({ "spent-probe": { version: 1, assignments: [{ model: "glm", runsPerCell: 2 }] } });
+    const [line] = formatSettledCampaigns(campaigns, catalog, [run("spent-probe", "party", { counted: true })]);
+    expect(line).toContain(
+      "party/base for glm has had its 1 launch(es) (1/2 counted, 1 launched), and runsPerCell 2 is over the definition's cap of 1, so this version never meets it; nothing spawns",
+    );
+  });
+
+  test("every square met: each named with its tally, and runsPerCell the way on while the cap has room", () => {
+    const campaigns = campaignsOf({ "met-probe": { version: 1, assignments: [{ model: "glm" }, { model: "ox" }] } }, TWO);
+    const runs = ["glm", "ox"].flatMap((ref) => ["a", "b"].map((cell) => run("met-probe", cell, { ref, counted: true })));
+    expect(formatSettledCampaigns(campaigns, catalog, runs)).toEqual([
+      "campaign met-probe@1: done — a/base for glm met (1/1 counted, 1 launched); b/base for glm met (1/1 counted, 1 launched); a/base for ox met (1/1 counted, 1 launched); b/base for ox met (1/1 counted, 1 launched); nothing spawns (raise runsPerCell for more)",
+    ]);
+    // Cell a met on its third launch, the cap's last; b still has room under the cap.
+    const one = campaignsOf({ "met-probe": { version: 1, assignments: [{ model: "glm" }] } }, TWO);
+    const aSpent = [run("met-probe", "a"), run("met-probe", "a"), run("met-probe", "a", { counted: true })];
+    expect(formatSettledCampaigns(one, catalog, [...aSpent, run("met-probe", "b", { counted: true })])[0]).toContain(
+      "a/base for glm met (1/1 counted, 3 launched); b/base for glm met (1/1 counted, 1 launched); nothing spawns (raise runsPerCell for more)",
+    );
+    // Both met on the cap's last launch: raising runsPerCell would launch nothing.
+    const bSpent = [run("met-probe", "b"), run("met-probe", "b"), run("met-probe", "b", { counted: true })];
+    expect(formatSettledCampaigns(one, catalog, [...aSpent, ...bSpent])[0]).toContain("nothing spawns (point version at a newer one for more)");
+  });
+
+  test("silent while anything is owed, in flight, disabled, concluded or another version's", () => {
+    const row = { version: 1, assignments: [{ model: "glm" }] };
+    const spent = [run("spent-probe", "party")];
+    // Nothing launched yet: the square is owed.
+    expect(formatSettledCampaigns(campaignsOf({ "spent-probe": row }), catalog, [])).toEqual([]);
+    // Its one launch still plays: the run's own row says so.
+    expect(formatSettledCampaigns(campaignsOf({ "spent-probe": row }), catalog, [run("spent-probe", "party", { live: true })])).toEqual([]);
+    // Met while an extra run of it still plays.
+    expect(formatSettledCampaigns(campaignsOf({ "spent-probe": row }), catalog, [run("spent-probe", "party", { counted: true }), run("spent-probe", "party", { live: true })])).toEqual([]);
+    // One square of two still owed.
+    expect(formatSettledCampaigns(campaignsOf({ "met-probe": row }, TWO), catalog, [run("met-probe", "a", { counted: true })])).toEqual([]);
+    expect(formatSettledCampaigns(campaignsOf({ "spent-probe": { ...row, enabled: false } }), catalog, spent)).toEqual([]);
+    expect(formatSettledCampaigns(campaignsOf({ "spent-probe": { ...row, concluded: [1] } }), catalog, spent)).toEqual([]);
+    // A launch of another version is no launch of this one.
+    expect(formatSettledCampaigns(campaignsOf({ "spent-probe": row }), catalog, [run("spent-probe", "party", { version: 2 })])).toEqual([]);
+    // No assignment the catalog names: no squares, nothing to say.
+    expect(formatSettledCampaigns(campaignsOf({ "spent-probe": { version: 1, assignments: [{ model: "gone" }] } }), catalog, spent)).toEqual([]);
   });
 });
