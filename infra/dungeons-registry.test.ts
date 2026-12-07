@@ -10,7 +10,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { BOSS_ENTRIES, DUNGEONS, bossName, dungeonById, dungeonByMap, dungeonByStaged, dungeonSchema, dungeonsOnMap, optionalOf, routeOf } from "../runner/src/dungeons";
+import { BOSS_ENTRIES, DUNGEONS, ENCOUNTER_SETS, bossName, creatureName, creaturesOf, dungeonById, dungeonByMap, dungeonByStaged, dungeonSchema, dungeonsOnMap, optionalOf, routeOf } from "../runner/src/dungeons";
 import { TASK_EPISODE_IDS } from "../runner/src/episodes";
 import { taskDefinition } from "../runner/src/task-episodes";
 import { checkedIn, checkedInFiles } from "../runner/test/fixtures/campaigns";
@@ -33,7 +33,8 @@ describe("the registry", () => {
 
   test("every instance's end is the last boss on its route, and no entry is two bosses' or two instances'", () => {
     for (const d of DUNGEONS) expect({ id: d.id, last: routeOf(d).at(-1) }).toEqual({ id: d.id, last: d.end });
-    const all = DUNGEONS.flatMap((d) => d.bosses.map((b) => b.entry));
+    // Every creature an encounter is counted by, each member of an encounter of several included.
+    const all = DUNGEONS.flatMap((d) => d.bosses.flatMap(creaturesOf));
     expect(new Set(all).size).toBe(all.length);
     expect(BOSS_ENTRIES.size).toBe(all.length);
     // A map may hold several entries (a wing each), never two with one end.
@@ -47,6 +48,28 @@ describe("the registry", () => {
     expect(dungeonSchema.safeParse({ ...dm, end: 1 }).success).toBe(false);
     expect(dungeonSchema.safeParse({ ...dm, bosses: [...dm.bosses, dm.bosses[0]] }).success).toBe(false);
     expect(dungeonSchema.safeParse({ ...dm, entrance: { ...dm.entrance, box: { length: 1, width: 1, height: 1, orientation: 0 } } }).success).toBe(false);
+  });
+
+  test("an encounter of several creatures: keyed by one of them, no creature twice, never the end", () => {
+    const dm = dungeonById("deadmines")!;
+    const set = (entry: number, all: number[]) => ({ entry, name: "Set", all: all.map((e) => ({ entry: e, name: `c${e}` })) });
+    const withSet = (b: ReturnType<typeof set>) => ({ ...dm, bosses: [b, ...dm.bosses] });
+    expect(dungeonSchema.safeParse(withSet(set(9001, [9001, 9002]))).success).toBe(true);
+    expect(dungeonSchema.safeParse(withSet(set(9003, [9001, 9002]))).success).toBe(false);
+    expect(dungeonSchema.safeParse(withSet(set(9001, [9001, 9001]))).success).toBe(false);
+    expect(dungeonSchema.safeParse(withSet(set(9001, [9001, 644]))).success).toBe(false);
+    expect(dungeonSchema.safeParse({ ...dm, bosses: [...dm.bosses.filter((b) => b.entry !== 639), set(639, [639, 9002])] }).success).toBe(false);
+  });
+
+  test("Naxxramas is its fifteen ten-player encounters, the Four Horsemen one of them, counted by all four, keyed by Baron Rivendare", () => {
+    const naxx = dungeonById("naxxramas")!;
+    expect(routeOf(naxx)).toHaveLength(15);
+    const horsemen = naxx.bosses.find((b) => b.all !== undefined)!;
+    expect({ entry: horsemen.entry, name: horsemen.name, all: creaturesOf(horsemen) }).toEqual({ entry: 30549, name: "The Four Horsemen", all: [30549, 16063, 16064, 16065] });
+    expect([...ENCOUNTER_SETS.keys()]).toEqual([30549]);
+    for (const e of [30549, 16063, 16064, 16065]) expect(BOSS_ENTRIES.has(e)).toBe(true);
+    // The encounter's name by its key on the board; each creature its own in a pull.
+    expect([bossName(30549), creatureName(30549), creatureName(16064), creatureName(15990)]).toEqual(["The Four Horsemen", "Baron Rivendare", "Thane Korth'azz", "Kel'Thuzad"]);
   });
 
   test("finds an instance by its map and by the scenario a staged start names", () => {

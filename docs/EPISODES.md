@@ -201,6 +201,19 @@ the run timeline's boss marks, the camera's boss cuts and the party page all
 read it from there, so a run in another registered instance gets its own
 bosses everywhere without a reader learning its name.
 
+A boss is an encounter, and most encounters are one creature's death. One
+the core credits only once several creatures are all dead (Naxxramas's Four
+Horsemen, whose credit is a spell cast after the fourth death) lists them as
+`all`, keyed by one of them: it counts once every member has died with no
+reset of the fight between the first death and the last, because a wipe or
+a reset brings the dead ones back. That is read off the kill lines every
+member's client is told, so it needs nothing recorded for it. An encounter
+credited by an event no client sees as a death (the Icecrown gunship,
+Valithria Dreamwalker, the Halls of Stone's Tribunal, the Trial of the
+Crusader's faction champions drawn at random) stays off the route, and the
+entry's note says so. The end is always one creature's kill, which is what a
+kill-target ending waits for, and an attempt clears only with that kill.
+
 No campaign definition or episode file names a dungeon, so adding an instance
 moves no schema, no hash and no scored group. The board finds its dungeon
 from the scenario its task definition's `start.staged` names. Everything else

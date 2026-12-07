@@ -246,8 +246,15 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     if (lasts.length !== 1 || lasts[0] !== encounters.at(-1)) fail(o, `instance_encounters marks ${lasts.map((e) => e.id).join(", ") || "none"} as the last encounter; the last in order is ${encounters.at(-1)!.id}`);
     lfgId = lastOf(encounters.at(-1)!);
   }
-  const bosses: { entry: number; name: string; optional?: true }[] = [];
+  const bosses: { entry: number; name: string; optional?: true; all?: { entry: number; name: string }[] }[] = [];
   const bySpell: string[] = [];
+  /*
+   * The campaign's own caution about spell credits (`flags`, "Read before enabling"). An encounter of
+   * several (`all`) keeps the sentence it was published with: naxxramas@2 carries it, a published
+   * campaign version is never edited (generate.ts refuses), and the next version's wording is the
+   * operator's. The registry's note (`bySpell`) says how it is counted now.
+   */
+  const spellFlags: string[] = [];
   const skipped = new Set((o.skip ?? []).map((k) => k.encounter));
   for (const k of o.skip ?? []) if (!segment.some((e) => e.id === k.encounter)) fail(o, `the overrides skip encounter ${k.encounter}, which is not one of its difficulty-0 encounters`);
   for (const c of o.credit ?? []) if (!segment.some((e) => e.id === c.encounter)) fail(o, `the overrides credit encounter ${c.encounter}, which is not one of its difficulty-0 encounters`);
@@ -257,16 +264,31 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     const c = credits.get(e.id) ?? fail(o, `encounter ${e.id} (${e.name}) has no instance_encounters row`);
     if (skipped.has(e.id)) continue;
     let entry: number | null = null;
+    let all: readonly number[] | undefined;
     if (c.creditType === 0) entry = c.creditEntry;
     else if (c.creditType === 1) {
       const over = o.credit?.find((x) => x.encounter === e.id);
-      if (over) entry = over.entry;
-      else if (e === segment.at(-1)) fail(o, `its last encounter, ${e.name} (${e.id}), is credited by spell ${c.creditEntry}: name the creature whose kill ends it in the overrides`);
-      else bySpell.push(`${e.name} (encounter ${e.id}) is credited by spell ${c.creditEntry}, not by a kill, so it has no boss entry and nothing on the route counts it.`);
+      const uncounted = `${e.name} (encounter ${e.id}) is credited by spell ${c.creditEntry}, not by a kill, so it has no boss entry and nothing on the route counts it.`;
+      if (over) {
+        entry = over.entry;
+        all = over.all;
+        if (all !== undefined) {
+          if (!all.includes(over.entry)) fail(o, `the overrides key encounter ${e.id} by ${over.entry}, which is not one of its creatures`);
+          if (e === segment.at(-1)) fail(o, `its last encounter, ${e.name} (${e.id}), is several creatures: a kill end is one creature's`);
+          // Each death is read off the kill records, which skip rank-0 victims.
+          for (const x of all) if (!((s.creatureRank(x) ?? 0) > 0)) fail(o, `${e.name} (${e.id}) counts creature ${x}, rank ${s.creatureRank(x)}: kill records skip rank 0, so its death is never seen`);
+          spellFlags.push(uncounted);
+        }
+      } else if (e === segment.at(-1)) fail(o, `its last encounter, ${e.name} (${e.id}), is credited by spell ${c.creditEntry}: name the creature whose kill ends it in the overrides`);
+      else {
+        bySpell.push(uncounted);
+        spellFlags.push(uncounted);
+      }
     } else fail(o, `encounter ${e.id} has credit type ${c.creditType}`);
     if (entry === null) continue;
-    if (bosses.some((b) => b.entry === entry)) fail(o, `creature ${entry} credits two encounters`);
-    bosses.push({ entry, name: creature(entry) });
+    const members = all ?? [entry];
+    if (bosses.some((b) => [b.entry, ...(b.all ?? []).map((m) => m.entry)].some((x) => members.includes(x)))) fail(o, `creature ${members.join(", ")} credits two encounters`);
+    bosses.push(all === undefined ? { entry, name: creature(entry) } : { entry, name: e.name, all: all.map((x) => ({ entry: x, name: creature(x) })) });
     if (e === segment.at(-1)) end = entry;
   }
   for (const x of o.extra ?? []) {
@@ -356,7 +378,7 @@ export function derive(o: DungeonOverride, s: Sources, homebinds: Readonly<Recor
     if (acc.minAvgItemLevel > KIT_ITEM_LEVEL) fail(o, `its minimum average item level is ${acc.minAvgItemLevel}, past the kit's margin (${KIT_ITEM_LEVEL})`);
     if (acc.minAvgItemLevel > 0) flags.push(`The door asks a minimum average item level of ${acc.minAvgItemLevel} (dungeon_access_template ${acc.id}); the kit is 226-232.`);
   } else if (acc.minAvgItemLevel > 0) fail(o, `its minimum average item level is ${acc.minAvgItemLevel}; a levelling bracket's gear has none to show`);
-  flags.push(...bySpell);
+  flags.push(...spellFlags);
 
   // The keys the leader carries: items, each with its reason.
   const keys = (o.keys ?? []).map((k) => ({ ...k, name: s.itemName(k.item) ?? fail(o, `key ${k.item} is not in item_template`) }));

@@ -171,6 +171,19 @@ describe("the derivation", () => {
     expect(d.flags).toEqual([]);
   });
 
+  test("overrides: a spell encounter of several creatures is one boss row named for the encounter, every member listed, and counted on the route", () => {
+    const names = (e: number) => ({ 501: "Gatekeeper", 502: "The Vault Lord", 505: "Left Twin", 506: "Right Twin" })[e] ?? null;
+    const d = derive({ ...OVERRIDE, credit: [{ encounter: 3, entry: 506, all: [506, 505], why: "Both twins must die." }] }, sources({ creatureName: names }), HOMEBINDS);
+    expect(d.dungeon.bosses).toEqual([{ entry: 501, name: "Gatekeeper" }, { entry: 506, name: "Event", all: [{ entry: 506, name: "Right Twin" }, { entry: 505, name: "Left Twin" }] }, { entry: 502, name: "The Vault Lord" }]);
+    expect(routeOf(d.dungeon)).toEqual([501, 506, 502]);
+    expect(d.dungeon.note).toContain("Both twins must die.");
+    expect(d.dungeon.note).not.toContain("nothing on the route counts it");
+    // The campaign's own caution is the one it was published with: a published version is never edited.
+    expect(d.flags).toEqual(["Event (encounter 3) is credited by spell 9999, not by a kill, so it has no boss entry and nothing on the route counts it."]);
+    refuses(/key encounter 3 by 507, which is not one of its creatures/, { ...OVERRIDE, credit: [{ encounter: 3, entry: 507, all: [506, 505], why: "x" }] }, sources({ creatureName: names }));
+    refuses(/counts creature 505, rank 0/, { ...OVERRIDE, credit: [{ encounter: 3, entry: 506, all: [506, 505], why: "x" }] }, sources({ creatureName: names, creatureRank: (e) => (e === 505 ? 0 : 1) }));
+  });
+
   const refuses = (why: RegExp, o: DungeonOverride, s: Sources) => expect(() => derive(o, s, HOMEBINDS)).toThrow(why);
 
   test("refuses to pick among several doors, and a door the overrides name that is none", () => {

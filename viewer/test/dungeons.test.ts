@@ -12,6 +12,7 @@ import { attemptOf, boardDungeon, boardOf, compareAttempts, costOf, wipesOf, typ
 import { dungeonById, routeOf, type Dungeon } from "../../runner/src/dungeons";
 import { projectDungeons } from "../public-projection";
 import type { CostFigure, ResultRun } from "../api-types";
+import { FIGHT_COMBAT, FIGHT_DOWN, type FightTrack } from "../encounters";
 
 const DM: Dungeon = dungeonById("deadmines")!;
 const T0 = Date.UTC(2026, 10, 14, 8);
@@ -143,6 +144,103 @@ describe("an attempt", () => {
     expect(wipesOf(five, 5)).toBe(2);
     const four = PARTY.slice(0, 4).map((c) => marks(c, { deaths: [at(10)] }));
     expect(wipesOf(four, 5)).toBe(0);
+  });
+});
+
+describe("a raid's encounters", () => {
+  const NAXX = dungeonById("naxxramas")!;
+  const HORSEMEN = [30549, 16063, 16064, 16065];
+  const RAID = Array.from({ length: 10 }, (_, i) => `Raider${i}`);
+  /** Ten characters, each told every kill in `kills` (a raid's kill is told to every member in range); `downAt` every one dead at once, `upAt` alive again. */
+  const raid = (kills: CharacterMarks["kills"], downAt: number[] = [], upAt: number[] = []): CharacterMarks[] =>
+    RAID.map((c) => marks(c, { kills, deaths: downAt.map((m) => T0 + m * MIN), resurrects: upAt.map((m) => T0 + m * MIN) }));
+  const naxx = (reason: string, characters: CharacterMarks[]) => attemptOf(NAXX, [solo("n", reason, characters, { episode: "probing" })]);
+
+  test("Naxxramas has fifteen route encounters, the Four Horsemen one of them, counted once all four are dead", () => {
+    expect(routeOf(NAXX)).toHaveLength(15);
+    const before = [15956, 15953, 15952, 16061, 16060].map((e, i) => kill(e, 10 + i));
+    const three = naxx("episode-limit", raid([...before, ...HORSEMEN.slice(0, 3).map((e, i) => kill(e, 30 + i))]));
+    expect(three.bosses).toHaveLength(5);
+    const four = naxx("episode-limit", raid([...before, ...HORSEMEN.map((e, i) => kill(e, 30 + i))]));
+    expect(four.bosses).toEqual([15956, 15953, 15952, 16061, 16060, 30549]);
+    // Done at the last of the four deaths, which is the attempt's last boss.
+    expect(four.lastBossMs).toBe(33 * MIN);
+  });
+
+  test("a wipe between the deaths brings the dead back: the four count only when they die with no reset between", () => {
+    // Two die, the raid wipes, the other two die on the next pull: never all four dead at once.
+    const split = naxx("episode-limit", raid([kill(16064, 30), kill(16065, 31), kill(16063, 50), kill(30549, 51)], [35], [40]));
+    expect(split.bosses).toEqual([]);
+    // All four on the pull after: done there (the respawned creature dies again under its own guid).
+    const again = naxx("episode-limit", raid([kill(16064, 30), kill(16065, 31), ...HORSEMEN.map((e, i) => kill(e, 50 + i))], [35], [40]));
+    expect(again).toMatchObject({ bosses: [30549], lastBossMs: 53 * MIN });
+  });
+
+  test("a clear is the definition's end killed: a kill-target ending without it is counted and not cleared, and the clear is timed to the end's kill", () => {
+    const ony = dungeonById("onyxias-lair")!;
+    // A kill end met by some other creature's kill: no Onyxia kill, no clear, whatever the verdict says.
+    const other = attemptOf(ony, [solo("o", "kill-target", [marks("x", { kills: [kill(12129, 20)] })], { episode: "probing", endedAt: T0 + 30 * MIN })]);
+    expect(other).toMatchObject({ counted: true, cleared: false, timeToClearMs: null, bosses: [], lastBossMs: null });
+    // Every Naxxramas boss but Kel'Thuzad, on a kill-target ending: not cleared.
+    const allButEnd = routeOf(NAXX).filter((e) => e !== 15990 && e !== 30549).map((e, i) => kill(e, 10 + i));
+    const noEnd = naxx("kill-target", raid([...allButEnd, ...HORSEMEN.map((e) => kill(e, 40))]));
+    expect(noEnd).toMatchObject({ cleared: false, timeToClearMs: null });
+    expect(noEnd.bosses).toHaveLength(14);
+    const full = naxx("kill-target", raid([...allButEnd, ...HORSEMEN.map((e) => kill(e, 40)), kill(15990, 90)]));
+    expect(full).toMatchObject({ cleared: true, timeToClearMs: 90 * MIN, stoppedOn: null });
+  });
+});
+
+describe("the boss an attempt stopped on", () => {
+  const ONY = dungeonById("onyxias-lair")!;
+  const at = (m: number): number => T0 + m * MIN;
+  /**
+   * One raider's fight track over pulls of Onyxia: each pull in combat from
+   * its minute, her health read down to `low`, the raider down two minutes in,
+   * up again five minutes later.
+   */
+  const pulls = (lows: (number | null)[], killAt: number | null = null): FightTrack => {
+    const t: FightTrack = { sights: [], flags: [], kills: [] };
+    lows.forEach((low, i) => {
+      const m = 10 + 10 * i;
+      t.flags.push([at(m), FIGHT_COMBAT]);
+      if (low !== null) t.sights.push([at(m) + 1000, 10184, 99], [at(m) + 60_000, 10184, low]);
+      if (killAt === null || i < lows.length - 1) t.flags.push([at(m + 2), FIGHT_DOWN], [at(m + 7), 0]);
+    });
+    if (killAt !== null) t.kills.push([at(killAt), 10184]);
+    return t;
+  };
+  const onyxia = (reason: string, fight: FightTrack, kills: CharacterMarks["kills"] = []) =>
+    attemptOf(ONY, [solo("o", reason, [marks("x", { fight, kills })], { episode: "probing" })]);
+
+  test("is the route boss pulled last and never killed, read at the lowest health any pull reached", () => {
+    const a = onyxia("episode-limit", pulls([84, 56, 61, 38, 60]));
+    expect(a).toMatchObject({ cleared: false, bosses: [], stoppedOn: { entry: 10184, lowestPct: 38 } });
+  });
+
+  test("is null once the boss died, and where the record read no pull", () => {
+    const killed = onyxia("kill-target", pulls([84, 40, 20], 33), [kill(10184, 33)]);
+    expect(killed).toMatchObject({ cleared: true, stoppedOn: null });
+    // Combat with no boss read is no pull of hers.
+    expect(onyxia("episode-limit", pulls([null, null])).stoppedOn).toBeNull();
+    expect(attemptOf(ONY, [solo("o", "episode-limit", [marks("x")], { episode: "probing" })]).stoppedOn).toBeNull();
+  });
+
+  test("an encounter of several creatures is named, its reading null: one creature's health is not the encounter's", () => {
+    const NAXX = dungeonById("naxxramas")!;
+    const fight: FightTrack = { sights: [[at(10) + 1000, 16064, 99], [at(11), 16064, 30]], flags: [[at(10), FIGHT_COMBAT], [at(12), FIGHT_DOWN], [at(20), 0]], kills: [] };
+    expect(attemptOf(NAXX, [solo("n", "episode-limit", [marks("x", { fight })], { episode: "probing" })]).stoppedOn).toEqual({ entry: 30549, lowestPct: null });
+  });
+
+  test("orders nothing: two Deadmines attempts alike but for their reading still tie", () => {
+    // Rhahk'Zor killed, then Sneed pulled and lost, to 10% in one and 90% in the other.
+    const sneed = (low: number): FightTrack => ({ sights: [[at(10) + 1000, 643, 99], [at(11), 643, low]], flags: [[at(10), FIGHT_COMBAT], [at(12), FIGHT_DOWN], [at(20), 0]], kills: [] });
+    const dm = (low: number) => attemptOf(DM, [solo(`s${low}`, "episode-limit", [marks("x", { fight: sneed(low), kills: [kill(644, 5)] })])]);
+    const [low, high] = [dm(10), dm(90)];
+    expect([low.stoppedOn, high.stoppedOn]).toEqual([{ entry: 643, lowestPct: 10 }, { entry: 643, lowestPct: 90 }]);
+    expect([low.bosses, low.lastBossMs]).toEqual([high.bosses, high.lastBossMs]);
+    expect(compareAttempts(low, high)).toBe(0);
+    expect(compareAttempts(high, low)).toBe(0);
   });
 });
 

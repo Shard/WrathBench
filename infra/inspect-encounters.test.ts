@@ -98,9 +98,9 @@ describe("inspect encounters", () => {
       `${BOSS.name.padEnd(22)} 1 pull(s): 1 kill, 0 wipe, 0 reset, 0 open · lowest 0%`,
       `2030-01-02T12:05:00Z  ${BOSS.name.padEnd(22)} pull  1  kill           1m10s  no health read, pull from combat`,
       "2030-01-02T12:00:50Z  party wipe             no boss read: trash, or a boss nobody targeted",
+      "deadmines              1 of 7 route bosses · Edwin VanCleef not killed",
     ]);
   });
-
 
   test("a fan-out run's characters together: a wipe, then the kill", async () => {
     const runsDir = tmp("wb-inspect-encounters-");
@@ -119,6 +119,61 @@ describe("inspect encounters", () => {
     expect(formatEncounter(list[1]!)).toBe(`2030-01-02T12:05:00Z  ${BOSS.name.padEnd(22)} pull  2  kill           0m40s`);
   });
 
+  test("an encounter of several creatures is done once all of them died, each pull named for its creature; the dungeon line says where the run stopped", async () => {
+    const runsDir = tmp("wb-inspect-encounters-");
+    const run = join(runsDir, "fixture-naxx");
+    const target = (entry: number, hpPct: number) => ({ target: { kind: "creature" as const, entry, hpPct } });
+    const naxxKill = (s: number, entry: number): EventRow => ({ ts: at(s), kind: "kill", victimGuid: `v${entry}`, entry, rank: 3, self: false, member: true });
+    const inNaxx: EventRow = { ts: at(1), kind: "instance", event: "entered", map: 533, instanceType: 2, from: { map: 571, instanceType: 0 } };
+    const events = (downAt: number): EventRow[] => [
+      inNaxx,
+      // The first try at the Horsemen: Lady Blaumeux dies, then the raid.
+      naxxKill(40, 16065),
+      { ts: at(downAt), kind: "death" },
+      { ts: at(200), kind: "resurrect" },
+      // The second: all four.
+      ...[16064, 30549, 16063, 16065].map((e, i) => naxxKill(320 + 10 * i, e)),
+      { ts: at(560 + downAt - 50), kind: "death" },
+    ] as EventRow[];
+    const trace = (downAt: number, sights: boolean): TraceRow[] => [
+      state(10, { combat: true, ...(sights ? target(16064, 100) : {}) }),
+      ...(sights ? [state(12, target(16064, 80)), state(30, target(16064, 52))] : []),
+      state(downAt, { hp: 0, dead: true, combat: false }),
+      state(200, { dead: false, hp: 200 }),
+      state(300, { combat: true, ...(sights ? target(16064, 90) : {}) }),
+      state(360, { combat: false, target: null }),
+      state(500, { combat: true, ...(sights ? target(15989, 100) : {}) }),
+      ...(sights ? [state(510, target(15989, 90)), state(540, target(15989, 35))] : []),
+      state(560 + downAt - 50, { hp: 0, dead: true, combat: false }),
+      state(700, { dead: false, hp: 200 }),
+    ];
+    await writeCharacter(run, "Tankfixture", "101", trace(50, true), events(50));
+    await writeCharacter(run, "Healfixture", "102", trace(55, false), events(55));
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (...a: unknown[]): void => void lines.push(a.join(" "));
+    const until: string[] = [];
+    try {
+      expect(await main(["fixture-naxx", "--runs-dir", runsDir])).toBe(0);
+      console.log = (...a: unknown[]): void => void until.push(a.join(" "));
+      // As the record stood after the first wipe, and partway into the second pull at the four.
+      expect(await main(["fixture-naxx", "--until", "2030-01-02T12:03:00Z", "--runs-dir", runsDir])).toBe(0);
+      expect(await main(["fixture-naxx", "--until", String(at(335)), "--runs-dir", runsDir])).toBe(0);
+      expect(await main(["fixture-naxx", "--until", "yesterday", "--runs-dir", runsDir])).toBe(2);
+    } finally {
+      console.log = log;
+    }
+    // Each creature's pull is its own, under its own name: a wipe at one of the four is named for it.
+    expect(lines).toContain(`2030-01-02T12:00:12Z  ${"Thane Korth'azz".padEnd(22)} pull  1  wipe at 52%    0m43s  2/2 down`);
+    expect(lines).toContain(`2030-01-02T12:08:30Z  ${"Sapphiron".padEnd(22)} pull  1  wipe at 35%    0m55s  2/2 down`);
+    expect(lines.at(-1)).toBe("naxxramas              1 of 15 route bosses · Kel'Thuzad not killed · The Four Horsemen done 2030-01-02T12:05:50Z · stopped on Sapphiron, lowest 35%");
+    // Blaumeux died before the wipe, the other three after it: not yet all four dead together.
+    expect(until.filter((l) => l.startsWith("naxxramas"))).toEqual([
+      "naxxramas              0 of 15 route bosses · Kel'Thuzad not killed · stopped on The Four Horsemen, lowest not read",
+      "naxxramas              0 of 15 route bosses · Kel'Thuzad not killed · stopped on The Four Horsemen, lowest not read",
+    ]);
+  });
+
   test("the view prints a line per boss and per pull, and --json the same without the health series", async () => {
     const runsDir = tmp("wb-inspect-encounters-");
     await writeRun(runsDir, "fixture-raid");
@@ -134,9 +189,10 @@ describe("inspect encounters", () => {
     }
     expect(lines[0]).toBe("fixture-raid: 2 character(s), 2 that met a boss");
     expect(lines[2]).toBe(`${BOSS.name.padEnd(22)} 2 pull(s): 1 kill, 1 wipe, 0 reset, 0 open · lowest 0%`);
-    expect(lines).toHaveLength(5 + 1 + 3);
-    const json = JSON.parse(lines[5]!) as Record<string, unknown>[];
+    expect(lines[5]).toBe("deadmines              1 of 7 route bosses · Edwin VanCleef not killed");
+    expect(lines).toHaveLength(6 + 1 + 3);
+    const json = JSON.parse(lines[6]!) as Record<string, unknown>[];
     expect(json.map((e) => [e["name"], e["outcome"], "hp" in e])).toEqual([[BOSS.name, "wipe", false], [BOSS.name, "kill", false]]);
-    expect(lines.slice(6)).toEqual(["no-such-run: 1 character(s), 0 that met a boss", "source    the files: the session records' trace and events", "no boss encounter"]);
+    expect(lines.slice(7)).toEqual(["no-such-run: 1 character(s), 0 that met a boss", "source    the files: the session records' trace and events", "no boss encounter"]);
   });
 });
