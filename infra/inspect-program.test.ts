@@ -133,7 +133,7 @@ const marks: Record<string, number> = {};
 // A seeded run: its seed loads as v1 and a routine on it fails, an edit loads as v2, a broken save is v3, a note nothing imports is v4.
 {
   const r = new ProgramRun(join(RUNS, "run-seeded"), "run-seeded", { episode: "probing", seed: SEED } as Partial<RunConfig>);
-  seedProgramFiles(r.dir, PROGRAM_DIR, { seed: SEED, files: SEED_FILES, memory: null });
+  seedProgramFiles(r.dir, PROGRAM_DIR, { seed: SEED, files: SEED_FILES, memory: null, entry: null });
   r.carry(["play"]);
   r.tool("start_routine", { name: "play" }, "started play on deploy 1\nroutines:\n  play running");
   const startedAt = r.clock;
@@ -183,7 +183,7 @@ const marks: Record<string, number> = {};
 // A seeded run whose model saved before the seed first loaded: v1 holds the seed and the edit, and no carried load happened.
 {
   const r = new ProgramRun(join(RUNS, "run-early"), "run-early", { episode: "probing", seed: SEED } as Partial<RunConfig>);
-  seedProgramFiles(r.dir, PROGRAM_DIR, { seed: SEED, files: SEED_FILES, memory: null });
+  seedProgramFiles(r.dir, PROGRAM_DIR, { seed: SEED, files: SEED_FILES, memory: null, entry: null });
   r.save("edit_file", { path: "lib/step.ts", old: "1000", new: "500" }, { routines: ["play"] });
 }
 
