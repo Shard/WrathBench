@@ -5760,6 +5760,8 @@ export function seedHashOf(files: readonly { path: string; content: string }[], 
 /** One file of a version, or of the workspace: where it is and which stored content it links to. */
 interface ProgramFile {
   abs: string;
+  /** `dev:ino`: the build's copy of a seed and the run's volume are two filesystems, whose inode numbers can meet. */
+  id: string;
   ino: number;
   bytes: number;
 }
@@ -5780,7 +5782,7 @@ function programFiles(dir: string): Map<string, ProgramFile> {
       if (d.isDirectory()) walk(a, p);
       else if (d.isFile()) {
         const st = statSync(a);
-        out.push([p, { abs: a, ino: st.ino, bytes: st.size }]);
+        out.push([p, { abs: a, id: `${st.dev}:${st.ino}`, ino: st.ino, bytes: st.size }]);
       }
     }
   };
@@ -5790,12 +5792,12 @@ function programFiles(dir: string): Map<string, ProgramFile> {
 
 /** The text of a file, cached by its stored content: a version's files are hard links into `store/`, so most are read once. */
 class TextCache {
-  private readonly byIno = new Map<number, string>();
+  private readonly byId = new Map<string, string>();
   text(f: ProgramFile): string {
-    const hit = this.byIno.get(f.ino);
+    const hit = this.byId.get(f.id);
     if (hit !== undefined) return hit;
     const t = readFileSync(f.abs, "utf8");
-    if (f.ino !== 0) this.byIno.set(f.ino, t);
+    if (f.ino !== 0) this.byId.set(f.id, t);
     return t;
   }
 }
@@ -6206,7 +6208,10 @@ export async function inspectProgram(runId: string, opts: ProgramOptions, out: O
     scan = programReducer().done();
     source = "no trajectory.jsonl, so no loads or starts";
   }
-  const mismatch = scan.mismatch || scan.made !== numbers.length;
+  // The record's saves are the first versions in order. More saves than versions, or a load naming another version, is a record
+  // that does not line up; fewer is a record that has not reached the newest versions yet (a live run read a moment behind).
+  const mismatch = scan.mismatch || scan.made > numbers.length;
+  const unrecorded = mismatch ? 0 : numbers.filter((n) => n > scan.made).length;
   const seed = obj(config["seed"]);
   const seeded = typeof seed["id"] === "string" && typeof seed["hash"] === "string";
   const continued = str(config["continuedFrom"]);
@@ -6216,6 +6221,9 @@ export async function inspectProgram(runId: string, opts: ProgramOptions, out: O
       // The count is not the version: the directory's time is when it was kept, and what made it is not known.
       x.written = dirs.get(n) ?? null;
       x.how = null;
+    } else if (n > scan.made) {
+      x.written = dirs.get(n) ?? null;
+      x.how = "not on the record";
     }
     if (x.how === "carried") x.how = seeded ? "seeded" : continued !== null ? `carried from ${continued}` : "carried";
     return x;
@@ -6299,19 +6307,22 @@ export async function inspectProgram(runId: string, opts: ProgramOptions, out: O
   const newestFiles = newest === null ? null : filesOf(newest);
   for (const [p, f] of code.slice(0, 40)) {
     const kept = newestFiles?.get(p);
-    const mark = newestFiles === null ? "" : kept === undefined ? "  not in any version" : kept.ino === f.ino || cache.text(kept) === cache.text(f) ? "" : `  differs from v${newest}`;
+    const mark = newestFiles === null ? "" : kept === undefined ? "  not in any version" : kept.id === f.id || cache.text(kept) === cache.text(f) ? "" : `  differs from v${newest}`;
     say(`  ${p.padEnd(28)} ${fmtChars(cache.text(f).length).padStart(6)}${mark}`);
   }
   if (code.length > 40) say(`  … ${code.length - 40} more`);
 
   const reg = readRegistry(programDir);
   if (reg !== null) {
-    const rows = reg.routines.slice(0, 8).map((r) => {
-      const when = r.state === "running" ? `since ${clock(r.startedAt)}` : r.endedAt !== null ? `at ${clock(r.endedAt)}` : "";
-      return `${routineLabel(r.name, r.character)} ${r.state} on v${r.deploy} ${when}${r.error !== null ? ` (${firstLine(r.error)})` : ""}${r.note !== null ? ` (${r.note})` : ""}`.trim();
-    });
+    const row = (r: RegistryView["routines"][number]): string =>
+      `${routineLabel(r.name, r.character)}${r.state === "running" ? "" : ` ${r.state}`} on v${r.deploy} ${r.state === "running" ? `since ${clock(r.startedAt)}` : r.endedAt !== null ? `at ${clock(r.endedAt)}` : ""}`.trim() +
+      `${r.error !== null ? ` (${firstLine(r.error)})` : ""}${r.note !== null ? ` (${r.note})` : ""}`;
+    const running = reg.routines.filter((r) => r.state === "running");
+    const ended = reg.routines.filter((r) => r.state !== "running").sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0));
     const tried = reg.attempted > 0 && reg.attempted !== reg.deploy ? ` · last tried v${reg.attempted}${version(reg.attempted).failed !== null ? ", which failed to load" : ""}` : "";
-    say(`now       ${reg.deploy === null ? "nothing loaded" : `loaded v${reg.deploy}`}${tried} · ${rows.length === 0 ? "no routine has run" : rows.join(" · ")}${reg.routines.length > 8 ? ` · +${reg.routines.length - 8} more` : ""}`);
+    const list = (rows: typeof running, n: number): string => `${rows.slice(0, n).map(row).join(" · ")}${rows.length > n ? ` · +${rows.length - n} more` : ""}`;
+    say(`now       ${reg.deploy === null ? "nothing loaded" : `loaded v${reg.deploy}`}${tried} · ${running.length === 0 ? "nothing running" : `running: ${list(running, 8)}`}`);
+    if (ended.length > 0) say(`          ended, newest first: ${list(ended, 4)}`);
   } else say("now       no registry.json: no load or routine was ever recorded");
 
   if (opts.version !== null) {
@@ -6345,7 +6356,7 @@ export async function inspectProgram(runId: string, opts: ProgramOptions, out: O
   say(
     mismatch
       ? `written   at each version directory's time: the record's ${scan.made} save(s) and carried load(s) do not line up with ${numbers.length} version(s), so what made each is not shown`
-      : "written   at each save's result, or at the carried load",
+      : `written   at each save's load (its result, when it loaded nothing), or at the carried load${unrecorded > 0 ? `; the last ${unrecorded} at the directory's time, not on the record (yet, on a live run)` : ""}`,
   );
   for (const r of scan.refusedUnloaded.slice(-3)) say(`refused   start_routine ${r.label} with nothing loaded: ${r.error}`);
   const shown = numbers.slice(-opts.last);
@@ -6415,7 +6426,7 @@ function versionLines(x: ProgramVersion, prev: Map<string, ProgramFile> | null, 
     const before = prev?.get(p);
     if (prev === null) changes.push(`${p} ${fmtChars(cache.text(f).length)}`);
     else if (before === undefined) changes.push(`+${p} ${fmtChars(cache.text(f).length)}`);
-    else if (before.ino !== f.ino && cache.text(before) !== cache.text(f)) changes.push(`~${p} ${fmtChars(cache.text(before).length)}→${fmtChars(cache.text(f).length)}`);
+    else if (before.id !== f.id && cache.text(before) !== cache.text(f)) changes.push(`~${p} ${fmtChars(cache.text(before).length)}→${fmtChars(cache.text(f).length)}`);
   }
   for (const p of prev?.keys() ?? []) if (!files.has(p)) changes.push(`-${p}`);
   const head = `  v${String(x.n).padEnd(4)} ${x.written === null ? "?".padEnd(14) : clock(x.written)}  ${(x.how ?? "").padEnd(24)} ${fmtChars(chars).padStart(6)}  ${changes.length === 0 ? "no change" : changes.join(" · ")}`;

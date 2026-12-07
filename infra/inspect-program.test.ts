@@ -173,7 +173,11 @@ const marks: Record<string, number> = {};
   r.fact({ kind: "loaded", ts: r.clock, deploy: n, routines: ["walk"], restarted: [], dropped: [], by: "save" });
   r.tick(90_000);
   r.tool("edit_file", { path: "main.ts", old: "walk() {}", new: "walk() {\n  return;\n}" }, `edited main.ts (1 replacement) (60 chars)\nloaded: deploy ${n} · routines: walk`);
-  r.registry({ deploy: 3, attempted: 3, routines: [{ name: "walk", deploy: 1, startedAt: r.clock, state: "running" }] });
+  const ended = Array.from({ length: 9 }, (_, i) => ({ name: `job${i}`, deploy: 1, startedAt: T0 + i, endedAt: T0 + 10 + i, state: "returned" }));
+  r.registry({ deploy: 3, attempted: 3, routines: [...ended, { name: "walk", deploy: 3, startedAt: r.clock, state: "running" }] });
+  // A save the trajectory has not reached yet: a live run read a moment behind.
+  r.ws.write("lib/later.ts", "export const later = 1;\n");
+  r.ws.snapshot();
 }
 
 // A seeded run whose model saved before the seed first loaded: v1 holds the seed and the edit, and no carried load happened.
@@ -185,11 +189,21 @@ const marks: Record<string, number> = {};
 
 // Versions the record does not hold (a trajectory lost, or a copy without it): the directories' times stand in.
 {
-  const r = new ProgramRun(join(RUNS, "run-bare"), "run-bare", {});
+  const r = new ProgramRun(join(RUNS, "run-unrecorded"), "run-unrecorded", {});
   r.ws.write("main.ts", "export async function a() {}\n");
   r.ws.snapshot();
   r.ws.write("main.ts", "export async function b() {}\n");
   r.ws.snapshot();
+}
+
+// A record whose saves do not line up with the versions: a load names a version the count did not reach.
+{
+  const r = new ProgramRun(join(RUNS, "run-skewed"), "run-skewed", {});
+  r.ws.write("main.ts", "export async function a() {}\n");
+  r.ws.snapshot();
+  r.ws.write("main.ts", "export async function b() {}\n");
+  r.ws.snapshot();
+  r.tool("write_file", { path: "main.ts", content: "export async function b() {}\n" }, "wrote main.ts (29 chars)\nloaded: deploy 2 · routines: b");
 }
 
 // A snippet-loop run: no workspace at all.
@@ -282,10 +296,10 @@ describe("inspect program", () => {
     expect(line(r.out, "files")).toContain("program/files: 3 file(s)");
     expect(line(r.out, "files")).toContain("memory.json 16 chars (the program's memory; no version keeps it)");
     expect(line(r.out, "now")).toContain("loaded v2 · last tried v3, which failed to load");
-    expect(line(r.out, "now")).toContain("play threw on v1");
-    expect(line(r.out, "now")).toContain("rest running on v2");
+    expect(line(r.out, "now")).toMatch(/ · running: rest on v2 since \d\d-\d\d \d\d:\d\d:\d\d$/);
+    expect(r.out[r.out.findIndex((l) => l.startsWith("now")) + 1]).toMatch(/^ {10}ended, newest first: play threw on v1 at .+ \(TypeError: step is not a function\)$/);
     expect(line(r.out, "history")).toBe("history   4 version(s) · 2 load(s), 1 version(s) failed to load · 3 routine start(s) · 1 sandbox restart(s), 1 blamed on the program");
-    expect(line(r.out, "written")).toBe("written   at each save's result, or at the carried load");
+    expect(line(r.out, "written")).toBe("written   at each save's load (its result, when it loaded nothing), or at the carried load");
     const v1 = versionRows(r.out, 1);
     expect(v1[0]).toMatch(/v1 +\S+ \S+ +seeded +\d+ +lib\/step\.ts \d+ · main\.ts \d+/);
     expect(v1[1]).toContain("loaded (carried): play · started play · ended threw · 2 error(s) · last error play: TypeError: step is not a function");
@@ -311,6 +325,23 @@ describe("inspect program", () => {
     const v3 = versionRows(r.out, 3);
     expect(v3[0]).toContain(`  ${new Date(marks["keptAt"]!).toISOString().slice(5, 19).replace("T", " ")}  edit_file main.ts`);
     expect(v3[1]).toBe("          loaded");
+  });
+
+  test("what is running leads the now line, whatever ended before it, newest first", async () => {
+    const r = await inspect(["program", "run-plain"]);
+    expect(line(r.out, "now")).toMatch(/^now {7}loaded v3 · running: walk on v3 since /);
+    const ended = r.out[r.out.findIndex((l) => l.startsWith("now")) + 1]!;
+    expect(ended).toStartWith("          ended, newest first: job8 returned on v1 at ");
+    expect(ended).toEndWith(" · +5 more");
+  });
+
+  test("versions past the record's end are timed by their directories; the ones before keep what made them", async () => {
+    const r = await inspect(["program", "run-plain"]);
+    expect(line(r.out, "written")).toBe(
+      "written   at each save's load (its result, when it loaded nothing), or at the carried load; the last 1 at the directory's time, not on the record (yet, on a live run)",
+    );
+    expect(versionRows(r.out, 2)[0]).toContain("write_file lib/long.ts");
+    expect(versionRows(r.out, 4)).toEqual([expect.stringMatching(/^ {2}v4 +\d\d-\d\d \d\d:\d\d:\d\d {2}not on the record +[\d.]+k? +\+lib\/later\.ts \d+$/)]);
   });
 
   test("--last bounds the history and says so", async () => {
@@ -382,13 +413,20 @@ describe("inspect program", () => {
     expect(line(built.out, "  main.ts")).toMatch(/same$/);
   });
 
-  test("versions the record does not account for are timed by their directories, and nothing is guessed about them", async () => {
-    const r = await inspect(["program", "run-bare"]);
+  test("versions the record does not hold at all are timed by their directories", async () => {
+    const r = await inspect(["program", "run-unrecorded"]);
+    expect(r.code).toBe(0);
+    expect(line(r.out, "written")).toEndWith("; the last 2 at the directory's time, not on the record (yet, on a live run)");
+    expect(versionRows(r.out, 2)).toEqual([expect.stringMatching(/^ {2}v2 +\d\d-\d\d \d\d:\d\d:\d\d {2}not on the record +\d+ +~main\.ts \d+→\d+$/)]);
+  });
+
+  test("a record that does not line up with the versions: the directories' times stand in, and nothing is guessed about what made each", async () => {
+    const r = await inspect(["program", "run-skewed"]);
     expect(r.code).toBe(0);
     expect(line(r.out, "written")).toBe(
-      "written   at each version directory's time: the record's 0 save(s) and carried load(s) do not line up with 2 version(s), so what made each is not shown",
+      "written   at each version directory's time: the record's 1 save(s) and carried load(s) do not line up with 2 version(s), so what made each is not shown",
     );
-    expect(versionRows(r.out, 2)).toEqual([expect.stringMatching(/^ {2}v2 +\d\d-\d\d \d\d:\d\d:\d\d +\d+ +~main\.ts \d+→\d+$/)]);
+    expect(versionRows(r.out, 1)[0]).toMatch(/^ {2}v1 +\d\d-\d\d \d\d:\d\d:\d\d +\d+ +main\.ts \d+$/);
   });
 
   test("a run with no workspace, and one not there", async () => {

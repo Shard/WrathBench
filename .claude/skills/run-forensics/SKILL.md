@@ -198,10 +198,11 @@ seed's or a continuation's files are kept as one when they first load. A
 version is timed by its save's load (or its result, when it loaded nothing),
 its loads and failed loads by the `deploy` records, its starts by the
 `start_routine` results and its ends and errors by the `routine` and
-`program_error` records. When the record's saves do not line up with the
-version directories (a lost trajectory, a copy without it) the `written` line
-says so, the directories' times stand in and what made each version is not
-shown. `--diff-seed` reads the seed from the version it loaded as, checked
+`program_error` records. Versions past the record's end (a live run read a
+moment behind, a copy without its trajectory) read `not on the record`, timed
+by their directories; when the record's saves do not line up with the
+versions at all, the `written` line says so, every version is timed by its
+directory and what made each is not shown. `--diff-seed` reads the seed from the version it loaded as, checked
 against the seed's hash; when the model saved before it first loaded, that
 version holds the edit too, so it reads the build's copy
 (`runner/src/modules/`, the runner pod's) or says it has none. A seed that
