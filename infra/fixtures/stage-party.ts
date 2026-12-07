@@ -760,6 +760,7 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
       if (!invited.ok) throw new StageFailure("group", `${leader.character} could not invite ${m.character}: ${invited.hint}`, m.character);
       await c.events.waitForOpcode("SMSG_GROUP_INVITE", { timeout: 10_000 });
       const g = await c.acceptGroupInvite({ timeout: 10_000 });
+      if ("status" in g) throw new StageFailure("group", `${m.character} could not accept ${leader.character}'s invite: ${g.hint}`, m.character);
       if (!g.inGroup || g.leaderName !== leader.character) {
         throw new StageFailure("group", `${m.character} accepted but lists leader ${g.leaderName} (inGroup ${g.inGroup})`, m.character);
       }

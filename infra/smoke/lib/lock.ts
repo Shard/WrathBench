@@ -12,7 +12,19 @@
 export type LockWant = { entry: number; keys: readonly number[]; lockpick?: number };
 
 /** The fields of `interact`'s answer this reads. */
-export type InteractAnswer = { ok?: unknown; status?: unknown; entry?: unknown; keys?: unknown; lockpick?: unknown; hint?: unknown; action?: unknown; key?: unknown };
+export type InteractAnswer = {
+  ok?: unknown;
+  status?: unknown;
+  entry?: unknown;
+  keys?: unknown;
+  lockpick?: unknown;
+  hint?: unknown;
+  action?: unknown;
+  key?: unknown;
+  open?: unknown;
+  note?: unknown;
+  reason?: unknown;
+};
 
 export type LockVerdict = { ok: true } | { ok: false; problems: string[] };
 
@@ -59,14 +71,46 @@ export function judgeLockedCast(thrown: unknown, want: LockWant): LockVerdict {
   return verdict(hintProblems(message.slice(at + marker.length), want, false));
 }
 
-/** A carried key's `interact`: the key's use sent at the door, `key` naming the key. */
+/**
+ * A carried key's `interact`: the key's use sent at the door, `key` naming
+ * the key, answered when its cast has ended with the door `open`. An answer
+ * with no `open` is the SDK before the wait (or a cast end never heard): it
+ * answered at the cast's start, and the door may not be open yet.
+ */
 export function judgeKeyInteract(r: InteractAnswer, key: number): LockVerdict {
   const problems: string[] = [];
-  if (r.ok !== true) problems.push(`answered ${String(r.status ?? "?")}${typeof r.hint === "string" ? `: ${r.hint}` : ""}, want the key used`);
-  else {
+  if (r.ok !== true) {
+    const reason = typeof r.reason === "string" ? ` (${r.reason})` : "";
+    problems.push(`answered ${String(r.status ?? "?")}${reason}${typeof r.hint === "string" ? `: ${r.hint}` : ""}, want the key used and the door open`);
+  } else {
     if (r.action !== "use_item") problems.push(`action ${String(r.action)}, want use_item (the key at the door)`);
     if (r.key !== key) problems.push(`key ${String(r.key)}, want ${key}`);
+    if (r.open === undefined) problems.push("no open: the call answered before the key's cast ended");
+    else if (r.open !== true) problems.push(`open ${String(r.open)}, want true once the key's cast went off${typeof r.note === "string" ? `: ${r.note}` : ""}`);
   }
+  return verdict(problems);
+}
+
+/** A key's `interact` again at the door it just opened: refused `cast_failed` as `already_open`, the door left as it stands. */
+export function judgeAlreadyOpen(r: InteractAnswer): LockVerdict {
+  if (r.ok === false && r.status === "cast_failed" && r.reason === "already_open") {
+    return verdict(typeof r.hint === "string" && r.hint.length > 0 ? [] : ["no hint"]);
+  }
+  const reason = typeof r.reason === "string" ? ` (${r.reason})` : "";
+  return verdict([`answered ${String(r.status ?? (r.ok === true ? "ok" : "?"))}${reason}${r.open !== undefined ? `, open ${String(r.open)}` : ""}, want cast_failed already_open`]);
+}
+
+/** A row of `state.bag()`'s keyring or items, the fields this reads. */
+export type BagRow = { bag?: unknown; slot?: unknown; itemId?: unknown };
+
+/** The key on the keyring (`state.bag().keyring`, bag 255, slots 86-117) and not among the bag items. */
+export function judgeKeyring(bag: { items?: readonly BagRow[]; keyring?: readonly BagRow[] }, key: number): LockVerdict {
+  if (!Array.isArray(bag.keyring)) return verdict(["state.bag() has no keyring"]);
+  const problems: string[] = [];
+  const row = bag.keyring.find((k) => k.itemId === key);
+  if (row === undefined) problems.push(`key ${key} is not on the keyring: ${JSON.stringify(bag.keyring)}`);
+  else if (row.bag !== 255 || typeof row.slot !== "number" || row.slot < 86 || row.slot > 117) problems.push(`key ${key} at bag ${String(row.bag)} slot ${String(row.slot)}, want bag 255, a keyring slot 86-117`);
+  if ((bag.items ?? []).some((i) => i.itemId === key)) problems.push(`key ${key} is also among the bag items`);
   return verdict(problems);
 }
 

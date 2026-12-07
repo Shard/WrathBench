@@ -58,6 +58,7 @@ try {
 
   // 2. Accept; both sides list the party with A as leader.
   const groupB = await b.acceptGroupInvite({ timeout: 10_000 });
+  if ("status" in groupB) fail(`B's accept answered ${groupB.status}: ${groupB.hint}`);
   log(`B group: ${JSON.stringify({ inGroup: groupB.inGroup, leaderName: groupB.leaderName, members: groupB.members.map((m) => m.name) })}`);
   if (!groupB.inGroup) fail("B not inGroup after accept");
   if (groupB.leaderName !== NAME_A || groupB.leader) fail(`B sees leader ${groupB.leaderName} (leader=${groupB.leader}), expected ${NAME_A}`);

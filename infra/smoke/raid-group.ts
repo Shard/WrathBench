@@ -108,7 +108,8 @@ async function invite(m: Member): Promise<void> {
   const r = await leader.client!.inviteToGroup(m.character, { timeout: 10_000 });
   if (!r.ok) fail(`invite of ${m.character} refused: ${r.hint}`);
   await untilGroup(m, `the invite from ${leader.character}`, (g) => g.pendingInvite?.inviterName === leader.character);
-  await m.client!.acceptGroupInvite({ timeout: 10_000 });
+  const g = await m.client!.acceptGroupInvite({ timeout: 10_000 });
+  if ("status" in g) fail(`${m.character}'s accept answered ${g.status}: ${g.hint}`);
 }
 
 try {
