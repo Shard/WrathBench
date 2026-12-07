@@ -20,6 +20,7 @@ import { assembleContext, capWindowMessage, CONTEXT_POLICY, PadSeen, renderWindo
 import { PAD_HEADER_PATTERN } from "../../infra/inspect-run";
 import { defaultLoopOf, launchLoopOf, loadRunConfig, loopLaunchRefusal, programLoopRefusal, scoredWaitFor } from "../src/config";
 import { harnessOf } from "../src/drivers";
+import { EPISODE_IDS } from "../src/episodes";
 import { EpisodicLog } from "../src/episodic";
 import { fanoutSessionNote } from "../src/fanout-run";
 import { runLoop } from "../src/loop";
@@ -39,7 +40,7 @@ import type { SandboxHost } from "../src/sandbox/host";
 import { RecordSignals } from "../src/session-record";
 import { callTool, coerceToolArgs, isKnownTool, toolsFor, TOOLS } from "../src/tools";
 import { readTrajectory, Trajectory } from "../src/trajectory";
-import { conditionLines, deathLine, foldConsole, mergeFacts, ProgramWake, refusalOfSignature, refusalPairOf, renderWake, signatureLineOf, sleepUntilWake, WAKE_CAP_MS, WAKE_CONSOLE_CHARS, Waker, type WakeReason, type WakeSample, type WakeView } from "../src/wake";
+import { clockClause, conditionLines, deathLine, foldConsole, mergeFacts, ProgramWake, refusalOfSignature, refusalPairOf, renderWake, signatureLineOf, sleepUntilWake, WAKE_CAP_MS, WAKE_CONSOLE_CHARS, wakeClockLimit, Waker, type WakeReason, type WakeSample, type WakeView } from "../src/wake";
 import type { DeathCause } from "../src/sandbox/snippet-delta";
 import { Watchdogs } from "../src/watchdogs";
 import { LEAKED_SECRET } from "./fixtures/leaky-snippet";
@@ -536,6 +537,11 @@ describe("renderWake", () => {
     );
   });
 
+  test("a view with the episode clock states it in the header, and one without is as it was", () => {
+    expect(renderWake(view({ clock: { elapsedMs: 36 * 60_000, limitMs: 240 * 60_000 } })).split("\n")[0]).toBe("[wake 12 · slept 4m05s · time 0h36m of 4h · woke for: routine ended (trip, threw)]");
+    expect(renderWake(view()).split("\n")[0]).toBe("[wake 12 · slept 4m05s · woke for: routine ended (trip, threw)]");
+  });
+
   test("a failed load says what it followed: a restart, or a continuation's carried files", () => {
     const failed = (by: "restart" | "carried") => renderWake(view({ facts: emptyFacts({ facts: [{ kind: "load_failed", ts: NOW - 1_000, error: "main.ts:1 parse error", running: null, by }] }) }));
     expect(failed("restart")).toContain("load after the restart failed: main.ts:1 parse error");
@@ -738,6 +744,51 @@ describe("ProgramWake", () => {
     expect(records.find((r) => r.t === "deploy")).toMatchObject({ ok: true, by: "save", deploy: 2 });
     expect(records.find((r) => r.t === "routine")).toMatchObject({ event: "ended", name: "trip", state: "returned" });
     expect(records.find((r) => r.t === "wake")).toMatchObject({ via: "turn-end", turn: 3, fired: "routine_ended", sleptMs: 42_000, maxMs: WAKE_CAP_MS, reasons: ["routine_ended"] });
+  });
+
+  test("the header states the episode clock against the limit, by the watchdogs' clock, which a resume continues", async () => {
+    const c = fakeClock();
+    const wake = new ProgramWake({ trajectory: { append: () => {}, scrub: (t) => t }, now: c.now, sleep: c.sleep });
+    // A run paused 36 minutes into a four-hour clock, resumed: the clock continues from the pause's mark.
+    const watchdogs = new Watchdogs({ idleMs: null, noXpMs: null, episodeMs: 240 * 60_000, maxSandboxRestarts: 3 }, c.now, 36 * 60_000);
+    wake.useClock(() => watchdogs.elapsedMs(), 240 * 60_000);
+    const p = fakeProgram();
+    const woke = await wake.sleep(p, { via: "yield", turn: 1, capMs: 30_000, floorMs: 3_000, stopped: () => false, kept: true });
+    expect(woke.block.split("\n")[0]).toBe("[wake 1 · slept 30s · time 0h36m of 4h · woke for: 30s passed]");
+    // A block a tool result carries states it too.
+    c.advance(60_000);
+    p.push(ended(c.now()), wake);
+    expect((await wake.atResult(p, { turn: 2 }))!.split("\n")[0]).toBe("[wake 2 · slept 0s · time 0h37m of 4h · woke for: routine ended (trip, returned)]");
+  });
+
+  test("the clock clause: whole minutes rounded down, the limit in hours or hours and minutes", () => {
+    expect(clockClause({ elapsedMs: 36 * 60_000 + 59_999, limitMs: 240 * 60_000 })).toBe("time 0h36m of 4h");
+    expect(clockClause({ elapsedMs: 65 * 60_000, limitMs: 90 * 60_000 })).toBe("time 1h05m of 1h30m");
+    expect(clockClause({ elapsedMs: 0, limitMs: 360 * 60_000 })).toBe("time 0h00m of 6h");
+  });
+
+  test("only a run whose prompt states its clock is shown it, against the limit the watchdog enforces", () => {
+    const w = (episodeMs: number | null) => ({ watchdogs: { episodeMs } });
+    expect(wakeClockLimit({ episode: "e90", ...w(90 * 60_000) })).toBe(90 * 60_000);
+    expect(wakeClockLimit({ episode: "e360", ...w(360 * 60_000) })).toBe(360 * 60_000);
+    expect(wakeClockLimit({ episode: "deadmines-solo", directive: "Kill Edwin VanCleef.", ...w(240 * 60_000) })).toBe(240 * 60_000);
+    expect(wakeClockLimit({ episode: "probing", objective: "Reach Goldshire.", ...w(120 * 60_000) })).toBe(120 * 60_000);
+    // A probe without an objective, freeplay and a run with no episode state no clock; nor does a run with no limit.
+    expect(wakeClockLimit({ episode: "probing", ...w(120 * 60_000) })).toBeNull();
+    expect(wakeClockLimit({ episode: "freeplay", objective: "Reach Goldshire.", ...w(360 * 60_000) })).toBeNull();
+    expect(wakeClockLimit({ episode: "freeplay", ...w(null) })).toBeNull();
+    expect(wakeClockLimit(w(360 * 60_000))).toBeNull();
+    expect(wakeClockLimit({ episode: "e90", ...w(null) })).toBeNull();
+  });
+
+  test("a run is shown its elapsed time exactly when its prompt states its total", () => {
+    for (const episode of [undefined, ...EPISODE_IDS]) {
+      for (const objective of [undefined, "Reach Goldshire."]) {
+        const config = { episode, objective, watchdogs: { episodeMs: 120 * 60_000 } };
+        const prompt = buildSystemPrompt(steeringOf(config), episode, "wrathbench", true, config.watchdogs.episodeMs, { yield: true });
+        expect([episode, objective, wakeClockLimit(config) !== null]).toEqual([episode, objective, / lasts /.test(prompt)]);
+      }
+    }
   });
 
   test("a wake's repeat records say which span their count covers: from the previous wake (or the start) to this one", async () => {
