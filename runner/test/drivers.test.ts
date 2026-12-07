@@ -10,7 +10,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { DRIVER_STAMPS } from "../src/config";
-import { REFERENCE_STAMP, STUB_STAMP, DRIVER_LIST, entryOf, HARNESS_OF_DRIVER, HARNESSES, inProcessRunPodRefusal, RUN_POD_STAMP_ENV, harnessDriver, isProbeOnlyDriver, probeOnlyRefusal } from "../src/drivers";
+import { MODULE_STAMP, REFERENCE_STAMP, STUB_STAMP, DRIVER_LIST, entryOf, HARNESS_OF_DRIVER, HARNESSES, inProcessRunPodRefusal, RUN_POD_STAMP_ENV, harnessDriver, isProbeOnlyDriver, probeOnlyRefusal } from "../src/drivers";
 import { DRIVER_ADAPTERS } from "../src/driver-adapters";
 import { providerOfModel } from "../src/credential-slots";
 import { readdirSync } from "node:fs";
@@ -28,6 +28,7 @@ describe("the driver registry", () => {
       stub: "wrathbench",
       external: "external",
       reference: "wrathbench",
+      module: "wrathbench",
     });
     expect(harnessDriver("pi")?.id).toBe("pi");
     expect(harnessDriver("wrathbench")?.id).toBe("openai");
@@ -41,7 +42,7 @@ describe("the driver registry", () => {
   });
 
   test("the scripted drivers carry the unscored stamp, and only they do", () => {
-    expect(DRIVER_STAMPS).toEqual({ stub: STUB_STAMP, reference: REFERENCE_STAMP });
+    expect(DRIVER_STAMPS).toEqual({ stub: STUB_STAMP, reference: REFERENCE_STAMP, module: MODULE_STAMP });
   });
 
   test("the facts hang together", () => {
@@ -50,9 +51,14 @@ describe("the driver registry", () => {
       // it names the credential provider the driver's runs are served through.
       expect({ id: d.id, credential: d.credential !== undefined }).toEqual({ id: d.id, credential: d.bill === "subscription" });
       if (d.credential !== undefined) expect(providerOfModel({ driver: d.id })).not.toBeNull();
-      // An endpoint driver is never a subscription; a driver that is not a model is never on the roster.
+      // An endpoint driver is never a subscription; a driver that is not a model is never on the roster,
+      // but the module alone, a probe campaign's arm, which is probe-only, reaches no endpoint and bills nothing.
       if (d.endpoint) expect(d.bill).toBe("metered");
-      if (d.stamp !== undefined) expect(d.roster).toBe(false);
+      if (d.stamp !== undefined) expect({ id: d.id, roster: d.roster }).toEqual({ id: d.id, roster: d.moduleAlone === true });
+      if (d.moduleAlone === true) {
+        expect({ probeOnly: d.probeOnly, endpoint: d.endpoint, bill: d.bill, credential: d.credential, kind: d.kind }).toEqual({ probeOnly: true, endpoint: false, bill: "none", credential: undefined, kind: "loop" });
+        expect(providerOfModel({ driver: d.id })).toBeNull();
+      }
       // A home credential's directory is mounted, so its driver names the volume.
       if (d.credential?.holds === "home") expect(d.podVolumes.length).toBeGreaterThan(0);
     }
@@ -76,9 +82,10 @@ describe("the driver registry", () => {
       rollouts: false,
       podVolumes: [],
     });
-    // The operator's decisions: pi probe-only until promoted (2026-10-20), and
-    // an external agent probe-only in v1 (2026-11-14); nothing else is.
-    expect(DRIVER_LIST.filter((d) => d.probeOnly).map((d) => d.id)).toEqual(["pi", "external"]);
+    // The operator's decisions: pi probe-only until promoted (2026-10-20), an
+    // external agent probe-only in v1 (2026-11-14), and the module alone a
+    // probe campaign's arm (the module ladder, 2026-12-07); nothing else is.
+    expect(DRIVER_LIST.filter((d) => d.probeOnly).map((d) => d.id)).toEqual(["pi", "module", "external"]);
     expect(isProbeOnlyDriver("pi")).toBe(true);
     expect(isProbeOnlyDriver(undefined)).toBe(false);
     expect(probeOnlyRefusal("pi")).toContain("probe-only");

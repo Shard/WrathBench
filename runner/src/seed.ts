@@ -23,7 +23,7 @@
  *
  * The layout of one:
  *
- *   <id>/<hash12>/module.json   the manifest: { id, hash, memory? , … }; never copied
+ *   <id>/<hash12>/module.json   the manifest: { id, hash, memory?, entry?, … }; never copied
  *   <id>/<hash12>/files/…       main.ts and the files it imports
  *
  * The hash is the identity: sha256 over the files alone (`seedHash`), so the
@@ -91,11 +91,26 @@ export function seedHash(files: readonly { path: string; content: string }[], me
   return h.digest("hex");
 }
 
+/**
+ * The routine the module alone starts (`--driver module`, `module-adapter.ts`):
+ * an export of `main.ts` and the one argument it is passed. Metadata, like the
+ * rest of the manifest, so not part of the seed's hash; a seeded arm's model
+ * never reads it.
+ */
+export const seedEntrySchema = z
+  .object({
+    routine: z.string().regex(/^[A-Za-z_$][A-Za-z0-9_$]*$/),
+    args: z.unknown().optional(),
+  })
+  .strict();
+export type SeedEntry = z.infer<typeof seedEntrySchema>;
+
 /** What a launch reads of a manifest; the rest of it is the module's own business. */
 const manifestSchema = z.looseObject({
   id: z.string(),
   hash: z.string().regex(/^[0-9a-f]{64}$/),
   memory: z.record(z.string(), z.unknown()).nullable().optional(),
+  entry: seedEntrySchema.optional(),
 });
 
 /** Why a set of files is not a seed's shape, or null when it is. */
@@ -126,6 +141,8 @@ export interface LoadedSeed {
   files: { path: string; content: string }[];
   /** The memory the manifest seeds, when it carries one. */
   memory: Record<string, unknown> | null;
+  /** The routine the module alone starts, when the manifest names one. */
+  entry: SeedEntry | null;
 }
 
 export type SeedLoad = { ok: true; loaded: LoadedSeed } | { ok: false; reason: string };
@@ -175,7 +192,7 @@ export function loadSeed(ref: string, dir: string = SEED_MODULES_DIR): SeedLoad 
   const hash = seedHash(files, memory);
   if (hash !== manifest.hash) return { ok: false, reason: `${ref}: its files hash to ${hash.slice(0, 12)}…, not the manifest's ${manifest.hash.slice(0, 12)}… — the files changed after it was named` };
   const written = [...files.map((f) => f.path), ...(memory !== null ? [MEMORY_PATH] : [])].sort();
-  return { ok: true, loaded: { seed: { id: parsed.id, hash, files: written }, files, memory } };
+  return { ok: true, loaded: { seed: { id: parsed.id, hash, files: written }, files, memory, entry: manifest.entry ?? null } };
 }
 
 /**

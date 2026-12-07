@@ -125,6 +125,7 @@ rather than silently translated.
 | `openai` (default) | `wrathbench` | the fixed loop in `src/loop.ts` over an OpenAI-compatible endpoint | yes |
 | `stub` | `wrathbench` | the fixed loop over a scripted response file | no |
 | `reference` | `wrathbench` | the fixed loop over the scripted reference program, `src/reference-adapter.ts`: one `run_snippet` per turn, branching on the world | no, a labelled line |
+| `module` | `wrathbench` | the fixed loop's program loop over a seeded workspace with no model, `src/module-adapter.ts`: a login, `start_routine` of the seed's entry, then `yield` to the clock | no; a probe campaign's arm, probe-only |
 | `claude-code` | `claude-code` | the `claude` CLI, driven per turn by `src/adapter-claude.ts` | yes, tagged |
 | `codex` | `codex` | the `codex` CLI (OpenAI, ChatGPT subscription), one `codex exec` / `exec resume` process per turn, `src/adapter-codex.ts` | yes, tagged |
 | `pi` | `pi` | the `pi` CLI (earendil-works, MIT) on a metered endpoint, one long-lived `pi --mode rpc` process, `src/adapter-pi.ts` | probe-only until promoted |
@@ -1376,6 +1377,7 @@ writes its loop into the config (`loop`, `launchLoopOf`): `--loop` and
 | `codex` | `program`, `yield` on | the same tool surface as the other drivers; its turn-end pause sleeps too |
 | `pi` | `snippet` | its adapter has no sleep yet |
 | `stub`, `reference` | `snippet` | not a model; the reference's route needs bindings that persist |
+| `module` | `program`, `yield` on | not a model; it plays its seed on the surface the seeded arm's model has, and its turns are `yield`s |
 
 A fan-out run takes its driver's default like a solo run: one program drives
 every character (the paragraph that opens "At fan-out", below).

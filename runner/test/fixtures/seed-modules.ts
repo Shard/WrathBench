@@ -15,13 +15,14 @@ export const WAIT_LIB = `export function pause(ms: number): Promise<void> {\n  r
 /**
  * Write seed `id` with `files` under `dir` as `<id>/<hash12>/`, its manifest
  * carrying the files' hash (or `manifestHash` in its place, to stand for a
- * manifest that no longer matches), and return its ref and hash.
+ * manifest that no longer matches) and the `entry` the module alone starts
+ * when given, and return its ref and hash.
  */
 export function writeSeed(
   dir: string,
   id: string,
   files: Record<string, string>,
-  o: { memory?: Record<string, unknown>; manifestHash?: string; manifestId?: string } = {},
+  o: { memory?: Record<string, unknown>; manifestHash?: string; manifestId?: string; entry?: { routine: string; args?: unknown } } = {},
 ): { ref: string; hash: string; root: string } {
   const list = Object.entries(files).map(([path, content]) => ({ path, content }));
   const hash = seedHash(list, o.memory);
@@ -32,6 +33,6 @@ export function writeSeed(
     mkdirSync(dirname(p), { recursive: true });
     writeFileSync(p, f.content);
   }
-  writeFileSync(join(root, "module.json"), JSON.stringify({ id: o.manifestId ?? id, hash: named, ...(o.memory !== undefined ? { memory: o.memory } : {}), provenance: { kind: "hand" } }, null, 2));
+  writeFileSync(join(root, "module.json"), JSON.stringify({ id: o.manifestId ?? id, hash: named, ...(o.memory !== undefined ? { memory: o.memory } : {}), ...(o.entry !== undefined ? { entry: o.entry } : {}), provenance: { kind: "hand" } }, null, 2));
   return { ref: `${id}@${named.slice(0, 12)}`, hash: named, root };
 }

@@ -2525,6 +2525,41 @@ To check a seed in an image:
 docker run --rm <runner image> bun -e 'const r = (await import("/wrathbench/runner/src/seed.ts")).loadSeed("<id>@<hash12>"); console.log(r.ok ? r.loaded.seed : r.reason)'
 ```
 
+### The module alone
+
+A seeded arm's comparison needs the module's own floor: the same seed played
+with no model behind it. That is the `module` driver
+(`runner/src/module-adapter.ts`), a roster entry a campaign assigns like a
+model's:
+
+```
+bun wb config set roster/ml-module-alone '{"model":"module-alone","driver":"module","tier":"t1"}'
+```
+
+- Its arm carries the seed (`"args": ["--seed", "<id>@<hash12>"]`), and the
+  seed's `module.json` names the routine to start:
+  `"entry": { "routine": "play", "args": {} }`. A launch without a seed, or
+  with one that names no entry, is refused in one line (exit 2) before
+  anything is written, and the planner parks a pair whose arm has no seed.
+- It is probe-only: no target, no freeplay, and a hand launch on any episode
+  but a campaign's `probing` is refused. It runs the program loop with
+  `yield`, which an arm may not turn off.
+- Its turns are scripted, never a model request: one `run_snippet` that runs
+  `connect()` and `createSession` (a name derived from the run id for a fresh
+  character, the run's own on a staged start or a resume), one
+  `start_routine` of the entry on a fresh launch, then `yield` for five
+  minutes at a time until the clock or a watchdog ends the run. A login that
+  fails is tried again after thirty seconds. It never edits, stops or
+  restarts what the seed runs.
+- No endpoint and no credential: the fleet places it on none, so it needs no
+  `credentials/` row; `policy.maxSessions.module` caps it like any driver.
+  It bills nothing.
+- Its runs are stamped `unscored (module alone)`, like the scripted
+  reference: no episode's member, no target, no ladder, never published. They
+  do count toward their own campaign square's `runsPerCell`, and the entry's
+  `model` is what its runs record (`module/<id>@<hash12>` on a hand launch
+  that names none).
+
 ### Archiving runs
 
 A run that terminates without a single model response — the provider was dead
