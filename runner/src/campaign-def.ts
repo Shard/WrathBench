@@ -20,7 +20,7 @@
  */
 
 import { z } from "zod";
-import { parseCompactWindow } from "./config";
+import { parseCompactWindow, parseSeedRef } from "./config";
 import { ARM_RESERVED_FLAGS, RUN_FLAGS, flagsOf } from "./run-flags";
 import { PARTY_MAX, partyDefinitionSchema, type PartyMember } from "./party";
 import { dungeonByStaged } from "./dungeons";
@@ -289,6 +289,15 @@ export const campaignDefinitionSchema = z
         } catch (err) {
           ctx.addIssue({ code: "custom", path: ["arms", i, "args"], message: `arm ${a.id}: ${(err as Error).message}` });
         }
+      }
+      // A seed (`--seed <id>@<hash12>`, seed.ts) is one character's, and named
+      // by its ref: a value the launch would refuse, or a party to seed, is
+      // caught here rather than by three failed launches.
+      const si = args.indexOf("--seed");
+      if (si >= 0) {
+        const ref = parseSeedRef(args[si + 1]);
+        if (!ref.ok) ctx.addIssue({ code: "custom", path: ["arms", i, "args"], message: `arm ${a.id}: ${ref.reason}` });
+        if (d.party !== undefined) ctx.addIssue({ code: "custom", path: ["arms", i, "args"], message: `arm ${a.id}: --seed is one character's workspace; a party has no seed yet` });
       }
       // An arm on the release image runs this checkout's run.ts, so its args
       // can be checked here rather than at the first launch. An arm with its

@@ -653,6 +653,23 @@ leaderboard (2026-08-29): the whole active field, paused and in-progress
 characters included, one row per character across attempts with its
 milestones, with the reader's filters applied, the series included (operator, 2026-11-15).
 
+**A ladder of modules is its own ladder, never a ranking of models**
+(operator, 2026-12-07). A module is a program for the run's workspace,
+distilled from what models wrote and seeded into a probe run's workspace at
+launch, loaded and editable like the model's own code and able to do nothing
+that code could not. It is assigned to a probe campaign as a model is, named
+by its id and the hash of its files, and stamped as the `seed` key, so a
+seeded run never pools with an unseeded one, never counts toward a target and
+never enters a model's ladder. The module ladder ranks modules for fixed
+subject models over a suite of short scenarios, each against an unseeded
+control and the module driven by no model, both in the same campaign, and
+orders on lift over scenarios the climb never saw. "Surface is earned" and
+"Feedback explains, never plays" govern the harness, not a module, which plays
+by construction; a helper a module proves out reaches every model only by
+graduating to the primary tier the ordinary way. A run driven by the module
+alone is stamped like the scripted reference run. Modules and their results
+are private for now.
+
 **The Deadmines evals, and rung 6** (operator, 2026-11-14). The Deadmines
 eval, `deadmines-solo`, is shown like the other evals, on a ladder tab of its
 own with a chart (operator, 2026-11-15): a row per model condition on its best

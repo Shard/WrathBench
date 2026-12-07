@@ -1,0 +1,302 @@
+{
+  "tuples": {
+    "e90": {
+      "tuple": {
+        "harnessVersion": "0.6.0-golden",
+        "harness": "wrathbench",
+        "effort": null,
+        "budget": {
+          "maxTurns": null,
+          "maxToolCalls": 3000,
+          "idleMs": 1200000,
+          "noXpMs": null,
+          "episodeMs": 5400000,
+          "maxSandboxRestarts": 3
+        },
+        "objective": false,
+        "wikiCoords": false,
+        "wikiBundle": null,
+        "episode": "e90",
+        "episodeOverride": false,
+        "serverBuild": null,
+        "loop": "program",
+        "yield": true
+      },
+      "condition": "{\"agent\":null,\"compactWindow\":null,\"effort\":null,\"episode\":\"e90\",\"harness\":\"wrathbench\",\"loop\":\"program\",\"series\":\"0.6\",\"serving\":null,\"subject\":\"hosted\",\"wiki\":true,\"yield\":true}"
+    },
+    "e90-claude-code": {
+      "tuple": {
+        "harnessVersion": "0.6.0-golden",
+        "harness": "claude-code",
+        "effort": null,
+        "budget": {
+          "maxTurns": null,
+          "maxToolCalls": 3000,
+          "idleMs": 1200000,
+          "noXpMs": null,
+          "episodeMs": 5400000,
+          "maxSandboxRestarts": 3
+        },
+        "objective": false,
+        "wikiCoords": false,
+        "wikiBundle": null,
+        "episode": "e90",
+        "episodeOverride": false,
+        "serverBuild": null,
+        "compactWindow": "300k",
+        "loop": "program",
+        "yield": true
+      },
+      "condition": "{\"agent\":null,\"compactWindow\":\"300k\",\"effort\":null,\"episode\":\"e90\",\"harness\":\"claude-code\",\"loop\":\"program\",\"series\":\"0.6\",\"serving\":null,\"subject\":\"hosted\",\"wiki\":true,\"yield\":true}"
+    },
+    "e360": {
+      "tuple": {
+        "harnessVersion": "0.6.0-golden",
+        "harness": "codex",
+        "effort": "high",
+        "budget": {
+          "maxTurns": null,
+          "maxToolCalls": 12000,
+          "idleMs": 1200000,
+          "noXpMs": null,
+          "episodeMs": 21600000,
+          "maxSandboxRestarts": 3
+        },
+        "objective": false,
+        "wikiCoords": false,
+        "wikiBundle": null,
+        "episode": "e360",
+        "episodeOverride": false,
+        "serverBuild": null,
+        "loop": "program"
+      },
+      "condition": "{\"agent\":null,\"compactWindow\":null,\"effort\":\"high\",\"episode\":\"e360\",\"harness\":\"codex\",\"loop\":\"program\",\"series\":\"0.6\",\"serving\":null,\"subject\":\"hosted\",\"wiki\":true,\"yield\":false}"
+    },
+    "freeplay": {
+      "tuple": {
+        "harnessVersion": "0.6.0-golden",
+        "harness": "wrathbench",
+        "effort": null,
+        "budget": {
+          "maxTurns": null,
+          "maxToolCalls": null,
+          "idleMs": 1200000,
+          "noXpMs": null,
+          "episodeMs": null,
+          "maxSandboxRestarts": 3
+        },
+        "objective": false,
+        "wikiCoords": false,
+        "wikiBundle": null,
+        "episode": "freeplay",
+        "episodeOverride": false,
+        "serverBuild": null,
+        "loop": "program",
+        "yield": true
+      },
+      "condition": "{\"agent\":null,\"compactWindow\":null,\"effort\":null,\"episode\":\"freeplay\",\"harness\":\"wrathbench\",\"loop\":\"program\",\"series\":\"0.6\",\"serving\":null,\"subject\":\"hosted\",\"wiki\":true,\"yield\":true}"
+    },
+    "freeplay-nowiki": {
+      "tuple": {
+        "harnessVersion": "0.6.0-golden",
+        "harness": "wrathbench",
+        "effort": null,
+        "budget": {
+          "maxTurns": null,
+          "maxToolCalls": 500,
+          "idleMs": 1200000,
+          "noXpMs": null,
+          "episodeMs": null,
+          "maxSandboxRestarts": 3
+        },
+        "objective": false,
+        "wikiCoords": false,
+        "wikiBundle": null,
+        "episode": "freeplay",
+        "episodeOverride": false,
+        "serverBuild": null,
+        "wiki": false,
+        "loop": "program",
+        "yield": true
+      },
+      "condition": "{\"agent\":null,\"compactWindow\":null,\"effort\":null,\"episode\":\"freeplay\",\"harness\":\"wrathbench\",\"loop\":\"program\",\"series\":\"0.6\",\"serving\":null,\"subject\":\"hosted\",\"wiki\":false,\"yield\":true}"
+    },
+    "freeplay-coords": {
+      "tuple": {
+        "harnessVersion": "0.6.0-golden",
+        "harness": "wrathbench",
+        "effort": null,
+        "budget": {
+          "maxTurns": null,
+          "maxToolCalls": 500,
+          "idleMs": 1200000,
+          "noXpMs": null,
+          "episodeMs": null,
+          "maxSandboxRestarts": 3
+        },
+        "objective": false,
+        "wikiCoords": true,
+        "wikiBundle": null,
+        "episode": "freeplay",
+        "episodeOverride": false,
+        "serverBuild": null,
+        "loop": "program",
+        "yield": true
+      },
+      "condition": "{\"agent\":null,\"compactWindow\":null,\"effort\":null,\"episode\":\"freeplay\",\"harness\":\"wrathbench\",\"loop\":\"program\",\"series\":\"0.6\",\"serving\":null,\"subject\":\"hosted\",\"wiki\":true,\"yield\":true}"
+    },
+    "freeplay-local": {
+      "tuple": {
+        "harnessVersion": "0.6.0-golden",
+        "harness": "wrathbench",
+        "effort": null,
+        "budget": {
+          "maxTurns": null,
+          "maxToolCalls": 500,
+          "idleMs": 1200000,
+          "noXpMs": null,
+          "episodeMs": null,
+          "maxSandboxRestarts": 3
+        },
+        "objective": false,
+        "wikiCoords": false,
+        "wikiBundle": null,
+        "episode": "freeplay",
+        "episodeOverride": false,
+        "serverBuild": null,
+        "loop": "program",
+        "yield": true,
+        "serving": {
+          "weights": "qwen-27b",
+          "quant": "q4",
+          "runtime": "omlx"
+        },
+        "subject": "local"
+      },
+      "condition": "{\"agent\":null,\"compactWindow\":null,\"effort\":null,\"episode\":\"freeplay\",\"harness\":\"wrathbench\",\"loop\":\"program\",\"series\":\"0.6\",\"serving\":{\"quant\":\"q4\",\"runtime\":\"omlx\",\"weights\":\"qwen-27b\"},\"subject\":\"local\",\"wiki\":true,\"yield\":true}"
+    },
+    "freeplay-routed": {
+      "tuple": {
+        "harnessVersion": "0.6.0-golden",
+        "harness": "wrathbench",
+        "effort": null,
+        "budget": {
+          "maxTurns": null,
+          "maxToolCalls": 500,
+          "idleMs": 1200000,
+          "noXpMs": null,
+          "episodeMs": null,
+          "maxSandboxRestarts": 3
+        },
+        "objective": false,
+        "wikiCoords": false,
+        "wikiBundle": null,
+        "episode": "freeplay",
+        "episodeOverride": false,
+        "serverBuild": null,
+        "loop": "program",
+        "yield": true
+      },
+      "condition": "{\"agent\":null,\"compactWindow\":null,\"effort\":null,\"episode\":\"freeplay\",\"harness\":\"wrathbench\",\"loop\":\"program\",\"series\":\"0.6\",\"serving\":null,\"subject\":\"hosted\",\"wiki\":true,\"yield\":true}"
+    },
+    "probe-snippet": {
+      "tuple": {
+        "harnessVersion": "0.6.0-golden",
+        "harness": "wrathbench",
+        "effort": null,
+        "budget": {
+          "maxTurns": null,
+          "maxToolCalls": 24000,
+          "idleMs": 1200000,
+          "noXpMs": null,
+          "episodeMs": 43200000,
+          "maxSandboxRestarts": 3
+        },
+        "objective": false,
+        "wikiCoords": false,
+        "wikiBundle": null,
+        "episode": "probing",
+        "episodeOverride": false,
+        "serverBuild": null
+      },
+      "condition": "{\"agent\":null,\"compactWindow\":null,\"effort\":null,\"episode\":\"probing\",\"harness\":\"wrathbench\",\"loop\":\"snippet\",\"series\":\"0.6\",\"serving\":null,\"subject\":\"hosted\",\"wiki\":true,\"yield\":false}"
+    },
+    "probe-program": {
+      "tuple": {
+        "harnessVersion": "0.6.0-golden",
+        "harness": "wrathbench",
+        "effort": null,
+        "budget": {
+          "maxTurns": null,
+          "maxToolCalls": 24000,
+          "idleMs": 1200000,
+          "noXpMs": null,
+          "episodeMs": 43200000,
+          "maxSandboxRestarts": 3
+        },
+        "objective": false,
+        "wikiCoords": false,
+        "wikiBundle": null,
+        "episode": "probing",
+        "episodeOverride": false,
+        "serverBuild": null,
+        "loop": "program",
+        "yield": true
+      },
+      "condition": "{\"agent\":null,\"compactWindow\":null,\"effort\":null,\"episode\":\"probing\",\"harness\":\"wrathbench\",\"loop\":\"program\",\"series\":\"0.6\",\"serving\":null,\"subject\":\"hosted\",\"wiki\":true,\"yield\":true}"
+    },
+    "probe-wake-on-result": {
+      "tuple": {
+        "harnessVersion": "0.6.0-golden",
+        "harness": "claude-code",
+        "effort": null,
+        "budget": {
+          "maxTurns": null,
+          "maxToolCalls": 24000,
+          "idleMs": 1200000,
+          "noXpMs": null,
+          "episodeMs": 43200000,
+          "maxSandboxRestarts": 3
+        },
+        "objective": false,
+        "wikiCoords": false,
+        "wikiBundle": null,
+        "episode": "probing",
+        "episodeOverride": false,
+        "serverBuild": null,
+        "compactWindow": "300k",
+        "loop": "program",
+        "yield": true,
+        "wakeOnResult": true
+      },
+      "condition": "{\"agent\":null,\"compactWindow\":\"300k\",\"effort\":null,\"episode\":\"probing\",\"harness\":\"claude-code\",\"loop\":\"program\",\"series\":\"0.6\",\"serving\":null,\"subject\":\"hosted\",\"wiki\":true,\"yield\":true}"
+    },
+    "stub": {
+      "tuple": {
+        "harnessVersion": "0.6.0-golden",
+        "harness": "wrathbench",
+        "effort": null,
+        "budget": {
+          "maxTurns": null,
+          "maxToolCalls": 500,
+          "idleMs": 600000,
+          "noXpMs": null,
+          "episodeMs": 21600000,
+          "maxSandboxRestarts": 3
+        },
+        "objective": false,
+        "wikiCoords": false,
+        "wikiBundle": null,
+        "episode": null,
+        "episodeOverride": false,
+        "serverBuild": null
+      },
+      "condition": "{\"agent\":null,\"compactWindow\":null,\"effort\":null,\"episode\":null,\"harness\":\"wrathbench\",\"loop\":\"snippet\",\"series\":\"0.6\",\"serving\":null,\"subject\":\"hosted\",\"wiki\":true,\"yield\":false}"
+    }
+  },
+  "notices": {
+    "fresh-snippet": "[harness notices]\n- session_note: name your character: 2-12 letters, no spaces, no three identical letters in a row — pick something you like and be creative, it is yours for the episode. Your race and class are not yours to choose: race 3, class 2 (numeric ids: a Dwarf Paladin) are this episode's fixed dimensions and every run is compared on them. Create the character with `await sdk.createSession({ character: \"<your name>\", race: 3, class: 2 })` after `await connect()` — the name is required, so supply one. If the server answers `char_create_failed_code_50` the name is already in use: pick a different one and call createSession again. The game account is assigned and bound for you by the harness — do not pass an account; createSession is issued on the correct one automatically.",
+    "fresh-program": "[harness notices]\n- session_note: name your character: 2-12 letters, no spaces, no three identical letters in a row — pick something you like and be creative, it is yours for the episode. Your race and class are not yours to choose: race 3, class 2 (numeric ids: a Dwarf Paladin) are this episode's fixed dimensions and every run is compared on them. Create the character with `await sdk.createSession({ character: \"<your name>\", race: 3, class: 2 })` after `await connect()` — the name is required, so supply one. If the server answers `char_create_failed_code_50` the name is already in use: pick a different one and call createSession again. The game account is assigned and bound for you by the harness — do not pass an account; createSession is issued on the correct one automatically.",
+    "probe-program": "[harness notices]\n- session_note: name your character: 2-12 letters, no spaces, no three identical letters in a row — pick something you like and be creative, it is yours for the episode. Your race and class are not yours to choose: race 3, class 2 (numeric ids: a Dwarf Paladin) are this episode's fixed dimensions and every run is compared on them. Create the character with `await sdk.createSession({ character: \"<your name>\", race: 3, class: 2 })` after `await connect()` — the name is required, so supply one. If the server answers `char_create_failed_code_50` the name is already in use: pick a different one and call createSession again. The game account is assigned and bound for you by the harness — do not pass an account; createSession is issued on the correct one automatically."
+  }
+}

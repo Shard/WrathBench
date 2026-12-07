@@ -47,7 +47,7 @@ import {
 } from "./public-projection";
 import { strikableSessionToken, strikeSessionTokens } from "../runner/src/session-token";
 import { closedWindowsMemo, createInspectorApi } from "@wrathbench/inspector";
-import { fanoutSessions, isFanoutRun, isWithheldFanoutRun, runSession, runsSource } from "./runs-source";
+import { fanoutSessions, isFanoutRun, isWithheldFanoutRun, isWithheldSeededRun, runSession, runsSource } from "./runs-source";
 import { attachSessionStore, isBareSessionId } from "../runner/src/session-store";
 import { fanoutLead, fanoutReadings } from "../runner/src/run-reader";
 import { clipsView, pickHighlight } from "./camera";
@@ -304,8 +304,9 @@ export type ApiHandle = ((req: Request) => Promise<Response>) & {
   cachedRuns(): { entries: number };
   /**
    * The runs a public handle withholds, sorted: every run whose driver is not a
-   * model (`isNotAModelRun`, by driver or by stamp), and every fan-out run
-   * but a `deadmines-solo` one (`isWithheldFanoutRun`). The publisher hands them
+   * model (`isNotAModelRun`, by driver or by stamp), every fan-out run
+   * but a `deadmines-solo` one (`isWithheldFanoutRun`), and every run of a
+   * campaign that seeds a workspace (`isWithheldSeededRun`). The publisher hands them
    * to its engine to delete what an earlier pass published for them
    * (`viewer/snapshot.ts`, `withdrawn`). Not a route: it is answered
    * in-process only, so no public reader learns the ids.
@@ -474,9 +475,11 @@ export function createApi(opts: ApiOptions): ApiHandle {
    * config, so a run is withheld from its first pass rather than published
    * and withdrawn. A bare session (`session-store.ts`) is withheld whole: no
    * launch says what drove it, and publishing one is not this handle's call.
+   * So is every run of a campaign that seeds a workspace, and a seeded run
+   * (`isWithheldSeededRun`): its files are private, and its trace reads them.
    */
-  function withheldRow(r: Pick<RunRow, "runId" | "driver" | "shakeout">): boolean {
-    return isWithheldRow(r) || isBareSessionId(r.runId) || isWithheldFanoutRun(runsDir, r.runId);
+  function withheldRow(r: Pick<RunRow, "runId" | "driver" | "shakeout" | "campaign">): boolean {
+    return isWithheldRow(r) || isBareSessionId(r.runId) || isWithheldFanoutRun(runsDir, r.runId) || isWithheldSeededRun(runsDir, r.runId, r.campaign);
   }
 
   /** The ids a public handle withholds (`ApiHandle.unpublishedRuns`). */
@@ -759,7 +762,7 @@ export function createApi(opts: ApiOptions): ApiHandle {
    */
   async function resultRuns(): Promise<ResultRun[]> {
     const rows = await allResultRuns();
-    return publicMode ? rows.filter((r) => !isNotAModelRun(r) && !isWithheldFanoutRun(runsDir, r.runId)) : rows;
+    return publicMode ? rows.filter((r) => !isNotAModelRun(r) && !isWithheldFanoutRun(runsDir, r.runId) && !isWithheldSeededRun(runsDir, r.runId, r.campaign)) : rows;
   }
   /** Every run, withheld or not: what the scripted reference line is read from. */
   function allResultRuns(): Promise<ResultRun[]> {

@@ -126,7 +126,7 @@ function makeRepo(opts: { submodule?: boolean } = {}): { tree: string; ac: strin
  * program committed under reference/src/, its tests and notes beside it (never
  * exported), and an untracked file that must not reach the image either.
  */
-function makePrivate(): { dir: string; sha: string } {
+function makePrivate(extra: Record<string, string> = {}): { dir: string; sha: string } {
   const dir = join(tempDir("wb-build-images-private-"), "private");
   mkdirSync(dir);
   git(dir, "init", "-q", "-b", "master");
@@ -136,6 +136,7 @@ function makePrivate(): { dir: string; sha: string } {
     "reference/test/reference.test.ts": "// private test\n",
     "reference/README.md": "private notes\n",
     "worklogs/2026-01-01.md": "private\n",
+    ...extra,
   });
   git(dir, "add", "-A");
   git(dir, "commit", "-q", "-m", "reference");
@@ -466,6 +467,35 @@ describe("build-images.sh and the private reference program", () => {
     const r = run(tree, ["--only", "runner"], { env: { WRATHBENCH_PRIVATE_DIR: priv.dir } });
     expect(r.code).toBe(1);
     expect(r.out).toContain("has uncommitted changes");
+    expect(r.calls).toEqual([]);
+  });
+
+  test("the seeds come along from the private HEAD's modules/ at runner/src/modules/, and a checkout with none builds without them", () => {
+    const { tree } = cleanRepo();
+    const seeds = makePrivate({ "modules/starter/0123456789ab/module.json": "{}\n", "modules/starter/0123456789ab/files/main.ts": "export {};\n" });
+    const r = run(tree, ["--only", "runner"], { env: { WRATHBENCH_PRIVATE_DIR: seeds.dir } });
+    expect(r.code).toBe(0);
+    const [ctx] = r.contexts;
+    expect(ctx!.read("runner/src/modules/starter/0123456789ab/files/main.ts")).toBe("export {};\n");
+    expect(ctx!.entries.filter((e) => e.startsWith("runner/src/modules/") && /\.[a-z]+$/.test(e)).sort()).toEqual([
+      "runner/src/modules/starter/0123456789ab/files/main.ts",
+      "runner/src/modules/starter/0123456789ab/module.json",
+    ]);
+    const none = run(tree, ["--only", "runner"], { env: { WRATHBENCH_PRIVATE_DIR: cleanPrivate().dir } });
+    expect(none.code).toBe(0);
+    expect(none.out).toContain("no seeds");
+    expect(none.contexts[0]!.entries.some((e) => e.startsWith("runner/src/modules"))).toBe(false);
+    const without = run(tree, ["--only", "runner", "--without-reference"], { env: { WRATHBENCH_PRIVATE_DIR: seeds.dir } });
+    expect(without.contexts[0]!.entries.some((e) => e.startsWith("runner/src/modules"))).toBe(false);
+  });
+
+  test("uncommitted changes to the seeds are refused like a dirty tree", () => {
+    const { tree } = cleanRepo();
+    const seeds = makePrivate({ "modules/starter/0123456789ab/files/main.ts": "export {};\n" });
+    writeFileSync(join(seeds.dir, "modules/starter/0123456789ab/files/main.ts"), "export const x = 1;\n");
+    const r = run(tree, ["--only", "runner"], { env: { WRATHBENCH_PRIVATE_DIR: seeds.dir } });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("modules has uncommitted changes");
     expect(r.calls).toEqual([]);
   });
 

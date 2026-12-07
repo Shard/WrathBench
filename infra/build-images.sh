@@ -62,6 +62,13 @@
 # program is never pushed to a public registry host; it goes only to the
 # operator's own registry.
 #
+# The seeds a probe's workspace may start with (runner/src/seed.ts, docs/RUNBOOK.md
+# "Seeded workspaces") come along with the program, from the same private HEAD:
+# its modules/, when it has one, laid at runner/src/modules/ (gitignored here
+# too). They are optional: a build whose private checkout has none carries
+# none, and a --seed launch in it refuses in one line. --without-reference
+# carries neither.
+#
 # --probe <name> builds an image for a probe campaign arm from a branch that is
 # not deployable: its stack pin may be on ANY branch of wrath-mcp's origin
 # (as last fetched into wrath-mcp/), not only master, so the image is
@@ -104,7 +111,7 @@ while [[ $# -gt 0 ]]; do
     --private-dir) PRIVATE_DIR="$2"; shift 2 ;;
     --without-reference) WITHOUT_REFERENCE=1; shift ;;
     --probe) PROBE="${2:-}"; PROBE_SET=1; shift 2 ;;
-    -h|--help) sed -n '2,75p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,82p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "build-images: unknown flag $1" >&2; exit 2 ;;
   esac
 done
@@ -180,6 +187,8 @@ named() {
 # none is (a server-only build, or --without-reference).
 REF_SHA=""
 REF_SRC="reference/src"
+# The seeds, beside it in the same checkout (optional).
+MODULES_SRC="modules"
 # A public registry host never receives the program: the hosted registries by
 # name, and a first component with no dot, no port and not localhost, which
 # docker reads as a Docker Hub namespace. Everything else is the operator's
@@ -210,12 +219,14 @@ if wants wrathbench-runner; then
       die "the scripted reference program is not at ${PRIVATE_DIR}/${REF_SRC}/index.ts (committed, in the private checkout's HEAD). A release runner image always carries it. Point WRATHBENCH_PRIVATE_DIR (or --private-dir) at the operator's private checkout, or pass --without-reference for a local image that is never pushed."
     fi
     # Tracked changes only, as for this tree: an untracked file is not in the commit.
-    if [[ -n "$(git -C "${PRIVATE_DIR}" status --porcelain --untracked-files=no -- "${REF_SRC}")" ]]; then
-      if [[ "${ALLOW_DIRTY}" -eq 0 ]]; then
-        die "${PRIVATE_DIR}/${REF_SRC} has uncommitted changes; commit them (the program is built from the private HEAD) or pass --allow-dirty"
+    for private_src in "${REF_SRC}" "${MODULES_SRC}"; do
+      if [[ -n "$(git -C "${PRIVATE_DIR}" status --porcelain --untracked-files=no -- "${private_src}")" ]]; then
+        if [[ "${ALLOW_DIRTY}" -eq 0 ]]; then
+          die "${PRIVATE_DIR}/${private_src} has uncommitted changes; commit them (the runner image takes it from the private HEAD) or pass --allow-dirty"
+        fi
+        say "WARNING: --allow-dirty — uncommitted changes under ${PRIVATE_DIR}/${private_src} are NOT in the runner image"
       fi
-      say "WARNING: --allow-dirty — uncommitted changes under ${PRIVATE_DIR}/${REF_SRC} are NOT in the runner image"
-    fi
+    done
     REF_SHA="$(git -C "${PRIVATE_DIR}" rev-parse HEAD)"
     say "reference program: ${PRIVATE_DIR}/${REF_SRC} at ${REF_SHA}"
   fi
@@ -318,6 +329,21 @@ export_reference() {
   git -C "${PRIVATE_DIR}" archive --format=tar "${REF_SHA}:${REF_SRC}" | tar -xf - -C "${dest}"
 }
 if [[ -n "${REF_SHA}" ]]; then export_reference; fi
+
+# The seeds' place is gitignored in this repository too. A private checkout
+# with no modules/ carries none: a --seed launch in the image refuses plainly.
+export_modules() {
+  local dest="${CONTEXT}/runner/src/modules"
+  [[ ! -e "${dest}" ]] || die "${SHA} tracks runner/src/modules/, the private seeds' place; it must stay untracked"
+  if ! git -C "${PRIVATE_DIR}" cat-file -e "${REF_SHA}:${MODULES_SRC}" 2>/dev/null; then
+    say "no seeds: the private checkout has no ${MODULES_SRC}/, so a --seed launch in this runner image refuses"
+    return 0
+  fi
+  mkdir -p "${dest}"
+  say "exporting the seeds (private ${REF_SHA}, ${MODULES_SRC} only) to runner/src/modules/"
+  git -C "${PRIVATE_DIR}" archive --format=tar "${REF_SHA}:${MODULES_SRC}" | tar -xf - -C "${dest}"
+}
+if [[ -n "${REF_SHA}" ]]; then export_modules; fi
 
 # Every image is scanned before anything is pushed (infra/image-guard.sh). A
 # refused image loses its tag here, so it cannot be pushed by hand either.

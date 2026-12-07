@@ -2493,6 +2493,38 @@ published for one (docs/PUBLIC-DASHBOARD.md, "Runs that are never published").
 The ladder's scripted reference line is public as numbers only: level, xp,
 route, series and tier.
 
+### Seeded workspaces
+
+A probe arm may start its run's workspace with program files the run did not
+write: `--seed <id>@<hash12>` in the arm's `args` (`runner/src/seed.ts`;
+docs/METHODOLOGY.md, "Scoring", the module ladder). The launch copies the
+seed's files into the run's workspace before the sandbox's first start, which
+loads them as version 1 and starts nothing, and the first turn carries one line
+naming the files and whether they loaded. The run is stamped with the `seed`
+key, so it never pools with an unseeded run.
+
+- Only a probe on the program loop, one character, may carry one: a scored
+  episode, freeplay, the snippet loop, a continuation, fan-out, a party and the
+  external driver refuse it at launch (exit 2), and the planner parks a pair
+  its launch would refuse.
+- A seed is `<id>/<hash12>/` in the runner image's `runner/src/modules/`:
+  `module.json` (`id`, the full `hash`, optional `memory`) and `files/`, at
+  most six TypeScript files with `main.ts` among them, 12,000 characters in
+  all and 6,000 each. The hash is sha256 over the files alone; a copy whose
+  files no longer hash to the manifest's is refused.
+- Seeds are private, like the reference program: `infra/build-images.sh` lays
+  the private checkout's `modules/` at `runner/src/modules/` (gitignored) when
+  it has one, so a seed reaches the fleet only with a release. A build without
+  the one an arm names refuses the launch in one line and writes nothing.
+- Every run of a campaign that seeds an arm, its control runs included, is
+  withheld from the public site.
+
+To check a seed in an image:
+
+```
+docker run --rm <runner image> bun -e 'const r = (await import("/wrathbench/runner/src/seed.ts")).loadSeed("<id>@<hash12>"); console.log(r.ok ? r.loaded.seed : r.reason)'
+```
+
 ### Archiving runs
 
 A run that terminates without a single model response — the provider was dead

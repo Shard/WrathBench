@@ -546,6 +546,8 @@ export interface WakeView {
   worn?: readonly string[] | undefined;
   /** The episode clock spent and its limit, on a run whose prompt states its clock (`wakeClockLimit`). */
   clock?: { elapsedMs: number; limitMs: number } | undefined;
+  /** The workspace started with files the run did not write (`RunConfig.seed`): a failed first load names them so. */
+  seeded?: true | undefined;
 }
 
 /** An ended run as `ProgramWake` remembers it shown: name, character and start. */
@@ -699,8 +701,8 @@ export function renderWake(v: WakeView): string {
     } else if (f.kind === "load_failed" && f.by === "restart") {
       lines.push(`load after the restart failed: ${f.error}`);
     } else if (f.kind === "load_failed" && f.by === "carried") {
-      // A continuation's files, loaded at the first start: nothing restarted.
-      lines.push(`the carried files did not load: ${f.error}`);
+      // A continuation's files, or a seeded workspace's, loaded at the first start: nothing restarted.
+      lines.push(v.seeded === true ? `the files your workspace started with did not load: ${f.error}` : `the carried files did not load: ${f.error}`);
     }
   }
 
@@ -1054,6 +1056,8 @@ export class ProgramWake {
       coalesceMs?: number;
       /** The wakes the run had before this process (`Trajectory.wakeCount`): a resume's count continues from them. */
       wakesBefore?: number;
+      /** The workspace started with files the run did not write (`RunConfig.seed`). */
+      seeded?: boolean;
     },
   ) {
     this.n = o.wakesBefore ?? 0;
@@ -1537,6 +1541,7 @@ export class ProgramWake {
         ...(crossings.length > 0 ? { worn: crossings } : {}),
         ...(condition.length > 0 ? { condition } : {}),
         ...(this.clock !== undefined ? { clock: { elapsedMs: this.clock.elapsedMs(), limitMs: this.clock.limitMs } } : {}),
+        ...(this.o.seeded === true ? { seeded: true as const } : {}),
       }),
     );
     if (o.kept) {

@@ -36,3 +36,8 @@ infra/fleet.json
 # committed.
 /runner/src/reference/
 /runner/test/reference/
+
+# The seeds a probe's workspace may start with are a private build input too
+# (docs/RUNBOOK.md, "Seeded workspaces"): the operator's build lays them here.
+# Never committed.
+/runner/src/modules/

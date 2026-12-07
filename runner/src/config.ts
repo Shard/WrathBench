@@ -465,6 +465,36 @@ export const fanoutConfigSchema = z
   });
 export type FanoutConfig = z.infer<typeof fanoutConfigSchema>;
 
+/**
+ * A seed as a run records it (`--seed`, `seed.ts`): its id, the full hash of
+ * its files, and the workspace paths it wrote, sorted. Here, with its ref and
+ * its refusal (`seedRefusal`), so the viewer and the campaign checks read them
+ * without the copy and its file reads.
+ */
+export const seedSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/),
+    hash: z.string().regex(/^[0-9a-f]{64}$/),
+    files: z.array(z.string().min(1)).min(1),
+  })
+  .strict();
+export type Seed = z.infer<typeof seedSchema>;
+
+/** `<id>@<hash12>`: how a person and an arm name a seed. */
+const SEED_REF = /^([a-z0-9][a-z0-9-]{0,47})@([0-9a-f]{12})$/;
+
+/** A `--seed` value, or why it is not one. */
+export function parseSeedRef(v: unknown): { ok: true; id: string; hash12: string } | { ok: false; reason: string } {
+  const m = typeof v === "string" ? SEED_REF.exec(v) : null;
+  if (m === null) return { ok: false, reason: `--seed takes <id>@<hash12> (a lowercase id and the first 12 hex of the files' hash), got ${JSON.stringify(v)}` };
+  return { ok: true, id: m[1]!, hash12: m[2]! };
+}
+
+/** How a person reads a seed: `<id>@<hash12>`. */
+export function seedRefOf(s: Pick<Seed, "id" | "hash">): string {
+  return `${s.id}@${s.hash.slice(0, 12)}`;
+}
+
 export const runConfigSchema = z.object({
   /** Generated as `run-<timestamp>` when absent. */
   runId: z.string().min(1).optional(),
@@ -844,6 +874,16 @@ export const runConfigSchema = z.object({
    */
   wakeOnResult: z.literal(true).optional(),
   /**
+   * The files the run's workspace started with (`--seed <id>@<hash12>`,
+   * `seed.ts`): the seed's id, the full hash of its files and the workspace
+   * paths it wrote. Copied in at a fresh launch before the sandbox's first
+   * start, which loads them and starts nothing. Absent on every run that
+   * started with an empty workspace; only on a probe, on the program loop,
+   * one character (`seedRefusal`). Identity: a resume keeps it and never
+   * copies again.
+   */
+  seed: seedSchema.optional(),
+  /**
    * Which backend the aggregator may route this run to, as the fleet config
    * declared it (`routing.ts`) — the DECLARED block, not the resolved one, so
    * a resumed run re-derives against the same rules rather than freezing a
@@ -1045,6 +1085,9 @@ export function loadRunConfig(raw: unknown): RunConfig {
   // Refused, never ignored: the arm is a probe's, on the program loop of a CLI driver.
   const wakeRefusal = wakeOnResultRefusal(config);
   if (wakeRefusal !== null) throw new Error(wakeRefusal);
+  // Refused, never ignored: a seed is a probe's, on the program loop, one character's.
+  const seeded = seedRefusal(config);
+  if (seeded !== null) throw new Error(seeded);
   // Refused, never ignored: one agent driving several characters is its own
   // measurement (operator, 2026-11-11), whose scored episodes are the task
   // ids one agent plays (`FANOUT_EPISODE_IDS`: `deadmines-solo`, operator
@@ -1220,6 +1263,30 @@ export function wakeOnResultRefusal(c: Pick<RunConfig, "wakeOnResult" | "loop" |
   if (entryOf(c.driver).kind !== "scaffold" || !runsProgramLoop(c.driver)) {
     return `--wake-on-result runs on claude-code and codex; the ${c.driver} driver's window would cut a wake block at the foot of a long tool result`;
   }
+  return null;
+}
+
+/**
+ * Why a config's `seed` cannot run as stated, or null. A seed is a probe
+ * campaign's and nothing else's: a scored episode, freeplay or an unnamed
+ * launch never starts with files it did not write. It is the program loop's,
+ * whose workspace it fills; a continuation already carries its predecessor's
+ * files; one agent driving several characters, or one member of a party, is a
+ * shape no seed is written for yet; and the external driver's workspace is
+ * not ours.
+ */
+export function seedRefusal(c: Pick<RunConfig, "seed" | "episode" | "loop" | "continuedFrom" | "fanout" | "party" | "driver">): string | null {
+  return c.seed === undefined ? null : seededLaunchRefusal(c);
+}
+
+/** `seedRefusal` for a launch that asks for a seed it has not resolved yet (`--seed`). */
+export function seededLaunchRefusal(c: Pick<RunConfig, "episode" | "loop" | "continuedFrom" | "fanout" | "party" | "driver">): string | null {
+  if (c.episode !== "probing") return `--seed is a probe campaign's (--episode probing); --episode ${c.episode ?? "(none)"} never starts with files it did not write`;
+  if (c.loop !== "program") return "--seed fills the program loop's workspace; it needs --loop program";
+  if (c.continuedFrom !== undefined) return "--seed starts a fresh workspace; a continuation carries its predecessor's files";
+  if (c.fanout !== undefined) return "--seed is one character's; one agent driving several characters has no seed yet";
+  if (c.party !== undefined) return "--seed is one character's; a party member has no seed yet";
+  if (c.driver === "external") return "--seed fills a workspace of ours; the external driver's agent loop keeps its own";
   return null;
 }
 
