@@ -58,8 +58,8 @@ export function seedModulesDir(env: Readonly<Record<string, string | undefined>>
 }
 
 /**
- * The shape a seed may have (phase one's checks: what a launch can verify
- * without reading the code). At most this many files, of these sizes, all
+ * The shape a seed may have (what a launch can verify without reading the
+ * code). At most this many files, of these sizes, all
  * TypeScript at a plain relative path, `main.ts` among them.
  */
 export const SEED_LIMITS = { files: 6, totalChars: 12_000, fileChars: 6_000 } as const;

@@ -7,7 +7,7 @@
  *
  * Over the poisoned fixture plus three probe copies of a model's run (a
  * seeded square, its campaign's control square, and a square of a campaign
- * that seeds nothing), each with a sentinel in its snippet results: the public
+ * that seeds nothing), the first two with a sentinel in a file read: the public
  * handle withholds the first two from every listing and route and hands them
  * back as unpublished, and publishes the third; the private handle serves all.
  */
@@ -15,6 +15,7 @@ import { describe, expect, test } from "bun:test";
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createApi } from "../api";
+import { createRenderer } from "../snapshot";
 import { isWithheldSeededRun } from "../runs-source";
 import { DEAD_RUN, poisonedRunsDir } from "../../runner/test/fixtures/poisoned-runs";
 
@@ -42,7 +43,7 @@ function probeCopy(runs: string, to: string, campaign: string, arms: { id: strin
   const definition = { id: campaign, version: 1, cells: [{ id: "a", race: 1, class: 1 }], arms };
   writeFileSync(join(dir, "campaign.json"), JSON.stringify({ campaign, version: 1, hash: "sha256:0", cell: definition.cells[0], arm: arms.find((a) => a.id === arm), definition }));
   const lines = readFileSync(join(dir, "trajectory.jsonl"), "utf8").split(DEAD_RUN).join(to).trimEnd().split("\n");
-  lines.splice(2, 0, JSON.stringify({ ts: 1220, t: "snippet_result", turn: 1, call: 9, name: "read_file", isError: false, text: `// ${SENTINEL}` }));
+  lines.splice(2, 0, JSON.stringify({ ts: 1220, t: "snippet_result", turn: 1, call: 9, name: "read_file", isError: false, text: `// ${campaign === "seeded-probe" ? SENTINEL : "plain"}` }));
   writeFileSync(join(dir, "trajectory.jsonl"), `${lines.join("\n")}\n`);
 }
 
@@ -83,7 +84,7 @@ describe("a public handle withholds every run of a campaign that seeds a workspa
         expect(await res.text()).not.toContain(SENTINEL);
       }
     }
-    for (const route of ["/api/runs", "/api/results?episode=all&includeOverrides=1", "/api/campaigns"]) {
+    for (const route of ["/api/runs", "/api/results?episode=all&includeOverrides=1", "/api/campaigns", "/api/positions", "/api/fleet", "/api/models"]) {
       const body = await (await pub(new Request(`http://x${route}`))).text();
       for (const id of [SEEDED, CONTROL]) expect(`${route}: ${body.includes(id)}`).toBe(`${route}: false`);
     }
@@ -97,5 +98,21 @@ describe("a public handle withholds every run of a campaign that seeds a workspa
     const all = (await (await priv(new Request("http://x/api/runs"))).json()) as { runs: { runId: string }[] };
     for (const id of [SEEDED, CONTROL, PLAIN]) expect(all.runs.map((r) => r.runId)).toContain(id);
     expect(await (await priv(new Request(`http://x/api/run/${SEEDED}/entries?limit=50`))).text()).toContain(SENTINEL);
+  });
+
+  test("a publisher pass renders nothing of them and hands them back as withdrawn", async () => {
+    const runs = fixture();
+    const out = await createRenderer({ runsDir: runs })(Date.now());
+    for (const a of out.artifacts) {
+      for (const id of [SEEDED, CONTROL]) {
+        expect(a.path).not.toContain(id);
+        expect(a.body).not.toContain(id);
+      }
+      expect(a.body).not.toContain(SENTINEL);
+    }
+    expect(out.withdrawn).toContain(SEEDED);
+    expect(out.withdrawn).toContain(CONTROL);
+    expect(out.withdrawn).not.toContain(PLAIN);
+    expect(out.artifacts.some((a) => a.path.startsWith(`v1/run/${PLAIN}/`))).toBe(true);
   });
 });
