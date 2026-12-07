@@ -2857,7 +2857,9 @@ They are on no allowlist of the long-lived world's: an eval world's allowlist
 is its attempt's accounts. So growing the pool is a values change and an
 upgrade, with no worldserver restart. A party campaign with `accounts:
 "evals"` takes five per attempt: none a run without a verdict holds, and none
-another party drew this tick. An eval account is never pinned, listed in
+another party drew this tick and is starting. A party or a policy pick that
+does not start (held on its credential, gated) gives its draw back in the
+same tick, so it never holds the pool against the ones behind it. An eval account is never pinned, listed in
 `accounts.pool`, or a gate's. Solo scored and probing attempts still draw from
 the generated pool above, on a world of their own while worlds are on.
 
