@@ -365,9 +365,19 @@ export const OVERRIDES: readonly DungeonOverride[] = [
     staged: "tirisfal-graveyard",
     place: "in Tirisfal Glades",
     from: "Tirisfal Glades",
-    distance: "about 10 to 20 yards",
-    hostiles: SM_HALL_PATROL,
-    version: { version: 2, why: SM_STAGED_IN_THE_HALL },
+    anchor: {
+      x: 2871,
+      y: -719,
+      z: 150,
+      exit: 602,
+      why: "the monastery's hall, where the way out lands a party, is in reach at 30 of the courtyard's Scarlet Sentry patrols and the Scarlet Disciple standing in it (scarlet-monastery-graveyard@2's spots stood 15 to 20y from them, and a member died there while staged), and the Graveyard portal's alcove beside it holds four spots 3y apart clear of them, not five; the nearest floor that holds five, on the approach's side of every shut door and with each member's walk in clear of the other wings' portals, is north of the courtyard on the walk in from the graveyard, from which each member walks south through the courtyard into the portal as a party arriving does",
+    },
+    anchorMax: { yards: 110, why: "the floor clear of the hall's and the courtyard's hostiles at 30 nearest the portal is about 95y north of it" },
+    distance: "about 95 to 100 yards",
+    version: {
+      version: 3,
+      why: "scarlet-monastery-graveyard@2 stood the party in the monastery's hall within reach of its patrol, and a member died there while staged; the party now stands clear of every hostile creature at its level, north of the courtyard on the walk in, about 100 yards from the portal",
+    },
   },
   {
     id: "scarlet-monastery-library",

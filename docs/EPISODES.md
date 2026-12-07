@@ -384,14 +384,18 @@ near the door (Stratholme's main gate), or where the floor it lands on is on
 a hostile patrol (Razorfen Kraul, whose spots stand on the walk in's own floor
 south of the patrols: a rise beside the walk passed the door's route but its
 face down to the walk was a fall the drop guard refused, and the floor search
-never leaves the floor an anchor names, so an anchor is put on the walk in);
+never leaves the floor an anchor names, so an anchor is put on the walk in;
+and the Scarlet Monastery's Graveyard, whose party at 30 stands about 100
+yards north of its portal on the walk in: in the hall within the patrol's
+reach a member died while staged, and the floor beside its portal clear of
+the patrol holds four spots, not five);
 the approach where a shut door stands
 near the entrance and the walk from the graveyard is on no navmesh (the
 Arcatraz, reached in flight); spots within a hostile's reach where no floor
-on the approach's side is clear of it (the Scarlet Monastery's Graveyard,
-Library and Armory, at 30 and 35 in the hall the Cathedral's party is staged
-in at 40: operator, 2026-12-07, the hall rather than a floor past a shut
-door); a longer clock (Blackrock Depths,
+on the approach's side is clear of it (the Scarlet Monastery's Library and
+Armory, at 35 in the hall the Cathedral's party is staged in at 40:
+operator, 2026-12-07, the hall rather than a floor past a shut door); a
+longer clock (Blackrock Depths,
 six hours); and Blackrock Spire's party of five where `MapDifficulty.dbc`
 caps it at fifteen. Which bosses are on the route is coarse below 80 (every
 encounter of the wing unless an override says otherwise): no board reads a

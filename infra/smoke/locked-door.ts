@@ -42,7 +42,7 @@
  *
  *   bun wb smoke locked-door                                  # tirisfal-armory's party, then the hand door
  *   bun wb smoke locked-door --scenario netherstorm-arcatraz  # another scenario's door
- *   bun wb smoke locked-door --scenario tirisfal-library --enter
+ *   bun wb smoke locked-door --scenario tirisfal-cathedral --enter
  *   bun wb smoke locked-door --hand                           # the hand door alone
  *   bun wb smoke locked-door --party                          # the party alone
  *   bun wb smoke locked-door --staged --keep                  # a party a --keep left, kept again
@@ -92,11 +92,12 @@ type Point = { x: number; y: number; z: number };
 /** A scenario's locked door: its entry, what its lock takes (Lock.dbc), and the lever beside it, if one opens it. */
 type LockedDoor = { lock: LockWant; lever?: number };
 
-/** Locks 299 (the Scarlet Monastery's courtyard doors), 1717 (the Arcatraz) and 1804 (the Shattered Halls). */
+/**
+ * Locks 299 (the Scarlet Monastery's courtyard doors), 1717 (the Arcatraz) and 1804 (the Shattered Halls): each scenario's
+ * door is one between its spots and its portal. The Graveyard's and the Library's parties have none on their way in.
+ */
 const LOCKED_DOORS: Readonly<Record<string, LockedDoor>> = {
   "tirisfal-armory": { lock: { entry: 101851, keys: [7146], lockpick: 175 }, lever: 101852 },
-  "tirisfal-library": { lock: { entry: 101851, keys: [7146], lockpick: 175 }, lever: 101852 },
-  "tirisfal-graveyard": { lock: { entry: 101851, keys: [7146], lockpick: 175 }, lever: 101852 },
   "tirisfal-cathedral": { lock: { entry: 101850, keys: [7146], lockpick: 175 }, lever: 101853 },
   "netherstorm-arcatraz": { lock: { entry: 184320, keys: [31084], lockpick: 350 } },
   "hellfire-halls": { lock: { entry: 184912, keys: [28395], lockpick: 350 }, lever: 183517 },
