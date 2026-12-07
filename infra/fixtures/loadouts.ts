@@ -543,6 +543,23 @@ export function loadoutFor(member: { race: number; class: number; role: string; 
 }
 
 /**
+ * The loadout a member is staged in at `level`, or why there is none: the
+ * level's own (a bracket's, a raid's) with the level's extension applied
+ * (`loadoutAt`). What the stager puts on the member and what the staging hash
+ * covers (`infra/task-launch.ts`), so the two never resolve differently. At
+ * PARTY_LEVEL it is the shipped level-20 object itself.
+ */
+export function stagedLoadout(member: { race: number; class: number; role: string; spec?: string }, level: number): Loadout | string {
+  const l = loadoutFor(member, level);
+  if (typeof l === "string") return l;
+  try {
+    return loadoutAt(l, level);
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
+/**
  * A member's character name: the role's prefix and the account's letters
  * (digits as letters, 1 -> b; the smokes' `accountFixtureName`), so each
  * account holds one stable name per role: `Tankpartyb` on PARTY1. Character
