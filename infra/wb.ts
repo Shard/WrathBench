@@ -90,7 +90,7 @@ export const GROUPS: Readonly<Record<string, string>> = {
   data: "prices and logos this checkout carries",
   chart: "checks on the Helm chart",
   inspect: "read-only views of runs, the audit log and the publisher; bounded, never a token",
-  export: "the scored ladders in outside reporting formats, written here and submitted nowhere",
+  export: "results in outside formats (the ladders as Every Eval Ever records, runs as JSONL rows), written here and sent nowhere",
   dashboard: "the dashboard rendered here over fixture runs: both builds, headless screenshots",
 };
 
@@ -394,6 +394,20 @@ export const ENTRIES: readonly Entry[] = [
     takes: "(--base URL | --runs DIR) [--series S] [--include-free] [--out DIR] [--bundle FILE]",
     summary: "the e90 and e360 ladders as Every Eval Ever records, under data/eee unless --out says",
     ...onHost("bun", "infra/eee-export.ts"),
+  },
+  {
+    group: "export",
+    command: "runs",
+    takes: "[--runs DIR] [--model M] [--episode E] [--series S] [--since D] [--until D] [--out FILE]",
+    summary: "one JSON row per run the public site lists (docs/RUN-EXPORT.md), to stdout unless --out says",
+    ...onHost("bun", "infra/run-export.ts", "runs"),
+  },
+  {
+    group: "export",
+    command: "series",
+    takes: "<run-id>… [--runs DIR] [--out FILE]",
+    summary: "level and xp over a run's wall and active clock, one JSON row per change (docs/RUN-EXPORT.md)",
+    ...onHost("bun", "infra/run-export.ts", "series"),
   },
 
   {
