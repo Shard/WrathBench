@@ -124,8 +124,8 @@ export function createEvalsApi(ctx: ApiContext) {
    * every probe.
    */
   /**
-   * The dungeon board (`dungeons.ts`): the runs of each Deadmines id with a
-   * table (`hasBoard`, `deadmines-solo` alone), read with each character's
+   * The dungeon board (`dungeons.ts`): the runs of each task id with a
+   * table (`hasBoard`: `deadmines-solo` and the raid evals), read with each character's
    * milestones. Off the handle's own listing, so a run a public handle
    * withholds is in no row.
    */

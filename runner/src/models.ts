@@ -1481,7 +1481,7 @@ function ownVerdict(s: ModelState, policy: Pick<SchedulingPolicy, "promoteAtLeve
  * `--status` and `--dry-run` never leave its missing Deadmines attempts
  * unexplained; empty when there is nothing to say, a pinned `t2` included.
  * Named for the one-agent task ids its top tier buys (`FANOUT_EPISODE_IDS`:
- * `deadmines-solo`); the five-agent id also waits on the entry's opt-in, which
+ * `deadmines-solo` and the raid evals); the five-agent id also waits on the entry's opt-in, which
  * this line has never spoken for.
  */
 function deadminesWait(s: Pick<ModelState, "tier" | "declaredTier" | "earnedDeadmines">, policy: Pick<SchedulingPolicy, "promoteAtLevel" | "deadminesAtLevel">): string {

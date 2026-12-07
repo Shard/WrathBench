@@ -77,7 +77,8 @@ export function isFanoutRun(runsDir: string, runId: string): boolean {
  * run but one stamped, in its meta.json (the file `isFanoutRunDir` reads),
  * with a task id that has a table on the dungeon board (`hasBoard`):
  * `deadmines-solo`, one agent driving the staged party, whose table and runs
- * went public at the v1 cutover (operator delegated, 2026-11-15). By the
+ * went public at the v1 cutover (operator delegated, 2026-11-15), and the raid
+ * evals `onyxia-solo` and `naxxramas-solo`, one agent driving ten. By the
  * board, not by agent count, so another one-agent task id is withheld until
  * it is given a table, the one list a public handle names task ids from. A
  * probe's fan-out square is stamped `probing`, so it stays withheld.

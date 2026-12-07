@@ -127,7 +127,7 @@ export function campaignFieldsOf(
   const campaign = s(config?.["campaign"]);
   const version = config?.["campaignVersion"];
   const p = config?.["party"] as { id?: unknown; member?: unknown; size?: unknown; role?: unknown; members?: unknown } | null | undefined;
-  // A party is a campaign's square, or a scored Deadmines attempt (`isTaskEpisode`).
+  // A party is a campaign's square, or a scored task attempt (`isTaskEpisode`).
   const partied = campaign !== null || (typeof config?.["episode"] === "string" && isTaskEpisode(config["episode"]));
   const party =
     partied && p !== null && typeof p === "object" && s(p.id) !== null && s(p.member) !== null && typeof p.size === "number"
