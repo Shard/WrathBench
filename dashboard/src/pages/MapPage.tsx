@@ -2861,8 +2861,10 @@ export default function MapPage() {
               class="card map-boss"
               title={
                 b().hp === null
-                  ? "the boss being fought, from the party's combat; no health reading, since no character targeted it"
-                  : "the boss being fought, its health as the characters' own targets read it"
+                  ? "the boss being fought, from the party's combat; no health reading, since the record holds none for it"
+                  : track() !== undefined
+                    ? "the boss being fought, its health as the characters' clients read it"
+                    : "the boss being fought, its health as the characters' own targets read it"
               }
             >
               <div class="map-boss-head">

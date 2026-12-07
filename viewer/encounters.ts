@@ -6,20 +6,26 @@
  *
  * What one character contributes is its `FightTrack` (`fightOf`, off its
  * trace and its events): the health of a registered boss while the character
- * had it targeted, when the character was down or in combat, and the boss
- * kills its client was told of. `encountersOf` merges every member's on one
+ * had it targeted, and wherever its client had the boss in view (the events
+ * stream's `health` readings, recorded from the stack's 2026-12 release on),
+ * when the character was down or in combat, and the boss kills its client
+ * was told of. `encountersOf` merges every member's on one
  * clock: one character's for a solo run, a party's five runs, a fan-out
  * run's characters.
  *
  * The rules, in the order they are applied:
  *
  * - A **pull** is the first reading of a boss below full health while some
- *   member is alive and in combat. A reading is a change the trace wrote: the
- *   restatement at a segment's head is never one, so a target held since the
- *   last attempt pulls nothing.
+ *   member is alive and in combat. A reading is a change the record wrote:
+ *   a target's health as the trace wrote it on a change (the restatement at a
+ *   segment's head is never one, so a target held since the last attempt
+ *   pulls nothing), or an events `health` row, which is written only on a
+ *   change or for a creature first seen hurt. A record from before the
+ *   `health` rows has the target's alone, and reads as it always did.
  * - A **kill** is the boss's kill line, which every member in range is told.
- * - A kill with no pull before it (nobody's target read the boss below full:
- *   a program that casts by guid never sets one) began where the party's
+ * - A kill with no pull before it (nobody's client read the boss below full:
+ *   on a record with no `health` rows, a program that casts by guid sets no
+ *   target) began where the party's
  *   **combat** that the kill ended began: the first member alive and in
  *   combat after a quiet of `QUIET_MS`, or the last encounter's end where
  *   that is later. It has no health reading but the kill's. A kill outside
@@ -32,7 +38,7 @@
  *   when the party walked away.
  * - A **party wipe** (`partyWipesOf`) is every member down at once, boss or no
  *   boss: a pack of trash ends an attempt as surely. A lost attempt at a boss
- *   nobody targeted is only this: the record says the party fell, not to
+ *   no client read is only this: the record says the party fell, not to
  *   whom, so no encounter is made of it.
  *
  * No phases: a boss's phases are thresholds this repository would have to
@@ -124,6 +130,8 @@ export interface FightEventRow {
   ts: number;
   kind: string;
   entry?: unknown;
+  /** A `health` row's whole percent. */
+  hpPct?: unknown;
   event?: unknown;
   instanceType?: unknown;
   state?: { instanceType?: unknown } | null;
@@ -131,10 +139,14 @@ export interface FightEventRow {
 
 /**
  * One character's `FightTrack` off its trace rows (`key`, `state`, and `pos`
- * for the map the character is on, in file order) and its `kill`, `instance` and `key` events; null when it never read
- * a boss, was told of no boss kill and was never inside an instance, so a run
- * in the open world carries nothing. A member who never targets the boss (a
- * healer) still says when it was down, which is what a wipe is counted by.
+ * for the map the character is on, in file order) and its `kill`, `instance`,
+ * `health` and `key` events; null when it never read a boss, was told of no
+ * boss kill and was never inside an instance, so a run in the open world
+ * carries nothing. A member who never targets the boss (a healer) still says
+ * when it was down, which is what a wipe is counted by, and on a record with
+ * `health` rows reads the boss wherever it had it in view. Those readings
+ * carry no place (a replay places the boss by a target's `at`), and join the
+ * target's in time order.
  */
 export function fightOf(trace: Iterable<FightTraceRow>, events: Iterable<FightEventRow>, bosses: ReadonlySet<number>): FightTrack | null {
   const sights: FightTrack["sights"] = [];
@@ -168,13 +180,20 @@ export function fightOf(trace: Iterable<FightTraceRow>, events: Iterable<FightEv
     sights.push(at === null ? [row.ts, t.entry, t.hpPct] : [row.ts, t.entry, t.hpPct, ...at]);
   }
   const kills: FightTrack["kills"] = [];
+  const seen: FightTrack["sights"] = [];
   let instanced = false;
   for (const e of events) {
-    if (e.kind === "kill" && typeof e.entry === "number" && bosses.has(e.entry)) kills.push([e.ts, e.entry]);
+    if (e.kind === "health" && typeof e.entry === "number" && bosses.has(e.entry) && typeof e.hpPct === "number") seen.push([e.ts, e.entry, e.hpPct]);
+    else if (e.kind === "kill" && typeof e.entry === "number" && bosses.has(e.entry)) kills.push([e.ts, e.entry]);
     else if (e.kind === "instance" && e.event === "entered" && typeof e.instanceType === "number" && e.instanceType > 0) instanced = true;
     else if (e.kind === "key" && typeof e.state?.instanceType === "number" && e.state.instanceType > 0) instanced = true;
   }
   kills.sort((a, b) => a[0] - b[0]);
+  // The readings in view join the target's in time order; a record with none keeps the trace's as it was.
+  if (seen.length > 0) {
+    sights.push(...seen);
+    sights.sort((a, b) => a[0] - b[0]);
+  }
   if (sights.length === 0 && kills.length === 0 && !instanced) return null;
   return { sights, flags, kills };
 }

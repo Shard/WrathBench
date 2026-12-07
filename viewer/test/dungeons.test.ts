@@ -9,10 +9,10 @@ import { describe, expect, test } from "bun:test";
 import { DEFAULT_POLICY, projectModel } from "../../runner/src/models";
 import type { RunFact } from "../../runner/src/run-fact";
 import { attemptOf, attemptOrder, boardDungeon, boardOf, compareAttempts, costOf, RANKS_BY_LOWEST_HEALTH, wipesOf, type CharacterMarks, type DungeonRun } from "../dungeons";
-import { dungeonById, routeOf, type Dungeon } from "../../runner/src/dungeons";
+import { BOSS_ENTRIES, dungeonById, routeOf, type Dungeon } from "../../runner/src/dungeons";
 import { projectDungeons } from "../public-projection";
 import type { CostFigure, ResultRun } from "../api-types";
-import { FIGHT_COMBAT, FIGHT_DOWN, type FightTrack } from "../encounters";
+import { FIGHT_COMBAT, FIGHT_DOWN, fightOf, type FightEventRow, type FightTrack, type FightTraceRow } from "../encounters";
 
 const DM: Dungeon = dungeonById("deadmines")!;
 const T0 = Date.UTC(2026, 10, 14, 8);
@@ -176,6 +176,22 @@ describe("a raid's encounters", () => {
     expect(again).toMatchObject({ bosses: [30549], lastBossMs: 53 * MIN });
   });
 
+  test("a lost pull read only in view still resets the four: two killed, a third's pull lost with most of the raid alive, then two more killed is no credit", () => {
+    const m = (min: number): number => T0 + min * MIN;
+    const kills = [kill(16064, 30), kill(16065, 31), kill(16063, 50, "g16063b"), kill(30549, 51)];
+    // Ten raiders, none selecting anything: in combat from 29; six fall at 33 and the four standing walk away, all back by 40 and fighting again from 49.
+    const raiderFight = (i: number, readings: boolean): FightTrack => ({
+      flags: [[m(29), FIGHT_COMBAT], [m(33), i < 6 ? FIGHT_DOWN : 0], [m(40), 0], [m(49), FIGHT_COMBAT], [m(52), 0]],
+      // The third Horseman's health as every client had it in view: hurt on the first pull, never killed on it.
+      sights: readings ? [[m(30.5), 16063, 70], [m(32), 16063, 50]] : [],
+      kills: kills.map((k) => [k.ts, k.entry] as [number, number]),
+    });
+    const raidOf = (readings: boolean): CharacterMarks[] => RAID.map((c, i) => marks(c, { kills, deaths: i < 6 ? [m(33)] : [], resurrects: i < 6 ? [m(40)] : [], fight: raiderFight(i, readings) }));
+    expect(naxx("episode-limit", raidOf(true)).bosses).toEqual([]);
+    // The same raid with no readings, as a record from before them: nothing says the pull was lost, and the four are credited as they always were.
+    expect(naxx("episode-limit", raidOf(false)).bosses).toEqual([30549]);
+  });
+
   test("a clear is the definition's end killed: a kill-target ending without it is counted and not cleared, and the clear is timed to the end's kill", () => {
     const ony = dungeonById("onyxias-lair")!;
     // A kill end met by some other creature's kill: no Onyxia kill, no clear, whatever the verdict says.
@@ -224,6 +240,20 @@ describe("the boss an attempt stopped on", () => {
     // Combat with no boss read is no pull of hers.
     expect(onyxia("episode-limit", pulls([null, null])).stoppedOn).toBeNull();
     expect(attemptOf(ONY, [solo("o", "episode-limit", [marks("x")], { episode: "probing" })]).stoppedOn).toBeNull();
+  });
+
+  test("a raid that never selects her is read by the health its clients had in view (the events' health rows)", () => {
+    const key = (ts: number): FightTraceRow => ({ ts, kind: "key", data: { dead: false, ghost: false, combat: false, target: null } });
+    const state = (ts: number, data: Record<string, unknown>): FightTraceRow => ({ ts, kind: "state", data });
+    const trace = (downAt: number): FightTraceRow[] => [key(at(0)), state(at(10), { combat: true }), state(at(downAt) + 1000, { dead: true, combat: false }), state(at(20), { dead: false })];
+    const hp = (ts: number, hpPct: number): FightEventRow => ({ ts, kind: "health", entry: 10184, hpPct });
+    const events: FightEventRow[] = [{ ts: at(1), kind: "instance", event: "entered", instanceType: 2 }, hp(at(10) + 2000, 99), hp(at(12), 62), hp(at(14), 38)];
+    const raiders = ["a", "b", "c"].map((c, i) => marks(c, { fight: fightOf(trace(14 + i), events, BOSS_ENTRIES) }));
+    const a = attemptOf(ONY, [solo("o", "episode-limit", raiders, { episode: "probing" })]);
+    expect(a.stoppedOn).toEqual({ entry: 10184, lowestPct: 38 });
+    // From before the readings, the same raid read nothing of her.
+    const blind = ["a", "b", "c"].map((c, i) => marks(c, { fight: fightOf(trace(14 + i), events.slice(0, 1), BOSS_ENTRIES) }));
+    expect(attemptOf(ONY, [solo("o", "episode-limit", blind, { episode: "probing" })]).stoppedOn).toBeNull();
   });
 
   test("an encounter of several creatures is named, its reading null: one creature's health is not the encounter's", () => {

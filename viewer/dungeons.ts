@@ -54,6 +54,10 @@
  *   (`stoppedOnOf`, off the members' fight tracks). It orders nothing on
  *   the Deadmines board; on Onyxia's, a one-boss raid, the lowest health
  *   ranks the attempts that did not kill her (`RANKS_BY_LOWEST_HEALTH`).
+ *   From version 6 a client reads the boss wherever it has it in view (the
+ *   session record's `health` events), not only as its selected target, so
+ *   the reading and a lost pull no longer turn on what a character selected;
+ *   a run recorded before those events reads exactly as it did.
  */
 
 import { partyAttempt } from "../runner/src/campaigns";
@@ -68,7 +72,7 @@ import type { ResultRun } from "./api-types";
 import type { DungeonAttemptView, DungeonBoardView, DungeonBossView, DungeonRowView } from "./api-types-evals";
 
 /** The derivation's version: bumped when what a row says or how rows order changes. */
-export const DUNGEON_BOARD_VERSION = 5;
+export const DUNGEON_BOARD_VERSION = 6;
 
 /**
  * A task episode's dungeon: the registry's entry for the scenario its pinned

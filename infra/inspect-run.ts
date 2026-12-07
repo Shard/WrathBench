@@ -1785,11 +1785,13 @@ export function streamRows(
  * a first reading, and not a mark either.
  */
 const BASELINE_EVENTS: ReadonlySet<string> = new Set(["key", "achievements_at_login", "spells_at_login"]);
+/** The `events` kinds that are readings, a row at each change: a creature's health in view. Never a mark, and `session` shows them only when asked. */
+const READING_EVENTS: ReadonlySet<string> = new Set(["health"]);
 
 /** Whether an `events` row is something that happened: what the 0.5 trajectory's `milestone` and `quest_complete` records were. */
 export function isEventMark(row: Record<string, unknown>): boolean {
   const kind = row["kind"];
-  if (typeof kind !== "string" || BASELINE_EVENTS.has(kind)) return false;
+  if (typeof kind !== "string" || BASELINE_EVENTS.has(kind) || READING_EVENTS.has(kind)) return false;
   return !((kind === "zone" || kind === "area" || kind === "level") && row["from"] === undefined);
 }
 
@@ -4414,7 +4416,7 @@ export async function inspectSession(runId: string, opts: SessionOptions, out: O
     refs = picked;
   }
   const keep = (r: StreamRow): boolean =>
-    (opts.kinds === null ? r.kind !== "key" : opts.kinds.has(r.kind)) && (opts.grep === null || opts.grep.test(strike(r.line, token)));
+    (opts.kinds === null ? r.kind !== "key" && !READING_EVENTS.has(r.kind) : opts.kinds.has(r.kind)) && (opts.grep === null || opts.grep.test(strike(r.line, token)));
   const limit = { n: opts.last, forward: opts.forward };
   // A call or its result written to several characters' records is one call: shown once, with whose records hold it.
   const rows: (StreamRow & { who: string[] })[] = [];
@@ -5710,7 +5712,7 @@ common: [--runs-dir DIR] (else WRATHBENCH_RUNS_DIR, else data/runs) [--width N] 
 --next N: the first N items from --since (or the file's start) instead of the last N
 --files: read the files, not ClickHouse (CLICKHOUSE_URL); a live run's run.sqlite is still not opened
 stuck: with no run id, every run with a live owner; --window and --max-gap are durations (2h, 15m), the rest whole numbers
-session: a v1 run's record, events by default; a fan-out run's characters together unless --character; --kind key shows the restating rows
+session: a v1 run's record, events by default; a fan-out run's characters together unless --character; --kind key shows the restating rows, --kind health the creatures' health readings
 requests: per request, wake and hour over the run (or --since/--until) and up to each cut from its start: --at-level (the first character to reach it),
   --at-minutes (active minutes, pauses left out); --stall is the shortest stall (default 5m); --price-at re-prices at that day's rates; --json for a script
 messages: each request's context message by part (turn, wake, notices, hud, events, pad) in characters, the last N and their mean; --wakes prints the wake blocks, --text each message whole`;
