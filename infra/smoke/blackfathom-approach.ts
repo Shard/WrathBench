@@ -6,31 +6,35 @@
  *
  * What it settles. A released party on the temple's coast side could never
  * walk back to the instance portal: every move answered `path_incomplete` or
- * `target_off_mesh`. Read offline (the server's mmaps), the portal's ground
- * reaches the coast only across the temple's pool, whose water surface (z
- * about -17.3) is three pieces of mesh with a seam about a yard wide between
- * each: a north-east piece joined to the portal's ground, a middle piece
- * joined to nothing, and a south-west piece joined to the coast. Its first run
- * on a released build (wrath-mcp 505ad70) found the surface hold at z -19.07
- * and every crossing between pieces refused by the mesh: a move between two
- * points in the water that are not under the surface took the mesh's route
- * alone. wrath-mcp then swims the straight line across when the mesh refuses
- * water a swimmer could swim to (PROTOCOL.md, move_to, "Under the surface").
- * This run says whether that line is clear here.
+ * `target_off_mesh`. The portal's ground reaches the coast only across the
+ * temple's pool. Read offline with the server's own collision code (its
+ * vmaps and mmaps), the pool is one body of water, surface at z -17.5 over a
+ * bed at -20 to -27, with a slab lying on it between its two sides: a
+ * north-east side whose surface mesh joins the portal's ground and a
+ * south-west side whose surface mesh joins the coast, and no link between
+ * the two. The slab's lip hangs into the water, so a straight line at the
+ * surface hold (z -19.07) ends against it at mid-body, while the same line
+ * half a yard lower is open water. The probe's first runs asked for a
+ * "middle piece" at (4142, 908), which is inside the slab's wall: the mesh
+ * ended those walks at the nearest mesh the start reaches, 3y short, and
+ * answered `arrived`. wrath-mcp now swims under what stands across a surface
+ * line (PROTOCOL.md, move_to, "Under the surface"). This run says whether
+ * that carries a swimmer across here.
  *
  * One throwaway level-80 character (`blackfathom-pool`, at the pool's
  * north-east edge on the portal's side) on MODULE_ACCOUNT (default SMOKE3;
  * never PROBE, a reference run's), deleted at the end, moves in order:
- *   1. out: into the north-east piece, then across each seam to the coast,
- *      at the surface, or, where the surface line is refused, under it (a
- *      dive to z -21.5, under the surface hold by more than a yard and over
- *      the bed at about -22.6, across, and up); then ashore to the room the
- *      party reached (4120.8, 898.4) and up to its ledge (4155, 894, -1.5);
+ *   1. out: into the north-east side, then across to the south-west side as
+ *      one move between two points at the surface, or, where that does not
+ *      take the body there, by hand under the surface (a dive to z -21.5,
+ *      under the surface hold by more than a yard and over the bed, across,
+ *      and up); then ashore to the room the party reached (4120.8, 898.4)
+ *      and up to its ledge (4155, 894, -1.5);
  *   2. the party's own failed move from the ledge to the portal's ground
  *      (4249, 748, -24), as one move;
- *   3. back the way a player goes: from the ledge into the south-west piece,
- *      across each seam the same way as out, and to the portal's ground,
- *      which lies inside the entrance's areatrigger (257, radius 12 round
+ *   3. back the way a player goes: from the ledge into the south-west side,
+ *      across the same way as out, and to the portal's ground, which lies
+ *      inside the entrance's areatrigger (257, radius 12 round
  *      (4252.4, 757.0)), so a walk there that arrives takes the character
  *      into map 48 (`transferred`).
  * Every move's line names its status, where it ended, any reachedPos, swim,
@@ -43,8 +47,9 @@
  *
  * whose `move_swim` lines say whether the server read the start and the point
  * as water a body swims in (`startSwims`, `targetSwims`) and under the surface
- * (`startBelow`, `targetBelow`), and which leg was swum (`direct`, `across`),
- * and its `move_path` lines the route walked.
+ * (`startBelow`, `targetBelow`), and which leg was swum (`direct`, `across`,
+ * with `underZ` when it went under), and its `move_path` lines the route
+ * walked.
  *
  * On demand only, never in the suite or a gate (about five minutes, and one
  * of the account's five instances an hour):
@@ -53,7 +58,7 @@
  *
  * Coordinates are harness tooling's, not an agent run's (the observation
  * contract does not apply to this script), read off the server's mmaps and
- * the probe's first run.
+ * vmaps and the probe's first runs.
  */
 
 import { connect, type MoveResult, type WrathClient } from "@wrathbench/sdk";
@@ -79,13 +84,18 @@ const SMOKE = "blackfathom-approach";
 const SWIM_YPS = 4.72;
 const VERDICT_SLACK_MS = 30_000;
 const MOVE_TIMEOUT_MS = Math.round(((3 * 250) / SWIM_YPS) * 1000) + VERDICT_SLACK_MS;
-/** Under the surface: more than a yard under the surface hold (z -19.07 here on the first run), over the beds (about -22.6). */
+/** Under the surface: more than a yard under the surface hold (z -19.07 here on the first run), over the beds at the points crossed between (-22.3 and deeper). */
 const UNDER = -21.5;
 const SURFACE = -17.3;
 
-/** The pool's three pieces of surface mesh, a point well inside each (read off the mmaps). */
+/**
+ * The pool's two sides, points in open water on each side's surface mesh: the
+ * way in on the north-east side, the point by the slab the crossing is made
+ * from and to (bed -22.3, so there is room under the surface), and the
+ * south-west side (bed -26.6).
+ */
 const NORTH_EAST: Pt = { x: 4155, y: 912, z: SURFACE };
-const MIDDLE: Pt = { x: 4142, y: 908, z: SURFACE };
+const NORTH_EAST_DEEP: Pt = { x: 4146, y: 908.8, z: SURFACE };
 const SOUTH_WEST: Pt = { x: 4135, y: 893, z: SURFACE };
 const under = (p: Pt): Pt => ({ ...p, z: UNDER });
 /** The coast-side room the party reached, and the ledge over the pool it asked from. */
@@ -172,11 +182,17 @@ async function main(): Promise<number> {
       return r;
     };
     const near = (a: Pt, b: Pt, yards: number): boolean => Math.hypot(a.x - b.x, a.y - b.y) <= yards;
-    /** Into a piece of the pool from the last: at the surface, else under it (dive where the body is, across, up). True when the body ends in that piece. */
+    /** To the pool's other side: as one move between two points at the surface, else by hand under it (dive where the body is, across, up). True when the body ends there. */
     const cross = async (name: string, to: Pt): Promise<boolean> => {
       const surface = await go(`${name}-surface`, to);
       if (surface.status === "arrived" && near(at(), to, 2.5)) return true;
-      log(`  ${name}: the surface line did not take the body there; under the surface instead`);
+      if (surface.status === "arrived") {
+        // An arrival away from the point asked for: the mesh ended the walk short (move_end_reachable).
+        const short = `${name}-surface arrived ${Math.hypot(at().x - to.x, at().y - to.y).toFixed(1)}y short`;
+        findings.push(short);
+        log(`FINDING[${short}]`);
+      }
+      log(`  ${name}: the move between two points at the surface did not take the body there; by hand under the surface instead`);
       const here = at();
       await go(`${name}-dive`, { ...here, z: UNDER });
       await go(`${name}-under`, under(to));
@@ -186,8 +202,8 @@ async function main(): Promise<number> {
 
     // 1. Out: across the pool to the coast, and up to the ledge.
     await go("into-ne", NORTH_EAST);
-    const outMiddle = await cross("out-seam-1", MIDDLE);
-    const outSouthWest = outMiddle && (await cross("out-seam-2", SOUTH_WEST));
+    await go("to-slab", NORTH_EAST_DEEP);
+    const outSouthWest = await cross("out", SOUTH_WEST);
     if (!outSouthWest) {
       log("  out: the pool was not crossed; the return is not tried from the coast");
     } else {
@@ -199,8 +215,7 @@ async function main(): Promise<number> {
       else {
         // 3. Back the way a player goes.
         await go("ledge-to-sw", SOUTH_WEST);
-        const backMiddle = await cross("back-seam-2", MIDDLE);
-        const backNorthEast = backMiddle && (await cross("back-seam-1", NORTH_EAST));
+        const backNorthEast = await cross("back", NORTH_EAST_DEEP);
         if (backNorthEast) {
           const portal = await go("ne-to-portal", PORTAL_GROUND);
           returned = portal.status === "transferred" || client.state.self.position?.value.map === INSTANCE_MAP;

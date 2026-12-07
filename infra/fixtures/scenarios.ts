@@ -549,10 +549,11 @@ export const EDGE_SKETTIS_BELOW = { x: -2516.3, y: 4804.8, z: 61.6 };
 // The Blackfathom approach probe's start (`blackfathom-approach.ts`): the
 // flooded temple on the Darkshore coast (map 1, zone 719), on the ground at
 // the pool's north-east edge on the instance portal's side. Read off the
-// server's mmaps, not a live walk: the pool's water surface (z -17.3) is
-// three pieces of mesh with a yard-wide seam between each, and only the
-// north-east piece joins the portal's ground; the south-west one joins the
-// coast. Level 80 so the temple's naga do not end a leg.
+// server's mmaps and vmaps, not a live walk: the pool is one body of water
+// (surface z -17.5) with a slab lying on it between its two sides, whose
+// surface meshes nothing links, and only the north-east side joins the
+// portal's ground; the south-west one joins the coast. Level 80 so the
+// temple's naga do not end a leg.
 export const BFD_POOL_EDGE = { x: 4161, y: 930, z: -17.4 };
 const BFD_POOL_TOWARD = { x: 4155, y: 912 };
 
