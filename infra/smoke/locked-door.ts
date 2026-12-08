@@ -38,7 +38,9 @@
  * (default SMOKE3; SMOKE4 holds the realm's ten-character cap) at
  * `dustwallow-lair`, level 80: a door whose lock an open
  * hand works, unflagged (gameobject entry 177928, lock 81), opens to a plain
- * `interact`, the door's state changing.
+ * `interact`, the door's state changing, and the answer says so: `open`, the
+ * template's auto-close time as `autoCloseMs` and a note saying when it
+ * closes again.
  *
  *   bun wb smoke locked-door                                  # tirisfal-armory's party, then the hand door
  *   bun wb smoke locked-door --scenario netherstorm-arcatraz  # another scenario's door
@@ -407,6 +409,15 @@ async function handMode(): Promise<void> {
     const r = await c.interact(door.guid);
     log(`  interact(door) -> ${JSON.stringify(r)}`);
     if (!(r.ok && r.action === "interact")) fail(`a plain interact on an unlocked door answered ${JSON.stringify(r)}`);
+    // The door's auto-close time, from the template data the query answer
+    // carries, and the answer's own word on the door: open, and when it closes.
+    const autoCloseMs = c.state.gameObjects.get(HAND.entry)?.value.autoCloseMs;
+    if (typeof autoCloseMs !== "number") fail(`door ${HAND.entry}'s template carries no auto-close time (the query answer's data): ${String(autoCloseMs)}`);
+    const note = "note" in r ? r.note : undefined;
+    if (!("open" in r && r.open === true && r.autoCloseMs === autoCloseMs && note !== undefined && note.includes(" is open now; it closes again on its own after "))) {
+      fail(`a plain interact that opened the door did not say so: ${JSON.stringify(r)}`);
+    }
+    log(`PASS[hand-note]: auto-close ${autoCloseMs}ms; note: ${note}`);
     const took = await waitState([c], door.guid, GO_STATE_OPEN, OPEN_WAIT_MS);
     if (took === undefined) fail(`the use was sent but the door did not open within ${OPEN_WAIT_MS / 1000}s`);
     const shut = await waitState([c], door.guid, GO_STATE_SHUT, RESHUT_WAIT_MS);

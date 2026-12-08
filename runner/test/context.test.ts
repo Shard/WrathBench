@@ -747,6 +747,23 @@ describe("formatEventLine: cast failures carry the SDK's reason", () => {
   });
 });
 
+describe("formatEventLine: a game object's query answer", () => {
+  const line = (data: unknown): string => formatEventLine({ seq: 21, ts: 1_000, opcode: "SMSG_GAMEOBJECT_QUERY_RESPONSE", data } as EventSummary);
+  const answer = { entry: 40211, found: true, name: "Ember Gate", type: 0, displayId: 413, castBarCaption: "" };
+
+  test("reads as it did before the stack served the template's raw data", () => {
+    const raw = [0, 0, 3000, ...Array<number>(21).fill(0)];
+    expect(line({ ...answer, data: raw })).toBe(line(answer));
+    expect(line({ ...answer, data: raw })).toBe(
+      '#21 SMSG_GAMEOBJECT_QUERY_RESPONSE {"entry":40211,"found":true,"name":"Ember Gate","type":0,"displayId":413,"castBarCaption":""}',
+    );
+  });
+
+  test("a not-found answer is unchanged", () => {
+    expect(line({ entry: 40211, found: false })).toBe('#21 SMSG_GAMEOBJECT_QUERY_RESPONSE {"entry":40211,"found":false}');
+  });
+});
+
 describe("formatEventLine", () => {
   const line = (data: unknown): string =>
     formatEventLine({ seq: 12, ts: 1_000, opcode: "SMSG_INVENTORY_CHANGE_FAILURE", data } as EventSummary);
