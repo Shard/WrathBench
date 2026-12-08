@@ -12,7 +12,7 @@
 import { openRunDb } from "../runner/src/rundb";
 import { characterSamplesOf, fanoutCharacters, fanoutLead, fanoutReadings, fanoutSessionDir, isFanoutRunDir, isV1RunDir, latestReading, readRunRow, readStateSamples, sessionDirOfRun } from "../runner/src/run-reader";
 import { type FleetRead, readFleetConfig } from "../runner/src/config-read";
-import { existsSync, readdirSync, readFileSync, realpathSync, statfsSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statfsSync, statSync } from "node:fs";
 import { readCodexThread } from "../runner/src/codex-rollout";
 import { DEFAULT_CODEX_HOME_ENV, driverEntry } from "../runner/src/drivers";
 import type { CredentialStatus } from "./run-fleet-credentials";
@@ -151,6 +151,69 @@ export function jobLogPath(job: string, stamp: string): string {
   return join(RUNS_DIR, `fleet-${job}-${stamp}.log`);
 }
 
+/** The last episode a roster recorded in its job jsonl (`--log`, `jobJsonlPath`). */
+export interface LastEpisode {
+  runId: string;
+  outcome: string;
+  detail?: string;
+}
+
+/** Records that follow an episode rather than end one, or say one never started. */
+const NOT_AN_EPISODE = new Set(["session-freed", "skipped", "budget-stop"]);
+/** Outcomes with no verdict and no pause behind them: the runner's exit said nothing the row kept. */
+const UNSETTLED = new Set(["unknown", "launch-failed"]);
+const LAST_EPISODE_TAIL = 256 * 1024;
+
+/**
+ * The newest episode record in a job's jsonl written at or after `since` (the
+ * roster process's spawn, so a respawn never reads the one before it). Reads
+ * the file's tail only; undefined when there is none or it cannot be read.
+ */
+export function lastEpisodeOf(jsonl: string, since: number): LastEpisode | undefined {
+  let text: string;
+  try {
+    const size = statSync(jsonl).size;
+    const fd = openSync(jsonl, "r");
+    try {
+      const len = Math.min(size, LAST_EPISODE_TAIL);
+      const buf = Buffer.alloc(len);
+      readSync(fd, buf, 0, len, size - len);
+      text = buf.toString("utf8");
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return undefined;
+  }
+  const lines = text.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let r: { ts?: unknown; runId?: unknown; outcome?: unknown; detail?: unknown };
+    try {
+      r = JSON.parse(lines[i]!) as typeof r;
+    } catch {
+      continue;
+    }
+    if (typeof r.ts !== "number" || r.ts < since) return undefined;
+    if (typeof r.runId !== "string" || typeof r.outcome !== "string" || NOT_AN_EPISODE.has(r.outcome)) continue;
+    return { runId: r.runId, outcome: r.outcome, ...(typeof r.detail === "string" ? { detail: r.detail } : {}) };
+  }
+  return undefined;
+}
+
+/**
+ * What the supervisor says after "roster exited N" when it reaps a job: a
+ * drain is said as one only when the roster's last episode settled. One that
+ * ended with no verdict (`unknown`: the runner exited and its row has neither
+ * termination nor pause; `launch-failed`) is said as what it was, since a
+ * drain did not cause it and "(drained)" read as a clean stop. Pure.
+ */
+export function rosterExitNote(drained: boolean, last: LastEpisode | undefined): string {
+  if (last !== undefined && UNSETTLED.has(last.outcome)) {
+    return ` (last episode ${last.runId}: ${last.outcome}${last.detail !== undefined ? ` — ${last.detail}` : ""}${drained ? "; the job was draining" : ""})`;
+  }
+  return drained ? " (drained)" : "";
+}
+
 /**
  * Whether a spawn's roster starts with `--resume-roster`, given whether the
  * job's day jsonl is on disk. A resume always does. So does a respawn the same
@@ -284,6 +347,17 @@ export function liveCodexThreads(
     else keep.add(thread.toLowerCase());
   }
   return { keep, unrecorded };
+}
+
+/** The bytes free to an unprivileged writer on the volume a directory sits on, or undefined when it cannot be read. */
+export function volumeFreeBytes(path: string): number | undefined {
+  try {
+    const s = statfsSync(path);
+    const free = s.bavail * s.bsize;
+    return Number.isFinite(free) && free >= 0 ? free : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** "16% of 4.9G used" for the volume a directory sits on, or undefined when it cannot be read. */

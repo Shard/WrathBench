@@ -141,6 +141,7 @@ import {
   jobJsonlPath,
   jobLogPath,
   jobRosterPath,
+  lastEpisodeOf,
   loadConfigForRead,
   PAUSE_PATH,
   type PoolView,
@@ -148,6 +149,7 @@ import {
   readReportRuns,
   REPO_ROOT,
   rereadFleet,
+  rosterExitNote,
   RUN_FACTS_CACHE,
   RUNS_DIR,
   SERVER_STATE_PATH,
@@ -156,6 +158,7 @@ import {
   STATE_PATH,
   type StateJob,
   stateJobFacts,
+  volumeFreeBytes,
   WINDOW_PHASES,
 } from "./run-fleet-state";
 import { printDryRun, printLiveRuns, printStatus } from "./run-fleet-status";
@@ -1095,6 +1098,7 @@ async function main(): Promise<void> {
     now: () => Date.now(),
     scoredWait: SCORED_EPISODES_WAIT,
     pauseSwitch: () => pauseSwitch,
+    dataFreeBytes: () => volumeFreeBytes(RUNS_DIR),
     maxRunPods,
     worldsSetting,
     readFacts,
@@ -1454,8 +1458,12 @@ async function main(): Promise<void> {
         assigned.delete(name);
         session.finished++;
         if (p.exitCode === 0) session.ok++;
-        say(`job ${name}: roster exited ${p.exitCode}${drained ? " (drained)" : ""}${acct !== undefined ? ` — pool account ${acct} released` : ""}`);
-        record({ job: name, event: "exited", detail: `code ${p.exitCode}${drained ? "; drained" : ""}` });
+        // A drain is said only when the last episode settled: one that ended
+        // with no verdict is said as what it was (`rosterExitNote`).
+        const note = rosterExitNote(drained, lastEpisodeOf(jobJsonlPath(name, stampToday), p.spawnedAt));
+        say(`job ${name}: roster exited ${p.exitCode}${note}${acct !== undefined ? ` — pool account ${acct} released` : ""}`);
+        // The note without its " (…)": "code 0; drained", as before, or "code 0; last episode …".
+        record({ job: name, event: "exited", detail: `code ${p.exitCode}${note !== "" ? `; ${note.slice(2, -1)}` : ""}` });
       }
     }
 
