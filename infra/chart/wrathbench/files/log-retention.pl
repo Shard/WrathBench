@@ -56,9 +56,14 @@
 #
 #   a past day's file    as the first rule, without the quiet window.
 #   an ended world's     a world per eval ends (infra/world.ts `endWorld`) only
-#                        once its pod has been deleted and seen gone, and its
-#                        schema and realm are dropped, so it never boots
-#                        again. Its record (`<worlds>/<id>/world.json`,
+#                        once its pod's API object is gone and its schema and
+#                        realm are dropped, so it never boots again. The pod
+#                        is deleted with no grace, so its object going does
+#                        not prove its process stopped writing that instant:
+#                        what protects a file is its last write being no later
+#                        than the world's end (`endedAt`, set after the
+#                        schema drop) and the re-check below. Its record
+#                        (`<worlds>/<id>/world.json`,
 #                        `"state": "ended"`) names its runs; each run's session
 #                        record (`session/session.json`, or one per character
 #                        under `sessions/` on a fan-out run) names its session
@@ -67,14 +72,18 @@
 #                        own, random, used only against that world's module. So
 #                        a file whose fingerprint is such a session's, whose
 #                        session names that world, and whose last write is no
-#                        later than the world's end, has no writer left.
+#                        later than the world's end, is taken as closed; one
+#                        written after it had some other writer and is kept.
 #   older than the start without worlds per eval only: the second rule's proof
 #                        without the quiet window. With worlds on it is not
 #                        used, because a fingerprint this pass cannot place
 #                        could be a live world's.
 #
-# A file the server holds is never one of them. What is still over after that
-# is open or unproven, and is said as such.
+# A file the server holds is never one of them. Each is stat'ed again just
+# before its unlink, and one whose inode, size or last write changed since its
+# proof was read is skipped (`changed`): something wrote to it. What is still
+# over after that is open or unproven, and is said as such. An unreadable
+# worlds dir places nothing: the pass goes on as where worlds are not visible.
 #
 # With the server unreachable only past days are deleted; the rest is
 # truncated. Inside the worldserver container (the dry run) /proc/1 is the
@@ -211,8 +220,14 @@ my $slurp = sub {
     $t;
 };
 my $worlds_seen = $worlds ne '' && $runs ne '';
+my $wd;
+if ($worlds_seen && !opendir $wd, $worlds) {
+    # Fail closed, not stopped: nothing is placed in an ended world, and the
+    # age pass and the past days' budget deletes still run.
+    print STDERR "log retention: cannot read the worlds dir ($!): no ended world's files are placed this run\n";
+    $worlds_seen = 0;
+}
 if ($worlds_seen) {
-    opendir my $wd, $worlds or do { print STDERR "log retention: cannot read the worlds dir: $!\n"; exit 1 };
     for my $id (readdir $wd) {
         next unless $id =~ /\Aw[a-z2-7]{10}\z/;
         lstat "$worlds/$id" or next;
@@ -256,7 +271,7 @@ my $fp_of = sub { my ($fp) = $_[0] =~ /\A([0-9a-f]{16})\.\d{4}-\d{2}-\d{2}\.json
 opendir my $dh, $dir or do { print STDERR "log retention: cannot read the audit dir: $!\n"; exit 1 };
 my %n = map { $_ => 0 } qw(deleted pastday truncated kept empty held failed);
 my %b = map { $_ => 0 } qw(deleted pastday truncated kept held);
-my @left;    # what the age pass leaves: [path, size after it, mtime, why it is closed or undef]
+my @left;    # what the age pass leaves: [path, size after it, mtime, why it is closed or undef, inode]
 for my $name (readdir $dh) {
     next if $name eq '.' || $name eq '..';
     my $path = "$dir/$name";
@@ -276,7 +291,7 @@ for my $name (readdir $dh) {
       : defined $fp && defined $ended_at{$fp} && $mtime <= $ended_at{$fp}         ? 'world'
       : !$worlds_on && defined $started && $mtime < $started - $margin            ? 'start'
       :                                                                             undef;
-    if ($mtime > $cutoff) { $n{kept}++; $b{kept} += $size; push @left, [$path, $size, $mtime, $closed]; next }
+    if ($mtime > $cutoff) { $n{kept}++; $b{kept} += $size; push @left, [$path, $size, $mtime, $closed, $ino]; next }
     if ($held_here) { $n{held}++; $b{held} += $size; push @left, [$path, $size, $mtime, undef]; next }
     if ($pastday || (!$live && defined $started && $mtime < $started - $margin)) {
         if ($dry || unlink $path) { $n{deleted}++; $b{deleted} += $size; if ($pastday) { $n{pastday}++; $b{pastday} += $size } } else { $n{failed}++; push @left, [$path, $size, $mtime, undef] }
@@ -288,24 +303,40 @@ for my $name (readdir $dh) {
 closedir $dh;
 
 # --- the budget -------------------------------------------------------------
-my %u = map { $_ => 0 } qw(deleted pastday world start failed);
+my %u = map { $_ => 0 } qw(deleted pastday world start failed changed);
 my %ub = map { $_ => 0 } qw(deleted pastday world start);
+# The tests' one seam: a directory of two FIFOs, `ready` written and `go`
+# read here, so a test can write to a file between its proof and the budget.
+if (defined(my $gate = $ENV{WRATHBENCH_RETENTION_TEST_GATE})) {
+    if (open my $r, '>', "$gate/ready") { print $r "ready\n"; close $r }
+    if (open my $g, '<', "$gate/go") { my $line = <$g>; close $g }
+}
 my $total = 0;
 $total += $_->[1] for @left;
 my $before = $total;
 if (defined $budget && $total > $budget) {
     for my $f (sort { $a->[2] <=> $b->[2] } grep { defined $_->[3] } @left) {
         last if $total <= $budget;
-        my ($path, $size, undef, $why) = @$f;
+        my ($path, $size, $mtime, $why, $ino) = @$f;
+        # The proof is as old as the stat it read: a file written, replaced or
+        # gone since is not the file it proved closed.
+        my @now = lstat $path;
+        if (!@now || !-f _ || $now[1] != $ino || $now[7] != $size || $now[9] != $mtime) { $u{changed}++; next }
         if ($dry || unlink $path) { $u{deleted}++; $ub{deleted} += $size; $u{$why}++; $ub{$why} += $size; $total -= $size } else { $u{failed}++ }
     }
 }
 
 # --- the worlds' saved console logs ----------------------------------------
-my %w  = map { $_ => 0 } qw(deleted kept failed);
+my %w  = map { $_ => 0 } qw(deleted kept failed unread);
 my %wb = map { $_ => 0 } qw(deleted kept);
-if ($worlds ne '') {
-    opendir my $wd, $worlds or do { print STDERR "log retention: cannot read the worlds dir: $!\n"; exit 1 };
+my $lw;
+if ($worlds ne '' && !opendir $lw, $worlds) {
+    # Said, and the job's exit says it, after the report the passes above earned.
+    print STDERR "log retention: cannot read the worlds dir: $!\n";
+    $w{unread} = 1;
+}
+elsif ($worlds ne '') {
+    my $wd = $lw;
     for my $id (readdir $wd) {
         next if $id eq '.' || $id eq '..';
         lstat "$worlds/$id" or next;
@@ -338,6 +369,7 @@ if (defined $budget) {
         : sprintf('%d past day, %d last written before the server started', $u{pastday}, $u{start});
     printf "  budget:    %5d files, %s  (%s in the directory after the age pass, budget %s; deleted oldest first among files proven closed: %s)\n", $u{deleted}, $gb->($ub{deleted}), $gb->($before), $gb->($budget), $by;
     printf "  over:      %s past the budget still  (the rest is open, or not proven closed%s)\n", $gb->($total - $budget), $worlds_on && !$worlds_seen ? ': worlds per eval are not visible here' : '' if $total > $budget;
+    printf "  changed:   %5d files              (written, replaced or gone since their proof was read: skipped)\n", $u{changed} if $u{changed};
     printf "  failed:    %5d files              (a budget unlink was refused; see the job's exit status)\n", $u{failed} if $u{failed};
 }
 if ($worlds_seen) {
@@ -347,7 +379,8 @@ if ($worlds_seen) {
 elsif ($worlds_on) {
     print "  sessions:  worlds per eval are on but not visible here: an ended world's files are not placed\n";
 }
-printf "  worlds:    %5d server logs deleted, %s; %d kept, %s  (a world's console log saved at its teardown, quiet for the window)\n", $w{deleted}, $gb->($wb{deleted}), $w{kept}, $gb->($wb{kept}) if $worlds ne '';
+printf "  worlds:    %5d server logs deleted, %s; %d kept, %s  (a world's console log saved at its teardown, quiet for the window)\n", $w{deleted}, $gb->($wb{deleted}), $w{kept}, $gb->($wb{kept}) if $worlds ne '' && !$w{unread};
+print "  worlds:    the worlds dir could not be read: no server log pruned (see the job's exit status)\n" if $w{unread};
 printf "  failed:    %5d server logs        (the unlink was refused; see the job's exit status)\n", $w{failed} if $w{failed};
 print "  dry run: nothing was changed\n" if $dry;
-exit($n{failed} || $u{failed} || $w{failed} ? 1 : 0);
+exit($n{failed} || $u{failed} || $w{failed} || $w{unread} ? 1 : 0);

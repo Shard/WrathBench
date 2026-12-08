@@ -22,7 +22,7 @@
  * never deletes a live world's file. No fingerprint or world id is printed.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "./temp-dirs";
 
@@ -472,6 +472,105 @@ describe.skipIf(perl === null)("the byte budget", () => {
     // Not a live world's: the second rule's to delete, as before.
     expect(existsSync(b.files.unplaced!)).toBe(false);
     expect(existsSync(b.files.elsewhere!)).toBe(false);
+    expectNoSecrets(b, r);
+  });
+});
+
+describe.skipIf(perl === null)("the byte budget fails closed", () => {
+  /** A world record as WorldStore writes it, or raw text in its place. */
+  const worldRecord = (b: Budgeted, rec: Record<string, unknown> | string): string => {
+    const id = worldId();
+    b.secrets.push(id);
+    mkdirSync(join(b.worlds, id));
+    writeFileSync(join(b.worlds, id, "world.json"), typeof rec === "string" ? rec : `${JSON.stringify({ id, ...rec }, null, 2)}\n`);
+    return id;
+  };
+  const sessionRecord = (b: Budgeted, run: string, fp: string, world: string): void => {
+    mkdirSync(join(b.runs, run, "session"), { recursive: true });
+    writeFileSync(join(b.runs, run, "session", "session.json"), `${JSON.stringify({ format: "wrath-session/1", id: fp, world, started: 1 }, null, 2)}\n`);
+  };
+  const auditFile = (b: Budgeted, fp: string, mtime: number, date: string): string => {
+    const path = join(b.dir, `${fp}.${date}.jsonl`);
+    writeFileSync(path, "x".repeat(1000));
+    utimesSync(path, mtime, mtime);
+    return path;
+  };
+
+  test("a fingerprint a live world also names, an ended world with no end, and an unreadable record or session place nothing", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const b = budgeted(now);
+    const today = utcDate(now);
+    const fresh = (): string => {
+      const fp = fingerprint();
+      b.secrets.push(fp);
+      return fp;
+    };
+    // One session named by an ended world's run and a live world's: the live one wins.
+    const both = fresh();
+    const endedHere = worldRecord(b, { state: "ended", endedAt: (now - 3600) * 1000, runIds: ["both-a"] });
+    sessionRecord(b, "both-a", both, endedHere);
+    const upHere = worldRecord(b, { state: "up", runIds: ["both-b"] });
+    sessionRecord(b, "both-b", both, upHere);
+    // Ended, but with no endedAt: no end to compare a last write with.
+    const noEnd = fresh();
+    sessionRecord(b, "no-end", noEnd, worldRecord(b, { state: "ended", runIds: ["no-end"] }));
+    // A record that does not parse, and one that is a directory.
+    worldRecord(b, "{ not json");
+    const dirRecord = worldId();
+    b.secrets.push(dirRecord);
+    mkdirSync(join(b.worlds, dirRecord, "world.json"), { recursive: true });
+    // An ended world whose run's session record does not read.
+    const badSession = fresh();
+    worldRecord(b, { state: "ended", endedAt: (now - 3600) * 1000, runIds: ["bad-session"] });
+    mkdirSync(join(b.runs, "bad-session", "session"), { recursive: true });
+    writeFileSync(join(b.runs, "bad-session", "session", "session.json"), `{ "id": "${badSession}" `);
+    const files = { both: auditFile(b, both, now - 6 * 3600, today), noEnd: auditFile(b, noEnd, now - 6 * 3600, today), badSession: auditFile(b, badSession, now - 6 * 3600, today) };
+
+    const r = await run(b.dir, budgetEnv(b, 1));
+    expect(r.code, r.err).toBe(0);
+    for (const [k, path] of Object.entries(files)) expect([k, existsSync(path)]).toEqual([k, true]);
+    // The fixture's own ended-world files are still the ones that go.
+    for (const k of ["tank", "healer", "solo"]) expect([k, existsSync(b.files[k]!)]).toEqual([k, false]);
+    expect(count(r.out, "budget")).toBe(3);
+    // The one that does not parse, the directory, and the ended one with no end.
+    expect(line(r.out, "sessions")).toContain("3 world record(s) unreadable");
+    expectNoSecrets(b, r);
+  });
+
+  test("an unreadable worlds dir does not stop the pass: past days still go under the budget, no ended world's file does", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const b = budgeted(now);
+    const yesterday = auditFile(b, fingerprint(), now - 3600, utcDate(now - DAY));
+    const r = await run(b.dir, { ...budgetEnv(b, 1), WRATHBENCH_WORLDS_DIR: join(b.worlds, "absent") });
+    expect(r.err).toContain("no ended world's files are placed this run");
+    expect(existsSync(yesterday)).toBe(false);
+    for (const k of ["tank", "healer", "solo", "live", "unplaced"]) expect([k, existsSync(b.files[k]!)]).toEqual([k, true]);
+    expect(line(r.out, "budget")).toContain("1 past day, 0 of ended worlds");
+    expect(line(r.out, "sessions")).toContain("not visible here");
+    // The saved console logs' pass cannot run either, and the job says so by its exit.
+    expect(r.code).toBe(1);
+    expectNoSecrets(b, r);
+  });
+
+  test("a file written between its proof and its unlink is skipped as changed", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const b = budgeted(now);
+    const gate = tempDir("wb-log-budget-gate-");
+    for (const fifo of ["ready", "go"]) expect(Bun.spawnSync(["mkfifo", join(gate, fifo)]).exitCode).toBe(0);
+    // No secret, so no /health: this process blocks on the FIFOs below and could not answer it.
+    const pending = run(b.dir, { ...budgetEnv(b, 6), WRATHBENCH_MODULE_SECRET: "", WRATHBENCH_RETENTION_TEST_GATE: gate });
+    // Blocks until the pass has read every proof and reached the budget.
+    closeSync(openSync(join(gate, "ready"), "r"));
+    appendFileSync(b.files.tank!, "y");
+    const go = openSync(join(gate, "go"), "w");
+    writeFileSync(go, "go\n");
+    closeSync(go);
+    const r = await pending;
+    expect(r.code, r.err).toBe(0);
+    expect(size(b.files.tank!)).toBe(1001);
+    expect(existsSync(b.files.healer!)).toBe(false);
+    expect(existsSync(b.files.solo!)).toBe(false);
+    expect(count(r.out, "changed")).toBe(1);
     expectNoSecrets(b, r);
   });
 });
