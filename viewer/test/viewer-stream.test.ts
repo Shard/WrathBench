@@ -19,6 +19,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createApi } from "../api";
 import { streamStart } from "../api-run";
+import { ENTRIES_WINDOW } from "../public-keys";
 import { tempDirs } from "../../runner/test/fixtures/temp-dirs";
 
 const tempDir = tempDirs();
@@ -170,4 +171,34 @@ describe("the live tail", () => {
     // A garbled header falls back to the URL rather than to the tail's end.
     expect(at("http://x/s?from=7", "nope")).toBe(7);
   });
+});
+
+describe("a stream that starts far back", () => {
+  /*
+   * A rebuilt tail, or a reconnect from an old id, puts a stream's cursor far
+   * behind the file's end. Older entries are skeletons the tail summarises
+   * again off the file (`TrajectoryTail.window`), so one batch of everything
+   * would re-read the whole file in one tick; a batch is at most a page's
+   * window, and the rest follows a batch a tick, in order, none twice.
+   */
+  test("sends at most a page's window a batch, and every entry in order", async () => {
+    const { runs, traj } = fixture();
+    const n = 2 * ENTRIES_WINDOW + 500;
+    append(
+      traj,
+      Array.from({ length: n }, (_, k) => ({ ts: 10_000 + k, t: "snippet_result", turn: 2 + k, name: "run", text: `ok ${k}` })),
+    );
+    const s = open(await api(runs)(new Request(`http://x/api/run/${RUN}/stream?from=0`)));
+    try {
+      await s.until((m) => delivered(m).length >= n + 3, 10_000);
+      const batches = s.msgs.filter((m) => m.entries !== undefined);
+      expect(batches.length).toBeGreaterThanOrEqual(3);
+      for (const b of batches) expect(b.entries!.length).toBeLessThanOrEqual(ENTRIES_WINDOW);
+      expect(delivered(s.msgs)).toEqual([1000, 1100, 1200, ...Array.from({ length: n }, (_, k) => 10_000 + k)]);
+      // Each batch's id is the cursor after it, so a reconnect between them resumes there.
+      expect(batches.map((b) => b.id)).toEqual(batches.map((_, k) => Math.min(n + 3, (k + 1) * ENTRIES_WINDOW)));
+    } finally {
+      await s.close();
+    }
+  }, 15_000);
 });

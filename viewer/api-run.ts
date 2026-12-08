@@ -581,7 +581,7 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
           : Number.isFinite(atParam)
             ? entriesWindowAt(tail.entries, atParam, limit)
             : Math.max(0, total - limit);
-      const page = { from, total, entries: tail.entries.slice(from, from + limit) };
+      const page = { from, total, entries: tail.window(from, from + limit) };
       // Public mode serves the same window the snapshot publishes: each entry
       // through the per-type allowlist and the game-prose redactor.
       return pub(page, projectEntries, [runId]);
@@ -671,15 +671,22 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
               unpinOnce(); // the client went away between ticks
             }
           };
-          /** Everything past the cursor, as one batch; false when there was nothing. */
+          /**
+           * What is past the cursor, as one batch of at most `ENTRIES_WINDOW`;
+           * false when there was nothing. Capped because a stream that starts
+           * far back (a rebuilt tail, a reconnect from an old id) would
+           * otherwise summarise the whole file again in one tick
+           * (`TrajectoryTail.window`): the rest goes a batch a tick.
+           */
           const flush = (): boolean => {
             if (tail.generation !== gen) {
               gen = tail.generation;
               cursor = 0;
             }
             if (cursor >= tail.entries.length) return false;
-            const added = tail.entries.slice(cursor);
-            cursor = tail.entries.length;
+            const to = Math.min(tail.entries.length, cursor + ENTRIES_WINDOW);
+            const added = tail.window(cursor, to);
+            cursor = to;
             // The token figure is the tail's memo: one derivation per batch
             // however many streams are open.
             send({ entries: added, tokens: tail.tokens }, cursor);

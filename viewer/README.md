@@ -817,8 +817,15 @@ the first v1 builds still mirrored into their trajectory (milestones,
 turn-ins, actions, moves, tool-served batches) is skipped, so nothing shows
 twice.
 
-A tail is the heaviest thing the viewer holds — roughly a third of its file's
-size in live objects, ~200 MB for a big freeplay run — so they are evicted:
+A tail keeps its newest `ENTRY_RETAIN` entries (twice the page's window)
+summarised whole, and each older trajectory line as a skeleton: its index,
+kind, time, turn and byte range. A page or stream batch that reaches back
+past them (`window`) summarises those lines again off the file, which gives
+the entry it always gave, since a summary is its line's alone. Kept whole, a
+long freeplay run's index was every summary at once, over a gigabyte of live
+objects for a 544 MB trajectory, and the public publisher built it while
+rendering that run's track. A tail is still the heaviest per-run thing the
+viewer holds, so they are evicted:
 after ten idle minutes, or once the tails nobody is streaming index more than
 a GiB of trajectory between them (least recently used first). A tail with an
 open stream is never evicted. An evicted run costs its next visit a re-read.
