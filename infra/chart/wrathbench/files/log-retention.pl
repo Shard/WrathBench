@@ -1,13 +1,16 @@
 #!/usr/bin/perl
-# Server log retention: the module's per-session audit log, pruned by age.
+# Server log retention: the module's per-session audit log, pruned by age and
+# held under a byte budget.
 #
 # The worldserver writes one JSONL file per session and UTC day under
 # WrathBench.AuditDir, `<fingerprint>.<YYYY-MM-DD>.jsonl` (`<token>.…` before
 # stack 0.2.0), rolling to the next day's at the first record after midnight UTC (wrath-mcp/module/PROTOCOL.md "Audit log").
 # The chart's log-retention CronJob (templates/log-retention.yaml) runs this
-# once a day from the worldserver image, which is where perl is, against the
+# every hour from the worldserver image, which is where perl is, against the
 # same `logs` subPath of the data PVC. `bun wb server log-retention` runs the
 # same file, over stdin, inside the worldserver container as a dry run.
+# A world per eval's worldserver writes its sessions' files into the same
+# directory from a pod of its own (templates/_worldserver.tpl).
 #
 # Why perl and not `find -mtime -delete`: the one thing retention must never
 # do is unlink a file the server will still write to — the server would keep
@@ -39,6 +42,40 @@
 #            that follows and frees the space now. The empty file is deleted
 #            by the second rule after the next server restart.
 #
+# The second rule's proof is the shared worldserver's, and a world's pod is
+# another process with another start: a file of a session on a world that has
+# not ended is never deleted by it (emptied in place at most). Such files are
+# known by their fingerprint, below.
+#
+# The budget. Age alone does not bound the directory: a raid of ten
+# characters writes about 6 GB of audit in three hours, all of it today's,
+# and a full volume kills the runs writing beside it. With
+# WRATHBENCH_AUDIT_MAX_GB set, once the age pass is done and what is left is
+# over the budget, files are deleted oldest first, by last write, until it is
+# under, and only files a rule proves closed whatever their age:
+#
+#   a past day's file    as the first rule, without the quiet window.
+#   an ended world's     a world per eval ends (infra/world.ts `endWorld`) only
+#                        once its pod has been deleted and seen gone, and its
+#                        schema and realm are dropped, so it never boots
+#                        again. Its record (`<worlds>/<id>/world.json`,
+#                        `"state": "ended"`) names its runs; each run's session
+#                        record (`session/session.json`, or one per character
+#                        under `sessions/` on a fan-out run) names its session
+#                        by the token's fingerprint, the audit file's stem, and
+#                        says which world it played on. The token is the run's
+#                        own, random, used only against that world's module. So
+#                        a file whose fingerprint is such a session's, whose
+#                        session names that world, and whose last write is no
+#                        later than the world's end, has no writer left.
+#   older than the start without worlds per eval only: the second rule's proof
+#                        without the quiet window. With worlds on it is not
+#                        used, because a fingerprint this pass cannot place
+#                        could be a live world's.
+#
+# A file the server holds is never one of them. What is still over after that
+# is open or unproven, and is said as such.
+#
 # With the server unreachable only past days are deleted; the rest is
 # truncated. Inside the worldserver container (the dry run) /proc/1 is the
 # server itself, and a file any of its descriptors point at is never touched
@@ -57,9 +94,13 @@
 # window is deleted. The world's record beside it (`world.json`) is kept.
 #
 # Environment: WRATHBENCH_AUDIT_DIR, WRATHBENCH_LOG_RETENTION_DAYS (0 or empty
-# disables), WRATHBENCH_WORLDS_DIR (unset: no worlds pass),
-# WRATHBENCH_MODULE_HOST (host:port), WRATHBENCH_MODULE_SECRET (or
-# AC_WRATH_BENCH_SECRET, the worldserver's own), DRY_RUN (non-empty: report
+# disables), WRATHBENCH_AUDIT_MAX_GB (the budget, in GB of 1e9 bytes; 0 or
+# empty: none), WRATHBENCH_WORLDS_DIR (unset: no worlds pass),
+# WRATHBENCH_RUNS_DIR (the runs, read for their session ids; with the worlds
+# dir, an ended world's files are placed), WRATHBENCH_WORLDS_ON (non-empty:
+# the deployment has worlds per eval even where this pass cannot see them, as
+# in the dry run), WRATHBENCH_MODULE_HOST (host:port), WRATHBENCH_MODULE_SECRET
+# (or AC_WRATH_BENCH_SECRET, the worldserver's own), DRY_RUN (non-empty: report
 # only), WRATHBENCH_RETENTION_HOLDER_PID (the process whose descriptors are
 # checked; default 1 when that is a worldserver).
 use strict;
@@ -73,6 +114,12 @@ my $dry    = defined $ENV{DRY_RUN} && $ENV{DRY_RUN} ne '' && $ENV{DRY_RUN} ne '0
 my $host   = $ENV{WRATHBENCH_MODULE_HOST} // 'worldserver:8086';
 my $secret = $ENV{WRATHBENCH_MODULE_SECRET} // $ENV{AC_WRATH_BENCH_SECRET} // '';
 my $margin = 60;    # seconds; the server's clock and the file system's are the same node's, this is slack
+my $on     = sub { my $v = $ENV{ $_[0] }; defined $v && $v ne '' && $v ne '0' };
+my $worlds = $ENV{WRATHBENCH_WORLDS_DIR} // '';
+my $runs   = $ENV{WRATHBENCH_RUNS_DIR} // '';
+my $worlds_on = $worlds ne '' || $on->('WRATHBENCH_WORLDS_ON');
+my $maxgb  = $ENV{WRATHBENCH_AUDIT_MAX_GB} // '';
+my $budget = $maxgb =~ /^\d+(?:\.\d+)?$/ && $maxgb > 0 ? $maxgb * 1e9 : undef;
 
 if ($days eq '' || $days !~ /^\d+(?:\.\d+)?$/ || $days == 0) {
     print "log retention: disabled (WRATHBENCH_LOG_RETENTION_DAYS is '$days'); nothing to do\n";
@@ -145,33 +192,116 @@ if (defined $holder && opendir my $fdd, "/proc/$holder/fd") {
     $held_checked = 1;
 }
 
+# --- the worlds' sessions, by fingerprint -----------------------------------
+# Read only, and parsed by pattern: the image has perl's core and no JSON
+# module, and both files are written as JSON.stringify(…, null, 2), whose
+# top-level keys stand at two spaces. Anything that does not read cleanly
+# places nothing.
+my %ended_at;    # fingerprint => the end (unix s) of the ended world its session names
+my %live_fp;     # fingerprint => 1: a session of a world that has not ended
+my %wm = map { $_ => 0 } qw(ended live unread);
+my $slurp = sub {
+    my ($path) = @_;
+    lstat $path or return undef;
+    return undef unless -f _ && -s _ < 1_000_000;
+    open my $fh, '<', $path or return undef;
+    local $/;
+    my $t = <$fh>;
+    close $fh;
+    $t;
+};
+my $worlds_seen = $worlds ne '' && $runs ne '';
+if ($worlds_seen) {
+    opendir my $wd, $worlds or do { print STDERR "log retention: cannot read the worlds dir: $!\n"; exit 1 };
+    for my $id (readdir $wd) {
+        next unless $id =~ /\Aw[a-z2-7]{10}\z/;
+        lstat "$worlds/$id" or next;
+        next unless -d _;
+        my $rec = $slurp->("$worlds/$id/world.json");
+        my ($state) = defined $rec ? $rec =~ /^  "state": "(\w+)",?$/m : ();
+        if (!defined $state) { $wm{unread}++; next }
+        my $ended = $state eq 'ended';
+        my ($end) = $ended ? $rec =~ /^  "endedAt": (\d+),?$/m : ();
+        if ($ended && !defined $end) { $wm{unread}++; next }
+        $end = int($end / 1000) if defined $end;
+        # An end more than a day before the window's start: every file of it
+        # is a past day's, quiet for the window, and the age pass's already.
+        next if $ended && $end < $cutoff - 86400;
+        $wm{ $ended ? 'ended' : 'live' }++;
+        my ($ids) = $rec =~ /^  "runIds": \[(.*?)\]/ms;
+        for my $run (defined $ids ? $ids =~ /"([A-Za-z0-9._-]+)"/g : ()) {
+            next if $run eq '.' || $run eq '..' || $run eq 'archive';
+            my @records = ("$runs/$run/session/session.json");
+            if (opendir my $cd, "$runs/$run/sessions") {
+                push @records, map { "$runs/$run/sessions/$_/session.json" } grep { /\A[A-Za-z]+\z/ } readdir $cd;
+                closedir $cd;
+            }
+            for my $s (@records) {
+                my $t = $slurp->($s) // next;
+                my ($fp) = $t =~ /^  "id": "([0-9a-f]{16})",?$/m or next;
+                my ($on_world) = $t =~ /^  "world": "([^"\\]*)",?$/m;
+                if (!$ended) { $live_fp{$fp} = 1; next }
+                # Closed only on the session's own word that it played here.
+                next unless defined $on_world && $on_world eq $id;
+                $ended_at{$fp} = $end if !defined $ended_at{$fp} || $end < $ended_at{$fp};
+            }
+        }
+    }
+    closedir $wd;
+    delete @ended_at{ keys %live_fp };
+}
+my $fp_of = sub { my ($fp) = $_[0] =~ /\A([0-9a-f]{16})\.\d{4}-\d{2}-\d{2}\.jsonl\z/; $fp };
+
 # --- the pass ---------------------------------------------------------------
 opendir my $dh, $dir or do { print STDERR "log retention: cannot read the audit dir: $!\n"; exit 1 };
 my %n = map { $_ => 0 } qw(deleted pastday truncated kept empty held failed);
 my %b = map { $_ => 0 } qw(deleted pastday truncated kept held);
+my @left;    # what the age pass leaves: [path, size after it, mtime, why it is closed or undef]
 for my $name (readdir $dh) {
     next if $name eq '.' || $name eq '..';
     my $path = "$dir/$name";
     my @st = lstat $path or next;
     next unless -f _;    # plain files only; never follow a link, never recurse
     my ($dev, $ino, $size, $mtime) = @st[0, 1, 7, 9];
-    if ($mtime > $cutoff) { $n{kept}++; $b{kept} += $size; next }
-    if ($held{"$dev:$ino"}) { $n{held}++; $b{held} += $size; next }
     # The date is the name's last dotted part before .jsonl: a token may carry
     # dots of its own, so nothing earlier in the name is read.
     my ($date) = $name =~ /\.(\d{4}-\d{2}-\d{2})\.jsonl\z/;
     my $pastday = defined $date && $date lt $today;
-    if ($pastday || (defined $started && $mtime < $started - $margin)) {
-        if ($dry || unlink $path) { $n{deleted}++; $b{deleted} += $size; if ($pastday) { $n{pastday}++; $b{pastday} += $size } } else { $n{failed}++ }
+    my $fp = $fp_of->($name);
+    my $live = defined $fp && $live_fp{$fp};
+    my $held_here = $held{"$dev:$ino"};
+    my $closed =
+        $held_here                                                                ? undef
+      : $pastday                                                                  ? 'pastday'
+      : defined $fp && defined $ended_at{$fp} && $mtime <= $ended_at{$fp}         ? 'world'
+      : !$worlds_on && defined $started && $mtime < $started - $margin            ? 'start'
+      :                                                                             undef;
+    if ($mtime > $cutoff) { $n{kept}++; $b{kept} += $size; push @left, [$path, $size, $mtime, $closed]; next }
+    if ($held_here) { $n{held}++; $b{held} += $size; push @left, [$path, $size, $mtime, undef]; next }
+    if ($pastday || (!$live && defined $started && $mtime < $started - $margin)) {
+        if ($dry || unlink $path) { $n{deleted}++; $b{deleted} += $size; if ($pastday) { $n{pastday}++; $b{pastday} += $size } } else { $n{failed}++; push @left, [$path, $size, $mtime, undef] }
         next;
     }
     if ($size == 0) { $n{empty}++; next }
-    if ($dry || truncate $path, 0) { $n{truncated}++; $b{truncated} += $size } else { $n{failed}++ }
+    if ($dry || truncate $path, 0) { $n{truncated}++; $b{truncated} += $size } else { $n{failed}++; push @left, [$path, $size, $mtime, undef] }
 }
 closedir $dh;
 
+# --- the budget -------------------------------------------------------------
+my %u = map { $_ => 0 } qw(deleted pastday world start failed);
+my %ub = map { $_ => 0 } qw(deleted pastday world start);
+my $total = 0;
+$total += $_->[1] for @left;
+my $before = $total;
+if (defined $budget && $total > $budget) {
+    for my $f (sort { $a->[2] <=> $b->[2] } grep { defined $_->[3] } @left) {
+        last if $total <= $budget;
+        my ($path, $size, undef, $why) = @$f;
+        if ($dry || unlink $path) { $u{deleted}++; $ub{deleted} += $size; $u{$why}++; $ub{$why} += $size; $total -= $size } else { $u{failed}++ }
+    }
+}
+
 # --- the worlds' saved console logs ----------------------------------------
-my $worlds = $ENV{WRATHBENCH_WORLDS_DIR} // '';
 my %w  = map { $_ => 0 } qw(deleted kept failed);
 my %wb = map { $_ => 0 } qw(deleted kept);
 if ($worlds ne '') {
@@ -202,7 +332,22 @@ printf "  kept:      %5d files, %s  (written within the window)\n", $n{kept}, $g
 printf "  empty:     %5d files              (already emptied, awaiting a server restart)\n", $n{empty};
 printf "  held:      %5d files, %s  (open in the server process beside this run; never touched)\n", $n{held}, $gb->($b{held}) if $held_checked;
 printf "  failed:    %5d files              (the operation was refused; see the job's exit status)\n", $n{failed} if $n{failed};
+if (defined $budget) {
+    my $by = $worlds_on
+        ? sprintf('%d past day, %d of ended worlds', $u{pastday}, $u{world})
+        : sprintf('%d past day, %d last written before the server started', $u{pastday}, $u{start});
+    printf "  budget:    %5d files, %s  (%s in the directory after the age pass, budget %s; deleted oldest first among files proven closed: %s)\n", $u{deleted}, $gb->($ub{deleted}), $gb->($before), $gb->($budget), $by;
+    printf "  over:      %s past the budget still  (the rest is open, or not proven closed%s)\n", $gb->($total - $budget), $worlds_on && !$worlds_seen ? ': worlds per eval are not visible here' : '' if $total > $budget;
+    printf "  failed:    %5d files              (a budget unlink was refused; see the job's exit status)\n", $u{failed} if $u{failed};
+}
+if ($worlds_seen) {
+    printf "  sessions:  %d of an ended world placed, from %d ended world(s); %d of %d live world(s), never deleted by the server-start rule%s\n",
+        scalar(keys %ended_at), $wm{ended}, scalar(keys %live_fp), $wm{live}, $wm{unread} ? "; $wm{unread} world record(s) unreadable" : '';
+}
+elsif ($worlds_on) {
+    print "  sessions:  worlds per eval are on but not visible here: an ended world's files are not placed\n";
+}
 printf "  worlds:    %5d server logs deleted, %s; %d kept, %s  (a world's console log saved at its teardown, quiet for the window)\n", $w{deleted}, $gb->($wb{deleted}), $w{kept}, $gb->($wb{kept}) if $worlds ne '';
 printf "  failed:    %5d server logs        (the unlink was refused; see the job's exit status)\n", $w{failed} if $w{failed};
 print "  dry run: nothing was changed\n" if $dry;
-exit($n{failed} || $w{failed} ? 1 : 0);
+exit($n{failed} || $u{failed} || $w{failed} ? 1 : 0);

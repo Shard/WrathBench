@@ -1,13 +1,16 @@
 {{- /*
-Server log retention: a daily CronJob that prunes the module's per-session
+Server log retention: an hourly CronJob that prunes the module's per-session
 audit log (one `logs/wrathbench/<fingerprint>.<YYYY-MM-DD>.jsonl` per UTC day on
-the data PVC) by age.
+the data PVC) by age, and holds it under a byte budget (`maxGB`).
 
 The audit log is an operational record kept for a window, not evidence kept
 for good (wrath-mcp/docs/CONTRACTS.md "Audit"); the per-run record of what went on the
 wire is the trajectory's `actions` record. A live freeplay stream writes about
 0.6 GB a day here and nothing else bounded it, so the directory had reached
-half the volume.
+half the volume; a raid of ten characters writes about 6 GB in three hours,
+all of it today's, and a volume it filled killed the runs writing beside it.
+Hourly, so a raid's files go within the hour of its world's end, not the
+next night.
 
 A separate Job, not a sidecar or a change to the worldserver's own template,
 so that turning the window up or down never restarts the world. It runs from
@@ -21,7 +24,10 @@ With `networkPolicy` on, the pod may reach DNS and the module's port and
 nothing else (templates/networkpolicy.yaml).
 
 With `worlds` on, the same pass prunes each world's console log, saved at
-its teardown under the `worlds` subPath, by the same window.
+its teardown under the `worlds` subPath, by the same window, and reads the
+world records and the runs' session records (`runs`, read-only: each
+`session.json`, never `meta.json`) to place an ended world's audit files,
+which the budget may delete whatever their age.
 
 `worldserver.logRetention.days: 0` (or empty), or the game off, renders nothing.
 */ -}}
@@ -46,14 +52,14 @@ metadata:
     {{- include "wrathbench.labels" . | nindent 4 }}
     app.kubernetes.io/component: log-retention
 spec:
-  schedule: {{ $r.schedule | default "30 2 * * *" | quote }}
+  schedule: {{ $r.schedule | default "17 * * * *" | quote }}
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
-      # A pass that fails waits for tomorrow's; retrying it sooner would only
-      # repeat the same refusal against the same files.
+      # A pass that fails waits for the next hour's; retrying it sooner would
+      # only repeat the same refusal against the same files.
       backoffLimit: 0
       template:
         metadata:
@@ -83,10 +89,16 @@ spec:
                   value: /azerothcore/env/dist/logs/wrathbench
                 - name: WRATHBENCH_LOG_RETENTION_DAYS
                   value: {{ $r.days | quote }}
+                - name: WRATHBENCH_AUDIT_MAX_GB
+                  value: {{ $r.maxGB | default 0 | quote }}
                 {{- if include "wrathbench.on.worlds" $ }}
-                # The worlds' console logs, saved at each world's teardown.
+                # The worlds' console logs, saved at each world's teardown,
+                # and their records, which with the runs' session records
+                # place an ended world's audit files.
                 - name: WRATHBENCH_WORLDS_DIR
                   value: /azerothcore/env/dist/worlds
+                - name: WRATHBENCH_RUNS_DIR
+                  value: /azerothcore/env/dist/runs
                 {{- end }}
                 - name: WRATHBENCH_MODULE_HOST
                   value: "worldserver:8086"
@@ -104,6 +116,10 @@ spec:
                 - name: data
                   mountPath: /azerothcore/env/dist/worlds
                   subPath: worlds
+                - name: data
+                  mountPath: /azerothcore/env/dist/runs
+                  subPath: runs
+                  readOnly: true
                 {{- end }}
                 - name: script
                   mountPath: /opt/wrathbench
