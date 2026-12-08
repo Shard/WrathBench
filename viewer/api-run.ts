@@ -25,6 +25,7 @@ import {
   projectTraceIndex,
   projectTraceSegment,
   projectNearby,
+  PUBLISH_FIGHT,
 } from "./public-projection";
 import { NEARBY_SPAN_MS } from "@wrathbench/inspector/codec/nearby";
 import { scrubPathsText } from "./scrub-paths";
@@ -464,8 +465,17 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
       await scan(runId, tail);
       const settled = isSettled(run);
       const core = await trackCoreOf(runId, settled);
-      // The character's part in the boss fights, off its own record; a fan-out run's is each character's.
-      const fight = isFanoutRun(runsDir, runId) ? null : await fightTrackOf(`${runsDir}\0${runId}`, runSession(runsDir, runId), settled);
+      /*
+       * The character's part in the boss fights, off its own record; a fan-out
+       * run's is each character's. Not read for a public body while the field
+       * is withheld (`PUBLISH_FIGHT`): `projectTrack` drops it whole, and the
+       * read walks the run's whole trace, which on a long 0.5 freeplay run is
+       * millions of rows for a fight that is not published.
+       */
+      const fight =
+        isFanoutRun(runsDir, runId) || (publicMode && !PUBLISH_FIGHT)
+          ? null
+          : await fightTrackOf(`${runsDir}\0${runId}`, runSession(runsDir, runId), settled);
       const body: TrackResponse = {
         runId,
         characterName: run.character,

@@ -172,7 +172,13 @@ export function trackFrom(
   let at = 0;
   let pending: string | null = null;
   let published: string | null = null;
-  const readings: { point: number; items: ItemSample[] }[] = [];
+  /*
+   * Each reading's rows are parsed when the encoder reaches them, and not
+   * kept: `encodeInventory` reads them once, in order, and holds only the
+   * slots of the one before. Parsed up front, every reading of a long
+   * freeplay character (tens of thousands) was held parsed at once.
+   */
+  const readings: { point: number; readonly items: ItemSample[] }[] = [];
   /*
    * The quest count is the whole run's at each point, summed across the
    * restarts the recorded one starts again at (`questTally`): so the end of a
@@ -186,7 +192,13 @@ export function trackFrom(
     if (s.map === null || s.x === null || s.y === null) continue;
     if (pending !== null && pending !== published) {
       published = pending;
-      readings.push({ point: out.length, items: itemSamplesOf(pending) ?? [] });
+      const text = pending;
+      readings.push({
+        point: out.length,
+        get items(): ItemSample[] {
+          return itemSamplesOf(text) ?? [];
+        },
+      });
     }
     out.push({
       ts: s.ts,
