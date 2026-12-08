@@ -440,6 +440,9 @@ const KEPT_WHOLE: ReadonlySet<string> = new Set(["request", "response", "claude_
 
 const SKELETON = Symbol("entry skeleton");
 
+/** How much of a trajectory's start a tail keeps to tell the file it read from one rewritten in place. */
+const HEAD_BYTES = 4096;
+
 /** An entry as the index keeps it once old: where it is and what kind, and none of its body. */
 function skeletonOf(e: EntrySummary): EntrySummary {
   const s: EntrySummary = { i: e.i, t: e.t, ts: e.ts, start: e.start, end: e.end };
@@ -474,6 +477,10 @@ export class TrajectoryTail {
   readonly entries: EntrySummary[] = [];
   /** Entries below this index have been made skeletons where they may be (`compact`). */
   private compacted = 0;
+  /** The file read, as its device and inode: another file at the path is re-read whole. */
+  private file: string | null = null;
+  /** The file's first bytes as read (`stillReads`). */
+  private head: Uint8Array = new Uint8Array(0);
   private readonly retain: number;
   /**
    * Achievement and flight milestones seen so far, accumulated as
@@ -655,54 +662,21 @@ export class TrajectoryTail {
 
   private async read(added: EntrySummary[] | null): Promise<void> {
     let size: number;
+    let file: string | null = null;
     try {
-      size = statSync(this.path).size;
+      const st = statSync(this.path);
+      size = st.size;
+      file = `${st.dev}:${st.ino}`;
     } catch {
       // A bare session (`runner/src/session-store.ts`) has no trajectory at all: its feed is its record's alone.
       if (!isBareSessionDir(dirname(this.path))) return;
       size = 0;
     }
-    if (size < this.size) {
-      this.entries.length = 0;
-      this.compacted = 0;
-      this.consumed = 0;
-      this.pending = new Uint8Array(0);
-      // The accumulators are part of the index: a truncated or rotated file is
-      // re-read whole, and keeping them would double-count everything in it.
-      this.achievementMarks.length = 0;
-      this.taxiMarks.length = 0;
-      this.levelUpMarks.length = 0;
-      this.deathMarks.length = 0;
-      this.spellMarks.length = 0;
-      this.talentMarks.length = 0;
-      this.tradeMarks.length = 0;
-      this.travelMarks.length = 0;
-      this.instanceMarks.length = 0;
-      this.killMarks.length = 0;
-      this.groupMarks.length = 0;
-      this.zoneNameOf.clear();
-      this.areaNameOf.clear();
-      this.reflectMarks.length = 0;
-      this.systemTextAt.clear();
-      this.codexUsage.reset();
-      this.thinkingSince = 0;
-      this.lastTsSeen = null;
-      this.spanEntries.length = 0;
-      this.sawClaudeSystem = false;
-      this.claudeCost = new ClaudeCostTally();
-      this.responseCostUsd = null;
-      this.costed = 0;
-      this.uncosted = 0;
-      this.segmentMarkList.length = 0;
-      this.spanMemo = null;
-      this.turns = new TurnIndex();
-      this.follower = null;
-      this.pendingRecord.length = 0;
-      this.recordLocs.clear();
-      this.storeCalls = { held: new Map(), count: 0 };
-      this.storeCallLocs.clear();
-      this.gen++;
-    }
+    // A file that shrank, was replaced by another (a new inode), or was
+    // rewritten in place under what was read is re-read whole: the byte ranges
+    // the index holds, which `window` and `raw` read back, name nothing in it.
+    if (size < this.size || (file !== null && this.file !== null && file !== this.file) || !this.stillReads()) this.reset();
+    this.file = file;
     // A v1 run's game side is its session record's, merged in by time (`record-feed.ts`).
     if (!this.v1 && isV1RunDir(dirname(this.path))) this.v1 = true;
     if (this.v1 && this.follower === null) this.follower = new RecordFollower(sessionDirOfRun(dirname(this.path)));
@@ -710,7 +684,79 @@ export class TrajectoryTail {
     if (!this.store && isBareSessionDir(dirname(this.path))) this.store = true;
     this.followRecord();
     if (size === this.size && this.pendingRecord.length === 0) return;
+    await this.readFrom(size, added);
+  }
 
+  /**
+   * Whether the file still holds what was read of it: its first bytes as read
+   * (`HEAD_BYTES`), and a newline where the last line read ended. A cheap
+   * check, a small read a scan, that catches a file rewritten in place, which
+   * keeps its inode; one rewritten past its head with every line the same
+   * length would pass it, and nothing writes a trajectory that way.
+   */
+  private stillReads(): boolean {
+    if (this.consumed === 0) return true;
+    let fd: number;
+    try {
+      fd = openSync(this.path, "r");
+    } catch {
+      return true;
+    }
+    try {
+      const head = new Uint8Array(this.head.length);
+      if (readSync(fd, head, 0, head.length, 0) !== head.length || !head.every((b, k) => b === this.head[k])) return false;
+      const last = new Uint8Array(1);
+      return readSync(fd, last, 0, 1, this.consumed - 1) === 1 && last[0] === 0x0a;
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  /** Forget everything read: the index and every accumulator, for a file that is no longer the one read. */
+  private reset(): void {
+    this.entries.length = 0;
+    this.compacted = 0;
+    this.consumed = 0;
+    this.pending = new Uint8Array(0);
+    // The accumulators are part of the index: a truncated or rotated file is
+    // re-read whole, and keeping them would double-count everything in it.
+    this.achievementMarks.length = 0;
+    this.taxiMarks.length = 0;
+    this.levelUpMarks.length = 0;
+    this.deathMarks.length = 0;
+    this.spellMarks.length = 0;
+    this.talentMarks.length = 0;
+    this.tradeMarks.length = 0;
+    this.travelMarks.length = 0;
+    this.instanceMarks.length = 0;
+    this.killMarks.length = 0;
+    this.groupMarks.length = 0;
+    this.zoneNameOf.clear();
+    this.areaNameOf.clear();
+    this.reflectMarks.length = 0;
+    this.systemTextAt.clear();
+    this.codexUsage.reset();
+    this.thinkingSince = 0;
+    this.lastTsSeen = null;
+    this.spanEntries.length = 0;
+    this.sawClaudeSystem = false;
+    this.claudeCost = new ClaudeCostTally();
+    this.responseCostUsd = null;
+    this.costed = 0;
+    this.uncosted = 0;
+    this.segmentMarkList.length = 0;
+    this.spanMemo = null;
+    this.turns = new TurnIndex();
+    this.follower = null;
+    this.pendingRecord.length = 0;
+    this.recordLocs.clear();
+    this.storeCalls = { held: new Map(), count: 0 };
+    this.storeCallLocs.clear();
+    this.head = new Uint8Array(0);
+    this.gen++;
+  }
+
+  private async readFrom(size: number, added: EntrySummary[] | null): Promise<void> {
     // A window at a time; see `SCAN_CHUNK_BYTES`. Byte offsets are the file's
     // throughout, because `this.consumed` is where the previous window stopped.
     while (this.size < size) {
@@ -745,6 +791,11 @@ export class TrajectoryTail {
       }
       this.consumed = offset;
       this.pending = rest.length === 0 ? new Uint8Array(0) : new Uint8Array(rest);
+      // The file's first bytes as read, for `stillReads`: only whole lines' bytes, up to `HEAD_BYTES`.
+      if (this.head.length < HEAD_BYTES && this.consumed > this.head.length) {
+        const upto = Math.min(HEAD_BYTES, this.consumed);
+        this.head = new Uint8Array(await Bun.file(this.path).slice(0, upto).arrayBuffer());
+      }
       this.compact();
     }
     // Whatever of the record is newer than every trajectory line read.
