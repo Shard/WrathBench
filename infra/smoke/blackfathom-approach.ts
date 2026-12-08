@@ -32,20 +32,29 @@
  *      and up to its ledge (4155, 894, -1.5);
  *   2. the party's own failed move from the ledge to the portal's ground
  *      (4249, 748, -24), as one move;
- *   3. back the way a player goes: from the ledge into the south-west side,
- *      across the same way as out, and to the portal's ground, which lies
- *      inside the entrance's areatrigger (257, radius 12 round
- *      (4252.4, 757.0)), so a walk there that arrives takes the character
- *      into map 48 (`transferred`).
+ *   3. when that did not transfer, the same move as one move from the
+ *      pool's south-west (coast) side, where a released party reached;
+ *   4. when that did not either, back by hand the way a player goes: across
+ *      the same way as out, and to the portal's ground, which lies inside
+ *      the entrance's areatrigger (257, radius 12 round (4252.4, 757.0)), so
+ *      a walk there that arrives takes the character into map 48
+ *      (`transferred`).
  * Every move's line names its status, where it ended, any reachedPos, swim,
  * meshZ and dz, and its hint. A move that does not arrive is a FINDING line,
  * not a failure: the probe asserts nothing about the answers, and the last
- * line says whether the return reached map 48. It exits 1 only when it could
- * not ask (no login, no answer). The module's own reading of each move:
+ * line says how the return reached map 48: by the party's own move from the
+ * ledge, by one move from the pool's coast side, only by hand, or not at all.
+ * wrath-mcp now crosses water to ground the mesh does not link to the
+ * start's (PROTOCOL.md, move_to "Under the surface", the crossing to an
+ * island): after that release the first should answer `transferred`, and
+ * anything else is the FINDING to read. It exits 1 only when it could not
+ * ask (no login, no answer). The module's own reading of each move:
  *
  *   bun wb inspect audit --smoke blackfathom-approach --op move_swim,move_path --since 1h
  *
- * whose `move_swim` lines say whether the server read the start and the point
+ * whose `move_swim` lines with leg `bridge` say which crossing a one-move
+ * return took (`near`, `far`, `underZ`) or why none was (`reason`), and the
+ * other `move_swim` lines say whether the server read the start and the point
  * as water a body swims in (`startSwims`, `targetSwims`) and under the surface
  * (`startBelow`, `targetBelow`), and which leg was swum (`direct`, `across`,
  * with `underZ` when it went under), and its `move_path` lines the route
@@ -144,6 +153,8 @@ async function main(): Promise<number> {
   log(`health ok: build=${health.build ?? "?"}; ${character} on ${account}`);
   const findings: string[] = [];
   let returned = false;
+  /** How the return reached map 48: the party's own move from the ledge, one move from the pool, or by hand. */
+  let how = "";
   let c: WrathClient | undefined;
   try {
     await ensureFixtureCharacter(ctx);
@@ -209,16 +220,28 @@ async function main(): Promise<number> {
     } else {
       await go("ashore-coast", COAST_ROOM);
       await go("to-ledge", COAST_LEDGE);
+      const inInstance = (r: MoveResult): boolean =>
+        r.status === "transferred" || client.state.self.position?.value.map === INSTANCE_MAP;
       // 2. The party's own failed move, as one move.
       const direct = await go("ledge-to-portal", PORTAL_GROUND);
-      if (direct.status === "transferred") returned = true;
-      else {
-        // 3. Back the way a player goes.
+      if (inInstance(direct)) {
+        returned = true;
+        how = "by the party's own move from the ledge";
+      } else {
+        // 3. The same, as one move from the pool's coast side.
         await go("ledge-to-sw", SOUTH_WEST);
-        const backNorthEast = await cross("back", NORTH_EAST_DEEP);
-        if (backNorthEast) {
-          const portal = await go("ne-to-portal", PORTAL_GROUND);
-          returned = portal.status === "transferred" || client.state.self.position?.value.map === INSTANCE_MAP;
+        const fromPool = await go("pool-to-portal", PORTAL_GROUND);
+        if (inInstance(fromPool)) {
+          returned = true;
+          how = "by one move from the pool's coast side";
+        } else {
+          // 4. Back by hand, the way a player goes.
+          const backNorthEast = await cross("back", NORTH_EAST_DEEP);
+          if (backNorthEast) {
+            const portal = await go("ne-to-portal", PORTAL_GROUND);
+            returned = inInstance(portal);
+            if (returned) how = "only by hand, across the pool and on to the portal";
+          }
         }
       }
     }
@@ -233,7 +256,7 @@ async function main(): Promise<number> {
     await deleteFixtureCharacters(ctx, [character]);
   }
   log(
-    `DONE: ${SMOKE}: ${returned ? `the return from the coast reached map ${INSTANCE_MAP}` : `the return from the coast did not reach map ${INSTANCE_MAP}`}; ` +
+    `DONE: ${SMOKE}: ${returned ? `the return from the coast reached map ${INSTANCE_MAP} ${how}` : `the return from the coast did not reach map ${INSTANCE_MAP}`}; ` +
       `${findings.length === 0 ? "every move arrived" : `${findings.length} move(s) did not arrive: ${findings.join(", ")}`} ` +
       `(the module's reading: bun wb inspect audit --smoke ${SMOKE} --op move_swim,move_path --since 1h)`,
   );
