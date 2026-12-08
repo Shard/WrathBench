@@ -1243,7 +1243,7 @@ characters of the token's SHA-256). The audit log is what grows, about 0.6 GB
 a day per live freeplay stream, and it is kept for a window
 (wrath-mcp/docs/CONTRACTS.md "Audit"): `worldserver.logRetention.days` in the
 chart's values, default 3, `0` to disable. The `wrathbench-log-retention`
-CronJob prunes it once a day (`schedule`) by age, so changing the window
+CronJob prunes it every hour (`schedule`) by age, so changing the window
 never rolls the worldserver.
 
 The pass never touches a file the server will still write to. A past day's
@@ -1254,6 +1254,34 @@ than the process is emptied in place and deleted after the next restart. With
 the module unreachable only past days are deleted. It logs counts and bytes,
 never a name. A live stream therefore holds at most about `days + 1` days of
 audit.
+
+Age alone does not bound the directory. A raid of ten characters writes about
+0.6 GB per character every three hours, all of it today's, so one long raid is
+6 to 12 GB the age rules cannot touch, and a data volume that fills kills
+every run appending to it: the trajectory write fails, the verdict write
+fails after it, and the run is left with no verdict. So the directory also
+has a byte budget, `worldserver.logRetention.maxGB` (default 30, `0` for
+none). Over it, the pass deletes the oldest files it can prove closed until it
+is under: a past day's file, whatever the window, and, with worlds per eval,
+an ended world's. A world is marked ended only once its pod is gone and its
+schema dropped; its record names its runs, each run's session record names
+its session's fingerprint and its world, and a file of that fingerprint last
+written by the world's end has no writer left. Without worlds per eval, a
+file last written before the server started is closed too; with them that
+rule is off, because a world's pod has a start of its own. A raid's files
+therefore go within the hour of its world's end. The budget line says how
+much it deleted and what is still over (open, or not proven closed). The dry
+run cannot see the worlds, so its count leaves ended worlds out.
+
+**When `fleet status` leads with `!! launches HELD: the data volume has …
+free`**, the supervisor has found under 5 GiB free on the data volume and
+starts nothing new, fresh or resumed. Live runs go on: a running scored job
+drains to its episode boundary, as a credential budget drains one, and a
+freeplay job is left alone. Launches start again on the first tick above it. Find what is filling it (`du -sh` of
+`logs/wrathbench`, `runs`, `worlds` in a pod that mounts them), run the pass
+now (`bun wb server log-retention --apply`), and if the audit is not the
+cause, free space by hand. A run that died of a full volume reads ownerless
+or lapsed; see "Lapsed runs".
 
 ```
 bun wb server log-retention            # dry run inside the worldserver container: counts, bytes, and

@@ -363,15 +363,22 @@ worldserver:
   # window — the smokes read it, a stuck session is diagnosed from it — and
   # not the long-lived record of a run, which is the trajectory's own `actions`
   # record (wrath-mcp/docs/CONTRACTS.md "Audit"). A live freeplay stream writes about
-  # 0.6 GB a day here, so unbounded it was half the volume. Pruned once a day
+  # 0.6 GB a day here, so unbounded it was half the volume. Pruned every hour
   # by templates/log-retention.yaml, by age, and never a file the server will
   # still write to (files/log-retention.pl says how). 0 or empty disables it
   # and renders no CronJob. A live session rolls to a new file at midnight
   # UTC, so a stream that lives for weeks holds about `days + 1` days of
   # audit at any time, never its whole log.
+  #
+  # `maxGB` bounds the directory as well: a raid of ten characters writes
+  # about 6 GB in three hours, all of it today's, which age never reaches.
+  # Over it, the pass deletes the oldest files it can prove closed (a past
+  # day's, or an ended world's) until it is under; 0 or empty sets no budget.
+  # 30 of the volume's 100Gi leaves the runs, worlds and config their room.
   logRetention:
     days: 3
-    schedule: "30 2 * * *"
+    maxGB: 30
+    schedule: "17 * * * *"
     resources:
       requests:
         cpu: 50m

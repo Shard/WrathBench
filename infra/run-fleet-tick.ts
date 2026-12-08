@@ -53,6 +53,8 @@ export interface TickIO {
   now: () => number;
   scoredWait: string | null;
   pauseSwitch: () => unknown;
+  /** The bytes free on the data volume (`volumeFreeBytes`); undefined, or absent, holds nothing. */
+  dataFreeBytes?: () => number | undefined;
   maxRunPods: () => number | undefined;
   worldsSetting: (mode: string) => WorldsSetting | undefined;
   readFacts: () => { facts: RunFact[]; unstamped: UnstampedRun[] };
@@ -102,6 +104,7 @@ export function tickSnapshot(mem: TickMemory, io: TickIO, read: FleetConfig): Ti
     now,
     scoredWait: io.scoredWait,
     paused: io.pauseSwitch() !== undefined,
+    ...((free) => (free !== undefined ? { dataFreeBytes: free } : {}))(io.dataFreeBytes?.()),
     facts: onDisk.facts,
     unstamped: onDisk.unstamped,
     modelsSidecar: io.readModelsSidecar(),

@@ -838,8 +838,9 @@ A scored level episode starts a freshly created level-1 character of the race an
   `logs/wrathbench` on the same volume, written by the worldserver, which
   rolls a live session's file at midnight UTC. An operational record kept for
   a window (the chart's
-  `worldserver.logRetention`, default three days; docs/RUNBOOK.md "Server log
-  retention"), not part of the evidence record below.
+  `worldserver.logRetention`, default three days and a 30 GB budget;
+  docs/RUNBOOK.md "Server log retention"), not part of the evidence record
+  below.
 - Not persisted: the units around a live character, for the live map. They
   are the session record's fourth stream, `session/nearby/`, a ring and not a
   record: about 15 minutes, unlinked as it ages, removed when the session

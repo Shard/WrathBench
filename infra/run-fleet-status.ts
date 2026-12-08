@@ -41,6 +41,7 @@ import {
   type TickHold,
   type TickPlan,
   type TickSnapshot,
+  diskHoldOf,
   isExtraJob,
   type Occupant,
   owedCopies,
@@ -67,7 +68,7 @@ import {
 } from "./run-fleet-plan";
 import { fmtAge } from "./inspect-run";
 import { SCORED_EPISODES_WAIT } from "../runner/src/config";
-import { CONTAINER, type FleetState, foreignRosters, jobArgv, rosterResumes, jobCoolingOf, jobDefers, jobJsonlPath, jobLogPath, jobsByAccount, lastLaunchedRunId, liveJobsFromState, loadConfigForRead, runHasImageRecord, pidAlive, readPauseSidecar, readReportRuns, type ReportRuns, resolveStatePath, runProgress, liveRunStuck, RUNS_DIR, smokePath, STATE_PATH, type StateJob, unarchived, volumeUsage, credentialIdsOf } from "./run-fleet-state";
+import { CONTAINER, type FleetState, foreignRosters, jobArgv, rosterResumes, jobCoolingOf, jobDefers, jobJsonlPath, jobLogPath, jobsByAccount, lastLaunchedRunId, liveJobsFromState, loadConfigForRead, runHasImageRecord, pidAlive, readPauseSidecar, readReportRuns, type ReportRuns, resolveStatePath, runProgress, liveRunStuck, RUNS_DIR, smokePath, STATE_PATH, type StateJob, unarchived, volumeFreeBytes, volumeUsage, credentialIdsOf } from "./run-fleet-state";
 import { readMeta } from "../runner/src/trajectory";
 import { maskCredentialShapes } from "../runner/src/secret-scan";
 import { accountHeldBy, accountHolders } from "./run-roster";
@@ -847,6 +848,17 @@ function formatPauseBanner(onDisk: FleetPause | undefined, inEffect: FleetPause 
   ];
 }
 
+/**
+ * The banner `--status` and `--dry-run` lead with while the data volume is
+ * under its free-space floor (`diskHoldOf`): the tick launches nothing new
+ * until it is not. Read off the volume now, as the tick reads it. Pure.
+ */
+export function formatDiskBanner(freeBytes: number | undefined): string[] {
+  const why = diskHoldOf(freeBytes);
+  if (why === undefined) return [];
+  return [`!! launches HELD: ${why} — nothing new launches, fresh or resumed; live runs go on (docs/RUNBOOK.md "Server log retention" says what to free)`];
+}
+
 /** fleet-state.json as a reader finds it: undefined when absent, or caught mid-write (the supervisor writes it in place). */
 function readStateFile(): FleetState | undefined {
   if (!existsSync(STATE_PATH)) return undefined;
@@ -1016,6 +1028,7 @@ export function printStatus(groups: Groups = groupsFromEnv(process.env)): void {
   // is only as fresh as the last tick, and an operator who has just flipped the
   // switch is asking this very question.
   for (const line of formatPauseBanner(readPauseSidecar(), state?.pausedSwitch)) console.log(line);
+  for (const line of formatDiskBanner(volumeFreeBytes(RUNS_DIR))) console.log(line);
   for (const line of formatGroupsBanner(groups)) console.log(line);
   const loaded = loadConfigForRead();
   const { error: configError, empty } = loaded;
@@ -1479,6 +1492,7 @@ export function readerSnapshot(o: {
     now,
     scoredWait: SCORED_EPISODES_WAIT,
     paused: readPauseSidecar() !== undefined,
+    ...((free) => (free !== undefined ? { dataFreeBytes: free } : {}))(volumeFreeBytes(RUNS_DIR)),
     facts: o.runs.facts,
     unstamped: o.runs.unstamped,
     modelsSidecar: readModelsSidecar(RUNS_DIR),
@@ -1700,6 +1714,9 @@ export function printDryRun(
   const pause = formatPauseBanner(readPauseSidecar(), state?.pausedSwitch);
   for (const line of pause) console.log(line);
   if (pause.length > 0) console.log("   the plan below is what launches once the switch is cleared");
+  const runs = facts ?? readReportRuns(now);
+  const snap = readerSnapshot({ config, state, jobs, runs, now, stamp: stampToday, evals: groups.evals });
+  for (const line of formatDiskBanner(snap.dataFreeBytes)) console.log(line);
   for (const line of formatGate(undefined, config.preflight)) console.log(line);
   if (config.preflight.enabled) {
     for (const s of config.preflight.smokes) console.log(`  would run: bun ${smokePath(s.script)} (account ${s.account})`);
@@ -1707,9 +1724,7 @@ export function printDryRun(
   } else {
     console.log("  gate open: jobs spawn without smoking the server first");
   }
-  // The tick's own snapshot and the tick's own plan (`planTick`).
-  const runs = facts ?? readReportRuns(now);
-  const snap = readerSnapshot({ config, state, jobs, runs, now, stamp: stampToday, evals: groups.evals });
+  // The tick's own plan (`planTick`) over the tick's own snapshot, read above.
   const plan = plannedHere(() => snap);
   if (plan === undefined) return;
   const inFlight = inFlightRuns({

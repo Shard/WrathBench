@@ -13,7 +13,10 @@
 # session idle since before midnight still holds is harmless (its next record
 # rolls the file); an undated one would be the rules' proof failing, and the
 # count of those should always read zero. The window defaults to the deployed
-# CronJob's (`worldserver.logRetention.days`), or 3 where none is deployed yet.
+# CronJob's (`worldserver.logRetention.days`), or 3 where none is deployed yet,
+# and the byte budget is the deployed one's (`maxGB`, or 30). With worlds per
+# eval on, the container cannot see the world records or the runs, so the dry
+# run's budget line leaves an ended world's files out; the CronJob counts them.
 # Nothing here names a file: the directory holds files named by session token
 # from before stack 0.2.0.
 set -Eeuo pipefail
@@ -28,7 +31,7 @@ while [[ $# -gt 0 ]]; do
     --days) DAYS="${2:-}"; shift 2 ;;
     --namespace|-n) NAMESPACE="${2:-}"; shift 2 ;;
     --release) RELEASE="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "log-retention: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -57,7 +60,15 @@ if [[ -z "${DAYS}" ]]; then
     echo "log-retention: no ${CRONJOB} deployed; dry run with the chart default of ${DAYS} days" >&2
   fi
 fi
+cronjob_env() {
+  kubectl -n "${NAMESPACE}" get "${CRONJOB}" -o "jsonpath={.spec.jobTemplate.spec.template.spec.containers[0].env[?(@.name==\"$1\")].value}" 2>/dev/null || true
+}
+MAX_GB="$(cronjob_env WRATHBENCH_AUDIT_MAX_GB)"
+MAX_GB="${MAX_GB:-30}"
+WORLDS_ON=""
+if [[ -n "$(cronjob_env WRATHBENCH_WORLDS_DIR)" ]]; then WORLDS_ON=1; fi
 # The worldserver's own env carries the port secret, which the script reads
 # as AC_WRATH_BENCH_SECRET; it never leaves the container.
 exec kubectl -n "${NAMESPACE}" exec -i "deployment/${RELEASE}-worldserver" -c worldserver -- \
-  env DRY_RUN=1 "WRATHBENCH_LOG_RETENTION_DAYS=${DAYS}" WRATHBENCH_MODULE_HOST=127.0.0.1:8086 perl - < "${SCRIPT}"
+  env DRY_RUN=1 "WRATHBENCH_LOG_RETENTION_DAYS=${DAYS}" "WRATHBENCH_AUDIT_MAX_GB=${MAX_GB}" "WRATHBENCH_WORLDS_ON=${WORLDS_ON}" \
+  WRATHBENCH_MODULE_HOST=127.0.0.1:8086 perl - < "${SCRIPT}"

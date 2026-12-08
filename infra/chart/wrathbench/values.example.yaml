@@ -126,10 +126,12 @@ worldserver:
   startupProbe:
     periodSeconds: 10
     failureThreshold: 90
-  # Days the module's audit log is kept; 0 renders no CronJob.
+  # Days the module's audit log is kept; 0 renders no CronJob. `maxGB` is its
+  # byte budget (0: none).
   logRetention:
     days: 3
-    schedule: "30 2 * * *"
+    maxGB: 30
+    schedule: "17 * * * *"
     resources:
       requests:
         cpu: 50m

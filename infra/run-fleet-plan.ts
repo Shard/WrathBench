@@ -3178,6 +3178,25 @@ export interface TickSnapshot {
    * resume whose campaign file could not be written waits.
    */
   failed?: { ends?: ReadonlySet<string>; campaignFiles?: ReadonlySet<string> };
+  /** The bytes free on the data volume (`volumeFreeBytes` of the runs dir); absent when it could not be read, which holds nothing. */
+  dataFreeBytes?: number;
+}
+
+/**
+ * The data volume's free-space floor: under it the tick launches nothing new,
+ * fresh or resumed, and live runs go on. A run that cannot append to its
+ * trajectory dies without a verdict, and a volume that fills takes every run
+ * writing to it, so a launch that would add a writer waits for the space.
+ * Fixed rather than a policy key: it is a floor, not a tuning knob.
+ */
+export const DATA_FREE_FLOOR_BYTES = 5 * 1024 ** 3;
+
+const gib = (bytes: number): string => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+
+/** Why the tick launches nothing new for the data volume's free space, or undefined when it is above the floor or unknown. Pure. */
+export function diskHoldOf(freeBytes: number | undefined, floor: number = DATA_FREE_FLOOR_BYTES): string | undefined {
+  if (freeBytes === undefined || freeBytes >= floor) return undefined;
+  return `the data volume has ${gib(freeBytes)} free, under the ${gib(floor)} floor`;
 }
 
 /** One thing the tick says, or one write it makes, in the order the tick makes them. */
@@ -3206,8 +3225,8 @@ export interface TickHold {
   refs: readonly string[];
   episode: EpisodeId | null;
   why: string;
-  /** Which planner held it. */
-  by: "pinned" | "queue" | "policy" | "resume" | "character" | "credential";
+  /** Which planner held it; `disk` is the data volume's free-space floor (`diskHoldOf`). */
+  by: "pinned" | "queue" | "policy" | "resume" | "character" | "credential" | "disk";
 }
 
 /** Everything one tick decides. */
@@ -3235,6 +3254,8 @@ export interface TickPlan {
   dropped: CharacterDrop[];
   /** Every launch held back this tick, with why. */
   holds: TickHold[];
+  /** Why nothing new launches this tick for the data volume's free space (`diskHoldOf`); absent when it does not apply. */
+  diskHold?: string;
   /** Live jobs this tick drains, and why. */
   drainReasons: Map<string, string>;
   /** Runs nothing came back for: ended this tick. */
@@ -3868,6 +3889,30 @@ export function planTick(snap: TickSnapshot): TickPlan {
     holds.push({ name: s.name, refs: job?.refs ?? [], episode: job?.episode ?? null, why, by: job?.source ?? "queue" });
     steps.push({ kind: "say", key: `ended:${s.name}:${why}`, line: `hold ${s.name}: ${why}`, record: { job: s.name, event: "nothing-to-launch", detail: why } });
   }
+  // The data volume under its free-space floor: no fresh launch or resume
+  // starts, and a running job drains to its episode boundary, as the
+  // credential gate drains one, so its live episode finishes and its next
+  // does not start. A running freeplay job is left alone: a drain would
+  // pause its live run.
+  const diskHold = diskHoldOf(snap.dataFreeBytes);
+  if (diskHold !== undefined) {
+    for (let i = 0; i < out.length; i++) {
+      const s = out[i]!;
+      if (!s.enabled) continue;
+      const live = sup.running.has(s.name);
+      if (live && s.entries.some((e) => e.episode === "freeplay")) continue;
+      out[i] = { ...s, enabled: false };
+      if (live) {
+        drainReasons.set(s.name, diskHold);
+        continue;
+      }
+      const job = pending.get(s.name) ?? [...pinnedJobs(cfg), ...campaignJobs].find((j) => j.name === s.name);
+      holds.push({ name: s.name, refs: job?.refs ?? [], episode: job?.episode ?? null, why: diskHold, by: "disk" });
+    }
+    // Said again only as the free space crosses a whole GiB, not every tick.
+    const step = Math.floor((snap.dataFreeBytes ?? 0) / 1024 ** 3);
+    steps.push({ kind: "say", key: `disk-hold:${step}`, line: `hold: ${diskHold} — nothing new launches until space is freed; live episodes finish`, record: { job: "fleet", event: "disk-hold", detail: diskHold } });
+  }
   // The credentials' budgets over every spawn, last: a running job's next
   // episode on a held credential. A running freeplay job is its driver's to
   // pause; a running scored one drains to its boundary.
@@ -3898,6 +3943,7 @@ export function planTick(snap: TickSnapshot): TickPlan {
     waiting,
     dropped,
     holds,
+    ...(diskHold !== undefined ? { diskHold } : {}),
     drainReasons,
     ends,
     repairs,
