@@ -3890,20 +3890,28 @@ export function planTick(snap: TickSnapshot): TickPlan {
     steps.push({ kind: "say", key: `ended:${s.name}:${why}`, line: `hold ${s.name}: ${why}`, record: { job: s.name, event: "nothing-to-launch", detail: why } });
   }
   // The data volume under its free-space floor: no fresh launch or resume
-  // starts. A running job is left as it is, so its live run goes on; only a
-  // spawn that would start a process is held.
+  // starts, and a running job drains to its episode boundary, as the
+  // credential gate drains one, so its live episode finishes and its next
+  // does not start. A running freeplay job is left alone: a drain would
+  // pause its live run.
   const diskHold = diskHoldOf(snap.dataFreeBytes);
   if (diskHold !== undefined) {
     for (let i = 0; i < out.length; i++) {
       const s = out[i]!;
-      if (!s.enabled || sup.running.has(s.name)) continue;
+      if (!s.enabled) continue;
+      const live = sup.running.has(s.name);
+      if (live && s.entries.some((e) => e.episode === "freeplay")) continue;
       out[i] = { ...s, enabled: false };
+      if (live) {
+        drainReasons.set(s.name, diskHold);
+        continue;
+      }
       const job = pending.get(s.name) ?? [...pinnedJobs(cfg), ...campaignJobs].find((j) => j.name === s.name);
       holds.push({ name: s.name, refs: job?.refs ?? [], episode: job?.episode ?? null, why: diskHold, by: "disk" });
     }
     // Said again only as the free space crosses a whole GiB, not every tick.
     const step = Math.floor((snap.dataFreeBytes ?? 0) / 1024 ** 3);
-    steps.push({ kind: "say", key: `disk-hold:${step}`, line: `hold: ${diskHold} — nothing new launches until space is freed; live runs go on`, record: { job: "fleet", event: "disk-hold", detail: diskHold } });
+    steps.push({ kind: "say", key: `disk-hold:${step}`, line: `hold: ${diskHold} — nothing new launches until space is freed; live episodes finish`, record: { job: "fleet", event: "disk-hold", detail: diskHold } });
   }
   // The credentials' budgets over every spawn, last: a running job's next
   // episode on a held credential. A running freeplay job is its driver's to

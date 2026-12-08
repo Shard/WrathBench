@@ -201,6 +201,25 @@ export function lastEpisodeOf(jsonl: string, since: number): LastEpisode | undef
 }
 
 /**
+ * The episode a roster launched but never recorded: on a full volume its
+ * jsonl append fails with the run's. The run its stdout log last launched
+ * (written at the launch, before the volume filled), when that run has no
+ * termination, no pause and no live owner. `read` is the run's fact
+ * (`readRunFact`), null when there is none.
+ */
+export function unrecordedEpisodeOf(stdoutLog: string, read: (runId: string) => Pick<RunFact, "terminationReason" | "pause" | "live"> | null): LastEpisode | undefined {
+  try {
+    const runId = lastLaunchedRunId(stdoutLog);
+    if (runId === undefined) return undefined;
+    const f = read(runId);
+    if (f === null || f.terminationReason !== null || f.pause !== null || f.live) return undefined;
+    return { runId, outcome: "unknown", detail: "no episode record from the roster, and the run has neither termination nor pause" };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * What the supervisor says after "roster exited N" when it reaps a job: a
  * drain is said as one only when the roster's last episode settled. One that
  * ended with no verdict (`unknown`: the runner exited and its row has neither

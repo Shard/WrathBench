@@ -1275,8 +1275,9 @@ run cannot see the worlds, so its count leaves ended worlds out.
 
 **When `fleet status` leads with `!! launches HELD: the data volume has …
 free`**, the supervisor has found under 5 GiB free on the data volume and
-starts nothing new, fresh or resumed; live runs go on, and launches start
-again on the first tick above it. Find what is filling it (`du -sh` of
+starts nothing new, fresh or resumed. Live runs go on: a running scored job
+drains to its episode boundary, as a credential budget drains one, and a
+freeplay job is left alone. Launches start again on the first tick above it. Find what is filling it (`du -sh` of
 `logs/wrathbench`, `runs`, `worlds` in a pod that mounts them), run the pass
 now (`bun wb server log-retention --apply`), and if the audit is not the
 cause, free space by hand. A run that died of a full volume reads ownerless

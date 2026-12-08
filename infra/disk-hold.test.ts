@@ -1,11 +1,12 @@
 /**
  * The data volume's free-space floor, through the supervisor's own tick
  * (`planTick`): under it no fresh launch or resume starts, each held with the
- * reason in the HELD style `fleet status` prints, while a running job is left
- * as it is (disabling it would drain it) and a volume whose free space could
- * not be read holds nothing. And the reaped roster's exit line: "(drained)"
- * only when its last episode settled; one that ended with no verdict is said
- * as what it was.
+ * reason in the HELD style `fleet status` prints, a running scored job drains
+ * to its episode boundary (its live episode finishes) while a running freeplay
+ * job is left alone (a drain would pause it), and a volume whose free space
+ * could not be read holds nothing. And the reaped roster's exit line:
+ * "(drained)" only when its last episode settled; one that ended with no
+ * verdict, recorded or not, is said as what it was.
  */
 import { describe, expect, test } from "bun:test";
 import { appendFileSync, writeFileSync } from "node:fs";
@@ -14,7 +15,7 @@ import { join } from "node:path";
 import { parseFleet, type FleetConfig } from "./run-fleet-config";
 import { DATA_FREE_FLOOR_BYTES, diskHoldOf, planTick } from "./run-fleet-plan";
 import { formatDiskBanner, formatHeld } from "./run-fleet-status";
-import { lastEpisodeOf, rosterExitNote } from "./run-fleet-state";
+import { lastEpisodeOf, rosterExitNote, unrecordedEpisodeOf } from "./run-fleet-state";
 import { snapshotOf } from "./fixtures/tick";
 import { tempDirs } from "./temp-dirs";
 
@@ -48,12 +49,27 @@ describe("the data volume's free-space floor", () => {
     expect(said[0]).toMatchObject({ key: "disk-hold:3", record: { job: "fleet", event: "disk-hold" } });
   });
 
-  test("a running job is untouched: its spawn stays enabled, so nothing drains", () => {
+  test("a running scored job drains to its episode boundary, as the credential gate drains one: its live episode finishes, its next does not start", () => {
     const snap = snapshotOf(fleet(), { now: NOW, stamp: STAMP, running: [{ name: "glm-e90", account: "RUNNER4", refs: ["glm"] }] });
+    const open = planTick(snap);
+    expect(open.drainReasons.size).toBe(0);
+    expect(open.spawns.find((s) => s.name === "glm-e90")?.enabled).toBe(true);
     const plan = planTick({ ...snap, dataFreeBytes: GIB });
-    for (const s of plan.spawns.filter((sp) => sp.name === "glm-e90")) expect(s.enabled).toBe(true);
-    expect(plan.drainReasons.size).toBe(0);
+    expect(plan.spawns.find((s) => s.name === "glm-e90")?.enabled).toBe(false);
+    expect(plan.drainReasons.get("glm-e90")).toBe("the data volume has 1.0 GiB free, under the 5.0 GiB floor");
     expect(plan.holds.filter((h) => h.by === "disk")).toEqual([]);
+  });
+
+  test("a running freeplay job is left alone: a drain would pause its live run", () => {
+    const cfg = parseFleet({ _notes: ["n"], accounts: { pool: ["RUNNER4"] }, credentials: CREDENTIALS, roster: { glm: { ...ROSTER.glm, idle: "unlimited" } }, queue: [] }, { env: {} });
+    const name = "glm-freeplay";
+    const snap = snapshotOf(cfg, { now: NOW, stamp: STAMP, running: [{ name, account: "RUNNER4", refs: ["glm"], episode: "freeplay" }] });
+    const before = planTick(snap).spawns.find((s) => s.name === name);
+    expect(before?.entries.some((e) => e.episode === "freeplay")).toBe(true);
+    expect(before?.enabled).toBe(true);
+    const plan = planTick({ ...snap, dataFreeBytes: GIB });
+    expect(plan.spawns.find((s) => s.name === name)?.enabled).toBe(true);
+    expect(plan.drainReasons.has(name)).toBe(false);
   });
 
   test("at or over the floor, or unread, it holds nothing", () => {
@@ -101,6 +117,19 @@ describe("the reaped roster's exit line", () => {
     expect(rosterExitNote(true, lastEpisodeOf(path, SPAWNED))).toBe(" (drained)");
     expect(rosterExitNote(false, lastEpisodeOf(path, SPAWNED))).toBe("");
     expect(rosterExitNote(true, undefined)).toBe(" (drained)");
+  });
+
+  test("an episode the roster could not record (its jsonl append failed with the run's) is read off the run its log last launched", () => {
+    const log = join(tempDir("wb-roster-exit-"), "fleet-job.log");
+    writeFileSync(log, "---- spawned 2026-11-18T11:00:00.000Z pid 7 bun infra/run-roster.ts\n[11:00:01] launch z-ai/glm-5.2:free as r1\n");
+    const unsettled = { terminationReason: null, pause: null, live: false };
+    const last = unrecordedEpisodeOf(log, (id) => (id === "r1" ? unsettled : null));
+    expect(last).toMatchObject({ runId: "r1", outcome: "unknown" });
+    expect(rosterExitNote(true, last)).toStartWith(" (last episode r1: unknown — no episode record from the roster");
+    // A run with its verdict, a pause, or a live owner settled, or is not over: no note of it.
+    for (const f of [{ ...unsettled, terminationReason: "episode-limit" }, { ...unsettled, live: true }]) expect(unrecordedEpisodeOf(log, () => f)).toBeUndefined();
+    expect(unrecordedEpisodeOf(log, () => null)).toBeUndefined();
+    expect(unrecordedEpisodeOf(join(tempDir("wb-roster-exit-"), "absent.log"), () => unsettled)).toBeUndefined();
   });
 
   test("a record from before this roster's spawn is not its episode, and an unreadable log is none", () => {

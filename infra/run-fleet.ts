@@ -142,6 +142,7 @@ import {
   jobLogPath,
   jobRosterPath,
   lastEpisodeOf,
+  unrecordedEpisodeOf,
   loadConfigForRead,
   PAUSE_PATH,
   type PoolView,
@@ -192,7 +193,7 @@ import { resolveStoreSecrets } from "../runner/src/store-secrets";
 import { CODEX_LOGIN_POLL_MS, CodexLogins } from "../runner/src/codex-login";
 import { GROUPS_ENV, groupsEnvValue, groupsFromEnv } from "../viewer/groups";
 import { MODELS_SIDECAR, modelStates, parseModelsSidecar, readModelsSidecar, runFactCache, schedulability, serializeModelsSidecar } from "../runner/src/models";
-import { readFleetRuns, type RunFact, type CountCache, type UnstampedRun } from "../runner/src/run-fact";
+import { readFleetRuns, readRunFact, type RunFact, type CountCache, type UnstampedRun } from "../runner/src/run-fact";
 import { moduleAuthHeaders } from "@wrathbench/mcp/module-auth";
 import { Trajectory } from "../runner/src/trajectory";
 
@@ -1459,8 +1460,12 @@ async function main(): Promise<void> {
         session.finished++;
         if (p.exitCode === 0) session.ok++;
         // A drain is said only when the last episode settled: one that ended
-        // with no verdict is said as what it was (`rosterExitNote`).
-        const note = rosterExitNote(drained, lastEpisodeOf(jobJsonlPath(name, stampToday), p.spawnedAt));
+        // with no verdict is said as what it was (`rosterExitNote`), and one
+        // the roster could not record is read off its run.
+        const last =
+          lastEpisodeOf(jobJsonlPath(name, stampToday), p.spawnedAt) ??
+          (drained ? unrecordedEpisodeOf(jobLogPath(name, stampToday), (id) => readRunFact(RUNS_DIR, id)) : undefined);
+        const note = rosterExitNote(drained, last);
         say(`job ${name}: roster exited ${p.exitCode}${note}${acct !== undefined ? ` — pool account ${acct} released` : ""}`);
         // The note without its " (…)": "code 0; drained", as before, or "code 0; last episode …".
         record({ job: name, event: "exited", detail: `code ${p.exitCode}${note !== "" ? `; ${note.slice(2, -1)}` : ""}` });
