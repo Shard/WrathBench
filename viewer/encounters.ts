@@ -149,6 +149,35 @@ export interface FightEventRow {
  * target's in time order.
  */
 export function fightOf(trace: Iterable<FightTraceRow>, events: Iterable<FightEventRow>, bosses: ReadonlySet<number>): FightTrack | null {
+  const t = fightTraceFold(bosses);
+  t.add(trace);
+  const e = fightEventsFold(bosses);
+  e.add(events);
+  return fightFrom(t, e);
+}
+
+/**
+ * `fightOf`'s trace half as a fold: rows are added in file order, any number
+ * at a time, and only what the track keeps is held between them. What lets a
+ * reader walk a long record a few segments at a time rather than holding every
+ * row of it at once (`fight-read.ts`); `fightOf` is the same fold over one
+ * iterable, so the two cannot come to different answers.
+ */
+export interface FightTraceFold {
+  add(rows: Iterable<FightTraceRow>): void;
+  readonly sights: FightTrack["sights"];
+  readonly flags: FightTrack["flags"];
+}
+
+/** `fightOf`'s events half as a fold, like `FightTraceFold`. */
+export interface FightEventsFold {
+  add(rows: Iterable<FightEventRow>): void;
+  readonly kills: FightTrack["kills"];
+  readonly seen: FightTrack["sights"];
+  readonly instanced: boolean;
+}
+
+export function fightTraceFold(bosses: ReadonlySet<number>): FightTraceFold {
   const sights: FightTrack["sights"] = [];
   const flags: FightTrack["flags"] = [];
   let dead = false;
@@ -156,46 +185,65 @@ export function fightOf(trace: Iterable<FightTraceRow>, events: Iterable<FightEv
   let combat = false;
   let bits = -1;
   let map: number | null = null;
-  for (const row of trace) {
-    if (typeof row.map === "number") map = row.map;
-    if (row.kind !== "key" && row.kind !== "state") continue;
-    const d = row.data;
-    if (d === null || d === undefined) continue;
-    if (typeof d["dead"] === "boolean") dead = d["dead"];
-    if (typeof d["ghost"] === "boolean") ghost = d["ghost"];
-    if (typeof d["combat"] === "boolean") combat = d["combat"];
-    const now = (dead || ghost ? FIGHT_DOWN : 0) | (combat ? FIGHT_COMBAT : 0);
-    if (now !== bits && ("dead" in d || "ghost" in d || "combat" in d)) {
-      bits = now;
-      flags.push([row.ts, now]);
+  const add = (trace: Iterable<FightTraceRow>): void => {
+    for (const row of trace) {
+      if (typeof row.map === "number") map = row.map;
+      if (row.kind !== "key" && row.kind !== "state") continue;
+      const d = row.data;
+      if (d === null || d === undefined) continue;
+      if (typeof d["dead"] === "boolean") dead = d["dead"];
+      if (typeof d["ghost"] === "boolean") ghost = d["ghost"];
+      if (typeof d["combat"] === "boolean") combat = d["combat"];
+      const now = (dead || ghost ? FIGHT_DOWN : 0) | (combat ? FIGHT_COMBAT : 0);
+      if (now !== bits && ("dead" in d || "ghost" in d || "combat" in d)) {
+        bits = now;
+        flags.push([row.ts, now]);
+      }
+      // A change only: a segment's head restates a target nobody has looked at since.
+      if (row.kind !== "state") continue;
+      const t = d["target"] as { kind?: unknown; entry?: unknown; hpPct?: unknown; at?: unknown } | null | undefined;
+      if (t === null || t === undefined || t.kind !== "creature") continue;
+      if (typeof t.entry !== "number" || !bosses.has(t.entry) || typeof t.hpPct !== "number") continue;
+      const at = Array.isArray(t.at) && typeof t.at[0] === "number" && typeof t.at[1] === "number" && map !== null ? ([map, t.at[0], t.at[1]] as const) : null;
+      const last = sights[sights.length - 1];
+      if (last !== undefined && last[1] === t.entry && last[2] === t.hpPct && last[3] === at?.[0] && last[4] === at?.[1] && last[5] === at?.[2]) continue;
+      sights.push(at === null ? [row.ts, t.entry, t.hpPct] : [row.ts, t.entry, t.hpPct, ...at]);
     }
-    // A change only: a segment's head restates a target nobody has looked at since.
-    if (row.kind !== "state") continue;
-    const t = d["target"] as { kind?: unknown; entry?: unknown; hpPct?: unknown; at?: unknown } | null | undefined;
-    if (t === null || t === undefined || t.kind !== "creature") continue;
-    if (typeof t.entry !== "number" || !bosses.has(t.entry) || typeof t.hpPct !== "number") continue;
-    const at = Array.isArray(t.at) && typeof t.at[0] === "number" && typeof t.at[1] === "number" && map !== null ? ([map, t.at[0], t.at[1]] as const) : null;
-    const last = sights[sights.length - 1];
-    if (last !== undefined && last[1] === t.entry && last[2] === t.hpPct && last[3] === at?.[0] && last[4] === at?.[1] && last[5] === at?.[2]) continue;
-    sights.push(at === null ? [row.ts, t.entry, t.hpPct] : [row.ts, t.entry, t.hpPct, ...at]);
-  }
+  };
+  return { add, sights, flags };
+}
+
+export function fightEventsFold(bosses: ReadonlySet<number>): FightEventsFold {
   const kills: FightTrack["kills"] = [];
   const seen: FightTrack["sights"] = [];
-  let instanced = false;
-  for (const e of events) {
-    if (e.kind === "health" && typeof e.entry === "number" && bosses.has(e.entry) && typeof e.hpPct === "number") seen.push([e.ts, e.entry, e.hpPct]);
-    else if (e.kind === "kill" && typeof e.entry === "number" && bosses.has(e.entry)) kills.push([e.ts, e.entry]);
-    else if (e.kind === "instance" && e.event === "entered" && typeof e.instanceType === "number" && e.instanceType > 0) instanced = true;
-    else if (e.kind === "key" && typeof e.state?.instanceType === "number" && e.state.instanceType > 0) instanced = true;
-  }
+  const fold = {
+    kills,
+    seen,
+    instanced: false,
+    add(events: Iterable<FightEventRow>): void {
+      for (const e of events) {
+        if (e.kind === "health" && typeof e.entry === "number" && bosses.has(e.entry) && typeof e.hpPct === "number") seen.push([e.ts, e.entry, e.hpPct]);
+        else if (e.kind === "kill" && typeof e.entry === "number" && bosses.has(e.entry)) kills.push([e.ts, e.entry]);
+        else if (e.kind === "instance" && e.event === "entered" && typeof e.instanceType === "number" && e.instanceType > 0) fold.instanced = true;
+        else if (e.kind === "key" && typeof e.state?.instanceType === "number" && e.state.instanceType > 0) fold.instanced = true;
+      }
+    },
+  };
+  return fold;
+}
+
+/** The track the two folds make, every row of each added: `fightOf`'s result. */
+export function fightFrom(trace: FightTraceFold, events: FightEventsFold): FightTrack | null {
+  const sights = trace.sights;
+  const kills = events.kills;
   kills.sort((a, b) => a[0] - b[0]);
   // The readings in view join the target's in time order; a record with none keeps the trace's as it was.
-  if (seen.length > 0) {
-    sights.push(...seen);
+  if (events.seen.length > 0) {
+    sights.push(...events.seen);
     sights.sort((a, b) => a[0] - b[0]);
   }
-  if (sights.length === 0 && kills.length === 0 && !instanced) return null;
-  return { sights, flags, kills };
+  if (sights.length === 0 && kills.length === 0 && !events.instanced) return null;
+  return { sights, flags: trace.flags, kills };
 }
 
 type Merged =
