@@ -735,7 +735,16 @@ clickhouse:
       # of declared cache kills every query with `Code: 241`. infra/clickhouse/
       # bounds the rest; raise this first on a bigger box, then the two caches
       # there. See collector/README.md.
-      memory: 4Gi
+      #
+      # 8Gi, was 4Gi: a 7.2 GiB backstop where it was 3.6. The total tracker
+      # was what failed (Code 241 with RSS at 3.8 GiB) while publisher queries
+      # piled up, the rest of the budget never came close: merges at 0 B, per
+      # query peaks under 400 MiB of the profile's 512, and the caches sized to
+      # the corpus, not the box, so they stay. Resting use is ~1.7 GiB, so the
+      # request is unchanged. The compose quickstart keeps 4g: one machine, one
+      # reader. max_concurrent_queries stays 128; more would only turn refused
+      # queries into memory kills.
+      memory: 8Gi
 
 # Tails data/runs into ClickHouse. Nothing else writes to the store, and the
 # runner does not know it exists.
