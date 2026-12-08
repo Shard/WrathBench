@@ -9,6 +9,9 @@
  * - Corpus-wide reads are shared over `STORE_SHARE_MS` across routes and tabs.
  * - `/api/fleet` stats only the run directories the store cannot rule out.
  * - `/api/positions` opens only runs whose trajectory could hold a position.
+ * - A fan-out run's row reads its characters' readings in one query, however
+ *   many characters it has; a route that shows no inventory never reads one;
+ *   and the per-run reads a row is built from are shared within the window.
  */
 
 import { writeLegacy05Run } from "../../runner/test/fixtures/legacy05-writer";
@@ -32,6 +35,9 @@ import {
 } from "../clickhouse";
 import { positionsFromStore, readPositions } from "../positions";
 import { tempDirs } from "../../runner/test/fixtures/temp-dirs";
+import { FANOUT_RUN, writeFanoutRun } from "../../runner/test/fixtures/fanout";
+import { sharedStore } from "../shared-store";
+import type { RunDetailResponse } from "../api-types";
 
 const tempDir = tempDirs();
 
@@ -107,6 +113,15 @@ describe("the ClickHouse queries", () => {
     expect(states).toContain("argMaxIf(items");
     const [one] = await captured((s) => s.latestState("run-a"));
     expect(one).toContain("argMaxIf(items");
+  });
+
+  test("named runs' readings are one query, without items; none named is no query", async () => {
+    const sent = await captured((s) => s.latestReadingsOf(["run-a", "run-b~Alfa"]));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain("WHERE run_id IN ('run-a', 'run-b~Alfa')");
+    expect(sent[0]).toContain("argMaxIf(level");
+    expect(sent[0]).not.toContain("items");
+    expect(await captured((s) => s.latestReadingsOf([]))).toEqual([]);
   });
 
   test("the scheduler's facts are read by column, not SELECT *", async () => {
@@ -357,5 +372,112 @@ describe("/api/fleet carries its rows' run figures", () => {
       now: 0,
     };
     expect(withoutRuns(f, new Set(["secret"])).runFacts!.map((r) => r.runId)).toEqual(["keep"]);
+  });
+});
+
+describe("a fan-out run's row", () => {
+  const NAMES = ["Alfa", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliett"];
+  /** `n` characters, levels rising with the name, so the lead is the last. */
+  const characters = (n: number) =>
+    NAMES.slice(0, n).map((name, i) => ({ name, guid: String(901 + i), readings: [{ ts: 1762000200000 + i * 1000, level: 10 + i, xp: 100 * i, map: 1, x: -4750 - i, y: -3755, z: 50, money: 10 }] }));
+
+  /** The local store, recording each per-run latest read and the ids it named. */
+  function recordingStore(runsDir: string): { store: RunStore; calls: { read: "latestState" | "latestReadingsOf"; ids: string[] }[] } {
+    const inner = localRunStore(runsDir);
+    const calls: { read: "latestState" | "latestReadingsOf"; ids: string[] }[] = [];
+    return {
+      calls,
+      store: {
+        ...inner,
+        latestState: (id) => {
+          calls.push({ read: "latestState", ids: [id] });
+          return inner.latestState(id);
+        },
+        latestReadingsOf: (ids) => {
+          calls.push({ read: "latestReadingsOf", ids: [...ids] });
+          return inner.latestReadingsOf(ids);
+        },
+      },
+    };
+  }
+
+  async function readsOf(n: number, paths: (id: string) => string[], publicMode = false) {
+    const runsDir = tempDir(`store-reads-fanout-${n}-`);
+    await writeFanoutRun(runsDir, { characters: characters(n), episode: "deadmines-solo", driver: "openai" });
+    const { store, calls } = recordingStore(runsDir);
+    const handle = handleOf(runsDir, store, publicMode);
+    const bodies: unknown[] = [];
+    for (const path of paths(FANOUT_RUN)) {
+      const res = await handle(new Request(`http://127.0.0.1:8090${path}`));
+      expect(res.status).toBe(200);
+      bodies.push(await res.json());
+    }
+    return { calls, bodies };
+  }
+
+  test("its characters' readings are one query however many characters, and the row is still the lead's", async () => {
+    const detail = (id: string) => [`/api/run/${id}`];
+    const two = await readsOf(2, detail);
+    const ten = await readsOf(10, detail);
+    // As many reads for ten characters as for two.
+    expect(ten.calls.length).toBe(two.calls.length);
+    for (const { calls } of [two, ten]) {
+      // No read names one character alone; the characters are read together.
+      expect(calls.filter((c) => c.read === "latestState").every((c) => c.ids[0] === FANOUT_RUN)).toBe(true);
+      expect(calls.filter((c) => c.ids.some((id) => id.includes("~"))).length).toBe(1);
+    }
+    const sessionRead = ten.calls.find((c) => c.ids.some((id) => id.includes("~")))!;
+    expect(sessionRead.read).toBe("latestReadingsOf");
+    expect([...sessionRead.ids].sort()).toEqual(NAMES.map((n) => `${FANOUT_RUN}~${n}`).sort());
+    // The lead: the highest level, Juliett's.
+    const run = (ten.bodies[0] as RunDetailResponse).run;
+    expect(run.level).toBe(19);
+    expect(run.xp).toBe(900);
+  });
+
+  test("the replay feed and the withheld check never read an inventory", async () => {
+    const { calls } = await readsOf(3, (id) => [`/api/run/${id}/track`], true);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.filter((c) => c.read === "latestState")).toEqual([]);
+  });
+});
+
+describe("the per-run reads a row is built from", () => {
+  test("are shared by key within the window, and a failed read is not kept", async () => {
+    const asked: string[] = [];
+    let fail = false;
+    const inner = {
+      runRow: async (id: string) => {
+        asked.push(id);
+        await Bun.sleep(5);
+        if (fail) throw new Error("store down");
+        return null;
+      },
+      latestReadingsOf: async (ids: readonly string[]) => {
+        asked.push(ids.join(","));
+        return new Map();
+      },
+    } as unknown as RunStore;
+    const store = sharedStore(inner, 60_000);
+    await Promise.all([store.runRow("a"), store.runRow("a"), store.runRow("a"), store.runRow("b")]);
+    await store.runRow("a");
+    expect(asked.sort()).toEqual(["a", "b"]);
+    // The same set in another order is the same read.
+    await Promise.all([store.latestReadingsOf(["x~A", "x~B"]), store.latestReadingsOf(["x~B", "x~A"])]);
+    expect(asked.filter((k) => k.includes("~"))).toHaveLength(1);
+    fail = true;
+    await expect(store.runRow("c")).rejects.toThrow("store down");
+    fail = false;
+    await store.runRow("c");
+    expect(asked.filter((k) => k === "c")).toHaveLength(2);
+  });
+
+  test("expire with the window", async () => {
+    let n = 0;
+    const inner = { runRow: async () => (n++, null) } as unknown as RunStore;
+    const store = sharedStore(inner, 0);
+    await store.runRow("a");
+    await store.runRow("a");
+    expect(n).toBe(2);
   });
 });

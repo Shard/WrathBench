@@ -60,6 +60,7 @@ import {
   storeFor,
   totalsOf,
   withFanoutLeads,
+  type LatestReading,
   type RunStore,
 } from "./clickhouse";
 import { compressResponse } from "./compress";
@@ -492,7 +493,7 @@ export function createApi(opts: ApiOptions): ApiHandle {
 
   /** Whether a public handle answers this run as if it did not exist. Always false on a private one. */
   async function withheldRun(runId: string): Promise<boolean> {
-    return publicMode && withheldRow(await runRowOne(runId));
+    return publicMode && withheldRow(await runRowOne(runId, Date.now(), false));
   }
 
   /**
@@ -504,9 +505,13 @@ export function createApi(opts: ApiOptions): ApiHandle {
    * a directory and no row yet, and the run page existed to be watched from
    * the first turn. `readRun` is a single run's files — one `run.sqlite`, not
    * a scan — and this route already opens that run's trajectory for its feed.
+   *
+   * `inventory: false` for a caller that shows none (the withheld check every
+   * per-run route makes, the replay feed, the fleet table): the row's `items`
+   * is then null, and the read skips the one large column of `states`.
    */
-  async function runRowOne(runId: string, now = Date.now()): Promise<RunRow> {
-    return (await runRowAndLead(runId, now)).run;
+  async function runRowOne(runId: string, now = Date.now(), inventory = true): Promise<RunRow> {
+    return (await runRowAndLead(runId, now, inventory)).run;
   }
 
   /**
@@ -515,7 +520,7 @@ export function createApi(opts: ApiOptions): ApiHandle {
    * store's readings, or the files'. Null for any other run, and before any
    * character has a level.
    */
-  async function runRowAndLead(runId: string, now = Date.now()): Promise<{ run: RunRow; lead: string | null }> {
+  async function runRowAndLead(runId: string, now = Date.now(), inventory = true): Promise<{ run: RunRow; lead: string | null }> {
     const r = await store.runRow(runId);
     if (r === null) {
       const run = readRun(runsDir, runId, now);
@@ -525,13 +530,18 @@ export function createApi(opts: ApiOptions): ApiHandle {
     }
     // The store's own aggregate, not every row of the run mapped here: this
     // needs five values, and pulling the series to get them meant reading the
-    // `items` JSON of every sample.
-    const own = await store.latestState(runId);
+    // `items` JSON of every sample. Without the inventory it skips `items` too.
+    const own = inventory ? await store.latestState(runId) : (await store.latestReadingsOf([runId])).get(runId);
     if (own !== undefined || !isFanoutRun(runsDir, runId)) return { run: runRowOf(r, own, now), lead: null };
-    // A fan-out run's are its characters', each under its session id: the listing's roll-up.
+    // A fan-out run's are its characters', each under its session id: the
+    // listing's roll-up, in one query however many characters there are (a
+    // query each, ten at once per route on a raid, saturated the store).
     const sessions = fanoutSessions(runsDir, runId);
-    const got = await Promise.all(sessions.map(async (s) => [s, await store.latestState(s.id)] as const));
-    const readings = got.flatMap(([s, l]) => (l === undefined ? [] : [{ id: s.id, character: s.character, level: l.level, xp: l.xp, reading: l }]));
+    const byId = sessions.length === 0 ? new Map<string, LatestReading>() : await store.latestReadingsOf(sessions.map((s) => s.id));
+    const readings = sessions.flatMap((s) => {
+      const l = byId.get(s.id);
+      return l === undefined ? [] : [{ id: s.id, character: s.character, level: l.level, xp: l.xp, reading: l }];
+    });
     const lead = withFanoutLeads(new Map(readings.map((x) => [x.id, x.reading] as const))).get(runId);
     return { run: runRowOf(r, lead, now), lead: fanoutLead(readings)?.character ?? null };
   }
