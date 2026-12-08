@@ -14,7 +14,7 @@ import { createApi } from "../viewer/api";
 import { renderSnapshot } from "../viewer/snapshot";
 import { verifyPublication } from "./publish-accept";
 import type { DungeonsResponse, EpisodesResponse } from "../viewer/api-types-evals";
-import { DUNGEON_SOLO_CLEARED_RUN, DUNGEON_SOLO_RUN, FANOUT_LIVE_RUN, FANOUT_RUN, NAXXRAMAS_RUN, NAXXRAMAS_SHORT_RUN, ONYXIA_KILLED_RUN, ONYXIA_SHORT_RUN, RAID_RUN, writeFixture } from "./shots/fixture";
+import { DUNGEON_SOLO_CLEARED_RUN, DUNGEON_SOLO_RUN, FANOUT_LIVE_RUN, FANOUT_RUN, NAXXRAMAS_RUN, NAXXRAMAS_SHORT_RUN, ONYXIA_KILLED_RUN, ONYXIA_SHORT_RUN, ONYXIA_UNREAD_RUN, RAID_RUN, writeFixture } from "./shots/fixture";
 import { projectTrack } from "../viewer/public-projection";
 import type { TrackResponse } from "../viewer/api-types";
 import { tempDirs } from "./temp-dirs";
@@ -22,7 +22,7 @@ import { tempDirs } from "./temp-dirs";
 const tempDir = tempDirs();
 const SOLO = [DUNGEON_SOLO_RUN, DUNGEON_SOLO_CLEARED_RUN];
 /** The raid evals' runs: published like the Deadmines eval's. */
-const RAIDS = [ONYXIA_KILLED_RUN, ONYXIA_SHORT_RUN, NAXXRAMAS_RUN, NAXXRAMAS_SHORT_RUN];
+const RAIDS = [ONYXIA_KILLED_RUN, ONYXIA_SHORT_RUN, ONYXIA_UNREAD_RUN, NAXXRAMAS_RUN, NAXXRAMAS_SHORT_RUN];
 const PUBLISHED = [...SOLO, ...RAIDS];
 const PROBES = [FANOUT_RUN, FANOUT_LIVE_RUN];
 
@@ -44,18 +44,19 @@ describe("/api/dungeons", () => {
         publicMode,
         boards: [
           ["deadmines-solo", 2],
-          ["onyxia-solo", 2],
+          ["onyxia-solo", 3],
           ["naxxramas-solo", 2],
         ],
       });
       const solo = JSON.stringify(body.boards.find((b) => b.episode === "deadmines-solo"));
       for (const id of SOLO) expect({ publicMode, id, named: solo.includes(`"${id}"`) }).toEqual({ publicMode, id, named: true });
-      // Onyxia: the kill first, then the attempt that brought her lowest; Naxxramas: the clear, then 12 of its 15.
+      // Onyxia: the kill first, then the attempt that brought her lowest, then the one no client read her in; Naxxramas: the clear, then 12 of its 15.
       const best = (ep: string) => body.boards.find((b) => b.episode === ep)!.rows.map((r) => ({ runIds: r.best.runIds, cleared: r.best.cleared, bosses: r.best.bosses.length, low: r.best.stoppedOn?.lowestPct ?? null }));
       expect(best("onyxia-solo")).toEqual([
         { runIds: [ONYXIA_KILLED_RUN], cleared: true, bosses: 1, low: null },
         // The pull sinks toward 31% and its last reading is 32%.
         { runIds: [ONYXIA_SHORT_RUN], cleared: false, bosses: 0, low: 32 },
+        { runIds: [ONYXIA_UNREAD_RUN], cleared: false, bosses: 0, low: null },
       ]);
       expect(best("naxxramas-solo").map((r) => [r.runIds[0], r.cleared, r.bosses])).toEqual([
         [NAXXRAMAS_RUN, true, 15],

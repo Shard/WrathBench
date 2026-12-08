@@ -52,7 +52,11 @@ export interface BoardText {
   bossesTitle: string;
   /** The optional boss's column: its header, its tooltip, and the name a point's hover gives him. */
   optional?: { header: string; title: string; name: string };
-  /** The board ranks an attempt that did not clear by its boss's lowest health (the viewer's `RANKS_BY_LOWEST_HEALTH`), so the bosses cell's tooltip says it. */
+  /**
+   * The board ranks an attempt that did not clear by its boss's lowest health
+   * (the viewer's `RANKS_BY_LOWEST_HEALTH`), so its chart plots that reading
+   * (`healthAxis`) and its bosses column reads it, headed `health`.
+   */
   lowestHealth?: true;
 }
 
@@ -72,7 +76,7 @@ export const BOARD_TEXT: Record<DungeonChoice, BoardText> = {
       "The fixed Onyxia's Lair episode from a staged level-80 raid, one agent driving all ten characters. A row is a model condition's best attempt, with how many of its counted attempts cleared: killed Onyxia. Cleared rows first, by time to the kill from launch; the rest by the lowest health Onyxia was brought to. Deaths and wipes are shown and never order a row.",
     clearedTitle: "counted attempts that cleared, of the counted attempts: ended on Onyxia's kill",
     timeTitle: "the best attempt's time from launch to Onyxia's death",
-    bossesTitle: "the best attempt's kill of Onyxia, and where it did not kill her, the lowest health it brought her to",
+    bossesTitle: "the best attempt's kill of Onyxia, and where it did not kill her, the lowest health any member's client read her at; no read where none did",
     lowestHealth: true,
   },
   "naxxramas-solo": {
@@ -105,9 +109,43 @@ export function clearTimeText(a: DungeonAttemptView): string {
   return a.cleared && a.timeToClearMs !== null ? fmtDuration(a.timeToClearMs) : "—";
 }
 
-/** The route's bosses killed, as a count of the route's. */
-export function bossesText(a: DungeonAttemptView, route: BoardRoute): string {
+/** The bosses column's header: `health` on a board that ranks by the lowest health. */
+export function bossesHeader(lowestHealth = false): string {
+  return lowestHealth ? "health" : "bosses";
+}
+
+/**
+ * The route's bosses killed, as a count of the route's; on a board that ranks
+ * by the lowest health (`BoardText.lowestHealth`), "killed", the lowest
+ * health in percent, or "no read".
+ */
+export function bossesText(a: DungeonAttemptView, route: BoardRoute, lowestHealth = false): string {
+  if (lowestHealth) {
+    const v = healthReading(a, route);
+    return v === null ? "no read" : killedAll(a, route) ? "killed" : `${Math.round(v)}%`;
+  }
   return route.size === null ? String(a.bosses.length) : `${a.bosses.length}/${route.size}`;
+}
+
+/** Whether the attempt killed every boss on the route, cleared or not. */
+function killedAll(a: Pick<DungeonAttemptView, "cleared" | "bosses">, route: BoardRoute): boolean {
+  return a.cleared || (route.size !== null && route.size > 0 && a.bosses.length >= route.size);
+}
+
+/**
+ * The lowest-health board's reading of an attempt: 0 for a kill, else the
+ * lowest health in percent any member's client read the boss at
+ * (`stoppedOn.lowestPct`), else null: no client read it, never 0 or 100.
+ */
+export function healthReading(a: Pick<DungeonAttemptView, "cleared" | "bosses" | "stoppedOn">, route: BoardRoute): number | null {
+  if (killedAll(a, route)) return 0;
+  return a.stoppedOn?.lowestPct ?? null;
+}
+
+/** The boss a one-boss board is about, by name: what its health reading is of. */
+function soleBoss(route: BoardRoute, entry?: number): string {
+  if (entry !== undefined) return route.names.get(entry) ?? String(entry);
+  return route.size === 1 ? ([...route.names.values()][0] ?? "the boss") : "the boss";
 }
 
 /**
@@ -122,11 +160,13 @@ export function bossesTitle(a: DungeonAttemptView, route: BoardRoute, lowestHeal
   return `${a.bosses.map((e) => route.names.get(e) ?? String(e)).join(", ")}${last}${stop}`;
 }
 
-/** "; Onyxia at 34% at the lowest", or nothing where no pull read the boss's health. */
-function stoppedText(a: Pick<DungeonAttemptView, "stoppedOn">, route: BoardRoute): string {
+/** "; Onyxia at 34% at the lowest", or "; no read of Onyxia's health" where no pull read it. */
+function stoppedText(a: Pick<DungeonAttemptView, "stoppedOn" | "cleared" | "bosses">, route: BoardRoute): string {
+  if (killedAll(a, route)) return "";
   const s = a.stoppedOn;
-  if (s === undefined || s === null || s.lowestPct === null) return "";
-  return `; ${route.names.get(s.entry) ?? String(s.entry)} at ${Math.round(s.lowestPct)}% at the lowest`;
+  const name = soleBoss(route, s?.entry);
+  if (s === undefined || s === null || s.lowestPct === null) return `; no read of ${name}'s health`;
+  return `; ${name} at ${Math.round(s.lowestPct)}% at the lowest`;
 }
 
 /** The time column's tooltip: when the party entered, and what the attempt ended on. */
@@ -163,6 +203,12 @@ export interface DungeonAxis {
   read: (a: DungeonAttemptView) => number | null;
   /** Why an attempt with no reading is not plotted. */
   missing: (a: DungeonAttemptView) => string;
+  /**
+   * Where an attempt with no reading is placed instead of left off: a row
+   * above the axis's top, labelled by `format` and set apart by a dashed
+   * rule, as the cost axis's $0 gutter is. The health axis's "no read".
+   */
+  noRead?: number;
 }
 
 /** Time from launch: to the clear when the attempt cleared, else to its last boss. */
@@ -202,6 +248,33 @@ export function bossesAxis(route: BoardRoute): DungeonAxis {
   };
 }
 
+/** The health axis's "no read" row, a tick step above 100%. */
+export const NO_READ = 125;
+
+/** The health axis's ticks: every quarter to 100%, and the "no read" row when a point sits there. */
+const healthTicks = (max: number): number[] => (max > 100 ? [0, 25, 50, 75, 100, NO_READ] : [0, 25, 50, 75, 100]);
+
+/**
+ * The lowest-health board's measure (`BoardText.lowestHealth`, Onyxia's): the
+ * boss's lowest health any member's client read across the attempt's pulls,
+ * lower better, a kill at 0 below every attempt that did not kill, so the
+ * axis keeps the board's order of kills ahead of the rest. An attempt no
+ * client read sits in the "no read" row above 100%, never at 0 or 100.
+ */
+export function healthAxis(route: BoardRoute): DungeonAxis {
+  return {
+    label: "health",
+    caption: `${soleBoss(route)}'s lowest health`,
+    scale: "linear",
+    ticks: healthTicks,
+    better: "lower",
+    format: (v) => (v === NO_READ ? "no read" : v === 0 ? "kill" : `${v}%`),
+    read: (a) => healthReading(a, route) ?? NO_READ,
+    missing: () => "no read",
+    noRead: NO_READ,
+  };
+}
+
 export interface DungeonView {
   /** The `?view=` value, distinct from every ladder view's. */
   id: string;
@@ -215,10 +288,17 @@ export interface DungeonView {
   clearedOnly?: true;
   /** The board's route the view counts bosses of. */
   route: BoardRoute;
+  /** Where a point sits, for the chart's note. */
+  place: string;
+  /** The board ranks by the lowest health (`BoardText.lowestHealth`): a point's hover reads it. */
+  lowestHealth?: true;
 }
 
-/** The default view's id, the one the short address means. */
+/** The default view's id on a board that reads the bosses, the one the short address means there. */
 export const DEFAULT_DUNGEON_VIEW_ID = "time-bosses";
+
+/** Where a point sits on a board's views that read the time and the bosses. */
+const TIME_PLACE = "on a time axis, a cleared attempt at its time to clear and the rest at the time of their last boss";
 
 /**
  * The views offered over a board's route, default first. Each reads the row's best attempt as the
@@ -232,31 +312,62 @@ export const DEFAULT_DUNGEON_VIEW_ID = "time-bosses";
  *   viewer's `cleared`), what each cost against its time to clear; both
  *   lower is better.
  *
+ * A board that ranks by the lowest health (`lowestHealth`, Onyxia's: one
+ * boss) has neither bosses view, since its count is a kill or not and an
+ * attempt that did not kill has no time to place it by. Its default is
+ * **cost × health**, the board's measure (`healthAxis`) against what each
+ * attempt cost, every attempt plotted; **cost × time** keeps its kills.
+ *
  * Cost is on x wherever it is drawn, as on the ladder: the layout's log axis
  * is x's alone (`ladderChartLayout`).
  */
-export function dungeonViews(route: BoardRoute): readonly DungeonView[] {
+export function dungeonViews(route: BoardRoute, lowestHealth = false): readonly DungeonView[] {
+  const costTime: DungeonView = {
+    id: "cost-time",
+    title: "cost × time",
+    hint: `${COST_AXIS.caption} against the time from launch to the clear, for the cleared attempts: all ${route.size === null ? "the" : route.size} bosses on the route`,
+    x: COST_AXIS,
+    y: TIME_AXIS,
+    clearedOnly: true,
+    route,
+    place: TIME_PLACE,
+  };
+  if (lowestHealth) {
+    const health = healthAxis(route);
+    const boss = soleBoss(route);
+    const lh = { lowestHealth: true as const };
+    return [
+      {
+        id: "cost-health",
+        title: "cost × health",
+        hint: `${COST_AXIS.caption} against ${health.caption}, a kill at 0%`,
+        x: COST_AXIS,
+        y: health,
+        route,
+        place: `a kill at 0%, below every attempt that did not kill; the rest at the lowest health any member's client read ${boss} at across the attempt's pulls; an attempt no client read in the "no read" row above 100%`,
+        ...lh,
+      },
+      { ...costTime, ...lh },
+    ];
+  }
   const bosses = bossesAxis(route);
   return [
-    { id: DEFAULT_DUNGEON_VIEW_ID, title: "time × bosses", hint: `${TIME_AXIS.caption} against ${bosses.caption}`, x: TIME_AXIS, y: bosses, route },
-    { id: "cost-bosses", title: "cost × bosses", hint: `${COST_AXIS.caption} against ${bosses.caption}`, x: COST_AXIS, y: bosses, route },
-    {
-      id: "cost-time",
-      title: "cost × time",
-      hint: `${COST_AXIS.caption} against the time from launch to the clear, for the cleared attempts: all ${route.size === null ? "the" : route.size} bosses on the route`,
-      x: COST_AXIS,
-      y: TIME_AXIS,
-      clearedOnly: true,
-      route,
-    },
+    { id: DEFAULT_DUNGEON_VIEW_ID, title: "time × bosses", hint: `${TIME_AXIS.caption} against ${bosses.caption}`, x: TIME_AXIS, y: bosses, route, place: TIME_PLACE },
+    { id: "cost-bosses", title: "cost × bosses", hint: `${COST_AXIS.caption} against ${bosses.caption}`, x: COST_AXIS, y: bosses, route, place: TIME_PLACE },
+    costTime,
   ];
 }
 
-/** The `?view=` param on a dungeon tab: anything else, a ladder view's id included, is the default. */
-export function dungeonViewParam(raw: string | string[] | undefined, route: BoardRoute): DungeonView {
+/** The `?view=` param on a dungeon tab: anything else, a ladder view's id or another board's included, is the board's default. */
+export function dungeonViewParam(raw: string | string[] | undefined, route: BoardRoute, lowestHealth = false): DungeonView {
   const v = Array.isArray(raw) ? raw[0] : raw;
-  const views = dungeonViews(route);
+  const views = dungeonViews(route, lowestHealth);
   return views.find((w) => w.id === v) ?? views[0]!;
+}
+
+/** Whether a view is its board's default, the one the short address means. */
+export function isDefaultDungeonView(view: DungeonView): boolean {
+  return dungeonViews(view.route, view.lowestHealth === true)[0]!.id === view.id;
 }
 
 /* ------------------------------------------------------------------ points */
@@ -332,23 +443,41 @@ const bossTicks = (n: number): number[] => Array.from({ length: Math.max(1, n) +
  * front of the rest, each by the view's own directions (less time and more
  * bosses on the default). One front over both would let an uncleared attempt
  * that got further faster hide the label of a cleared one the table ranks
- * above it.
+ * above it. A point in the "no read" row (`DungeonAxis.noRead`) has no
+ * reading to be on a front by, so it is named only while pointed at.
  */
 export function standingKeys(points: readonly DungeonPoint[], view: DungeonView): Set<string> {
   const better = { x: view.x.better, y: view.y.better };
-  const front = (cleared: boolean): string[] => paretoSteps(points.filter((p) => p.row.best.cleared === cleared), better).front.map((p) => p.key);
+  const read = (p: DungeonPoint): boolean => view.y.noRead === undefined || p.y !== view.y.noRead;
+  const front = (cleared: boolean): string[] => paretoSteps(points.filter((p) => p.row.best.cleared === cleared && read(p)), better).front.map((p) => p.key);
   return new Set([...front(true), ...front(false)]);
 }
 
 /**
  * A point's hover: the row's name, its best attempt, the optional boss by
  * `optional` (`BoardText.optional.name`) when it fell, its cost when it has
- * one, and its k of n.
+ * one, and its k of n. On a board that ranks by the lowest health, the
+ * attempt is its kill and the time to it, or the boss's lowest health, or no
+ * read.
  */
-export function pointTitle(p: DungeonPoint, route: BoardRoute, optional?: string): string {
+export function pointTitle(p: DungeonPoint, view: Pick<DungeonView, "route" | "lowestHealth">, optional?: string): string {
   const a = p.row.best;
-  const reading = a.cleared && a.timeToClearMs !== null ? `cleared in ${fmtDuration(a.timeToClearMs)}` : `last boss ${fmtDuration(a.lastBossMs)} from launch`;
+  const route = view.route;
   const cost = a.costUsd === null || a.costUsd === undefined ? "" : `, ${fmtUsd(a.costUsd)}`;
+  if (view.lowestHealth === true) {
+    const boss = soleBoss(route);
+    const h = healthReading(a, route);
+    const reading =
+      h === 0
+        ? a.cleared && a.timeToClearMs !== null
+          ? `${boss} killed in ${fmtDuration(a.timeToClearMs)}`
+          : `${boss} killed ${fmtDuration(a.lastBossMs)} from launch`
+        : h === null
+          ? `no read of ${soleBoss(route, a.stoppedOn?.entry)}'s health`
+          : `${soleBoss(route, a.stoppedOn?.entry)} at ${Math.round(h)}% at the lowest`;
+    return `${p.label}: ${reading}${cost}; ${clearedText(p.row)} counted attempts cleared`;
+  }
+  const reading = a.cleared && a.timeToClearMs !== null ? `cleared in ${fmtDuration(a.timeToClearMs)}` : `last boss ${fmtDuration(a.lastBossMs)} from launch`;
   const cookie = a.cookie === true && optional !== undefined ? ` and ${optional}` : "";
   return `${p.label}: ${reading}, ${bossesText(a, route)} bosses${cookie}${cost}; ${clearedText(p.row)} counted attempts cleared`;
 }

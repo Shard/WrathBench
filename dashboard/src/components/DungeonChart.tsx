@@ -2,7 +2,9 @@
  * A dungeon tab's scatter: one point per board row, at its best attempt,
  * placed by the view's two axes (`dungeonViews` in `lib/dungeons.ts`, where
  * the readings and their tests are): time from launch against bosses killed
- * by default, or the attempt's cost against either.
+ * by default, or the attempt's cost against either; on Onyxia's board, which
+ * ranks by the boss's lowest health, the cost against that health, a kill at
+ * 0% and an attempt no client read in a "no read" row above 100%.
  *
  * Drawn as the ladder's scatter draws (`LadderChart`): the same frame, axes
  * and cue (`ChartParts`), the same label placement (`ladderChartLayout`), the
@@ -50,12 +52,19 @@ export function DungeonChart(props: {
   const named = (d: PlacedPoint<DungeonPoint>): boolean => d.labelled || lit(d.point);
   const colour = (p: DungeonPoint): string => harnessColour(p.row.harness === null ? [] : [p.row.harness]);
   const usesCost = (): boolean => props.view.x.scale === "log-cost";
+  // The y axis's "no read" row (`DungeonAxis.noRead`), set apart by a dashed rule halfway to the tick below it, as the $0 gutter is on x.
+  const noReadRule = (): number | null => {
+    const at = props.view.y.noRead;
+    const ticks = layout().yTicks;
+    if (at === undefined || !ticks.includes(at) || ticks.length < 2) return null;
+    return layout().py((at + ticks[ticks.length - 2]!) / 2);
+  };
   // A plain `<a>` under a `<g>`, routed by hand — the reason is `LadderChart`'s.
   const navigate = useNavigate();
 
   const note = (): string => {
     const lines = [
-      `${props.view.hint}, one point per model condition at its best attempt: on a time axis, a cleared attempt at its time to clear and the rest at the time of their last boss. The best attempt is the table's, whatever the axes. Only the points on a front, of the cleared attempts or of the rest, are named; pointing at any other names it.`,
+      `${props.view.hint}, one point per model condition at its best attempt: ${props.view.place}. The best attempt is the table's, whatever the axes. Only the points on a front, of the cleared attempts or of the rest, are named; pointing at any other names it.`,
     ];
     if (usesCost()) lines.push(`${COST.note}, summed over the attempt's runs.`);
     lines.push(props.boardNote);
@@ -70,7 +79,7 @@ export function DungeonChart(props: {
         fallback={<div class="xpchart empty dim">nothing to plot for {props.episode} on {props.view.title}</div>}
       >
         <svg class="ladderchart" viewBox={`0 0 ${VB_W} ${VB_H}`} role="img" aria-label={`${props.view.x.caption} against ${props.view.y.caption}, one point per model condition at its best ${props.episode} attempt`}>
-          <YAxis ticks={layout().yTicks} py={layout().py} box={BOX} format={props.view.y.format} />
+          <YAxis ticks={layout().yTicks} py={layout().py} box={BOX} format={(v) => (v === props.view.y.noRead ? null : props.view.y.format(v))} />
           {/* The cost axis's 2× and 5× inside each decade, as the ladder's scatter draws them. */}
           <For each={layout().xMinorTicks}>
             {(t) => <line x1={layout().px(t)} y1={BOX.y0} x2={layout().px(t)} y2={BOX.y1} stroke="var(--gridline)" opacity="0.4" />}
@@ -88,6 +97,26 @@ export function DungeonChart(props: {
               </tspan>
             </text>
           </Show>
+          {/* Its label on two lines, as the $0 gutter's, clear of the y caption above the axis. */}
+          <Show when={noReadRule()}>
+            {(y) => {
+              const at = (): number => layout().py(props.view.y.noRead!);
+              const [first, ...rest] = props.view.y.format(props.view.y.noRead!).split(" ");
+              return (
+                <>
+                  <line x1={BOX.x0} y1={y()} x2={BOX.x1} y2={y()} stroke="var(--line)" stroke-dasharray="2 4" opacity="0.7" />
+                  <text text-anchor="end" font-size={String(TICK_FONT)} fill="var(--dim)">
+                    <tspan x={BOX.x0 - 8} y={at() - 2}>
+                      {first}
+                    </tspan>
+                    <tspan x={BOX.x0 - 8} y={at() + 10}>
+                      {rest.join(" ")}
+                    </tspan>
+                  </text>
+                </>
+              );
+            }}
+          </Show>
           <AxisFrame box={BOX} xCaption={props.view.x.caption} yCaption={props.view.y.caption} />
           <Cue cue={layout().cue} />
           <For each={layout().placed}>
@@ -99,10 +128,10 @@ export function DungeonChart(props: {
                 onPointerEnter={() => props.onHover(d.point.key)}
                 onPointerLeave={() => props.onHover(null)}
               >
-                <title>{pointTitle(d.point, props.view.route, props.optionalBoss)}</title>
+                <title>{pointTitle(d.point, props.view, props.optionalBoss)}</title>
                 <a
                   href={attemptHref(d.point.row)}
-                  aria-label={pointTitle(d.point, props.view.route, props.optionalBoss)}
+                  aria-label={pointTitle(d.point, props.view, props.optionalBoss)}
                   onClick={(e) => {
                     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                     e.preventDefault();
