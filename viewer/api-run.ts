@@ -212,7 +212,7 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
       });
     }
     if (rest !== "/track") return notFound(`no such route for ${id}`);
-    const run = await runRowOne(parent);
+    const run = await runRowOne(parent, Date.now(), false);
     const core = await trackCoreOf(id, isSettled(run));
     const trace = await closedWindows(`${runsDir}\0${id}`, session, Date.now());
     const fight = await fightTrackOf(`${runsDir}\0${id}`, session, isSettled(run));
@@ -437,7 +437,8 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
     if (rest === "/track") {
       // The replay feed: the same position shape the live map
       // consumes, read from one finished run instead of every live one.
-      const run = await runRowOne(runId);
+      // No inventory: the feed's `inv` is the series' (`trackCoreOf`), not the row's.
+      const run = await runRowOne(runId, Date.now(), false);
       /*
        * Where this attempt sits in its character, so the map's transport can step
        * to the one either side of it without a second fetch.

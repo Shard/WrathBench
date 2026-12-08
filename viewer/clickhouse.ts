@@ -221,6 +221,14 @@ export interface RunStore {
   latestReadings(): Promise<Map<string, LatestReading>>;
   /** The latest readings of one run, or undefined when it has no state rows yet. */
   latestState(runId: string): Promise<LatestState | undefined>;
+  /**
+   * `latestReadings` for the named runs alone, in **one** query: a fan-out
+   * run's characters, or a run whose row is wanted without its inventory. A
+   * run with no state rows is simply absent. One query whatever the count,
+   * because a query per character is what a ten-character raid turned into
+   * hundreds in flight from a single publisher pass.
+   */
+  latestReadingsOf(runIds: readonly string[]): Promise<Map<string, LatestReading>>;
   /** Every run's liveness columns (`RunListingRow`); archived ones included, as `runRows`. */
   runListing(): Promise<RunListingRow[]>;
   /** Every run's stored fact (`FactTableRow`), without the totals beside it. */
@@ -385,6 +393,15 @@ export function clickhouseStore(cfg: ClickhouseConfig): RunStore {
     async latestState(runId) {
       const r = await rows<LatestRow>(latestSql(`WHERE run_id = ${lit(runId)}`));
       return r[0] === undefined ? undefined : latestOf(r[0]);
+    },
+    async latestReadingsOf(runIds) {
+      const out = new Map<string, LatestReading>();
+      if (runIds.length === 0) return out;
+      const ids = runIds.map(lit).join(", ");
+      for (const r of await rows<Omit<LatestRow, "v_items">>(latestSql(`WHERE run_id IN (${ids})`, false))) {
+        out.set(r.run_id, readingOf(r));
+      }
+      return out;
     },
     async stateRows(runId) {
       const r = await rows<StatePointRow>(
@@ -753,6 +770,11 @@ export function localRunStore(runsDir: string): RunStore {
     async latestState(runId) {
       await refresh();
       return latestStatesOf(all<StateTableRow>("states").filter((r) => r.run_id === runId)).get(runId);
+    },
+    async latestReadingsOf(runIds) {
+      await refresh();
+      const want = new Set(runIds);
+      return withoutItems(latestStatesOf(all<StateTableRow>("states").filter((r) => want.has(r.run_id))));
     },
     async stateRows(runId) {
       await refresh();

@@ -376,7 +376,7 @@ export function createFleetApi(ctx: ApiContext): (url: URL, path: string) => Pro
     const facts = await Promise.all(
       ids.map(async (id) => {
         try {
-          const [raw, totals] = await Promise.all([runRowOne(id, now), runTotals(id)]);
+          const [raw, totals] = await Promise.all([runRowOne(id, now, false), runTotals(id)]);
           return projectRunFacts(listRowOf(raw, totals));
         } catch {
           return null;

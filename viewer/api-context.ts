@@ -35,7 +35,8 @@ export interface ApiContext {
   withResolved: (row: RunRow, totals: RunTotals | null) => RunRow;
   runFacts: (now: number) => Promise<RunFact[]>;
   unpublishedRuns: () => Promise<string[]>;
-  runRowOne: (runId: string, now?: number) => Promise<RunRow>;
+  /** One run's row; `inventory: false` leaves `items` null and skips reading it (`api.ts`). */
+  runRowOne: (runId: string, now?: number, inventory?: boolean) => Promise<RunRow>;
   runTotals: (runId: string) => Promise<RunTotals | null>;
   listRowOf: (raw: RunRow, totals: RunTotals | null) => RunListRow;
   /** The listing this handle serves: a public handle's leaves out what it withholds. */
@@ -48,7 +49,7 @@ export interface ApiContext {
   publicText: (text: string, runIds: readonly string[]) => string;
   /** The handle's run tails and settled track cores (`api-tails.ts`). */
   tails: TailCache;
-  runRowAndLead: (runId: string, now?: number) => Promise<{ run: RunRow; lead: string | null }>;
+  runRowAndLead: (runId: string, now?: number, inventory?: boolean) => Promise<{ run: RunRow; lead: string | null }>;
   statesOfRun: (runId: string) => Promise<StatePoint[]>;
   stateItemsOfRun: (runId: string) => Promise<StateItemsRow[]>;
   /** Whether a public handle answers this run as if it did not exist. */
