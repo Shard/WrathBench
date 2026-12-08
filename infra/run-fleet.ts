@@ -159,6 +159,7 @@ import {
   STATE_PATH,
   type StateJob,
   stateJobFacts,
+  freeSpaceReader,
   volumeFreeBytes,
   WINDOW_PHASES,
 } from "./run-fleet-state";
@@ -1099,7 +1100,7 @@ async function main(): Promise<void> {
     now: () => Date.now(),
     scoredWait: SCORED_EPISODES_WAIT,
     pauseSwitch: () => pauseSwitch,
-    dataFreeBytes: () => volumeFreeBytes(RUNS_DIR),
+    dataFreeBytes: freeSpaceReader(() => volumeFreeBytes(RUNS_DIR), say),
     maxRunPods,
     worldsSetting,
     readFacts,

@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { parseFleet, type FleetConfig } from "./run-fleet-config";
 import { DATA_FREE_FLOOR_BYTES, diskHoldOf, planTick } from "./run-fleet-plan";
 import { formatDiskBanner, formatHeld } from "./run-fleet-status";
-import { lastEpisodeOf, rosterExitNote, unrecordedEpisodeOf } from "./run-fleet-state";
+import { freeSpaceReader, lastEpisodeOf, rosterExitNote, unrecordedEpisodeOf } from "./run-fleet-state";
 import { snapshotOf } from "./fixtures/tick";
 import { tempDirs } from "./temp-dirs";
 
@@ -78,6 +78,16 @@ describe("the data volume's free-space floor", () => {
     expect(diskHoldOf(DATA_FREE_FLOOR_BYTES - 1)).toContain("under the 5.0 GiB floor");
     const snap = snapshotOf(fleet(), { now: NOW, stamp: STAMP });
     expect(planTick({ ...snap, dataFreeBytes: 40 * GIB }).spawns.find((s) => s.name === "glm-e90")?.enabled).toBe(true);
+  });
+
+  test("a reading that fails holds nothing and is said once per stretch of failures, not every tick", () => {
+    const readings: (number | undefined)[] = [undefined, undefined, undefined, 9 * GIB, undefined, undefined];
+    const said: string[] = [];
+    const read = freeSpaceReader(() => readings.shift(), (l) => said.push(l));
+    const got = [read(), read(), read(), read(), read(), read()];
+    expect(got).toEqual([undefined, undefined, undefined, 9 * GIB, undefined, undefined]);
+    expect(said).toHaveLength(2);
+    expect(said[0]).toContain("could not be read");
   });
 
   test("the status banner leads with it, and is absent otherwise", () => {

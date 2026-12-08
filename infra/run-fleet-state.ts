@@ -379,6 +379,21 @@ export function volumeFreeBytes(path: string): number | undefined {
   }
 }
 
+/**
+ * The supervisor's reading of the data volume's free space, each tick. One
+ * that fails holds nothing (`diskHoldOf`), and says so once per stretch of
+ * failures rather than every tick: the floor is off until it reads again.
+ */
+export function freeSpaceReader(read: () => number | undefined, say: (line: string) => void): () => number | undefined {
+  let unread = false;
+  return () => {
+    const free = read();
+    if (free === undefined && !unread) say("data volume: its free space could not be read — the free-space floor holds nothing until it can");
+    unread = free === undefined;
+    return free;
+  };
+}
+
 /** "16% of 4.9G used" for the volume a directory sits on, or undefined when it cannot be read. */
 export function volumeUsage(path: string): string | undefined {
   try {
