@@ -159,6 +159,14 @@ async function main(): Promise<void> {
     }
     if (opener()!.dead === true) fail(`creature ${OPENER_ENTRY} is dead in this instance, so the door stands open; wait for the instance to reset (or use another account) and run again`);
     log(`  creature ${OPENER_ENTRY} alive at ${opener()!.distance?.toFixed(0)}y; door ${DOOR.entry} in view at ${door()!.distance?.toFixed(1)}y, guid ${door()!.guid}`);
+    // The door's template data reached the client's cache: its auto-close
+    // time is a number (this scripted door's is 0, never), read from the
+    // query answer's `data`. A plain door's interact is locked-door's (--hand):
+    // this one is flagged locked, so a click is refused.
+    if (!(await until(() => client.state.gameObjects.get(DOOR.entry) !== undefined, 10_000))) fail(`door ${DOOR.entry}'s query answer never arrived`);
+    const autoCloseMs = client.state.gameObjects.get(DOOR.entry)!.value.autoCloseMs;
+    if (typeof autoCloseMs !== "number") fail(`door ${DOOR.entry}'s template carries no auto-close time (the query answer's data): ${String(autoCloseMs)}`);
+    log(`PASS[template]: door ${DOOR.entry} auto-close ${autoCloseMs}ms`);
 
     // 3. The raw verdict: stopped short of the door, the door named, nothing moved.
     const raw = await probe(client, FAR);

@@ -1524,9 +1524,17 @@ const EVENT_LINE_DROPPED_BLOCK_KEYS: readonly string[] = ["speeds"];
  * past the line's character cut, a level-up's character sheet `xp`,
  * `nextLevelXp` and `talentPoints`, and our own block's speeds its target and
  * fields, so a line reads as it did before the stack served them. Every other
- * key keeps its place.
+ * key keeps its place. A game object's query answer is shown without the
+ * template's 24 raw `data` fields, for the same reason: the cache reads a
+ * door's auto-close time from them, and `interact`'s answer says it.
  */
 function eventLineData(e: EventSummary): unknown {
+  if (e.opcode === "SMSG_GAMEOBJECT_QUERY_RESPONSE") {
+    const d = e.data;
+    if (d === null || typeof d !== "object" || Array.isArray(d) || !("data" in d)) return d;
+    const { data: _raw, ...rest } = d as Record<string, unknown>;
+    return rest;
+  }
   if (e.opcode !== "SMSG_UPDATE_OBJECT") return e.data;
   const objects = (e.data as { objects?: unknown } | undefined)?.objects;
   if (!Array.isArray(objects)) return e.data;
