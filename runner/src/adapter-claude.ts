@@ -1975,7 +1975,11 @@ export async function runClaudeEpisode(o: ClaudeEpisodeOptions): Promise<LoopOut
       else await sleep(config.stepIntervalMs);
     }
   } catch (err) {
-    return terminate("harness-error", err instanceof Error ? `${err.name}: ${err.message}` : String(err));
+    const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+    // Said before the verdict is written: when that write fails too (a full
+    // volume fails both), the runner's log is all that names the cause.
+    console.error(`[wrathbench] harness-error: ${detail}`);
+    return terminate("harness-error", detail);
   } finally {
     await shutdown();
   }
