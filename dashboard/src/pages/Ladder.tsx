@@ -39,7 +39,8 @@
  * its own vocabulary (`dungeonViews` in `lib/dungeons.ts`, on the same
  * `?view=`): time from launch against bosses killed by default, or the best
  * attempt's cost against bosses or, for the attempts that got furthest,
- * against time. The tier's filters and the Pareto toggle are not shown: a
+ * against time; on Onyxia's, which ranks by her lowest health, the cost
+ * against that health or, for the kills, against time. The tier's filters and the Pareto toggle are not shown: a
  * board row is a condition's best attempt, not a mean over an entry's runs,
  * and the chart already names its fronts. The shell's series still applies. The five-agent id has no tab (operator, 2026-11-15), and
  * an old `?episode=deadmines` link lands on this one (`dungeonRedirect`).
@@ -61,7 +62,6 @@ import { useSeriesFilter } from "../components/SeriesSelect";
 import { COST, LADDER_VIEWS, XP, type LadderView, viewParam } from "../lib/axes";
 import { DUNGEON_CHOICES, type DungeonChoice, EPISODE_CHOICES, dungeonLabel, dungeonParam, dungeonRedirect, episodeParam } from "../lib/episodes";
 import {
-  DEFAULT_DUNGEON_VIEW_ID,
   type BoardRoute,
   type DungeonView,
   attemptHref,
@@ -69,6 +69,7 @@ import {
   boardHint,
   boardRoute,
   boardRowKey,
+  bossesHeader,
   bossesText,
   bossesTitle,
   clearTimeText,
@@ -78,6 +79,7 @@ import {
   cookieText,
   dungeonViewParam,
   dungeonViews,
+  isDefaultDungeonView,
 } from "../lib/dungeons";
 import {
   RUNGS,
@@ -410,8 +412,8 @@ export default function Ladder() {
                 <DungeonBoard
                   board={b()}
                   episode={id()}
-                  view={dungeonViewParam(params.view, boardRoute(b()))}
-                  onView={(v) => setParams({ view: v.id === DEFAULT_DUNGEON_VIEW_ID ? undefined : v.id }, { replace: true })}
+                  view={dungeonViewParam(params.view, boardRoute(b()), BOARD_TEXT[id()].lowestHealth === true)}
+                  onView={(v) => setParams({ view: isDefaultDungeonView(v) ? undefined : v.id }, { replace: true })}
                 />
               )}
             </Show>
@@ -689,7 +691,7 @@ function DungeonBoard(props: { board: DungeonBoardView; episode: DungeonChoice; 
       <div class="ladder-controls">
         <div class="chips views">
           <span class="dim">axes</span>
-          <For each={dungeonViews(props.view.route)}>
+          <For each={dungeonViews(props.view.route, text().lowestHealth === true)}>
             {(v) => (
               <button class={v.id === props.view.id ? "on" : ""} title={v.hint} onClick={() => props.onView(v)}>
                 {v.title}
@@ -709,7 +711,9 @@ function DungeonBoard(props: { board: DungeonBoardView; episode: DungeonChoice; 
               <th>harness</th>
               <th class="right" title={text().clearedTitle}>cleared</th>
               <th class="right" title={text().timeTitle}>time</th>
-              <th class="right" title={text().bossesTitle}>bosses</th>
+              <th class="right" title={text().bossesTitle}>
+                {bossesHeader(text().lowestHealth === true)}
+              </th>
               <Show when={text().optional}>
                 {(o) => (
                   <th class="right" title={o().title}>
@@ -765,7 +769,7 @@ function DungeonRow(props: { row: DungeonRowView; route: BoardRoute; optional: B
         {clearTimeText(r().best)}
       </td>
       <td class="right mono" title={bossesTitle(r().best, props.route, props.lowestHealth)}>
-        {bossesText(r().best, props.route)}
+        {bossesText(r().best, props.route, props.lowestHealth)}
       </td>
       <Show when={props.optional}>
         {(o) => (

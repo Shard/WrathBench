@@ -965,6 +965,8 @@ export const UNTARGETED_RUN = "fixture-dm-untargeted";
 /** The raid evals' attempts, one agent driving ten (`onyxia-solo`, `naxxramas-solo`): scored fan-out runs with a board, so published. */
 export const ONYXIA_KILLED_RUN = "fixture-onyxia-killed";
 export const ONYXIA_SHORT_RUN = "fixture-onyxia-short";
+/** An Onyxia attempt no member's client read her health in (every member a healer, never targeting her), as a record from before the health events reads: the board's "no read". */
+export const ONYXIA_UNREAD_RUN = "fixture-onyxia-unread";
 export const NAXXRAMAS_RUN = "fixture-naxxramas";
 export const NAXXRAMAS_SHORT_RUN = "fixture-naxxramas-short";
 const RAID_CHARACTERS = ["Tankraida", "Healraidb", "Healraidc", "Healraidd", "Mageraide", "Mageraidf", "Rogueraidg", "Rogueraidh", "Huntraidi", "Lockraidj"];
@@ -1246,6 +1248,15 @@ function writeDungeonRuns(runsDir: string, now: number): Promise<void> {
       raidEval("onyxia-solo", "fixture/second-model"),
       raidMembers("onyxia-solo").map((m, i) => ({ name: m.character, class: m.class, fight: i, scene: onyxiaScene(31), enter: 6, deaths: [16, 40], resurrects: [19] })),
       { startedAt: now - 4.5 * 3_600_000, minutes: 180, reason: "episode-limit", fanout: true, turnUsd: 0.2 },
+    ),
+  );
+  writes.push(
+    writeDungeonRun(
+      runsDir,
+      ONYXIA_UNREAD_RUN,
+      raidEval("onyxia-solo", "fixture/third-model"),
+      raidMembers("onyxia-solo").map((m, i) => ({ name: m.character, class: m.class, fight: i, scene: { ...onyxiaScene(50), healers: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] }, enter: 6, deaths: [16], resurrects: [19] })),
+      { startedAt: now - 5.5 * 3_600_000, minutes: 180, reason: "episode-limit", fanout: true, turnUsd: 0.1 },
     ),
   );
   const naxx = (n: number): [number, number][] => {

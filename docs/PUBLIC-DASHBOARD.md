@@ -1015,7 +1015,14 @@ axes chips on the same `?view=`, in the board's own terms (`dungeonViews` in
 and cost × time, which plots only the cleared attempts. An attempt is cleared
 when it killed all seven bosses on the route to VanCleef and ended on his
 kill; Cookie is the optional extra the table shows in a column of its own
-(operator, 2026-11-20). Each point is
+(operator, 2026-11-20). The raid tabs read the same way over their own
+routes, except Onyxia's: its board ranks an attempt that did not kill her by
+the lowest health any member's client read her at, and with one boss its
+bosses count is only a kill or not, so its chips are cost × health, the
+default, and cost × time for the kills. On cost × health a kill sits at 0%,
+below every attempt that did not kill, and an attempt no client read her in
+sits in a "no read" row above 100%, never at 0 or 100; the table's bosses
+column is headed `health` there and reads the same. Each point is
 still the row's best attempt as the board chose it, and
 its cost is the ladder's reading of each of the attempt's runs, summed. The
 tab shows none of the tier's other controls, the Pareto toggle included: a
