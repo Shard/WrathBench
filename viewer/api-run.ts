@@ -581,7 +581,7 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
           : Number.isFinite(atParam)
             ? entriesWindowAt(tail.entries, atParam, limit)
             : Math.max(0, total - limit);
-      const page = { from, total, entries: tail.entries.slice(from, from + limit) };
+      const page = { from, total, entries: tail.window(from, from + limit) };
       // Public mode serves the same window the snapshot publishes: each entry
       // through the per-type allowlist and the game-prose redactor.
       return pub(page, projectEntries, [runId]);
@@ -678,7 +678,7 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
               cursor = 0;
             }
             if (cursor >= tail.entries.length) return false;
-            const added = tail.entries.slice(cursor);
+            const added = tail.window(cursor, tail.entries.length);
             cursor = tail.entries.length;
             // The token figure is the tail's memo: one derivation per batch
             // however many streams are open.

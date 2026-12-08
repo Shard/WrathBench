@@ -8,7 +8,7 @@
  */
 
 import { join } from "node:path";
-import type { EntrySummary, TrackResponse } from "./api-types";
+import type { TrackResponse } from "./api-types";
 import { TrajectoryTail } from "./tail";
 
 /**
@@ -20,10 +20,10 @@ export const TAIL_IDLE_MS = 10 * 60_000;
 
 /**
  * How many trajectory bytes the tails nobody is streaming may index between
- * them. Measured on the fleet's runs, a tail holds roughly a third of its
- * file's size as live objects (~200 MB for a 500–800 MB freeplay trajectory),
- * so a GiB of trajectory is a few hundred MB of heap in a 3 GiB pod, beside
- * whatever the open streams pin.
+ * them. A tail holds its newest `ENTRY_RETAIN` entries whole and a skeleton
+ * of each older line (`tail.ts`): measured on a 544 MB freeplay trajectory,
+ * about 55 MB of entries where every summary whole was some 375 MB, so this
+ * budget is now well inside a 3 GiB pod beside whatever the open streams pin.
  */
 export const TAIL_CACHE_BYTES = 1024 ** 3;
 
@@ -41,7 +41,7 @@ export function createTailCache() {
    * dozen. See `evictTails` for what is dropped and when.
    */
   const tails = new Map<string, TrajectoryTail>();
-  const scans = new Map<string, Promise<EntrySummary[]>>();
+  const scans = new Map<string, Promise<void>>();
   const tailUsedAt = new Map<string, number>();
   /** Settled runs' track cores, least-recently-used first (`trackCoreOf`). */
   const trackCores = new Map<string, TrackCore>();
@@ -105,11 +105,13 @@ export function createTailCache() {
   }
 
   /** Serialise scans: two concurrent readers must not both consume the same bytes. */
-  function scan(runId: string, tail: TrajectoryTail): Promise<EntrySummary[]> {
-    const prev = scans.get(runId) ?? Promise.resolve([] as EntrySummary[]);
+  function scan(runId: string, tail: TrajectoryTail): Promise<void> {
+    const prev = scans.get(runId) ?? Promise.resolve();
+    // `advance`, not `scan`: nothing here reads what a scan added (every reader
+    // goes to `entries`), and holding it would keep a first scan's every summary.
     const next = prev.then(
-      () => tail.scan(),
-      () => tail.scan(),
+      () => tail.advance(),
+      () => tail.advance(),
     );
     scans.set(runId, next);
     return next;
@@ -121,9 +123,10 @@ export function createTailCache() {
    * heavy memo and the only one a pass is genuinely finished with when it has
    * published a run.
    *
-   * A `TrajectoryTail` keeps one `EntrySummary` per record for the whole file:
-   * on the 1,016-run tree that was ~570 MB of live objects at the end of a
-   * pass, against ~8 MB for the run rows and rather less for the totals. It is
+   * A `TrajectoryTail` keeps an entry per record for the whole file, its
+   * newest `ENTRY_RETAIN` whole and the rest as skeletons; held whole, on the
+   * 1,016-run tree that was ~570 MB of live objects at the end of a pass,
+   * against ~8 MB for the run rows and rather less for the totals. It is
    * also per-run in the strict sense — only `/api/run/<id>` and its feed touch
    * one — so dropping it costs nothing else this pass.
    *
