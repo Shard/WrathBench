@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { emptyTraceSheet, emptyTraceState, type EventRow, SessionWriter, type TraceRow } from "@wrathbench/mcp/record";
-import { DUNGEONS } from "../runner/src/dungeons";
+import { creatureName, DUNGEONS, ENCOUNTER_SETS } from "../runner/src/dungeons";
 import { SESSIONS_DIR } from "../runner/src/run-reader";
 import { encountersOf } from "../viewer/encounters";
 import { fightTracksOfRun, formatEncounter, main } from "./inspect-encounters";
@@ -97,7 +97,7 @@ describe("inspect encounters", () => {
     expect(lines.slice(2)).toEqual([
       `${BOSS.name.padEnd(22)} 1 pull(s): 1 kill, 0 wipe, 0 reset, 0 open · lowest 0%`,
       `2030-01-02T12:05:00Z  ${BOSS.name.padEnd(22)} pull  1  kill           1m10s  no health read, pull from combat`,
-      "2030-01-02T12:00:50Z  party wipe             no boss read: trash, or a boss nobody targeted",
+      "2030-01-02T12:00:50Z  party wipe             no boss read: trash, adds, or a boss nobody targeted",
       "deadmines              1 of 7 route bosses · Edwin VanCleef not killed",
     ]);
   });
@@ -143,7 +143,7 @@ describe("inspect encounters", () => {
     expect(formatEncounter(list[1]!)).toBe(`2030-01-02T12:05:00Z  ${BOSS.name.padEnd(22)} pull  2  kill           0m40s`);
   });
 
-  test("an encounter of several creatures is done once all of them died, each pull named for its creature; the dungeon line says where the run stopped", async () => {
+  test("an encounter of several creatures is done once all of them died, one row an attempt; the dungeon line says where the run stopped", async () => {
     const runsDir = tmp("wb-inspect-encounters-");
     const run = join(runsDir, "fixture-naxx");
     const target = (entry: number, hpPct: number) => ({ target: { kind: "creature" as const, entry, hpPct } });
@@ -187,14 +187,71 @@ describe("inspect encounters", () => {
     } finally {
       console.log = log;
     }
-    // Each creature's pull is its own, under its own name: a wipe at one of the four is named for it.
-    expect(lines).toContain(`2030-01-02T12:00:12Z  ${"Thane Korth'azz".padEnd(22)} pull  1  wipe at 52%    0m43s  2/2 down`);
+    // The four are one row: the first attempt lost though one of them died in it, the second the kill that did it.
+    const four = ENCOUNTER_SETS.get(30549)!;
+    const last = (entry: number): string => creatureName(entry)!.split(" ").at(-1)!;
+    expect(lines).toContain(`${four.name.padEnd(22)} 2 pull(s): 1 kill, 1 wipe, 0 reset, 0 open`);
+    expect(lines).toContain(`2030-01-02T12:00:10Z  ${four.name.padEnd(22)} pull  1  wipe           0m45s  2/2 down  lowest ${last(30549)} not pulled, ${last(16063)} not pulled, ${last(16064)} 52%, ${last(16065)} 0%`);
+    expect(lines).toContain(`2030-01-02T12:05:00Z  ${four.name.padEnd(22)} pull  2  kill           0m50s`);
+    expect(lines.filter((l) => four.members.some((m) => l.includes(creatureName(m)!)) && !l.includes("lowest"))).toEqual([]);
     expect(lines).toContain(`2030-01-02T12:08:30Z  ${"Sapphiron".padEnd(22)} pull  1  wipe at 35%    0m55s  2/2 down`);
     expect(lines.at(-1)).toBe("naxxramas              1 of 15 route bosses · Kel'Thuzad not killed · The Four Horsemen done 2030-01-02T12:05:50Z · stopped on Sapphiron, lowest 35%");
     // Blaumeux died before the wipe, the other three after it: not yet all four dead together.
     expect(until.filter((l) => l.startsWith("naxxramas"))).toEqual([
       "naxxramas              0 of 15 route bosses · Kel'Thuzad not killed · stopped on The Four Horsemen, lowest not read",
       "naxxramas              0 of 15 route bosses · Kel'Thuzad not killed · stopped on The Four Horsemen, lowest not read",
+    ]);
+  });
+
+  test("a raid released alive at once: a wipe at adds no boss is named for is listed, and the pull that killed every one is one wipe, all down", async () => {
+    const runsDir = tmp("wb-inspect-encounters-");
+    const run = join(runsDir, "fixture-released");
+    const GLUTH = 15932;
+    const ADD = 15929;
+    const inNaxx: EventRow = { ts: at(1), kind: "instance", event: "entered", map: 533, instanceType: 2, from: { map: 571, instanceType: 0 } };
+    const target = (entry: number, hpPct: number) => ({ target: { kind: "creature" as const, entry, hpPct } });
+    const guid = String((0xf130n << 48n) | (BigInt(GLUTH) << 24n) | 9n);
+    // Each falls and is sent to the graveyard alive two seconds later: never both down at once.
+    const fallAt = (s: number): TraceRow[] => [state(s, { hp: 0, dead: true, combat: false }), state(s + 2, { dead: false, hp: 200 })];
+    await writeCharacter(
+      run,
+      "Tankfixture",
+      "101",
+      [
+        // Adds the registry names no boss: the tank falls at 20, the healer at 30.
+        state(10, { combat: true, ...target(ADD, 90) }),
+        ...fallAt(20),
+        // The boss: 99, then 98 a moment after the healer's client read it full, then the fight.
+        state(300, { combat: true, ...target(GLUTH, 99) }),
+        state(306, target(GLUTH, 98)),
+        state(330, target(GLUTH, 40)),
+        ...fallAt(335),
+        // Later trash: what the record holds after the pull.
+        state(600, { combat: true, target: null }),
+        state(605, { combat: false }),
+      ],
+      [inNaxx],
+    );
+    await writeCharacter(
+      run,
+      "Healfixture",
+      "102",
+      [state(10, { combat: true }), ...fallAt(30), state(300, { combat: true }), ...fallAt(340), state(600, { hp: 200 })],
+      [inNaxx, { ts: at(305), kind: "health", guid, entry: GLUTH, hpPct: 100 } as EventRow],
+    );
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (...a: unknown[]): void => void lines.push(a.join(" "));
+    try {
+      expect(await main(["fixture-released", "--runs-dir", runsDir])).toBe(0);
+    } finally {
+      console.log = log;
+    }
+    const name = creatureName(GLUTH)!.padEnd(22);
+    expect(lines.slice(2, 5)).toEqual([
+      `${name} 1 pull(s): 0 kill, 1 wipe, 0 reset, 0 open · lowest 40%`,
+      `2030-01-02T12:05:00Z  ${name} pull  1  wipe at 40%    0m40s  2/2 down`,
+      "2030-01-02T12:00:30Z  party wipe             no boss read: trash, adds, or a boss nobody targeted",
     ]);
   });
 

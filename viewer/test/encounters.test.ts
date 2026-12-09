@@ -18,6 +18,7 @@ import {
   fightOf,
   healthRead,
   lastEndedAt,
+  partyFallsOf,
   partyWipesOf,
   resetsOf,
   setCreditsOf,
@@ -188,8 +189,10 @@ describe("encountersOf", () => {
     const tank = member({ flags: [[10, "c"]], sights: [[12, 99], [14, 97], [20, 90]] });
     const lagging = member({ flags: [[10, "c"]], sights: [[13, 100]] });
     expect(encountersOf([tank, lagging])[0]).toMatchObject({ end: null, low: 90 });
-    const evaded = member({ flags: [[10, "c"]], sights: [[40, 100]] });
+    // Long after, with the party still fighting: held open for the quiet, then ended where it read full.
+    const evaded = member({ flags: [[10, "c"], [40 + QUIET_MS / S, "c"]], sights: [[40, 100]] });
     expect(encountersOf([tank, evaded])[0]).toMatchObject({ end: at(40), outcome: "reset" });
+    expect(encountersOf([tank, member({ flags: [[10, "c"]], sights: [[40, 100]] })])[0]).toMatchObject({ end: null });
   });
 
   test("a kill line just after the last member fell makes the attempt a kill; a kill with no reading stands alone", () => {
@@ -332,6 +335,80 @@ describe("the health in view (the events' `health` readings)", () => {
     const [e] = encountersOf([tank, healer]);
     expect(e).toMatchObject({ pull: at(10), end: at(50), outcome: "wipe", low: 44 });
     expect(e!.hp.map(([, v]) => v)).toEqual([98, 97, 61, 44]);
+  });
+});
+
+describe("a raid released alive at once (Naxxramas's graveyard)", () => {
+  /** A raider in combat from 10 who falls at `downAt` and is released alive two seconds later; `again` falls once more after fighting again. The record runs to 200. */
+  const raider = (downAt: number, again?: number): FightTrack =>
+    member({ flags: [[10, "c"], [downAt, "d"], [downAt + 2, "u"], ...(again === undefined ? [] : ([[downAt + 4, "c"], [again, "d"], [again + 2, "u"]] as [number, "c" | "d" | "u"][])), [200, "u"]] });
+
+  test("a pull that killed them all is a wipe, each counted once however often it died, though few were down at its end", () => {
+    const tank = { ...raider(40), sights: falling(11, 40).map(([s, hp]) => [at(s), BOSS, hp] as [number, number, number]) };
+    const tracks = [tank, raider(20, 36), raider(38), raider(41)];
+    const [e, ...rest] = encountersOf(tracks);
+    expect(rest).toEqual([]);
+    // Nobody alive and fighting from 41: the attempt ends there, with one raider down at that moment.
+    expect(e).toMatchObject({ pull: at(11), end: at(41), outcome: "wipe", down: 4, members: 4, low: 71 });
+    // Never all down at once: no party wipe as `partyWipesOf` reads it; every one fallen in the stretch as `partyFallsOf` does.
+    expect(partyWipesOf(tracks)).toEqual([]);
+    expect(partyFallsOf(tracks)).toEqual([at(41)]);
+  });
+
+  test("a death soon after the end still counts, once: the last one standing who ran out", () => {
+    const tank = { ...raider(30), sights: falling(11, 30).map(([s, hp]) => [at(s), BOSS, hp] as [number, number, number]) };
+    const runner = member({ flags: [[10, "c"], [31, "u"], [90, "d"], [92, "u"]] });
+    const [e] = encountersOf([tank, raider(28), runner, raider(29)]);
+    expect(e).toMatchObject({ end: at(31), outcome: "wipe", down: 4, members: 4 });
+    // Two of four is half: a wipe as it always was; one of four walked away from is a reset.
+    expect(encountersOf([tank, raider(28), member({ flags: [[10, "c"], [31, "u"]] }), member({ flags: [[10, "c"], [31, "u"]] })])[0]).toMatchObject({ outcome: "wipe", down: 2 });
+    expect(encountersOf([tank, member({ flags: [[10, "c"], [31, "u"]] }), member({ flags: [[10, "c"], [31, "u"]] }), member({ flags: [[10, "c"], [31, "u"]] })])[0]).toMatchObject({ outcome: "reset", down: 1 });
+  });
+});
+
+describe("a boss reading full while the party fights on", () => {
+  test("99, 100, 99 within a few seconds is one pull, not a three-second one and another", () => {
+    // The tank reads 99 at 12; another member's client 100 at 16; the tank 99 again at 17, then the fight.
+    const tank = member({ flags: [[10, "c"], [80, "u"]], sights: [[12, 99], [17, 99], ...falling(30, 60, 98)], kills: [[60]] });
+    const other = member({ flags: [[10, "c"], [80, "u"]], sights: [[16, 100]] });
+    expect(encountersOf([tank, other]).map((e) => [e.attempt, e.pull, e.end, e.outcome])).toEqual([[1, at(12), at(60), "kill"]]);
+  });
+
+  test("held open while the party fights on, ended where it read full once the party stops", () => {
+    const tank = member({ flags: [[10, "c"], [45, "u"]], sights: [[12, 99], [14, 80], [40, 100]] });
+    expect(encountersOf([tank])[0]).toMatchObject({ pull: at(12), end: at(40), outcome: "reset", low: 80 });
+    // A kill inside the hold is a kill of the same pull.
+    expect(encountersOf([member({ flags: [[10, "c"], [60, "u"]], sights: [[12, 99], [14, 80], [40, 100]], kills: [[45]] })]).map((e) => [e.attempt, e.end, e.outcome])).toEqual([[1, at(45), "kill"]]);
+  });
+});
+
+describe("partyFallsOf", () => {
+  test("every member fallen within one stretch of combat, once per stretch; never for one character", () => {
+    const a = member({ flags: [[10, "c"], [30, "d"], [32, "u"], [100, "c"], [130, "d"], [132, "u"]] });
+    const b = member({ flags: [[10, "c"], [40, "d"], [42, "u"], [100, "c"], [120, "u"]] });
+    // The first stretch: both fell, never together. The second: b walked away.
+    expect(partyFallsOf([a, b])).toEqual([at(40)]);
+    expect(partyFallsOf([a])).toEqual([]);
+    expect(partyFallsOf([a, null])).toEqual([]);
+  });
+
+  test("falls in stretches a quiet apart are not one wipe; a member down when the stretch began has fallen in it", () => {
+    const a = member({ flags: [[10, "c"], [30, "d"], [32, "u"]] });
+    const b = member({ flags: [[10, "c"], [31, "u"], [100, "c"], [120, "d"], [122, "u"]] });
+    expect(partyFallsOf([a, b])).toEqual([]);
+    const ghost = member({ flags: [[10, "c"], [30, "d"]] });
+    expect(partyFallsOf([ghost, member({ flags: [[10, "c"], [31, "u"], [100, "c"], [120, "d"]] })])).toEqual([at(120)]);
+  });
+
+  test("every party wipe `partyWipesOf` gives is one, or in a stretch that gave one: all down at once with nobody fighting included", () => {
+    const a = member({ flags: [[0, "u"], [50, "d"], [100, "u"], [300, "d"], [400, "u"]] });
+    const b = member({ flags: [[0, "u"], [60, "d"], [110, "u"], [290, "d"], [410, "u"]] });
+    expect(partyFallsOf([a, b])).toEqual(partyWipesOf([a, b]));
+    // Within one stretch: c falls and is released, d falls (both fallen), c falls again, d again (both down at once).
+    const c = member({ flags: [[10, "c"], [30, "d"], [33, "u"], [34, "c"], [38, "d"], [60, "u"]] });
+    const d = member({ flags: [[10, "c"], [35, "d"], [36, "u"], [37, "c"], [40, "d"], [60, "u"]] });
+    expect(partyWipesOf([c, d])).toEqual([at(40)]);
+    expect(partyFallsOf([c, d])).toEqual([at(35)]);
   });
 });
 
