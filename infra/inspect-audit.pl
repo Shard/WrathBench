@@ -23,7 +23,9 @@
 #                fingerprints: smoke-<name>- then a uuid's first eight hex
 #                digits (every smoke token is struck when one is given)
 #   T <token>    strike this token from every record printed
-#   M            several sessions: their records interleave in time
+#   M            several sessions: their records interleave in time, and each
+#                record printed names its session by the order its F line
+#                came in, `"session":"[s<n>]"` (a P file's: `[redacted]`)
 #
 # argv (none of it secret; '-' for none):
 #   mode    summary | records
@@ -40,6 +42,9 @@
 #   M <matched>                      how many matched the filters
 #   C <kind> <name> <status> <n>     summary: one per kind, op or opcode, and status, of the matches
 #   L <record>                       records: one of the last matches, struck and capped
+#   S <n> <files> <bytes>            per F line, in the order given (0 first): its files, counted
+#   O <YYYY-MM-DD>                   the oldest day any session's day file in the directory is
+#                                    dated, whoever's: how far back retention has left anything
 #
 # The audit directory is $WB_AUDIT_DIR, else the module's own
 # $AC_WRATH_BENCH_AUDIT_DIR, else the image's default.
@@ -88,7 +93,9 @@ opendir(my $dh, $dir) or die "inspect-audit: cannot read the audit directory\n";
 # day the stems in the order given, so a run's token-named file from before
 # the upgrade comes before its fingerprint-named one.
 my @found;
+my $oldest;
 while (defined(my $n = readdir $dh)) {
+  $oldest = $1 if $n =~ /\.(\d{4}-\d\d-\d\d)\.jsonl\z/ && (!defined $oldest || $1 lt $oldest);
   if ($n =~ /\A([A-Za-z0-9_-]+)(?:\.(\d{4}-\d\d-\d\d))?\.jsonl\z/ && exists $stem{$1}) {
     my $day = defined $2 ? $2 : '';
     push @found, [$day, $stem{$1}, $n] if in_window($day);
@@ -105,7 +112,8 @@ while (defined(my $n = readdir $dh)) {
   }
 }
 closedir $dh;
-my @files = map { $_->[2] } sort { $a->[0] cmp $b->[0] || $a->[1] <=> $b->[1] || $a->[2] cmp $b->[2] } @found;
+my @files = map { [$_->[2], $_->[1]] } sort { $a->[0] cmp $b->[0] || $a->[1] <=> $b->[1] || $a->[2] cmp $b->[2] } @found;
+my (@sfiles, @sbytes);
 
 # Records are appended in clock order, so a big file that straddles `since`
 # is bisected to about where `since` falls instead of read from the top: a
@@ -133,12 +141,22 @@ my @ring;
 # One anchored match takes a record's clock, kind and op or opcode, in the
 # order the module writes them; anything else falls back to looser searches.
 my $shape = qr/\A\{"ts":(\d+),"session":"[^"]*","kind":"([A-Za-z_]+)","payload":\{(?:"seq":\d+,)?"(?:op|opcode)":"([A-Za-z0-9_]+)"/;
-for my $n (@files) {
+for my $f (@files) {
+  my ($n, $order) = @$f;
   my $path = "$dir/$n";
   my $size = -s $path;
   $bytes += $size if defined $size;
+  if ($order >= 0) {
+    $sfiles[$order]++;
+    $sbytes[$order] += $size if defined $size;
+  }
   open(my $fh, '<', $path) or next;
   seek_since($fh, $size, $since) if $since > 0 && defined $size && $size > 1048576;
+  # A file's own records are in clock order, so its newest `last` matches are
+  # all it can add to the newest `last` overall: memory stays files x last
+  # however many sessions are read (a raid's ten characters' files included).
+  my @fring;
+  my $tag = $multi && $order >= 0 ? "[s$order]" : '[redacted]';
   while (my $line = <$fh>) {
     my ($ts, $kind, $name);
     if ($line =~ $shape) {
@@ -173,14 +191,16 @@ for my $n (@files) {
     }
     $line =~ s/[\r\n]+\z//;
     $line =~ s/$strike/[redacted]/g if defined $strike;
-    $line =~ s/"session":"[^"]*"/"session":"[redacted]"/;
+    $line =~ s/"session":"[^"]*"/"session":"$tag"/;
     $line = substr($line, 0, $cap) if length($line) > $cap;
-    push @ring, $line;
-    # Several sessions' files interleave in time: keep every match and take
-    # the newest after (a smoke's window is small); one session's are in order.
-    shift @ring if @ring > $last && !$multi;
+    push @fring, $line;
+    shift @fring if @fring > $last;
   }
   close $fh;
+  push @ring, @fring;
+  # One session's files are in order, so its ring is trimmed as it goes;
+  # several sessions' interleave in time and are sorted after.
+  splice(@ring, 0, @ring - $last) if @ring > $last && !$multi;
 }
 if ($multi) {
   my $at = sub { my ($t) = $_[0] =~ /\A\{"ts":(\d+)/; defined $t ? $t : 0 };
@@ -191,6 +211,8 @@ if ($multi) {
 print "F\t", scalar(@files), "\t$bytes\n";
 print "R\t$records\t", (defined $first ? $first : '-'), "\t", (defined $newest ? $newest : '-'), "\n";
 print "M\t$matched\n";
+print "S\t$_\t", ($sfiles[$_] // 0), "\t", ($sbytes[$_] // 0), "\n" for 0 .. (scalar(keys %stem) - 1);
+print "O\t$oldest\n" if defined $oldest;
 if ($mode eq 'summary') {
   print "C\t$_\t$count{$_}\n" for sort keys %count;
 } else {

@@ -39,6 +39,7 @@ bun wb inspect program <run-id> --diff-seed [--version 7] [--full]     # the new
 bun wb inspect audit <run-id>                         # module audit log: counts per kind, op/opcode and status
 bun wb inspect audit <run-id> --op WB_MOVE_RESULT --status target_off_mesh --last 20
 bun wb inspect audit <run-id> --summary --op move_path,WB_MOVE_RESULT   # move verdicts by op
+bun wb inspect audit '<run-id>~Alfa' --since 1h      # one fan-out character; without it, every character's, a line each
 bun wb inspect audit --smoke edge-drop --op move_edge_drop --since 1h   # a smoke's own sessions, by the name `bun wb smoke` takes
 bun wb inspect publisher [<run-id>]                   # last flip, versions per run, the secret scan, last passes
 bun wb inspect encounters <run-id> [--json] [--until T] # boss pulls as the run view derives them: kill, wipe or reset, the boss's lowest health, who was down; party wipes no boss is named for; per dungeon, the route bosses done and the one it stopped on, as the board reads them
@@ -60,8 +61,15 @@ characters) is read per character: `run` prints a block each, `live` a line
 each under the run's, and `stuck` judges each and calls the run stuck only
 when every one is. A call that named no character is in every character's
 record; `session` shows it once, as `Alfa+1`. A character's session id,
-`<run-id>~<Name>` as the viewer names it, is taken wherever a run id is but
-`audit`: `session` reads that character alone, every other view the run.
+`<run-id>~<Name>` as the viewer names it, is taken wherever a run id is:
+`session` and `audit` read that character alone, every other view the run.
+`audit` on the run reads every character's files (their tokens are in the
+run's `roster.json`; its `config.token` names no session), a line per
+character and each record named by its character. It reduces every byte of
+them in the worldserver container, gigabytes on a long raid: narrow with
+`--since` or `~Name`. Its "no files" line says `never written` or `deleted
+by retention` only when the directory's oldest day file proves it, and
+otherwise gives the dates and says it cannot tell.
 
 **Cost.** `run`'s `cost` line is the whole run's whatever the window: the
 provider's own charge where it reported one (OpenRouter's `usage.cost` per
@@ -137,7 +145,8 @@ files on either source) and starts from the newest reading before it.
   megabytes. `inspect trajectory` caps every field; if you must script, read
   the head of each line only.
 - **Never print a session token**, and never put one in argv. It sits in
-  `meta.json` as `config.token`, so never print `meta.json` whole; older
+  `meta.json` as `config.token` (a fan-out run's characters' in
+  `roster.json`), so never print either whole; older
   audit files are named by it, so never `ls` the audit directory. `inspect
   audit` takes a run id and prints only counts or struck records.
 - Do not print env, `.env` or Secrets while investigating.
