@@ -7,7 +7,7 @@
  */
 
 import { join } from "node:path";
-import { SMOKE_NAME_RULE, smokeName } from "./preflight-smoke";
+import { PREFLIGHT_FIX, preflightAccountRefusal, smokeRefusal } from "./preflight-smoke";
 import type { RosterSpec } from "./run-roster";
 import { harnessSeries } from "../runner/src/comparability-tuple";
 import { compactWindowDriverRefusal, driverHasCompactWindow, harnessClash, parseEntryCompactWindow, watchdogOverrideSchema } from "../runner/src/config";
@@ -894,13 +894,21 @@ function parsePreflight(raw: unknown): FleetPreflight {
   const o = raw as Omit<Partial<FleetPreflight>, "smokes" | "deploySmokes"> & { smokes?: unknown; deploySmokes?: unknown };
   if (typeof o.enabled !== "boolean") fail("preflight: enabled must be true or false");
   if (typeof o.account !== "string" || o.account.length === 0) fail("preflight: account is required");
-  const defaultAccount = o.account;
-  // A smoke runs with the fleet's whole environment, so an entry names one of
-  // the smokes the image ships, never a path (infra/preflight-smoke.ts). The
-  // shape is refused here; that the smoke is present is the store's check on
-  // a write and the supervisor's again before it spawns one.
+  // A smoke runs with the fleet's credentials for the module and the game
+  // database, so an entry names one of the smokes the image ships, never a
+  // path, and its account is an account name and nothing else
+  // (infra/preflight-smoke.ts). The shape is refused here; that the smoke is
+  // present is the store's check on a write and the supervisor's again before
+  // it spawns one.
+  const account = (a: string, where: string): string => {
+    const why = preflightAccountRefusal(a);
+    if (why !== undefined) fail(`preflight: ${where}: ${why}; ${PREFLIGHT_FIX}`);
+    return a;
+  };
+  const defaultAccount = account(o.account, "account");
   const smokeScript = (script: string, key: string): string => {
-    if (smokeName(script) === undefined) fail(`preflight: ${key} entry ${JSON.stringify(script)} is not a smoke name: ${SMOKE_NAME_RULE}`);
+    const why = smokeRefusal(script);
+    if (why !== undefined) fail(`preflight: ${key} entry ${why}; ${PREFLIGHT_FIX}`);
     return script;
   };
   const parseSmokes = (list: unknown, key: string): PreflightSmoke[] => {
@@ -910,9 +918,10 @@ function parsePreflight(raw: unknown): FleetPreflight {
       if (typeof x === "object" && x !== null && !Array.isArray(x)) {
         const e = x as Partial<PreflightSmoke>;
         if (typeof e.script !== "string" || e.script.length === 0) fail(`preflight: ${key} entry needs a script (a smoke name)`);
-        const account = e.account ?? defaultAccount;
-        if (typeof account !== "string" || account.length === 0) fail(`preflight: ${key} ${e.script} needs an account`);
-        return { script: smokeScript(e.script, key), account };
+        const script = smokeScript(e.script, key);
+        const acct = e.account ?? defaultAccount;
+        if (typeof acct !== "string" || acct.length === 0) fail(`preflight: ${key} ${script} needs an account`);
+        return { script, account: account(acct, `${key} ${script}`) };
       }
       fail(`preflight: ${key} must be an array of smoke names`);
     });

@@ -164,7 +164,8 @@ import {
   WINDOW_PHASES,
 } from "./run-fleet-state";
 import { printDryRun, printLiveRuns, printStatus } from "./run-fleet-status";
-import { resolveSmoke } from "./preflight-smoke";
+import { preflightAccountRefusal, resolveSmoke } from "./preflight-smoke";
+import { smokeEnv } from "./preflight-smoke-run";
 import { effectiveJobs as effectiveTick, type TickIO, type TickMemory } from "./run-fleet-tick";
 import { accountHolders, drainMarkerPath, releaseRunSession } from "./run-roster";
 import { readModelListsSidecar } from "../runner/src/model-lists";
@@ -536,6 +537,8 @@ export async function spawnSmoke(
   // and runs nothing.
   const resolved = resolveSmoke(script, root);
   if (!resolved.ok) return { script, ok: false, ms: 0, tail: `refused, not run: ${resolved.reason}` };
+  const badAccount = preflightAccountRefusal(account);
+  if (badAccount !== undefined) return { script, ok: false, ms: 0, tail: `refused, not run: ${badAccount}` };
   const { path } = resolved;
   const left = deadline - Date.now();
   if (left <= 0) return { script, ok: false, ms: 0, tail: "preflight budget exhausted before this script ran" };
@@ -546,7 +549,8 @@ export async function spawnSmoke(
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env, MODULE_ACCOUNT: account },
+    // Not the supervisor's whole environment: no model credential or store key (infra/preflight-smoke-run.ts).
+    env: smokeEnv(process.env, { MODULE_ACCOUNT: account }),
   });
   let timedOut = false;
   const timer = setTimeout(() => {

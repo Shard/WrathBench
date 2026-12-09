@@ -1666,12 +1666,28 @@ top-level `preflight` block of the config, hot-reloaded like the jobs;
   supervisor never runs them. The game-surface regression smokes run on
   demand instead (`bun wb smoke suite`, "The lean path").
 
-A smoke runs with the fleet's whole environment, so an entry's `script` names
-one of the smokes the image ships, never a path: `preflight`, or the older
-`infra/smoke/preflight.ts` form, and only a regular file directly under
-`infra/smoke/` (`infra/preflight-smoke.ts`). A config write naming anything
-else, or a smoke that is not there, is refused; a stored row that slips past
-that fails the gate, or the deploy window, without running it.
+A smoke runs with the module's and the game database's credentials, so an
+entry's `script` names one of the smokes the image ships, never a path:
+`preflight`, or the older `infra/smoke/preflight.ts` form, and only a regular
+file directly under `infra/smoke/` (`infra/preflight-smoke.ts`); `suite` and
+`local-model` are not preflight smokes. Every account in the row is an
+account name: a letter, then letters and digits, 16 at most. A config write
+naming anything else, or a smoke that is not there, is refused. A smoke is
+handed the supervisor's environment without the model credentials and the
+store key (`infra/preflight-smoke-run.ts`, which the deploy window runs its
+smokes through too).
+
+A stored row that breaks these rules fails closed. If its shape is wrong, the
+supervisor refuses the whole config at read: it logs `config NOT loaded`
+with the `preflight:` reason, keeps the last good config (on a fresh boot that
+is an empty board, so nothing spawns), and retries every tick. If it names a
+smoke the image does not ship, the gate fails with `refused, not run`. The
+deploy window stops before it drains either way. To recover, overwrite the
+row; the store accepts the write because it leaves a valid config:
+
+```
+bun wb config set preflight '{"enabled":true,"account":"SMOKE","smokes":[{"script":"preflight","account":"SMOKE"}],"timeoutMs":45000,"deploySmokes":[],"deployTimeoutMs":600000}'
+```
 
 **The budget.** Whatever the window smokes stays within about a minute, since
 it runs while the fleet is held with nothing running. Today that is the gate
