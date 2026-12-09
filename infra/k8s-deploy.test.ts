@@ -91,7 +91,10 @@ case "\${cmd}" in
         ;;
       *MODULE_ACCOUNT=*)
         acct="\${payload#*MODULE_ACCOUNT=}"; acct="\${acct%% *}"
-        log "smoke \${acct} \${payload##* }"
+        case "\${payload}" in
+          *"bun infra/preflight-smoke-run.ts "*) log "smoke \${acct} \${payload##* }" ;;
+          *) log "smoke-unwrapped \${payload}" ;;
+        esac
         exit "\${FAKE_SMOKE_RC:-0}"
         ;;
       *"config-store.ts get preflight"*) log "exec get_preflight"; cat "\${FAKE_PREFLIGHT}"; exit 0 ;;
@@ -509,5 +512,43 @@ describe("k8s-deploy.sh with the launch gate alone", () => {
     expect(r.out).not.toContain("unbound variable");
     expect(r.calls.filter((l) => l.startsWith("smoke "))).toEqual(["smoke SMOKE infra/smoke/quest-accept-status.ts"]);
     expect(r.out).toContain("DEPLOYED and verified by 1 direct smoke(s).");
+  });
+
+  test("a smoke named by its bare name runs as infra/smoke/<name>.ts", () => {
+    const r = run({ preflight: { ...PREFLIGHT, smokes: [{ script: "quest-accept-status", account: "SMOKE" }] } });
+    expect(r.exitCode).toBe(0);
+    expect(r.calls.filter((l) => l.startsWith("smoke "))).toEqual(["smoke SMOKE infra/smoke/quest-accept-status.ts"]);
+  });
+
+  test("a stored path is refused before anything is drained or run", () => {
+    for (const script of ["/wrathbench/data/runs/x/a.ts", "infra/smoke/../../runner/src/x.ts"]) {
+      const r = run({ preflight: { ...PREFLIGHT, deploySmokes: [{ script, account: "SMOKE" }] } });
+      expect(r.exitCode).not.toBe(0);
+      expect(r.out).toContain("preflight names a smoke this window will not run");
+      expect(r.calls.filter((l) => l.startsWith("smoke "))).toEqual([]);
+      expect(r.calls.some((l) => l.includes("--replicas="))).toBe(false);
+    }
+  });
+
+  test("an account carrying a line break and tab-separated fields is refused, and nothing it names runs", () => {
+    const smuggled = "SMOKE\nsmoke\t/wrathbench/data/runs/x/a.ts\tSMOKE";
+    for (const preflight of [
+      { ...PREFLIGHT, account: smuggled },
+      { ...PREFLIGHT, smokes: [{ script: "infra/smoke/quest-accept-status.ts", account: smuggled }] },
+      { ...PREFLIGHT, smokes: ["infra/smoke/quest-accept-status.ts"], account: smuggled },
+      { ...PREFLIGHT, deploySmokes: [{ script: "infra/smoke/quest-accept-status.ts", account: "SMOKE\tX" }] },
+    ]) {
+      const r = run({ preflight });
+      expect(r.exitCode).not.toBe(0);
+      expect(r.out).toContain("preflight names a smoke this window will not run");
+      expect(r.calls.filter((l) => l.startsWith("smoke"))).toEqual([]);
+      expect(r.calls.some((l) => l.includes("--replicas="))).toBe(false);
+    }
+  });
+
+  test("the suite is not a preflight smoke", () => {
+    const r = run({ preflight: { ...PREFLIGHT, deploySmokes: [{ script: "suite", account: "SMOKE" }] } });
+    expect(r.exitCode).not.toBe(0);
+    expect(r.out).toContain("suite is not a preflight smoke");
   });
 });

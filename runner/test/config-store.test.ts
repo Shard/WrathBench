@@ -106,10 +106,10 @@ describe("split and render", () => {
   test("the stored document is the RAW one, not the parsed one", () => {
     // parseFleet fills preflight's timeouts and normalises its smokes; a store
     // that kept the parsed form could never diff cleanly against the file.
-    const doc = fixtureConfig({ preflight: { enabled: true, account: "SMOKE", smokes: ["x.ts"] } });
+    const doc = fixtureConfig({ preflight: { enabled: true, account: "SMOKE", smokes: ["preflight"] } });
     const { store } = tempStore();
     store.seed(doc);
-    expect(store.get("preflight")).toEqual({ enabled: true, account: "SMOKE", smokes: ["x.ts"] });
+    expect(store.get("preflight")).toEqual({ enabled: true, account: "SMOKE", smokes: ["preflight"] });
     expect(store.render()).toEqual(doc);
     store.close();
   });

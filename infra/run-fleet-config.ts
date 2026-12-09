@@ -7,6 +7,7 @@
  */
 
 import { join } from "node:path";
+import { PREFLIGHT_FIX, preflightAccountRefusal, smokeRefusal } from "./preflight-smoke";
 import type { RosterSpec } from "./run-roster";
 import { harnessSeries } from "../runner/src/comparability-tuple";
 import { compactWindowDriverRefusal, driverHasCompactWindow, harnessClash, parseEntryCompactWindow, watchdogOverrideSchema } from "../runner/src/config";
@@ -108,7 +109,12 @@ export interface FleetPreflight {
   enabled: boolean;
   /** Default game account for string-form smokes — its own, never a job's, never PROBE. */
   account: string;
-  /** Repo-relative (or absolute) smoke scripts, each bound to the account it logs in as. */
+  /**
+   * Smokes by name (`preflight`, or the older `infra/smoke/preflight.ts`), each
+   * bound to the account it logs in as. Only a smoke the image ships under
+   * infra/smoke/ runs, never an absolute path or another directory
+   * (infra/preflight-smoke.ts).
+   */
   smokes: PreflightSmoke[];
   timeoutMs: number;
   /** Deploy-only smokes (infra/k8s-deploy.sh), same entry forms as `smokes`. */
@@ -888,19 +894,36 @@ function parsePreflight(raw: unknown): FleetPreflight {
   const o = raw as Omit<Partial<FleetPreflight>, "smokes" | "deploySmokes"> & { smokes?: unknown; deploySmokes?: unknown };
   if (typeof o.enabled !== "boolean") fail("preflight: enabled must be true or false");
   if (typeof o.account !== "string" || o.account.length === 0) fail("preflight: account is required");
-  const defaultAccount = o.account;
+  // A smoke runs with the fleet's credentials for the module and the game
+  // database, so an entry names one of the smokes the image ships, never a
+  // path, and its account is an account name and nothing else
+  // (infra/preflight-smoke.ts). The shape is refused here; that the smoke is
+  // present is the store's check on a write and the supervisor's again before
+  // it spawns one.
+  const account = (a: string, where: string): string => {
+    const why = preflightAccountRefusal(a);
+    if (why !== undefined) fail(`preflight: ${where}: ${why}; ${PREFLIGHT_FIX}`);
+    return a;
+  };
+  const defaultAccount = account(o.account, "account");
+  const smokeScript = (script: string, key: string): string => {
+    const why = smokeRefusal(script);
+    if (why !== undefined) fail(`preflight: ${key} entry ${why}; ${PREFLIGHT_FIX}`);
+    return script;
+  };
   const parseSmokes = (list: unknown, key: string): PreflightSmoke[] => {
-    if (!Array.isArray(list)) fail(`preflight: ${key} must be an array of script paths`);
+    if (!Array.isArray(list)) fail(`preflight: ${key} must be an array of smoke names`);
     return list.map((x: unknown) => {
-      if (typeof x === "string" && x.length > 0) return { script: x, account: defaultAccount };
+      if (typeof x === "string" && x.length > 0) return { script: smokeScript(x, key), account: defaultAccount };
       if (typeof x === "object" && x !== null && !Array.isArray(x)) {
         const e = x as Partial<PreflightSmoke>;
-        if (typeof e.script !== "string" || e.script.length === 0) fail(`preflight: ${key} entry needs a script path`);
-        const account = e.account ?? defaultAccount;
-        if (typeof account !== "string" || account.length === 0) fail(`preflight: ${key} ${e.script} needs an account`);
-        return { script: e.script, account };
+        if (typeof e.script !== "string" || e.script.length === 0) fail(`preflight: ${key} entry needs a script (a smoke name)`);
+        const script = smokeScript(e.script, key);
+        const acct = e.account ?? defaultAccount;
+        if (typeof acct !== "string" || acct.length === 0) fail(`preflight: ${key} ${script} needs an account`);
+        return { script, account: account(acct, `${key} ${script}`) };
       }
-      fail(`preflight: ${key} must be an array of script paths`);
+      fail(`preflight: ${key} must be an array of smoke names`);
     });
   };
   const parseBudget = (v: unknown, key: string, fallback: number): number => {

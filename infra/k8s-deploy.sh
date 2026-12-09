@@ -129,23 +129,54 @@ PREFLIGHT_JSON="$("${KUBECTL[@]}" exec -i "${RUNNER_DEPLOY}" -- env NO_COLOR=1 F
 PREFLIGHT_ACCOUNT=""
 PREFLIGHT_TIMEOUT_S=""
 DEPLOY_TIMEOUT_S=""
-SMOKES=(); SMOKE_ACCOUNTS=(); DEPLOY_SMOKES=(); DEPLOY_SMOKE_ACCOUNTS=()
+SMOKES=(); SMOKE_ACCOUNTS=(); DEPLOY_SMOKES=(); DEPLOY_SMOKE_ACCOUNTS=(); REFUSED_SMOKE=""
+# Checked again here, whatever the emitter below says: a smoke is
+# infra/smoke/<name>.ts and an account is an account name, or the window stops.
+SMOKE_SHAPE='^infra/smoke/[A-Za-z0-9][A-Za-z0-9_-]*\.ts$'
+ACCOUNT_SHAPE='^[A-Za-z][A-Za-z0-9]{0,15}$'
 while IFS=$'\t' read -r key value account; do
   case "${key}" in
-    account) PREFLIGHT_ACCOUNT="${value}" ;;
+    account) [[ "${value}" =~ ${ACCOUNT_SHAPE} ]] || REFUSED_SMOKE="default account is not an account name"; PREFLIGHT_ACCOUNT="${value}" ;;
     timeout) PREFLIGHT_TIMEOUT_S="${value}" ;;
     deploytimeout) DEPLOY_TIMEOUT_S="${value}" ;;
-    smoke) SMOKES+=("${value}"); SMOKE_ACCOUNTS+=("${account}") ;;
-    deploysmoke) DEPLOY_SMOKES+=("${value}"); DEPLOY_SMOKE_ACCOUNTS+=("${account}") ;;
+    smoke|deploysmoke)
+      if [[ ! "${value}" =~ ${SMOKE_SHAPE} || ! "${account}" =~ ${ACCOUNT_SHAPE} ]]; then
+        REFUSED_SMOKE="an entry is not a smoke name on an account name"
+      elif [[ "${key}" == smoke ]]; then
+        SMOKES+=("${value}"); SMOKE_ACCOUNTS+=("${account}")
+      else
+        DEPLOY_SMOKES+=("${value}"); DEPLOY_SMOKE_ACCOUNTS+=("${account}")
+      fi
+      ;;
+    refused) REFUSED_SMOKE="${value}" ;;
+    *) REFUSED_SMOKE="the preflight row read back in an unexpected shape" ;;
   esac
 done < <(
-  printf '%s' "${PREFLIGHT_JSON}" | "${BUN_PLAIN_ENV[@]}" bun -e '
+  # A smoke runs in the runner pod with the module's and the game database's
+  # credentials, so the window runs only a smoke this checkout ships under
+  # infra/smoke/, on an account that is an account name, by the same rules the
+  # store and the supervisor apply (infra/preflight-smoke.ts), and always as
+  # infra/smoke/<name>.ts. The row is read raw, so every field this emits is
+  # one of those checked shapes or a number: none can carry a tab or a line
+  # break into the lines read above. A refusal's reason has every control
+  # character replaced.
+  printf '%s' "${PREFLIGHT_JSON}" | "${BUN_PLAIN_ENV[@]}" SMOKE_RESOLVER="${REPO_ROOT}/infra/preflight-smoke.ts" bun -e '
+    const { preflightAccountRefusal, resolveSmoke } = await import(process.env.SMOKE_RESOLVER);
     const pf = JSON.parse(await Bun.stdin.text());
     const account = pf.account ?? "SMOKE";
+    const printable = (s) => Array.from(String(s), (c) => (c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 ? " " : c)).join("");
+    const refused = (why) => `refused\t${printable(why)}\t-`;
+    const line = (kind, script, acct) => {
+      const r = resolveSmoke(String(script));
+      if (!r.ok) return refused(r.reason);
+      const bad = typeof acct === "string" ? preflightAccountRefusal(acct) : "an account must be a string";
+      return bad === undefined ? `${kind}\tinfra/smoke/${r.name}.ts\t${acct}` : refused(`account ${bad}`);
+    };
     const entry = (kind) => (s) =>
-      typeof s === "string" ? `${kind}\t${s}\t${account}` : `${kind}\t${s.script}\t${s.account ?? account}`;
+      typeof s === "string" ? line(kind, s, account) : line(kind, s.script, s.account ?? account);
+    const badDefault = typeof account === "string" ? preflightAccountRefusal(account) : "an account must be a string";
     process.stdout.write([
-      `account\t${account}`,
+      badDefault === undefined ? `account\t${account}` : refused(`account ${badDefault}`),
       `timeout\t${Math.ceil((Number(pf.timeoutMs) || 900000) / 1000)}`,
       `deploytimeout\t${Math.ceil((Number(pf.deployTimeoutMs) || 900000) / 1000)}`,
       ...(pf.smokes ?? []).map(entry("smoke")),
@@ -153,6 +184,7 @@ done < <(
     ].join("\n") + "\n");
   ' | strip_ansi
 )
+[[ -z "${REFUSED_SMOKE}" ]] || die "preflight names a smoke this window will not run: ${REFUSED_SMOKE}"
 require_num "preflight.timeoutMs (seconds)" "${PREFLIGHT_TIMEOUT_S}"
 require_num "preflight.deployTimeoutMs (seconds)" "${DEPLOY_TIMEOUT_S}"
 require_num "HEALTH_WAIT_S" "${HEALTH_WAIT_S}"
@@ -731,7 +763,7 @@ run_smokes() {
     write_phase verifying "${label} smoke ${smoke} (${n} of ${total}) running since $(hhmm), ${left}s left of its budget; fleet stopped, ${PAUSED_NOTE}"
     started=$(date +%s)
     if timeout "${left}" "${KUBECTL[@]}" exec -i "${RUNNER_DEPLOY}" \
-        -- env "MODULE_ACCOUNT=${account}" bun "${smoke}"; then
+        -- env "MODULE_ACCOUNT=${account}" bun infra/preflight-smoke-run.ts "${smoke}"; then
       took=$(( $(date +%s) - started ))
       say "smoke ${smoke} — PASSED in ${took}s"
       RAN=$(( RAN + 1 ))

@@ -156,7 +156,6 @@ import {
   RUNS_DIR,
   SERVER_STATE_PATH,
   type ServerState,
-  smokePath,
   STATE_PATH,
   type StateJob,
   stateJobFacts,
@@ -165,6 +164,8 @@ import {
   WINDOW_PHASES,
 } from "./run-fleet-state";
 import { printDryRun, printLiveRuns, printStatus } from "./run-fleet-status";
+import { preflightAccountRefusal, resolveSmoke } from "./preflight-smoke";
+import { smokeEnv } from "./preflight-smoke-run";
 import { effectiveJobs as effectiveTick, type TickIO, type TickMemory } from "./run-fleet-tick";
 import { accountHolders, drainMarkerPath, releaseRunSession } from "./run-roster";
 import { readModelListsSidecar } from "../runner/src/model-lists";
@@ -525,20 +526,31 @@ export function wakeWhenReady(ready: () => Promise<boolean>, intervalMs: number,
  */
 export type SmokeRunner = (smoke: PreflightSmoke, deadline: number) => Promise<PreflightRecord["results"][number]>;
 
-async function spawnSmoke(smoke: PreflightSmoke, deadline: number): Promise<PreflightRecord["results"][number]> {
+export async function spawnSmoke(
+  smoke: PreflightSmoke,
+  deadline: number,
+  root: string = REPO_ROOT,
+): Promise<PreflightRecord["results"][number]> {
   const { script, account } = smoke;
-  const path = smokePath(script);
-  if (!existsSync(path)) return { script, ok: false, ms: 0, tail: `no such smoke script: ${path}` };
+  // Resolved again here, not only when the row was written: a row stored
+  // before the name rule, or a smoke the image no longer ships, fails the gate
+  // and runs nothing.
+  const resolved = resolveSmoke(script, root);
+  if (!resolved.ok) return { script, ok: false, ms: 0, tail: `refused, not run: ${resolved.reason}` };
+  const badAccount = preflightAccountRefusal(account);
+  if (badAccount !== undefined) return { script, ok: false, ms: 0, tail: `refused, not run: ${badAccount}` };
+  const { path } = resolved;
   const left = deadline - Date.now();
   if (left <= 0) return { script, ok: false, ms: 0, tail: "preflight budget exhausted before this script ran" };
   say(`preflight: ${script} (account ${account})`);
   const t0 = Date.now();
   const proc = Bun.spawn(["bun", path], {
-    cwd: REPO_ROOT,
+    cwd: root,
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env, MODULE_ACCOUNT: account },
+    // Not the supervisor's whole environment: no model credential or store key (infra/preflight-smoke-run.ts).
+    env: smokeEnv(process.env, { MODULE_ACCOUNT: account }),
   });
   let timedOut = false;
   const timer = setTimeout(() => {

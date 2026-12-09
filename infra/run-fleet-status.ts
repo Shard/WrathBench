@@ -68,7 +68,8 @@ import {
 } from "./run-fleet-plan";
 import { fmtAge } from "./inspect-run";
 import { SCORED_EPISODES_WAIT } from "../runner/src/config";
-import { CONTAINER, type FleetState, foreignRosters, jobArgv, rosterResumes, jobCoolingOf, jobDefers, jobJsonlPath, jobLogPath, jobsByAccount, lastLaunchedRunId, liveJobsFromState, loadConfigForRead, runHasImageRecord, pidAlive, readPauseSidecar, readReportRuns, type ReportRuns, resolveStatePath, runProgress, liveRunStuck, RUNS_DIR, smokePath, STATE_PATH, type StateJob, unarchived, volumeFreeBytes, volumeUsage, credentialIdsOf } from "./run-fleet-state";
+import { CONTAINER, type FleetState, foreignRosters, jobArgv, rosterResumes, jobCoolingOf, jobDefers, jobJsonlPath, jobLogPath, jobsByAccount, lastLaunchedRunId, liveJobsFromState, loadConfigForRead, runHasImageRecord, pidAlive, readPauseSidecar, readReportRuns, type ReportRuns, resolveStatePath, runProgress, liveRunStuck, RUNS_DIR, STATE_PATH, type StateJob, unarchived, volumeFreeBytes, volumeUsage, credentialIdsOf } from "./run-fleet-state";
+import { resolveSmoke } from "./preflight-smoke";
 import { readMeta } from "../runner/src/trajectory";
 import { maskCredentialShapes } from "../runner/src/secret-scan";
 import { accountHeldBy, accountHolders } from "./run-roster";
@@ -1719,8 +1720,12 @@ export function printDryRun(
   for (const line of formatDiskBanner(snap.dataFreeBytes)) console.log(line);
   for (const line of formatGate(undefined, config.preflight)) console.log(line);
   if (config.preflight.enabled) {
-    for (const s of config.preflight.smokes) console.log(`  would run: bun ${smokePath(s.script)} (account ${s.account})`);
-    for (const s of config.preflight.deploySmokes) console.log(`  deploy window only (bun wb release deploy): bun ${smokePath(s.script)} (account ${s.account})`);
+    const argv = (script: string): string => {
+      const r = resolveSmoke(script);
+      return r.ok ? `bun ${r.path}` : `nothing, refused: ${r.reason}`;
+    };
+    for (const s of config.preflight.smokes) console.log(`  would run: ${argv(s.script)} (account ${s.account})`);
+    for (const s of config.preflight.deploySmokes) console.log(`  deploy window only (bun wb release deploy): ${argv(s.script)} (account ${s.account})`);
   } else {
     console.log("  gate open: jobs spawn without smoking the server first");
   }
