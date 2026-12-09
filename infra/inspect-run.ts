@@ -1099,6 +1099,11 @@ export function sqliteInspectStore(path: string): InspectStore {
         : "the collector rebuilds it when it starts on an empty file (docs/RUNBOOK.md, \"Choosing the derived store\")";
     throw new StoreError(`${SQLITE_LABEL} at ${path} is layout ${version}, and this build reads layout ${SQLITE_STORE_VERSION}: ${fix}`);
   }
+  // Not filled: the collector's first pass is still running (collector/src/sqlite-store.ts `markFilled`).
+  if (db.query("SELECT 1 FROM filled WHERE id = 1").get() === null) {
+    db.close();
+    throw new StoreError(`${SQLITE_LABEL} at ${path} has not finished its first pass: the collector is still filling it`);
+  }
   // The series id resolved by its own lookup, so each read is a primary-key range.
   const sid = "(SELECT sid FROM series WHERE run_id = ?)";
   const series = `FROM states t LEFT JOIN state_items i ON i.sid = t.sid AND i.ts = t.ts AND i.seq = t.seq WHERE t.sid = ${sid}`;

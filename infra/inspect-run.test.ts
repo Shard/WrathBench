@@ -7,7 +7,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { appendFileSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadRunConfig } from "../runner/src/config";
 import { MIN_TOKEN_LENGTH as RUNNER_MIN_TOKEN_LENGTH } from "../runner/src/session-token";
@@ -53,7 +53,7 @@ import {
 import { Collector } from "../collector/src/collector";
 import { readConfig as readCollectorConfig } from "../collector/src/config";
 import { OffsetStore } from "../collector/src/offsets";
-import { derivedStoreOf, openStoreForWrite, sqliteSink, SQLITE_STORE_VERSION as COLLECTOR_SQLITE_STORE_VERSION } from "../collector/src/sqlite-store";
+import { derivedStoreOf, markFilled, openStoreForWrite, sqliteSink, SQLITE_STORE_VERSION as COLLECTOR_SQLITE_STORE_VERSION } from "../collector/src/sqlite-store";
 import { memoryStore } from "./inspect-memory-store";
 import { tempDirs } from "./temp-dirs";
 import { writeLegacy05Run, type Legacy05State } from "../runner/test/fixtures/legacy05-writer";
@@ -224,6 +224,11 @@ describe("on the collector's sqlite store", async () => {
   const db = openStoreForWrite(path);
   const offsets = new OffsetStore(path);
   await new Collector({ cfg: readCollectorConfig({ runsDir: RUNS, stateDb: path, sessionStore: null }), sink: sqliteSink(db), offsets, log: () => {} }).pass();
+  // A copy before its first pass is marked done: what a store still filling looks like.
+  const filling = join(tmp("inspect-sqlite-filling-"), "store.sqlite");
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  copyFileSync(path, filling);
+  markFilled(db, NOW);
   offsets.close();
   db.close();
   const over = async (argv: string[], env: Record<string, string> = { WRATHBENCH_STORE_DB: path }) => {
@@ -253,6 +258,8 @@ describe("on the collector's sqlite store", async () => {
     const missing = join(tmp("inspect-sqlite-none-"), "store.sqlite");
     const r = await over(["run", "run-ended", "--runs-dir", RUNS], { WRATHBENCH_STORE_DB: missing });
     expect(r.at("source")).toBe(`source     the files: the sqlite store at ${missing} is not there yet (the collector creates it)`);
+    const f = await over(["run", "run-ended", "--runs-dir", RUNS], { WRATHBENCH_STORE_DB: filling });
+    expect(f.at("source")).toBe(`source     the files: the sqlite store at ${filling} has not finished its first pass: the collector is still filling it`);
     const both = await over(["live", "--runs-dir", RUNS], { WRATHBENCH_STORE_DB: path, CLICKHOUSE_URL: "http://ch.invalid:8123" });
     expect(both.code).toBe(2);
     expect(both.err.join("\n")).toContain("both CLICKHOUSE_URL and WRATHBENCH_STORE_DB are set");

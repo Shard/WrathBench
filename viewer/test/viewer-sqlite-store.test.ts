@@ -18,14 +18,14 @@ import { join } from "node:path";
 import { Collector } from "../../collector/src/collector";
 import { readConfig } from "../../collector/src/config";
 import { OffsetStore } from "../../collector/src/offsets";
-import { openStoreForWrite, sqliteSink, SQLITE_STORE_VERSION, WriterLease } from "../../collector/src/sqlite-store";
+import { markFilled, openStoreForWrite, sqliteSink, sqliteStoreNotReady, SQLITE_STORE_VERSION, StoreNotReady, WriterLease } from "../../collector/src/sqlite-store";
 import { readRunRow } from "../../runner/src/run-reader";
 import { Trajectory } from "../../runner/src/trajectory";
 import { writeLegacy05Moves, writeLegacy05Run } from "../../runner/test/fixtures/legacy05-writer";
 import { recordDrain, recordedMove, writeReadings } from "../../runner/test/fixtures/v1-session";
 import { writeFanoutRun, FANOUT_RUN } from "../../runner/test/fixtures/fanout";
 import { createApi } from "../api";
-import { clickhouseStore, localRunStore, storeFor, type RunStore } from "../clickhouse";
+import { clickhouseStore, latestStatesOf, localRunStore, storeFor, type RunStore, type StateTableRow } from "../clickhouse";
 import { sqliteRunStore } from "../sqlite-store";
 import { Database } from "bun:sqlite";
 
@@ -82,15 +82,37 @@ async function writeV1(runsDir: string, runId: string): Promise<string> {
 }
 
 /** One collector pass into a sqlite file, as the service makes it (the lease held). */
-async function collectInto(runsDir: string, path: string): Promise<void> {
+async function collectInto(runsDir: string, path: string, filled = true): Promise<void> {
   const db = openStoreForWrite(path);
   const lease = new WriterLease(db);
   expect(lease.tryAcquire().ok).toBe(true);
   const offsets = new OffsetStore(path);
   await new Collector({ cfg: readConfig({ runsDir, stateDb: path, sessionStore: null }), sink: sqliteSink(db, lease), offsets, log: () => {} }).pass();
+  if (filled) markFilled(db, Date.now());
   offsets.close();
   lease.release();
   db.close();
+}
+
+/**
+ * Two live v1 runs, launched in the same millisecond, each reading at the
+ * same moment a few seconds ago, their sessions left open: the map lists
+ * both, and only the run-id tie-break orders them.
+ */
+const LIVE_AT = Date.now() - 5_000;
+function writeLive(runsDir: string, runId: string): void {
+  const dir = join(runsDir, runId);
+  const traj = new Trajectory(dir, { now: () => LIVE_AT });
+  traj.writeMeta({
+    runId,
+    harnessVersion: "h",
+    startedAt: 1_000_000,
+    config: { runId, driver: "openai", model: "a-model", apiBase: "https://openrouter.ai/api/v1", race: 3, class: 1, character: "Brakk" } as never,
+  });
+  traj.setCharacter(runId, "Brakk");
+  traj.append({ t: "request", turn: 1, ts: LIVE_AT, messages: [{ role: "user", content: "go" }] });
+  traj.close();
+  writeReadings(dir, [{ ts: LIVE_AT, level: 7, xp: 70, map: 0, x: -9000, y: 100, z: 50, money: 3 }]);
 }
 
 async function bothStores(runsDir: string): Promise<{ mem: RunStore; sql: RunStore; path: string }> {
@@ -117,6 +139,8 @@ writeRun(RUNS, "run-c");
 writeRun(join(RUNS, "archive"), "run-old");
 await writeV1(RUNS, "run-v1");
 await writeFanoutRun(RUNS, { closed: true });
+writeLive(RUNS, "run-live-b");
+writeLive(RUNS, "run-live-a");
 const IDS = ["run-a", "run-b", "run-c", "run-old", "run-v1", `${FANOUT_RUN}~Alfa`, `${FANOUT_RUN}~Bravo`, FANOUT_RUN, "run-nothing"];
 const { mem, sql, path: SQL_PATH } = await bothStores(RUNS);
 
@@ -168,6 +192,7 @@ describe("the series stamp moves with any write", () => {
   test("an append adds to the count; a rewrite over its own key keeps the count and moves the clock", async () => {
     const path = join(tmp("viewer-sqlite-stamp-"), "store.sqlite");
     const db = openStoreForWrite(path);
+    markFilled(db, 1);
     const lease = new WriterLease(db);
     lease.tryAcquire();
     const sink = sqliteSink(db, lease);
@@ -190,6 +215,7 @@ describe("the series stamp moves with any write", () => {
   test("a rewrite without an inventory drops the one the key had, as a whole-row replace does", async () => {
     const path = join(tmp("viewer-sqlite-items-"), "store.sqlite");
     const db = openStoreForWrite(path);
+    markFilled(db, 1);
     const sink = sqliteSink(db);
     await sink.insert("states", [{ run_id: "r", ts: 1, seq: 1, items: '[{"name":"Jerky"}]', ingested_at: 1 }]);
     expect(await sqliteRunStore(path).stateItemRows("r")).toHaveLength(1);
@@ -203,12 +229,33 @@ describe("the latest row keeps the (ts, seq) rule whatever order rows arrive in"
   test("a later batch with an older sample does not overwrite a newer reading", async () => {
     const path = join(tmp("viewer-sqlite-latest-"), "store.sqlite");
     const db = openStoreForWrite(path);
+    markFilled(db, 1);
     const sink = sqliteSink(db);
     const row = (ts: number, seq: number, o: Record<string, unknown>) => ({ run_id: "r", ts, seq, items: "", ...o });
     await sink.insert("states", [row(20, 2, { level: 5, xp: 50, money: 9 })]);
     await sink.insert("states", [row(10, 1, { level: 4, xp: 40, money: 3, quests_completed: 1 }), row(20, 1, { level: 0, xp: 1 })]);
     db.close();
     expect(await sqliteRunStore(path).latestState("r")).toEqual({ level: 5, xp: 50, money: 9, questsCompleted: 1, items: "" });
+  });
+
+  test("a sample rewritten without its readings hands them back to the sample before, as the twin and ClickHouse's FINAL do", async () => {
+    const path = join(tmp("viewer-sqlite-unpick-"), "store.sqlite");
+    const db = openStoreForWrite(path);
+    markFilled(db, 1);
+    const sink = sqliteSink(db);
+    const row = (ts: number, seq: number, o: Record<string, unknown>, at: number): StateTableRow =>
+      ({ run_id: "r", ts, seq, level: null, xp: null, money: null, quests_completed: null, items: "", ingested_at: at, ...o }) as unknown as StateTableRow;
+    const first = [row(10, 1, { level: 3, xp: 30, money: 5, quests_completed: 1, items: '[{"name":"Mace"}]' }, 1), row(20, 2, { level: 4, xp: 40, money: 9, quests_completed: 2, items: '[{"name":"Jerky"}]' }, 1)];
+    await sink.insert("states", first);
+    expect((await sqliteRunStore(path).latestState("r"))?.level).toBe(4);
+    // The same key re-derived without a level, money, quests or inventory (a new fold, a replaced trace).
+    const second = [row(20, 2, {}, 2)];
+    await sink.insert("states", second);
+    db.close();
+    const want = latestStatesOf([first[0]!, second[0]!]).get("r");
+    expect(want).toEqual({ level: 3, xp: 30, money: 5, questsCompleted: 1, items: '[{"name":"Mace"}]' });
+    expect(await sqliteRunStore(path).latestState("r")).toEqual(want);
+    expect((await sqliteRunStore(path).latestReadings()).get("r")).toEqual({ level: 3, xp: 30, money: 5, questsCompleted: 1 });
   });
 });
 
@@ -234,8 +281,10 @@ function reversed(inner: RunStore): RunStore {
 
 /**
  * ClickHouse's answer to one of `clickhouseStore`'s queries, off the twin, in
- * reverse: a stand-in for the server that exercises the store's own SQL and
- * parsing, and serves its rows in an order no real store reads in.
+ * reverse. A stand-in for the server: it recognises which query was sent by
+ * its text and answers it from the in-memory store, so it exercises the
+ * store's parsing and the order the rows arrive in, and does NOT run the SQL.
+ * Whether ClickHouse computes the same rows is not tested here.
  */
 async function clickhouseAnswer(sql: string, twin: RunStore): Promise<unknown[]> {
   const one = /WHERE run_id = '([^']*)'/.exec(sql)?.[1];
@@ -321,7 +370,11 @@ describe("every route serves the same bytes off each store, whatever order it re
   const body = async (handle: ReturnType<typeof createApi>, route: string): Promise<string> => {
     const res = await handle(new Request(`http://x${route}`));
     // And the game server's state as `/api/fleet` reads it when nothing has written one: stamped at the request.
-    const text = (await res.text()).replace(/"now":\d+/g, '"now":0').replace(/"server":\{[^}]*\}/g, (s) => s.replace(/"(since|updatedAt)":\d+/g, '"$1":0'));
+    // And a live run's playtime, which runs to the request's clock.
+    const text = (await res.text())
+      .replace(/"now":\d+/g, '"now":0')
+      .replace(/"playtimeMs":\d+/g, '"playtimeMs":0')
+      .replace(/"server":\{[^}]*\}/g, (s) => s.replace(/"(since|updatedAt)":\d+/g, '"$1":0'));
     return `${res.status} ${text}`;
   };
 
@@ -341,12 +394,16 @@ describe("every route serves the same bytes off each store, whatever order it re
     }
   });
 
-  test("runs that started in the same millisecond list by run id, as ClickHouse's rows came", async () => {
-    const res = (await (await handleOf(reversed(sqliteRunStore(SQL_PATH)))(new Request("http://x/api/runs"))).json()) as { runs: { runId: string; startedAt: number }[] };
+  test("runs that started in the same millisecond list by run id, on the runs page and the map", async () => {
+    const handle = handleOf(reversed(sqliteRunStore(SQL_PATH)));
+    const res = (await (await handle(new Request("http://x/api/runs"))).json()) as { runs: { runId: string; startedAt: number }[] };
     const tied = res.runs.filter((r) => r.startedAt === 1_000_000).map((r) => r.runId);
     expect(tied).toEqual([...tied].sort());
     expect(tied).toContain("run-a");
     expect(tied).toContain("run-b");
+    // The two live runs read at the same moment: only the tie-break orders them.
+    const map = (await (await handle(new Request("http://x/api/positions"))).json()) as { positions: { runId: string; ts: number }[] };
+    expect(map.positions.map((p) => p.runId)).toEqual(["run-live-a", "run-live-b"]);
   });
 });
 
@@ -357,10 +414,16 @@ describe("which store a process reads, and when the file comes and goes", () => 
     const dir = tmp("viewer-sqlite-choice-");
     const path = join(dir, "store.sqlite");
     const store = storeFor(RUNS, { WRATHBENCH_STORE_DB: path });
-    // Not there yet: an empty store, not the in-memory twin over the runs.
-    expect(await store.runRows()).toEqual([]);
-    expect(await store.runRow("run-a")).toBeNull();
+    // Not there yet: not ready, as an unreachable ClickHouse is; never the in-memory twin over the runs.
+    expect(store.runRows()).rejects.toThrow(/is not there yet/);
+    expect(store.runRow("run-a")).rejects.toBeInstanceOf(StoreNotReady);
+    // There, and its first pass not finished: still not ready, never the short listing it holds so far.
+    await collectInto(RUNS, path, false);
+    expect(store.runRows()).rejects.toThrow(/has not finished its first pass/);
+    expect(sqliteStoreNotReady({ WRATHBENCH_STORE_DB: path })).toContain("has not finished its first pass");
     await collectInto(RUNS, path);
+    expect(sqliteStoreNotReady({ WRATHBENCH_STORE_DB: path })).toBeNull();
+    expect(sqliteStoreNotReady({})).toBeNull();
     expect((await store.runRows()).map((r) => r.run_id)).toContain("run-a");
     expect(() => storeFor(RUNS, { WRATHBENCH_STORE_DB: path, CLICKHOUSE_URL: "http://ch:8123" })).toThrow(/both CLICKHOUSE_URL and WRATHBENCH_STORE_DB/);
     expect((await storeFor(RUNS, {}).runRows()).length).toBeGreaterThan(0);
@@ -373,7 +436,10 @@ describe("which store a process reads, and when the file comes and goes", () => 
     const store = sqliteRunStore(path);
     expect((await store.runRows()).length).toBeGreaterThan(0);
     for (const f of ["", "-wal", "-shm"]) rmSync(`${path}${f}`, { force: true });
-    expect(await store.runRows()).toEqual([]);
+    expect(store.runRows()).rejects.toBeInstanceOf(StoreNotReady);
+    // The viewer's handler fails as it does when ClickHouse does not answer (serve.ts makes that a 500), never an empty listing.
+    const handle = createApi({ runsDir: RUNS, tilesDir: join(RUNS, "..", "no-tiles"), moduleUrl: "http://127.0.0.1:1", store, configDbPath: join(RUNS, "..", "no-config.sqlite") });
+    expect(handle(new Request("http://x/api/runs"))).rejects.toThrow(/is not there yet/);
     const small = tmp("viewer-sqlite-rebuild-runs-");
     writeRun(small, "run-z");
     await collectInto(small, path);

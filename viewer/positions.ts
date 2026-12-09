@@ -586,6 +586,7 @@ export async function positionsFromStore(
         (r.trajectory_mtime === 0 || r.trajectory_mtime >= since || recordTouchedSince(runsDir, r.run_id, since)),
     )
     .map((r) => runRowOf(r, latest.get(r.run_id), now));
-  runs.sort((a, b) => (b.startedAt ?? b.mtime ?? 0) - (a.startedAt ?? a.mtime ?? 0));
+  // Newest first, ties by run id (byte order), as the listing: not whatever order the store read in.
+  runs.sort((a, b) => (b.startedAt ?? b.mtime ?? 0) - (a.startedAt ?? a.mtime ?? 0) || (a.runId < b.runId ? -1 : a.runId > b.runId ? 1 : 0));
   return await positionsOf(runsDir, runs, now, windowMs);
 }

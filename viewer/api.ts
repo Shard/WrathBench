@@ -480,9 +480,8 @@ export function createApi(opts: ApiOptions): ApiHandle {
       .map((r) => runRowOf(r, latest.get(r.run_id), now));
     /*
      * Newest first, and runs that started in the same millisecond by run id
-     * (byte order, never a locale's): the order ClickHouse's rows came in,
-     * stated here so the listing does not rest on whichever order a store
-     * happens to read in.
+     * (byte order, never a locale's). The tie was unpinned before, resting on
+     * whichever order a store happened to read in; only tied rows can move.
      */
     out.sort((a, b) => (b.startedAt ?? b.mtime ?? 0) - (a.startedAt ?? a.mtime ?? 0) || (a.runId < b.runId ? -1 : a.runId > b.runId ? 1 : 0));
     return out;
