@@ -13,7 +13,7 @@
  * (`../session-record.ts`), in the shapes the loop has always drained.
  */
 
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -86,12 +86,19 @@ export const SANDBOX_CHILD_MODULES: readonly string[] = [
 /** The stack packages the child's runner modules import by name. */
 const CHILD_PACKAGES = ["@wrathbench/mcp", "@wrathbench/sdk"] as const;
 
+const packageDirs = new Map<string, string>();
+
 /** The directory holding the `package.json` of the package `name` resolves to from the runner. */
 function packageDir(name: string): string {
+  const known = packageDirs.get(name);
+  if (known !== undefined) return known;
   let dir = dirname(realpathSync(Bun.resolveSync(name, RUNNER_SRC)));
   for (;;) {
     const manifest = join(dir, "package.json");
-    if (existsSync(manifest) && (JSON.parse(readFileSync(manifest, "utf8")) as { name?: string }).name === name) return dir;
+    if (existsSync(manifest) && (JSON.parse(readFileSync(manifest, "utf8")) as { name?: string }).name === name) {
+      packageDirs.set(name, dir);
+      return dir;
+    }
     const up = dirname(dir);
     if (up === dir) throw new Error(`no package.json for ${name} above ${Bun.resolveSync(name, RUNNER_SRC)}`);
     dir = up;
@@ -116,6 +123,9 @@ function packageDir(name: string): string {
  * and none of `runner/` is readable from a snippet.
  */
 export function childMirror(dir: string): string {
+  // Only this process writes here, and only its child reads: 0700, as mkdtemp makes it.
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
   for (const rel of SANDBOX_CHILD_MODULES) {
     const to = join(dir, rel);
     mkdirSync(dirname(to), { recursive: true });
@@ -132,6 +142,29 @@ export function childMirror(dir: string): string {
   }
   return join(dir, "sandbox", "entry.ts");
 }
+
+/** Whether `dir` holds everything `childMirror` lays out: the modules, both manifests, and each package link pointing where it should. */
+export function childMirrorWhole(dir: string): boolean {
+  if (![...SANDBOX_CHILD_MODULES, "package.json", "tsconfig.json"].every((rel) => existsSync(join(dir, rel)))) return false;
+  return CHILD_PACKAGES.every((name) => {
+    try {
+      return readlinkSync(join(dir, "node_modules", name)) === packageDir(name);
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * The copies this process made and has not removed, removed as it exits: a
+ * host that is never stopped (a test, a run that dies on an error) would
+ * otherwise leave one in the temp directory. Only on `exit`, so a signal's
+ * own handling is untouched; a process killed outright leaves its copy.
+ */
+const liveMirrors = new Set<string>();
+process.on("exit", () => {
+  for (const dir of liveMirrors) rmSync(dir, { recursive: true, force: true });
+});
 
 /** The runner's host options: the stack's, with the run's session record in place of a bare writer. */
 export type RunnerSandboxHostOptions = Omit<SandboxHostOptions, "record"> & {
@@ -177,6 +210,7 @@ export class SandboxHost extends StackSandboxHost {
       ...(session !== undefined ? { record: { writer: session.writer, ...tick } } : signals !== undefined ? { record: { ...tick } } : {}),
     });
     this.mirror = mirror;
+    liveMirrors.add(mirror);
     this.session = session;
     this.signals = session?.signals ?? signals;
     this.resultNote = resultNote;
@@ -187,13 +221,15 @@ export class SandboxHost extends StackSandboxHost {
    * lasts days, and something may clear the temp directory under it.
    */
   override async start(): Promise<void> {
-    if (!SANDBOX_CHILD_MODULES.every((rel) => existsSync(join(this.mirror, rel)))) childMirror(this.mirror);
+    if (!childMirrorWhole(this.mirror)) childMirror(this.mirror);
+    liveMirrors.add(this.mirror);
     return super.start();
   }
 
   override async stop(): Promise<void> {
     await super.stop();
     rmSync(this.mirror, { recursive: true, force: true });
+    liveMirrors.delete(this.mirror);
   }
 
   override async evalSnippet(code: string, link?: EvalLink, character?: string): Promise<SnippetResult> {

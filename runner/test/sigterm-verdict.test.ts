@@ -46,7 +46,8 @@ describe("SIGTERM writes the pause before anything else", () => {
         "--step-interval-ms", "60000",
       ],
       cwd: runsDir,
-      env: { ...process.env, WRATHBENCH_MODULE_URL: "http://127.0.0.1:9", WRATHBENCH_MODULE_SECRET: undefined },
+      // A temp directory of the test's own: a SIGKILLed runner never removes its sandbox copy (sandbox/host.ts).
+      env: { ...process.env, WRATHBENCH_MODULE_URL: "http://127.0.0.1:9", WRATHBENCH_MODULE_SECRET: undefined, TMPDIR: tempDir("wrathbench-sigterm-tmp-") },
       stdout: "ignore",
       stderr: "pipe",
     });
@@ -97,7 +98,8 @@ describe("SIGTERM writes the pause before anything else", () => {
         "--step-interval-ms", "1000",
       ],
       cwd: runsDir,
-      env: { ...process.env, WRATHBENCH_MODULE_URL: "http://127.0.0.1:9", WRATHBENCH_MODULE_SECRET: undefined },
+      // A temp directory of the test's own: a SIGKILLed runner never removes its sandbox copy (sandbox/host.ts).
+      env: { ...process.env, WRATHBENCH_MODULE_URL: "http://127.0.0.1:9", WRATHBENCH_MODULE_SECRET: undefined, TMPDIR: tempDir("wrathbench-sigterm-tmp-") },
       stdout: "ignore",
       stderr: "ignore",
     });

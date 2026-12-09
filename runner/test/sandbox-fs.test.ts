@@ -17,9 +17,9 @@
  * gives (`EACCES` when present, `ENOENT` when absent — never a read).
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { SANDBOX_CHILD_MODULES, SandboxHost, sandboxChildEnv } from "../src/sandbox/host";
+import { childMirror, childMirrorWhole, SANDBOX_CHILD_MODULES, SandboxHost, sandboxChildEnv } from "../src/sandbox/host";
 import { Scratchpad, Workspace } from "@wrathbench/mcp";
 import { API_MD_PATH } from "@wrathbench/sdk";
 import { tempDirs } from "./fixtures/temp-dirs";
@@ -135,25 +135,62 @@ describe("the runner's grant: the child's own modules and nothing else of runner
   const RUNNER_SRC = join(REPO_ROOT, "runner", "src");
 
   /** Every runner file the entry's import graph reaches, relative to runner/src. */
-  function childImportGraph(): string[] {
+  const RUNNER_DIR = join(REPO_ROOT, "runner");
+
+  /**
+   * Each call to import() or require() whose argument does not open with a
+   * quote: a variable or template specifier. Over the transpiled output, which
+   * keeps no comments and no type-only code.
+   */
+  function unscannableCalls(transpiler: Bun.Transpiler, source: string): string[] {
+    return [...transpiler.transformSync(source).matchAll(/\b(?:import|require)\s*\(\s*([^\s)])/g)].filter((m) => !["'", '"'].includes(m[1]!)).map((m) => m[0]);
+  }
+
+  test("the scan for a specifier only known at run time finds one", () => {
+    const t = new Bun.Transpiler({ loader: "ts" });
+    expect(unscannableCalls(t, "export async function f(name: string) { return await import(name); }")).toHaveLength(1);
+    expect(unscannableCalls(t, "export async function f(n: string) { return await import(`./${n}`); }")).toHaveLength(1);
+    expect(unscannableCalls(t, "export const g = (p: string) => require(p);")).toHaveLength(1);
+    expect(unscannableCalls(t, 'export async function f() { return await import("./x"); } // import(name)')).toHaveLength(0);
+  });
+
+  /**
+   * Every runner file the entry's import graph reaches, relative to runner/src,
+   * with what the copy could not serve: an import that lands in runner/ outside
+   * src/ (`../package.json`, `runner/campaigns/…`), and a dynamic import or
+   * require whose specifier is not a string literal, which no scan can follow.
+   */
+  function childImportGraph(): { modules: string[]; outsideSrc: string[]; unscannable: string[] } {
     const transpiler = new Bun.Transpiler({ loader: "ts" });
     const seen = new Set<string>();
+    const outsideSrc: string[] = [];
+    const unscannable: string[] = [];
     const queue = [join(RUNNER_SRC, "sandbox", "entry.ts")];
     while (queue.length > 0) {
       const file = queue.pop()!;
       if (seen.has(file)) continue;
       seen.add(file);
-      for (const im of transpiler.scanImports(readFileSync(file, "utf8"))) {
+      const source = readFileSync(file, "utf8");
+      for (const call of unscannableCalls(transpiler, source)) unscannable.push(`${relative(RUNNER_SRC, file)}: ${call}`);
+      for (const im of transpiler.scanImports(source)) {
         const to = Bun.resolveSync(im.path, dirname(file));
-        if (to.startsWith(RUNNER_SRC + sep) && !to.includes(`${sep}node_modules${sep}`)) queue.push(to);
+        if (to.includes(`${sep}node_modules${sep}`) || !to.startsWith(RUNNER_DIR + sep)) continue;
+        if (to.startsWith(RUNNER_SRC + sep)) queue.push(to);
+        else outsideSrc.push(`${relative(RUNNER_SRC, file)} -> ${relative(RUNNER_DIR, to)}`);
       }
     }
-    return [...seen].map((f) => relative(RUNNER_SRC, f)).sort();
+    return { modules: [...seen].map((f) => relative(RUNNER_SRC, f)).sort(), outsideSrc, unscannable };
   }
 
   test("the copied modules are exactly the child's import graph inside runner/, and none is private", () => {
-    expect([...SANDBOX_CHILD_MODULES].sort()).toEqual(childImportGraph());
+    const graph = childImportGraph();
+    expect([...SANDBOX_CHILD_MODULES].sort()).toEqual(graph.modules);
     for (const rel of SANDBOX_CHILD_MODULES) expect(rel).not.toMatch(/^(reference|modules)\//);
+    // The copy lays out runner/src's modules only; a file elsewhere in runner/
+    // would not be there, and the child would fail to start.
+    expect(graph.outsideSrc).toEqual([]);
+    // A specifier only known at run time could reach a module the copy lacks.
+    expect(graph.unscannable).toEqual([]);
   });
 
   /** Plant `rel` under runner/src unless it is there already; the cleanup removes only what was planted. */
@@ -214,5 +251,31 @@ describe("the runner's grant: the child's own modules and nothing else of runner
     await host.stop();
     expect(existsSync(mirror)).toBe(false);
     expect((await host.evalSnippet("typeof sdk.createSession")).value).toBe('"function"');
+    // Made again as mkdtemp made it: readable by this user alone.
+    expect(statSync(mirror).mode & 0o777).toBe(0o700);
+  });
+
+  test("a copy missing a manifest or with a package link gone or repointed is laid out again before the child starts", async () => {
+    const host = makeHost();
+    const mirror = (host as unknown as { mirror: string }).mirror;
+    expect(childMirrorWhole(mirror)).toBe(true);
+    const link = join(mirror, "node_modules", "@wrathbench", "sdk");
+    const breakings: (() => void)[] = [
+      () => rmSync(join(mirror, "package.json")),
+      () => rmSync(join(mirror, "tsconfig.json")),
+      () => rmSync(link),
+      () => {
+        rmSync(link);
+        symlinkSync(RUNNER_SRC, link);
+      },
+    ];
+    for (const breakIt of breakings) {
+      await host.stop();
+      childMirror(mirror);
+      breakIt();
+      expect(childMirrorWhole(mirror)).toBe(false);
+      expect((await host.evalSnippet("typeof sdk.createSession")).value).toBe('"function"');
+      expect(childMirrorWhole(mirror)).toBe(true);
+    }
   });
 });
