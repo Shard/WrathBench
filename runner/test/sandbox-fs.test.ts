@@ -128,8 +128,8 @@ describe("sandbox filesystem confinement", () => {
  * The runner's side of the grant. The child reads its runner modules from the
  * host's copy (`childMirror`), so nothing under `runner/` is the child's: not
  * the runner's own source, and not the private build inputs a release image
- * lays in `runner/src/reference/` and `runner/src/modules/`, which are
- * gitignored and planted here (and removed after) only when absent.
+ * lays in `runner/src/reference/` and `runner/src/modules/`, both gitignored:
+ * a probe file is planted in each, and only what was planted is removed.
  */
 describe("the runner's grant: the child's own modules and nothing else of runner/", () => {
   const RUNNER_SRC = join(REPO_ROOT, "runner", "src");
@@ -168,7 +168,9 @@ describe("the runner's grant: the child's own modules and nothing else of runner
   }
 
   test("a snippet imports the SDK and reads what it is meant to; runner/ source and private inputs are EACCES", async () => {
-    const reference = plant(join("reference", "index.ts"));
+    // A probe file of its own, never `index.ts`: a stub left by a crashed run
+    // must not pass for the program a release build checks for.
+    const reference = plant(join("reference", `sandbox-fs-test-${process.pid}.ts`));
     const seed = plant(join("modules", `sandbox-fs-test-${process.pid}`, "0123456789ab", "main.ts"));
     try {
       const host = makeHost();
