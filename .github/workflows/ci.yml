@@ -19,13 +19,15 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Third-party actions are pinned by commit, the release tag beside it: a tag
+# can be moved under us, a commit cannot. Bump both together.
 jobs:
   checks:
     name: Bun checks
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The agent stack is the wrath-mcp submodule, and every check below runs
       # against it at the pinned commit. Only that submodule: deps/azerothcore
@@ -44,7 +46,7 @@ jobs:
         if: github.event_name == 'push'
         run: git -C wrath-mcp merge-base --is-ancestor HEAD origin/master
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
 
@@ -86,7 +88,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # A dummy immutable tag and a dummy registry: the chart refuses "",
       # "latest" and a missing registry by design (templates/_helpers.tpl), so
