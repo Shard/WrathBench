@@ -2655,15 +2655,27 @@ included.
 
 Switching either way starts from an empty store: the collector's first pass
 on the new one is a replay of every run, which takes minutes on a large tree
-and reads every trajectory once. Until it finishes the listings are short or
-empty and a run's own page reads its files. A replay's memory is the
-collector's peak (`collector.resources`), well above its steady state. The
-chart change ships only in a full release.
+and reads every trajectory once. The file is marked filled only when that
+pass finishes, and until then it is **not ready**: the viewer answers every
+store-backed route as it does when ClickHouse does not answer (an error, never
+a short listing), the publisher gives up each pass before writing anything
+(`publish: pass N failed — skipping this pass, nothing published: the sqlite
+store … has not finished its first pass`), and inspect reads the files and
+says why. A replay's memory is the collector's peak (`collector.resources`),
+well above its steady state. The chart change ships only in a full release.
 
 **Rebuilding the sqlite store** (a layout change refused at startup, or any
 doubt about what it holds): stop the collector, delete the file with its
 `-wal` and `-shm`, and start the collector again; its first pass is the
-replay. The viewer, publisher and inspect reopen the new file by themselves.
+replay, and the store is not ready until it finishes. The viewer, publisher
+and inspect reopen the new file by themselves.
+
+The collector's offsets record what it has added, not what the store still
+holds: it keeps, per v1 series, how many trace samples it added and skips a
+trace it has read whole. So a store that loses rows while the offsets survive
+is not refilled by a restart. On the sqlite store the offsets live in the
+same file, so deleting it removes both; on ClickHouse, a purge of stored rows
+needs `--replay` (or `data/collector/collector.sqlite` deleted) to refill them.
 
 ```
 # compose

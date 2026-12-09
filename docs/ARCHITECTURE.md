@@ -960,10 +960,12 @@ series' newest readings and row counts kept as it writes so every read is a
 key lookup; it keeps none of the trajectory text, which is read from the
 files, and so offers no SQL over it. It holds one writer, enforced by a lease
 in the file, and needs every reader on the writer's filesystem (WAL's index is
-shared memory): one node, never NFS. A reader started before the file exists
-waits for it rather than falling back to memory. Every route serves the same
-bytes off it as off ClickHouse, which the tests hold the stores to
-(`collector/README.md`, "The sqlite store").
+shared memory): one node, never NFS. Until the collector's first pass over a
+file has finished, readers treat it as not ready, as they would an unreachable
+ClickHouse, rather than serve or publish the part filled so far; they never
+fall back to memory. The listing and per-run routes serve the same bytes off
+it as off the in-memory store and ClickHouse's store, which the tests hold
+them to (`collector/README.md`, "The sqlite store").
 
 With neither configured the viewer builds the same rows in memory by running
 the collector's own ingestion over the runs directory — which is what a bare

@@ -109,9 +109,10 @@ is created empty, and every page serves its labelled empty state.
   and `collector/README.md`). `WRATHBENCH_STORE_DB` points them at the
   collector's sqlite file instead (`sqlite-store.ts`), the single-node
   alternative: read-only, opened once the file exists and reopened when it
-  is replaced, so a viewer started before the collector serves empty listings
-  until its first pass rather than falling back to memory, and a rebuilt file
-  needs no restart. Both set is refused at startup. Neither, the viewer
+  is replaced. Until the collector has finished its first pass over the file
+  the store is not ready, and the viewer answers as it does when ClickHouse
+  does not answer, never with the short listings of a store still filling and
+  never by falling back to memory; a rebuilt file needs no restart. Both set is refused at startup. Neither, the viewer
   builds the same rows in memory by running the collector's own ingestion
   over the runs directory — the same code, so a row means the same thing,
   but it does once per start what the store does once, ever. That is a
@@ -911,12 +912,14 @@ run's samples; 430 ms for 400,000 synthetic samples on a workstation, where
 ClickHouse's answer to it is parsed as JSON on the same loop), and one long
 run's series on its own page (`stateRows`, about 10 ms per 20,000 samples).
 
-The listing's order does not rest on the store's: runs that started in the
-same millisecond are listed by run id (byte order), which is the order
-ClickHouse's rows came in. `test/viewer-sqlite-store.test.ts` serves every
-listing and run route off the in-memory store, the same read in reverse, the
-sqlite file and ClickHouse's store over a stand-in, and requires the same
-bytes from each.
+The listing's order and the map's do not rest on the store's: runs that
+started in the same millisecond are listed by run id (byte order). That tie
+was unpinned before, left to whichever order a store read in; only tied rows
+can have moved. `test/viewer-sqlite-store.test.ts` serves the listing, map
+and run routes off the in-memory store, the same read in reverse and the
+sqlite file, and requires the same bytes from each; its ClickHouse leg runs
+`clickhouseStore`'s parsing over a stand-in that answers each query from the
+in-memory store, so it does not run the SQL itself.
 
 JSON bodies over 8 KB are compressed — brotli at quality 4 where the client
 accepts it, gzip otherwise — with `Vary: Accept-Encoding` on every JSON body.

@@ -249,10 +249,25 @@ The constraints, plainly:
 - **Synchronous reads.** `bun:sqlite` holds the reader's event loop for a
   query's length (viewer/README.md says which reads are long).
 
+- **Not ready until filled.** The collector marks the file once its first
+  pass over the runs is done (`markFilled`). Until then — a new deployment
+  on the store, or a rebuild — every reader treats it as not ready
+  (`StoreNotReady`): the viewer errors as for an unreachable ClickHouse, the
+  publisher skips its pass, inspect reads the files. A store still filling
+  holds only what the pass has reached, and none of them may present that as
+  the corpus.
+
 Rebuilding is the same as for ClickHouse, with one file in place of a
 database: stop the collector, delete the file with its `-wal` and `-shm`,
 start it again; its first pass is the replay. Readers reopen the new file by
 themselves.
+
+The offsets say what was added, not what the store still holds. A restart
+skips a v1 trace it has read whole (its mark: the samples added, the trace's
+shape and the fold's revision), and a read that stopped at a segment it could
+not open leaves no mark, so the next pass reads it again. Rows a store lost
+while its offsets survived are not refilled by a restart: on ClickHouse a
+purge needs `--replay`, or the offsets file deleted.
 
 ## The memory budget
 
