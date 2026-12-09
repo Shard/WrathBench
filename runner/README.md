@@ -1670,8 +1670,14 @@ wrath-mcp's
 [`docs/ARCHITECTURE.md`](https://github.com/Shard/wrath-mcp/blob/master/docs/ARCHITECTURE.md#the-sandbox),
 "The sandbox", is the overview. The process scopes (Linux 6.12+) are
 announced on stderr when missing rather than fatal: the fleet's kernel has
-them, CI's may not. The runner adds one readable directory, `runner/`, which
-its host names for its entry and extension. What the kernel rules leave open, a
+them, CI's may not. The runner adds one readable directory: its host's copy,
+under the temp directory, of the runner modules the entry and extension load
+(`childMirror`, `src/sandbox/host.ts`). It is a copy because Bun lists every
+directory it loads a module from and the ones above it, so loading them in
+place would need `runner/` readable, and a grant on a directory covers
+everything beneath it: the runner's source and the private build inputs the
+release image lays in `src/reference/` and `src/modules/`. None of `runner/` is
+readable from a snippet. What the kernel rules leave open, a
 port that is not tied to a host and every non-TCP socket, is the deployment's
 network policy to close (`docs/RUNBOOK.md`, "Network policy").
 

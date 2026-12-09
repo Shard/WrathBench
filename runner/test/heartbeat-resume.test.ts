@@ -36,7 +36,8 @@ function spawnRun(runsDir: string, args: string[]): ReturnType<typeof Bun.spawn>
   return Bun.spawn({
     cmd: [process.execPath, RUN_TS, ...args, "--runs-dir", runsDir],
     cwd: runsDir,
-    env: { ...process.env, WRATHBENCH_MODULE_URL: "http://127.0.0.1:9", WRATHBENCH_MODULE_SECRET: undefined },
+    // A temp directory of the test's own: a SIGKILLed runner never removes its sandbox copy (sandbox/host.ts).
+    env: { ...process.env, WRATHBENCH_MODULE_URL: "http://127.0.0.1:9", WRATHBENCH_MODULE_SECRET: undefined, TMPDIR: tempDir("wrathbench-beat-tmp-") },
     stdout: "ignore",
     stderr: "pipe",
   });
