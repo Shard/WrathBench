@@ -1278,10 +1278,25 @@ async function main(): Promise<void> {
     } catch (e) {
       if (!podsApiComplained) {
         podsApiComplained = true;
-        say(`run pods: the Kubernetes API did not answer (${e instanceof Error ? e.message : String(e)}) — treating every roster that can hold a run pod as having one until it does`);
+        say(`run pods: the Kubernetes API did not answer (${e instanceof Error ? e.message : String(e)}) — treating every draining roster as mid-episode until it does`);
       }
       return true;
     }
+  };
+
+  /**
+   * The reap's question of the same API, for the dead-run settle
+   * (`rosterSettledAtExit`), where the safe answer is the other way round: only
+   * a listing answers it, and anything else — a 403 or 404 included — throws,
+   * which reads as a pod that may be left (`strict`). It leaves the drain's
+   * once-only complaint alone, neither saying nor resetting it: a reap that got
+   * no answer says so on its own line, once per roster exit.
+   */
+  const rosterPodLeftAtExit = async (pid: number): Promise<boolean> => {
+    const client = K8sClient.inCluster();
+    // Off the cluster no roster can have started a run pod (`launcherFor`).
+    if (client === null) return false;
+    return rosterHasRunPod(client, pid, { timeoutMs: DRAIN_POD_QUERY_TIMEOUT_MS, strict: true });
   };
 
   /**
@@ -1468,7 +1483,18 @@ async function main(): Promise<void> {
         if (sets.finished.has(name) && job !== undefined) finishedRepeat.set(name, job.repeat);
         const acct = assigned.get(name);
         assigned.delete(name);
-        p.settledAtExit = await rosterSettledAtExit(p, rosterHasLivePod);
+        // Not on a fleet stop: every roster exits 0 then, the loop is about to
+        // end, and a pod query per roster would spend the stop's grace.
+        p.settledAtExit =
+          !stopping &&
+          (await rosterSettledAtExit(p, async (pid) => {
+            try {
+              return await rosterPodLeftAtExit(pid);
+            } catch (e) {
+              say(`job ${name}: the Kubernetes API did not say whether a run pod of its is left (${e instanceof Error ? e.message : String(e)}) — its runs without a verdict wait for the stale sweep`);
+              return true;
+            }
+          }));
         session.finished++;
         if (p.exitCode === 0) session.ok++;
         // A drain is said only when the last episode settled: one that ended

@@ -839,17 +839,20 @@ export const DRAIN_POD_QUERY_TIMEOUT_MS = 5_000;
  * supervisor's drain asks this beside its /proc scan, because a roster between
  * episodes and a roster whose episode is a pod both have no child process.
  *
- * A 403 or a 404 is a definite no: an API that will not let this fleet list
- * pods, or has no such resource, is one this fleet could not have created a
- * run pod through. Anything else that is not an answer — a timeout, a 5xx, a
- * refused connection — throws, and the caller reads that as "in flight".
+ * For the drain a 403 or a 404 is a definite no: an API that will not let this
+ * fleet list pods, or has no such resource, is one this fleet could not have
+ * created a run pod through. With `strict` (the reap's question for the
+ * dead-run settle, where a wrong "no" ends a run that is still playing) only
+ * a listing is an answer, and a 403 or 404 throws like everything else that
+ * is not one — a timeout, a 5xx, a refused connection — which each caller
+ * reads as a pod that may be left.
  */
-export async function rosterHasRunPod(client: K8sClient, rosterPid: number, opts: { timeoutMs?: number } = {}): Promise<boolean> {
+export async function rosterHasRunPod(client: K8sClient, rosterPid: number, opts: { timeoutMs?: number; strict?: boolean } = {}): Promise<boolean> {
   let pods: Pod[];
   try {
-    pods = await client.listPods(`app.kubernetes.io/component=${RUN_POD_COMPONENT},${ROSTER_PID_LABEL}=${rosterPid}`, opts);
+    pods = await client.listPods(`app.kubernetes.io/component=${RUN_POD_COMPONENT},${ROSTER_PID_LABEL}=${rosterPid}`, opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {});
   } catch (e) {
-    if (e instanceof K8sError && (e.status === 403 || e.status === 404)) return false;
+    if (opts.strict !== true && e instanceof K8sError && (e.status === 403 || e.status === 404)) return false;
     throw e;
   }
   return pods.some((p) => p.status?.phase !== "Succeeded" && p.status?.phase !== "Failed");
