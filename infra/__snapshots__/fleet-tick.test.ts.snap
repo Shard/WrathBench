@@ -9679,10 +9679,7 @@ exports[`the supervisor's tick over fixture states lapse: an end that cannot be 
       "fleet-son-e90-a1 stale: operator-pause: no activity for 26h00m — ended stale",
       "fleet-son-e90-a1 stale: operator-pause: no activity for 26h00m — ended stale",
     ],
-    "released": [
-      "fleet-son-e90-a1",
-      "fleet-son-e90-a1",
-    ],
+    "released": [],
     "repaired": [],
     "sweeps": [],
     "written": [],
@@ -17674,6 +17671,1585 @@ exports[`the supervisor's tick over fixture states a refused pin is left disable
     },
     {
       "account": "RUNNER3",
+      "enabled": true,
+      "entries": [
+        {
+          "episode": "e90",
+          "maxToolCalls": 3000,
+          "model": "stealth/ox-alpha:free",
+          "placedOn": {
+            "env": "OPENROUTER_KEY",
+            "id": "or-free",
+          },
+          "resumeOnPause": false,
+          "watchdogs": {
+            "episodeMs": 5400000,
+            "idleMs": 1200000,
+            "noXpMs": null,
+          },
+        },
+      ],
+      "loop": false,
+      "name": "fp-e90",
+    },
+  ],
+}
+`;
+
+exports[`the supervisor's tick over fixture states lapse: a dead fan-out run its own roster exited under is ended at once, and a party draws its accounts 1`] = `
+{
+  "io": {
+    "ended": [
+      "fleet-opus-probing-onyxia-a1 stale: offline: no activity for 5m — ended stale (its roster exited with no verdict written)",
+      "fleet-opus-probing-onyxia-a1 stale: offline: no activity for 5m — ended stale (its roster exited with no verdict written)",
+    ],
+    "released": [
+      "fleet-opus-probing-onyxia-a1",
+      "fleet-opus-probing-onyxia-a1",
+    ],
+    "repaired": [],
+    "sweeps": [],
+    "written": [],
+  },
+  "memory": {
+    "campaignJobs": [
+      "deadmines-party-base",
+    ],
+    "credentialsBooked": {
+      "claude-1": 6,
+      "claude-2": 0,
+      "or-free": 2,
+      "or-paid": 0,
+    },
+    "drainReasons": {},
+    "endedRuns": [
+      {
+        "account": "EVAL01",
+        "detail": "offline: no activity for 5m — ended stale (its roster exited with no verdict written)",
+        "effort": null,
+        "episode": "probing",
+        "model": "opus",
+        "reason": "stale",
+        "ref": "opus",
+        "runId": "fleet-opus-probing-onyxia-a1",
+      },
+      {
+        "account": "EVAL01",
+        "detail": "offline: no activity for 5m — ended stale (its roster exited with no verdict written)",
+        "effort": null,
+        "episode": "probing",
+        "model": "opus",
+        "reason": "stale",
+        "ref": "opus",
+        "runId": "fleet-opus-probing-onyxia-a1",
+      },
+    ],
+    "finished": [],
+    "lastPaused": [],
+    "lastPlan": {
+      "assign": [],
+      "done": [],
+      "skipped": [],
+      "waiting": [],
+    },
+    "pending": [
+      [
+        "fp-e90",
+        {
+          "attempt": 1,
+          "enabled": true,
+          "episode": "e90",
+          "name": "fp-e90",
+          "placed": {
+            "fp": {
+              "env": "OPENROUTER_KEY",
+              "id": "or-free",
+            },
+          },
+          "ref": "fp",
+          "refs": [
+            "fp",
+          ],
+          "repeat": 1,
+          "source": "policy",
+        },
+      ],
+      [
+        "glm-e90",
+        {
+          "attempt": 1,
+          "enabled": true,
+          "episode": "e90",
+          "name": "glm-e90",
+          "placed": {
+            "glm": {
+              "env": "OPENROUTER_KEY",
+              "id": "or-free",
+            },
+          },
+          "ref": "glm",
+          "refs": [
+            "glm",
+          ],
+          "repeat": 1,
+          "source": "policy",
+        },
+      ],
+      [
+        "opus-e90",
+        {
+          "attempt": 1,
+          "enabled": true,
+          "episode": "e90",
+          "name": "opus-e90",
+          "placed": {
+            "opus": {
+              "env": "CLAUDE_CODE_OAUTH_TOKEN",
+              "id": "claude-1",
+              "usageMaxPct": {
+                "freeplay": 80,
+                "scored": 80,
+              },
+            },
+          },
+          "ref": "opus",
+          "refs": [
+            "opus",
+          ],
+          "repeat": 1,
+          "source": "policy",
+        },
+      ],
+    ],
+    "pinnedDone": [],
+    "placedMemo": {
+      "deadmines-party-base": {
+        "son": {
+          "env": "CLAUDE_CODE_OAUTH_TOKEN",
+          "id": "claude-1",
+          "usageMaxPct": {
+            "freeplay": 80,
+            "scored": 80,
+          },
+        },
+      },
+      "fp-e90": {
+        "fp": {
+          "env": "OPENROUTER_KEY",
+          "id": "or-free",
+        },
+      },
+      "glm-e90": {
+        "glm": {
+          "env": "OPENROUTER_KEY",
+          "id": "or-free",
+        },
+      },
+      "opus-e90": {
+        "opus": {
+          "env": "CLAUDE_CODE_OAUTH_TOKEN",
+          "id": "claude-1",
+          "usageMaxPct": {
+            "freeplay": 80,
+            "scored": 80,
+          },
+        },
+      },
+    },
+    "policyIdle": "1 free account(s), nothing schedulable: son=new opus=new glm=new fp=new fp2=new",
+  },
+  "memoryAfterFirst": {
+    "drainReasons": {},
+    "finished": [],
+    "pending": [
+      "fp-e90",
+      "glm-e90",
+      "opus-e90",
+    ],
+    "placedMemo": {
+      "deadmines-party-base": {
+        "son": {
+          "env": "CLAUDE_CODE_OAUTH_TOKEN",
+          "id": "claude-1",
+          "usageMaxPct": {
+            "freeplay": 80,
+            "scored": 80,
+          },
+        },
+      },
+      "fp-e90": {
+        "fp": {
+          "env": "OPENROUTER_KEY",
+          "id": "or-free",
+        },
+      },
+      "glm-e90": {
+        "glm": {
+          "env": "OPENROUTER_KEY",
+          "id": "or-free",
+        },
+      },
+      "opus-e90": {
+        "opus": {
+          "env": "CLAUDE_CODE_OAUTH_TOKEN",
+          "id": "claude-1",
+          "usageMaxPct": {
+            "freeplay": 80,
+            "scored": 80,
+          },
+        },
+      },
+    },
+  },
+  "record": [
+    {
+      "detail": "stale: offline: no activity for 5m — ended stale (its roster exited with no verdict written)",
+      "event": "ended",
+      "job": "opus-probing",
+    },
+    {
+      "detail": "opus e90 attempt 1 on RUNNER: no counted runs yet",
+      "event": "policy-pick",
+      "job": "opus-e90",
+    },
+    {
+      "detail": "glm e90 attempt 1 on RUNNER2: no counted runs yet",
+      "event": "policy-pick",
+      "job": "glm-e90",
+    },
+    {
+      "detail": "fp e90 attempt 1 on RUNNER3: no counted runs yet",
+      "event": "policy-pick",
+      "job": "fp-e90",
+    },
+    {
+      "detail": "stale: offline: no activity for 5m — ended stale (its roster exited with no verdict written)",
+      "event": "ended",
+      "job": "opus-probing",
+    },
+  ],
+  "say": [
+    "end fleet-opus-probing-onyxia-a1: stale: offline: no activity for 5m — ended stale (its roster exited with no verdict written)",
+    "policy opus-e90: opus e90 attempt 1 on RUNNER — no counted runs yet",
+    "policy glm-e90: glm e90 attempt 1 on RUNNER2 — no counted runs yet",
+    "policy fp-e90: fp e90 attempt 1 on RUNNER3 — no counted runs yet",
+    "policy: 1 free account(s), nothing schedulable: son=new opus=new glm=new fp=new fp2=new",
+    "end fleet-opus-probing-onyxia-a1: stale: offline: no activity for 5m — ended stale (its roster exited with no verdict written)",
+  ],
+  "secondCall": "same",
+  "spawns": [
+    {
+      "account": "EVAL01",
+      "accounts": [
+        "EVAL01",
+        "EVAL02",
+        "EVAL03",
+        "EVAL04",
+        "EVAL05",
+      ],
+      "enabled": true,
+      "entries": [
+        {
+          "account": "EVAL01",
+          "campaignFile": {
+            "arm": {
+              "id": "base",
+            },
+            "campaign": "deadmines",
+            "cell": {
+              "class": 1,
+              "id": "party",
+              "race": 1,
+            },
+            "definition": {
+              "arms": [
+                {
+                  "id": "base",
+                },
+              ],
+              "budget": {
+                "episodeMs": 14400000,
+                "idleMs": 1200000,
+                "maxToolCalls": 8000,
+                "noXpMs": null,
+              },
+              "cells": [
+                {
+                  "class": 1,
+                  "id": "party",
+                  "race": 1,
+                },
+              ],
+              "id": "deadmines",
+              "maxAttemptsPerCell": 3,
+              "objective": null,
+              "party": {
+                "members": [
+                  {
+                    "character": "Aldric",
+                    "class": 1,
+                    "id": "tank",
+                    "objective": "You are Aldric, the party's tank.",
+                    "race": 1,
+                    "role": "tank",
+                  },
+                  {
+                    "character": "Brenna",
+                    "class": 5,
+                    "id": "healer",
+                    "objective": "You are Brenna, the party's healer.",
+                    "race": 1,
+                    "role": "healer",
+                  },
+                  {
+                    "character": "Corvin",
+                    "class": 8,
+                    "id": "mage",
+                    "objective": "You are Corvin, the party's damage.",
+                    "race": 7,
+                    "role": "damage",
+                  },
+                  {
+                    "character": "Dagny",
+                    "class": 4,
+                    "id": "rogue",
+                    "objective": "You are Dagny, the party's damage.",
+                    "race": 1,
+                    "role": "damage",
+                  },
+                  {
+                    "character": "Edrin",
+                    "class": 2,
+                    "id": "paladin",
+                    "objective": "You are Edrin, the party's damage.",
+                    "race": 3,
+                    "role": "damage",
+                  },
+                ],
+                "size": 5,
+              },
+              "question": "q",
+              "resume": true,
+              "start": {
+                "level": 20,
+                "staged": "moonbrook-mine",
+              },
+              "stopAtLevel": null,
+              "version": 1,
+              "wiki": true,
+              "wikiCoords": false,
+            },
+            "hash": "sha256:e3b11424dfee02be",
+            "party": {
+              "id": "fleet-deadmines-party-base-sonnet-20261115",
+              "member": "tank",
+              "members": [
+                {
+                  "account": "EVAL01",
+                  "character": "Aldric",
+                  "member": "tank",
+                  "role": "tank",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-tank",
+                },
+                {
+                  "account": "EVAL02",
+                  "character": "Brenna",
+                  "member": "healer",
+                  "role": "healer",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-healer",
+                },
+                {
+                  "account": "EVAL03",
+                  "character": "Corvin",
+                  "member": "mage",
+                  "role": "damage",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-mage",
+                },
+                {
+                  "account": "EVAL04",
+                  "character": "Dagny",
+                  "member": "rogue",
+                  "role": "damage",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-rogue",
+                },
+                {
+                  "account": "EVAL05",
+                  "character": "Edrin",
+                  "member": "paladin",
+                  "role": "damage",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-paladin",
+                },
+              ],
+            },
+            "source": {
+              "branch": [
+                "master",
+              ],
+              "commit": "0123456789abcdef0123456789abcdef01234567",
+              "path": "runner/campaigns/deadmines@1.json",
+            },
+            "version": 1,
+          },
+          "class": 1,
+          "driver": "claude-code",
+          "episode": "probing",
+          "launch": {
+            "command": null,
+            "image": null,
+            "pod": true,
+          },
+          "maxToolCalls": 8000,
+          "model": "sonnet",
+          "objective": "You are Aldric, the party's tank.",
+          "party": {
+            "id": "fleet-deadmines-party-base-sonnet-20261115",
+            "member": "tank",
+            "role": "tank",
+            "size": 5,
+          },
+          "placedOn": {
+            "env": "CLAUDE_CODE_OAUTH_TOKEN",
+            "id": "claude-1",
+            "usageMaxPct": {
+              "freeplay": 80,
+              "scored": 80,
+            },
+          },
+          "race": 1,
+          "ref": "son",
+          "resumeOnPause": true,
+          "runId": "fleet-deadmines-party-base-sonnet-20261115-tank",
+          "watchdogs": {
+            "episodeMs": 14400000,
+            "idleMs": 1200000,
+            "noXpMs": null,
+          },
+          "wiki": true,
+          "wikiCoords": false,
+        },
+        {
+          "account": "EVAL02",
+          "campaignFile": {
+            "arm": {
+              "id": "base",
+            },
+            "campaign": "deadmines",
+            "cell": {
+              "class": 1,
+              "id": "party",
+              "race": 1,
+            },
+            "definition": {
+              "arms": [
+                {
+                  "id": "base",
+                },
+              ],
+              "budget": {
+                "episodeMs": 14400000,
+                "idleMs": 1200000,
+                "maxToolCalls": 8000,
+                "noXpMs": null,
+              },
+              "cells": [
+                {
+                  "class": 1,
+                  "id": "party",
+                  "race": 1,
+                },
+              ],
+              "id": "deadmines",
+              "maxAttemptsPerCell": 3,
+              "objective": null,
+              "party": {
+                "members": [
+                  {
+                    "character": "Aldric",
+                    "class": 1,
+                    "id": "tank",
+                    "objective": "You are Aldric, the party's tank.",
+                    "race": 1,
+                    "role": "tank",
+                  },
+                  {
+                    "character": "Brenna",
+                    "class": 5,
+                    "id": "healer",
+                    "objective": "You are Brenna, the party's healer.",
+                    "race": 1,
+                    "role": "healer",
+                  },
+                  {
+                    "character": "Corvin",
+                    "class": 8,
+                    "id": "mage",
+                    "objective": "You are Corvin, the party's damage.",
+                    "race": 7,
+                    "role": "damage",
+                  },
+                  {
+                    "character": "Dagny",
+                    "class": 4,
+                    "id": "rogue",
+                    "objective": "You are Dagny, the party's damage.",
+                    "race": 1,
+                    "role": "damage",
+                  },
+                  {
+                    "character": "Edrin",
+                    "class": 2,
+                    "id": "paladin",
+                    "objective": "You are Edrin, the party's damage.",
+                    "race": 3,
+                    "role": "damage",
+                  },
+                ],
+                "size": 5,
+              },
+              "question": "q",
+              "resume": true,
+              "start": {
+                "level": 20,
+                "staged": "moonbrook-mine",
+              },
+              "stopAtLevel": null,
+              "version": 1,
+              "wiki": true,
+              "wikiCoords": false,
+            },
+            "hash": "sha256:e3b11424dfee02be",
+            "party": {
+              "id": "fleet-deadmines-party-base-sonnet-20261115",
+              "member": "healer",
+              "members": [
+                {
+                  "account": "EVAL01",
+                  "character": "Aldric",
+                  "member": "tank",
+                  "role": "tank",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-tank",
+                },
+                {
+                  "account": "EVAL02",
+                  "character": "Brenna",
+                  "member": "healer",
+                  "role": "healer",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-healer",
+                },
+                {
+                  "account": "EVAL03",
+                  "character": "Corvin",
+                  "member": "mage",
+                  "role": "damage",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-mage",
+                },
+                {
+                  "account": "EVAL04",
+                  "character": "Dagny",
+                  "member": "rogue",
+                  "role": "damage",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-rogue",
+                },
+                {
+                  "account": "EVAL05",
+                  "character": "Edrin",
+                  "member": "paladin",
+                  "role": "damage",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-paladin",
+                },
+              ],
+            },
+            "source": {
+              "branch": [
+                "master",
+              ],
+              "commit": "0123456789abcdef0123456789abcdef01234567",
+              "path": "runner/campaigns/deadmines@1.json",
+            },
+            "version": 1,
+          },
+          "class": 5,
+          "driver": "claude-code",
+          "episode": "probing",
+          "launch": {
+            "command": null,
+            "image": null,
+            "pod": true,
+          },
+          "maxToolCalls": 8000,
+          "model": "sonnet",
+          "objective": "You are Brenna, the party's healer.",
+          "party": {
+            "id": "fleet-deadmines-party-base-sonnet-20261115",
+            "member": "healer",
+            "role": "healer",
+            "size": 5,
+          },
+          "placedOn": {
+            "env": "CLAUDE_CODE_OAUTH_TOKEN",
+            "id": "claude-1",
+            "usageMaxPct": {
+              "freeplay": 80,
+              "scored": 80,
+            },
+          },
+          "race": 1,
+          "ref": "son",
+          "resumeOnPause": true,
+          "runId": "fleet-deadmines-party-base-sonnet-20261115-healer",
+          "watchdogs": {
+            "episodeMs": 14400000,
+            "idleMs": 1200000,
+            "noXpMs": null,
+          },
+          "wiki": true,
+          "wikiCoords": false,
+        },
+        {
+          "account": "EVAL03",
+          "campaignFile": {
+            "arm": {
+              "id": "base",
+            },
+            "campaign": "deadmines",
+            "cell": {
+              "class": 1,
+              "id": "party",
+              "race": 1,
+            },
+            "definition": {
+              "arms": [
+                {
+                  "id": "base",
+                },
+              ],
+              "budget": {
+                "episodeMs": 14400000,
+                "idleMs": 1200000,
+                "maxToolCalls": 8000,
+                "noXpMs": null,
+              },
+              "cells": [
+                {
+                  "class": 1,
+                  "id": "party",
+                  "race": 1,
+                },
+              ],
+              "id": "deadmines",
+              "maxAttemptsPerCell": 3,
+              "objective": null,
+              "party": {
+                "members": [
+                  {
+                    "character": "Aldric",
+                    "class": 1,
+                    "id": "tank",
+                    "objective": "You are Aldric, the party's tank.",
+                    "race": 1,
+                    "role": "tank",
+                  },
+                  {
+                    "character": "Brenna",
+                    "class": 5,
+                    "id": "healer",
+                    "objective": "You are Brenna, the party's healer.",
+                    "race": 1,
+                    "role": "healer",
+                  },
+                  {
+                    "character": "Corvin",
+                    "class": 8,
+                    "id": "mage",
+                    "objective": "You are Corvin, the party's damage.",
+                    "race": 7,
+                    "role": "damage",
+                  },
+                  {
+                    "character": "Dagny",
+                    "class": 4,
+                    "id": "rogue",
+                    "objective": "You are Dagny, the party's damage.",
+                    "race": 1,
+                    "role": "damage",
+                  },
+                  {
+                    "character": "Edrin",
+                    "class": 2,
+                    "id": "paladin",
+                    "objective": "You are Edrin, the party's damage.",
+                    "race": 3,
+                    "role": "damage",
+                  },
+                ],
+                "size": 5,
+              },
+              "question": "q",
+              "resume": true,
+              "start": {
+                "level": 20,
+                "staged": "moonbrook-mine",
+              },
+              "stopAtLevel": null,
+              "version": 1,
+              "wiki": true,
+              "wikiCoords": false,
+            },
+            "hash": "sha256:e3b11424dfee02be",
+            "party": {
+              "id": "fleet-deadmines-party-base-sonnet-20261115",
+              "member": "mage",
+              "members": [
+                {
+                  "account": "EVAL01",
+                  "character": "Aldric",
+                  "member": "tank",
+                  "role": "tank",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-tank",
+                },
+                {
+                  "account": "EVAL02",
+                  "character": "Brenna",
+                  "member": "healer",
+                  "role": "healer",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-healer",
+                },
+                {
+                  "account": "EVAL03",
+                  "character": "Corvin",
+                  "member": "mage",
+                  "role": "damage",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-mage",
+                },
+                {
+                  "account": "EVAL04",
+                  "character": "Dagny",
+                  "member": "rogue",
+                  "role": "damage",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-rogue",
+                },
+                {
+                  "account": "EVAL05",
+                  "character": "Edrin",
+                  "member": "paladin",
+                  "role": "damage",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-paladin",
+                },
+              ],
+            },
+            "source": {
+              "branch": [
+                "master",
+              ],
+              "commit": "0123456789abcdef0123456789abcdef01234567",
+              "path": "runner/campaigns/deadmines@1.json",
+            },
+            "version": 1,
+          },
+          "class": 8,
+          "driver": "claude-code",
+          "episode": "probing",
+          "launch": {
+            "command": null,
+            "image": null,
+            "pod": true,
+          },
+          "maxToolCalls": 8000,
+          "model": "sonnet",
+          "objective": "You are Corvin, the party's damage.",
+          "party": {
+            "id": "fleet-deadmines-party-base-sonnet-20261115",
+            "member": "mage",
+            "role": "damage",
+            "size": 5,
+          },
+          "placedOn": {
+            "env": "CLAUDE_CODE_OAUTH_TOKEN",
+            "id": "claude-1",
+            "usageMaxPct": {
+              "freeplay": 80,
+              "scored": 80,
+            },
+          },
+          "race": 7,
+          "ref": "son",
+          "resumeOnPause": true,
+          "runId": "fleet-deadmines-party-base-sonnet-20261115-mage",
+          "watchdogs": {
+            "episodeMs": 14400000,
+            "idleMs": 1200000,
+            "noXpMs": null,
+          },
+          "wiki": true,
+          "wikiCoords": false,
+        },
+        {
+          "account": "EVAL04",
+          "campaignFile": {
+            "arm": {
+              "id": "base",
+            },
+            "campaign": "deadmines",
+            "cell": {
+              "class": 1,
+              "id": "party",
+              "race": 1,
+            },
+            "definition": {
+              "arms": [
+                {
+                  "id": "base",
+                },
+              ],
+              "budget": {
+                "episodeMs": 14400000,
+                "idleMs": 1200000,
+                "maxToolCalls": 8000,
+                "noXpMs": null,
+              },
+              "cells": [
+                {
+                  "class": 1,
+                  "id": "party",
+                  "race": 1,
+                },
+              ],
+              "id": "deadmines",
+              "maxAttemptsPerCell": 3,
+              "objective": null,
+              "party": {
+                "members": [
+                  {
+                    "character": "Aldric",
+                    "class": 1,
+                    "id": "tank",
+                    "objective": "You are Aldric, the party's tank.",
+                    "race": 1,
+                    "role": "tank",
+                  },
+                  {
+                    "character": "Brenna",
+                    "class": 5,
+                    "id": "healer",
+                    "objective": "You are Brenna, the party's healer.",
+                    "race": 1,
+                    "role": "healer",
+                  },
+                  {
+                    "character": "Corvin",
+                    "class": 8,
+                    "id": "mage",
+                    "objective": "You are Corvin, the party's damage.",
+                    "race": 7,
+                    "role": "damage",
+                  },
+                  {
+                    "character": "Dagny",
+                    "class": 4,
+                    "id": "rogue",
+                    "objective": "You are Dagny, the party's damage.",
+                    "race": 1,
+                    "role": "damage",
+                  },
+                  {
+                    "character": "Edrin",
+                    "class": 2,
+                    "id": "paladin",
+                    "objective": "You are Edrin, the party's damage.",
+                    "race": 3,
+                    "role": "damage",
+                  },
+                ],
+                "size": 5,
+              },
+              "question": "q",
+              "resume": true,
+              "start": {
+                "level": 20,
+                "staged": "moonbrook-mine",
+              },
+              "stopAtLevel": null,
+              "version": 1,
+              "wiki": true,
+              "wikiCoords": false,
+            },
+            "hash": "sha256:e3b11424dfee02be",
+            "party": {
+              "id": "fleet-deadmines-party-base-sonnet-20261115",
+              "member": "rogue",
+              "members": [
+                {
+                  "account": "EVAL01",
+                  "character": "Aldric",
+                  "member": "tank",
+                  "role": "tank",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-tank",
+                },
+                {
+                  "account": "EVAL02",
+                  "character": "Brenna",
+                  "member": "healer",
+                  "role": "healer",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-healer",
+                },
+                {
+                  "account": "EVAL03",
+                  "character": "Corvin",
+                  "member": "mage",
+                  "role": "damage",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-mage",
+                },
+                {
+                  "account": "EVAL04",
+                  "character": "Dagny",
+                  "member": "rogue",
+                  "role": "damage",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-rogue",
+                },
+                {
+                  "account": "EVAL05",
+                  "character": "Edrin",
+                  "member": "paladin",
+                  "role": "damage",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-paladin",
+                },
+              ],
+            },
+            "source": {
+              "branch": [
+                "master",
+              ],
+              "commit": "0123456789abcdef0123456789abcdef01234567",
+              "path": "runner/campaigns/deadmines@1.json",
+            },
+            "version": 1,
+          },
+          "class": 4,
+          "driver": "claude-code",
+          "episode": "probing",
+          "launch": {
+            "command": null,
+            "image": null,
+            "pod": true,
+          },
+          "maxToolCalls": 8000,
+          "model": "sonnet",
+          "objective": "You are Dagny, the party's damage.",
+          "party": {
+            "id": "fleet-deadmines-party-base-sonnet-20261115",
+            "member": "rogue",
+            "role": "damage",
+            "size": 5,
+          },
+          "placedOn": {
+            "env": "CLAUDE_CODE_OAUTH_TOKEN",
+            "id": "claude-1",
+            "usageMaxPct": {
+              "freeplay": 80,
+              "scored": 80,
+            },
+          },
+          "race": 1,
+          "ref": "son",
+          "resumeOnPause": true,
+          "runId": "fleet-deadmines-party-base-sonnet-20261115-rogue",
+          "watchdogs": {
+            "episodeMs": 14400000,
+            "idleMs": 1200000,
+            "noXpMs": null,
+          },
+          "wiki": true,
+          "wikiCoords": false,
+        },
+        {
+          "account": "EVAL05",
+          "campaignFile": {
+            "arm": {
+              "id": "base",
+            },
+            "campaign": "deadmines",
+            "cell": {
+              "class": 1,
+              "id": "party",
+              "race": 1,
+            },
+            "definition": {
+              "arms": [
+                {
+                  "id": "base",
+                },
+              ],
+              "budget": {
+                "episodeMs": 14400000,
+                "idleMs": 1200000,
+                "maxToolCalls": 8000,
+                "noXpMs": null,
+              },
+              "cells": [
+                {
+                  "class": 1,
+                  "id": "party",
+                  "race": 1,
+                },
+              ],
+              "id": "deadmines",
+              "maxAttemptsPerCell": 3,
+              "objective": null,
+              "party": {
+                "members": [
+                  {
+                    "character": "Aldric",
+                    "class": 1,
+                    "id": "tank",
+                    "objective": "You are Aldric, the party's tank.",
+                    "race": 1,
+                    "role": "tank",
+                  },
+                  {
+                    "character": "Brenna",
+                    "class": 5,
+                    "id": "healer",
+                    "objective": "You are Brenna, the party's healer.",
+                    "race": 1,
+                    "role": "healer",
+                  },
+                  {
+                    "character": "Corvin",
+                    "class": 8,
+                    "id": "mage",
+                    "objective": "You are Corvin, the party's damage.",
+                    "race": 7,
+                    "role": "damage",
+                  },
+                  {
+                    "character": "Dagny",
+                    "class": 4,
+                    "id": "rogue",
+                    "objective": "You are Dagny, the party's damage.",
+                    "race": 1,
+                    "role": "damage",
+                  },
+                  {
+                    "character": "Edrin",
+                    "class": 2,
+                    "id": "paladin",
+                    "objective": "You are Edrin, the party's damage.",
+                    "race": 3,
+                    "role": "damage",
+                  },
+                ],
+                "size": 5,
+              },
+              "question": "q",
+              "resume": true,
+              "start": {
+                "level": 20,
+                "staged": "moonbrook-mine",
+              },
+              "stopAtLevel": null,
+              "version": 1,
+              "wiki": true,
+              "wikiCoords": false,
+            },
+            "hash": "sha256:e3b11424dfee02be",
+            "party": {
+              "id": "fleet-deadmines-party-base-sonnet-20261115",
+              "member": "paladin",
+              "members": [
+                {
+                  "account": "EVAL01",
+                  "character": "Aldric",
+                  "member": "tank",
+                  "role": "tank",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-tank",
+                },
+                {
+                  "account": "EVAL02",
+                  "character": "Brenna",
+                  "member": "healer",
+                  "role": "healer",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-healer",
+                },
+                {
+                  "account": "EVAL03",
+                  "character": "Corvin",
+                  "member": "mage",
+                  "role": "damage",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-mage",
+                },
+                {
+                  "account": "EVAL04",
+                  "character": "Dagny",
+                  "member": "rogue",
+                  "role": "damage",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-rogue",
+                },
+                {
+                  "account": "EVAL05",
+                  "character": "Edrin",
+                  "member": "paladin",
+                  "role": "damage",
+                  "runId": "fleet-deadmines-party-base-sonnet-20261115-paladin",
+                },
+              ],
+            },
+            "source": {
+              "branch": [
+                "master",
+              ],
+              "commit": "0123456789abcdef0123456789abcdef01234567",
+              "path": "runner/campaigns/deadmines@1.json",
+            },
+            "version": 1,
+          },
+          "class": 2,
+          "driver": "claude-code",
+          "episode": "probing",
+          "launch": {
+            "command": null,
+            "image": null,
+            "pod": true,
+          },
+          "maxToolCalls": 8000,
+          "model": "sonnet",
+          "objective": "You are Edrin, the party's damage.",
+          "party": {
+            "id": "fleet-deadmines-party-base-sonnet-20261115",
+            "member": "paladin",
+            "role": "damage",
+            "size": 5,
+          },
+          "placedOn": {
+            "env": "CLAUDE_CODE_OAUTH_TOKEN",
+            "id": "claude-1",
+            "usageMaxPct": {
+              "freeplay": 80,
+              "scored": 80,
+            },
+          },
+          "race": 3,
+          "ref": "son",
+          "resumeOnPause": true,
+          "runId": "fleet-deadmines-party-base-sonnet-20261115-paladin",
+          "watchdogs": {
+            "episodeMs": 14400000,
+            "idleMs": 1200000,
+            "noXpMs": null,
+          },
+          "wiki": true,
+          "wikiCoords": false,
+        },
+      ],
+      "loop": false,
+      "name": "deadmines-party-base",
+    },
+    {
+      "account": "RUNNER",
+      "enabled": true,
+      "entries": [
+        {
+          "driver": "claude-code",
+          "episode": "e90",
+          "maxToolCalls": 3000,
+          "model": "opus",
+          "placedOn": {
+            "env": "CLAUDE_CODE_OAUTH_TOKEN",
+            "id": "claude-1",
+            "usageMaxPct": {
+              "freeplay": 80,
+              "scored": 80,
+            },
+          },
+          "resumeOnPause": false,
+          "watchdogs": {
+            "episodeMs": 5400000,
+            "idleMs": 1200000,
+            "noXpMs": null,
+          },
+        },
+      ],
+      "loop": false,
+      "name": "opus-e90",
+    },
+    {
+      "account": "RUNNER2",
+      "enabled": true,
+      "entries": [
+        {
+          "episode": "e90",
+          "maxToolCalls": 3000,
+          "model": "z-ai/glm-5.2:free",
+          "placedOn": {
+            "env": "OPENROUTER_KEY",
+            "id": "or-free",
+          },
+          "resumeOnPause": false,
+          "watchdogs": {
+            "episodeMs": 5400000,
+            "idleMs": 1200000,
+            "noXpMs": null,
+          },
+        },
+      ],
+      "loop": false,
+      "name": "glm-e90",
+    },
+    {
+      "account": "RUNNER3",
+      "enabled": true,
+      "entries": [
+        {
+          "episode": "e90",
+          "maxToolCalls": 3000,
+          "model": "stealth/ox-alpha:free",
+          "placedOn": {
+            "env": "OPENROUTER_KEY",
+            "id": "or-free",
+          },
+          "resumeOnPause": false,
+          "watchdogs": {
+            "episodeMs": 5400000,
+            "idleMs": 1200000,
+            "noXpMs": null,
+          },
+        },
+      ],
+      "loop": false,
+      "name": "fp-e90",
+    },
+  ],
+}
+`;
+
+exports[`the supervisor's tick over fixture states lapse: a dead run's end that cannot be written is said once and holds its accounts 1`] = `
+{
+  "io": {
+    "ended": [
+      "fleet-opus-probing-onyxia-a1 stale: offline: no activity for 5m — ended stale (its roster exited with no verdict written)",
+    ],
+    "released": [],
+    "repaired": [],
+    "sweeps": [],
+    "written": [],
+  },
+  "memory": {
+    "campaignJobs": [],
+    "credentialsBooked": {
+      "claude-1": 2,
+      "claude-2": 0,
+      "or-free": 2,
+      "or-paid": 0,
+    },
+    "drainReasons": {},
+    "endedRuns": [],
+    "finished": [],
+    "lastPaused": [],
+    "lastPlan": {
+      "assign": [],
+      "done": [],
+      "skipped": [
+        "deadmines-party-base: eval pool: 0 of 5 accounts free (10 in the pool, the chart's worlds.pool.size) — waits for a party to end",
+      ],
+      "waiting": [],
+    },
+    "pending": [
+      [
+        "fp-e90",
+        {
+          "attempt": 1,
+          "enabled": true,
+          "episode": "e90",
+          "name": "fp-e90",
+          "placed": {
+            "fp": {
+              "env": "OPENROUTER_KEY",
+              "id": "or-free",
+            },
+          },
+          "ref": "fp",
+          "refs": [
+            "fp",
+          ],
+          "repeat": 1,
+          "source": "policy",
+        },
+      ],
+      [
+        "glm-e90",
+        {
+          "attempt": 1,
+          "enabled": true,
+          "episode": "e90",
+          "name": "glm-e90",
+          "placed": {
+            "glm": {
+              "env": "OPENROUTER_KEY",
+              "id": "or-free",
+            },
+          },
+          "ref": "glm",
+          "refs": [
+            "glm",
+          ],
+          "repeat": 1,
+          "source": "policy",
+        },
+      ],
+      [
+        "opus-e90",
+        {
+          "attempt": 1,
+          "enabled": true,
+          "episode": "e90",
+          "name": "opus-e90",
+          "placed": {
+            "opus": {
+              "env": "CLAUDE_CODE_OAUTH_TOKEN",
+              "id": "claude-1",
+              "usageMaxPct": {
+                "freeplay": 80,
+                "scored": 80,
+              },
+            },
+          },
+          "ref": "opus",
+          "refs": [
+            "opus",
+          ],
+          "repeat": 1,
+          "source": "policy",
+        },
+      ],
+      [
+        "son-e90",
+        {
+          "attempt": 1,
+          "enabled": true,
+          "episode": "e90",
+          "name": "son-e90",
+          "placed": {
+            "son": {
+              "env": "CLAUDE_CODE_OAUTH_TOKEN",
+              "id": "claude-1",
+              "usageMaxPct": {
+                "freeplay": 80,
+                "scored": 80,
+              },
+            },
+          },
+          "ref": "son",
+          "refs": [
+            "son",
+          ],
+          "repeat": 1,
+          "source": "policy",
+        },
+      ],
+    ],
+    "pinnedDone": [],
+    "placedMemo": {
+      "fp-e90": {
+        "fp": {
+          "env": "OPENROUTER_KEY",
+          "id": "or-free",
+        },
+      },
+      "glm-e90": {
+        "glm": {
+          "env": "OPENROUTER_KEY",
+          "id": "or-free",
+        },
+      },
+      "opus-e90": {
+        "opus": {
+          "env": "CLAUDE_CODE_OAUTH_TOKEN",
+          "id": "claude-1",
+          "usageMaxPct": {
+            "freeplay": 80,
+            "scored": 80,
+          },
+        },
+      },
+      "son-e90": {
+        "son": {
+          "env": "CLAUDE_CODE_OAUTH_TOKEN",
+          "id": "claude-1",
+          "usageMaxPct": {
+            "freeplay": 80,
+            "scored": 80,
+          },
+        },
+      },
+    },
+    "policyIdle": null,
+  },
+  "memoryAfterFirst": {
+    "drainReasons": {},
+    "finished": [],
+    "pending": [
+      "fp-e90",
+      "glm-e90",
+      "opus-e90",
+      "son-e90",
+    ],
+    "placedMemo": {
+      "fp-e90": {
+        "fp": {
+          "env": "OPENROUTER_KEY",
+          "id": "or-free",
+        },
+      },
+      "glm-e90": {
+        "glm": {
+          "env": "OPENROUTER_KEY",
+          "id": "or-free",
+        },
+      },
+      "opus-e90": {
+        "opus": {
+          "env": "CLAUDE_CODE_OAUTH_TOKEN",
+          "id": "claude-1",
+          "usageMaxPct": {
+            "freeplay": 80,
+            "scored": 80,
+          },
+        },
+      },
+      "son-e90": {
+        "son": {
+          "env": "CLAUDE_CODE_OAUTH_TOKEN",
+          "id": "claude-1",
+          "usageMaxPct": {
+            "freeplay": 80,
+            "scored": 80,
+          },
+        },
+      },
+    },
+  },
+  "record": [
+    {
+      "detail": "offline: no activity for 5m — ended stale (its roster exited with no verdict written); disk full",
+      "event": "end-failed",
+      "job": "opus-probing",
+    },
+    {
+      "detail": "son e90 attempt 1 on RUNNER: no counted runs yet",
+      "event": "policy-pick",
+      "job": "son-e90",
+    },
+    {
+      "detail": "opus e90 attempt 1 on RUNNER2: no counted runs yet",
+      "event": "policy-pick",
+      "job": "opus-e90",
+    },
+    {
+      "detail": "glm e90 attempt 1 on RUNNER3: no counted runs yet",
+      "event": "policy-pick",
+      "job": "glm-e90",
+    },
+    {
+      "detail": "fp e90 attempt 1 on RUNNER4: no counted runs yet",
+      "event": "policy-pick",
+      "job": "fp-e90",
+    },
+    {
+      "detail": "eval pool: 0 of 5 accounts free (10 in the pool, the chart's worlds.pool.size) — waits for a party to end",
+      "event": "queue-skipped",
+      "job": "deadmines-party-base",
+    },
+  ],
+  "say": [
+    "end fleet-opus-probing-onyxia-a1: its roster exited with no verdict written, and the termination could not be written either — disk full; its accounts stay held and the stale sweep ends it",
+    "policy son-e90: son e90 attempt 1 on RUNNER — no counted runs yet",
+    "policy opus-e90: opus e90 attempt 1 on RUNNER2 — no counted runs yet",
+    "policy glm-e90: glm e90 attempt 1 on RUNNER3 — no counted runs yet",
+    "policy fp-e90: fp e90 attempt 1 on RUNNER4 — no counted runs yet",
+    "queue deadmines-party-base: skipped — eval pool: 0 of 5 accounts free (10 in the pool, the chart's worlds.pool.size) — waits for a party to end",
+  ],
+  "secondCall": "same",
+  "spawns": [
+    {
+      "account": "RUNNER",
+      "enabled": true,
+      "entries": [
+        {
+          "driver": "claude-code",
+          "episode": "e90",
+          "maxToolCalls": 3000,
+          "model": "sonnet",
+          "placedOn": {
+            "env": "CLAUDE_CODE_OAUTH_TOKEN",
+            "id": "claude-1",
+            "usageMaxPct": {
+              "freeplay": 80,
+              "scored": 80,
+            },
+          },
+          "resumeOnPause": false,
+          "watchdogs": {
+            "episodeMs": 5400000,
+            "idleMs": 1200000,
+            "noXpMs": null,
+          },
+        },
+      ],
+      "loop": false,
+      "name": "son-e90",
+    },
+    {
+      "account": "RUNNER2",
+      "enabled": true,
+      "entries": [
+        {
+          "driver": "claude-code",
+          "episode": "e90",
+          "maxToolCalls": 3000,
+          "model": "opus",
+          "placedOn": {
+            "env": "CLAUDE_CODE_OAUTH_TOKEN",
+            "id": "claude-1",
+            "usageMaxPct": {
+              "freeplay": 80,
+              "scored": 80,
+            },
+          },
+          "resumeOnPause": false,
+          "watchdogs": {
+            "episodeMs": 5400000,
+            "idleMs": 1200000,
+            "noXpMs": null,
+          },
+        },
+      ],
+      "loop": false,
+      "name": "opus-e90",
+    },
+    {
+      "account": "RUNNER3",
+      "enabled": true,
+      "entries": [
+        {
+          "episode": "e90",
+          "maxToolCalls": 3000,
+          "model": "z-ai/glm-5.2:free",
+          "placedOn": {
+            "env": "OPENROUTER_KEY",
+            "id": "or-free",
+          },
+          "resumeOnPause": false,
+          "watchdogs": {
+            "episodeMs": 5400000,
+            "idleMs": 1200000,
+            "noXpMs": null,
+          },
+        },
+      ],
+      "loop": false,
+      "name": "glm-e90",
+    },
+    {
+      "account": "RUNNER4",
       "enabled": true,
       "entries": [
         {

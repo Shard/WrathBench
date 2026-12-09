@@ -795,6 +795,23 @@ describe("PodLauncher against a fake API", () => {
     }
   });
 
+  // The reap asks it for the dead-run settle, where a wrong "no pod" ends a
+  // run still playing: there only a listing answers, and 403 and 404 throw.
+  test("strict, rosterHasRunPod answers only from a listing: 403 and 404 throw", async () => {
+    const api = new FakeApi();
+    try {
+      for (const [code, reason] of [[403, "Forbidden"], [404, "NotFound"], [503, "ServiceUnavailable"]] as const) {
+        api.listAnswer = () => status(code, reason, "no");
+        const err = await rosterHasRunPod(api.client, 4242, { strict: true }).catch((e: unknown) => e);
+        expect((err as K8sError).status).toBe(code);
+      }
+      api.listAnswer = () => Response.json({ kind: "PodList", items: [] });
+      expect(await rosterHasRunPod(api.client, 4242, { strict: true })).toBe(false);
+    } finally {
+      api.stop();
+    }
+  });
+
   test("the book puts every pod on the cap: a codex episode in any lane, a probe only while the switch is on", () => {
     const off = new SlotBook([], {}, runPodsOf("off", true, 2));
     expect(off.keysOf("codex", null, "freeplay")).toContain(RUN_POD_KEY);
