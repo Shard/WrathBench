@@ -374,7 +374,7 @@ worldserver:
   # about 6 GB in three hours, all of it today's, which age never reaches.
   # Over it, the pass deletes the oldest files it can prove closed (a past
   # day's, or an ended world's) until it is under; 0 or empty sets no budget.
-  # 30 of the volume's 100Gi leaves the runs, worlds and config their room.
+  # 50 of the volume's 100Gi still leaves the runs, worlds and config their room.
   logRetention:
     days: 3
     maxGB: 50
