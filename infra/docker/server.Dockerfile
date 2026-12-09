@@ -245,6 +245,13 @@ ENV ACORE_COMPONENT=dbimport
 COPY --chown=$DOCKER_USER:$DOCKER_USER \
     deps/azerothcore/data data
 
+# Our world-data fixes, where the pinned core's data differs from 3.3.5a (see
+# infra/PINS.md, "World-data fixes"): into the core's own custom directory,
+# which updates_include registers as CUSTOM, so dbimport applies each file
+# once and again whenever its hash changes, over the core's own updates.
+COPY --chown=$DOCKER_USER:$DOCKER_USER \
+    infra/sql/db_world data/sql/custom/db_world
+
 COPY --chown=$DOCKER_USER:$DOCKER_USER \
     deps/azerothcore/modules modules
 

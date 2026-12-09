@@ -13,7 +13,7 @@ Build context for both is the repository root.
 |---|---|---|
 | `worldserver` | `wrathbench/worldserver` | worldserver binary with mod-wrathbench statically linked, confs |
 | `authserver` | `wrathbench/authserver` | authserver binary, confs |
-| `db-import` | `wrathbench/db-import` | `dbimport` plus the SQL tree, for database bootstrap |
+| `db-import` | `wrathbench/db-import` | `dbimport` plus the SQL tree, for database bootstrap, with `infra/sql/db_world/` (our world-data fixes, `infra/PINS.md`) as the core's custom world updates |
 
 ## Build
 
