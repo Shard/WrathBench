@@ -294,6 +294,29 @@ describe("one query for the listing, not one per run", () => {
   });
 });
 
+describe("a run's series stamp", () => {
+  /**
+   * What a replay's memo is keyed on (`api-run.ts`): it must be the rows the
+   * series reads return, counted, and it must move with any write to them.
+   */
+  test("counts the rows the series reads return, and moves when one is written", async () => {
+    const runsDir = tmpRoot();
+    const dir = writeRun(runsDir, "run-s");
+    const store = localRunStore(runsDir);
+    const before = await store.seriesStamp("run-s");
+    expect(before.states).toBe((await store.stateRows("run-s")).length);
+    expect(before.moves).toBe((await store.moveRows("run-s")).length);
+    expect(before.statesAt).toBeGreaterThan(0);
+    expect(before.movesAt).toBeGreaterThan(0);
+    expect(await store.seriesStamp("run-s")).toEqual(before);
+    writeLegacy05Run(dir, readRunRow(dir, "run-s")!, [{ ts: 1_000_400, level: 5, xp: 10, map: 0, x: 1, y: 2, z: 3 }]);
+    const after = await store.seriesStamp("run-s");
+    expect(after.states).toBe(before.states + 1);
+    expect(after).not.toEqual(before);
+    expect(await store.seriesStamp("run-none")).toEqual({ states: 0, statesAt: 0, moves: 0, movesAt: 0 });
+  });
+});
+
 describe("a failed query says what ClickHouse said", () => {
   /**
    * The old message sliced the first 400 characters of the body, which is the

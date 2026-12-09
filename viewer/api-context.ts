@@ -47,7 +47,9 @@ export interface ApiContext {
   struckFor: (projected: unknown, runIds: readonly string[]) => unknown;
   /** Strike the named runs' session tokens out of a public text. */
   publicText: (text: string, runIds: readonly string[]) => string;
-  /** The handle's run tails and settled track cores (`api-tails.ts`). */
+  /** The session tokens `publicText` strikes for the named runs, read fresh. */
+  strikeTokens: (runIds: readonly string[]) => string[];
+  /** The handle's run tails and replay bodies (`api-tails.ts`). */
   tails: TailCache;
   runRowAndLead: (runId: string, now?: number, inventory?: boolean) => Promise<{ run: RunRow; lead: string | null }>;
   statesOfRun: (runId: string) => Promise<StatePoint[]>;

@@ -1,13 +1,14 @@
 /**
  * The viewer's per-run tails (`TrajectoryTail`): one per run, shared by every
  * reader of that run, scans serialised, least-recently-used and bounded, and
- * pinned while a stream reads one; beside them the settled runs' track cores,
- * which go when their run's tail does. One cache per `createApi` handle, which
- * hands the run routes (`api-run.ts`) what they read and the publisher
- * `release` and `cachedRuns`.
+ * pinned while a stream reads one; beside them the replays' served bodies
+ * (`heldTrack`), bounded in count and bytes, which go when their run's tail
+ * does. One cache per `createApi` handle, which hands the run routes
+ * (`api-run.ts`) what they read and the publisher `release` and `cachedRuns`.
  */
 
 import { join } from "node:path";
+import { LARGEST_PARTY } from "../runner/src/dungeons";
 import type { TrackResponse } from "./api-types";
 import { TrajectoryTail } from "./tail";
 
@@ -29,8 +30,42 @@ export const TAIL_CACHE_BYTES = 1024 ** 3;
 
 export type TrackCore = Pick<TrackResponse, "points" | "inv" | "moves">;
 
-/** A handle's tail cache; see the module comment. */
-export function createTailCache() {
+/**
+ * How many replay bodies are kept. A fan-out run's replay asks for one per
+ * character, so the memo holds two of the largest party the dungeon registry
+ * stages (`LARGEST_PARTY`): at six, a ten-character raid evicted its own
+ * members on every open.
+ */
+export const TRACK_MEMO_RUNS = Math.max(6, 2 * LARGEST_PARTY);
+
+/**
+ * How many bytes of replay bodies are kept between them. The longest freeplay
+ * character's is about 29 MB, so this holds eight of those, or every track of
+ * two raids many times over. It is what is left of the viewer pod's 3 GiB
+ * beside the tails' `TAIL_CACHE_BYTES` and the 1.5 GB a long track's build
+ * holds while it runs; in the publisher, whose pass `release`s each run once
+ * published, it is an upper bound it never nears. A body larger than the
+ * whole budget is served and not kept.
+ */
+export const TRACK_MEMO_BYTES = 256 * 1024 ** 2;
+
+/**
+ * One replay body as it was served: the bytes, the weak ETag over them, and
+ * the key they were built under (`api-run.ts`, `trackKey`), which names every
+ * input the body was built from. A request whose key is the same gets these
+ * bytes back; any other key is a rebuild.
+ */
+export interface HeldTrack {
+  key: string;
+  body: Uint8Array;
+  etag: string;
+}
+
+/** What an entry costs against `TRACK_MEMO_BYTES`: its body and its key (two bytes a character, as a string may be held). */
+const heldBytes = (h: HeldTrack): number => h.body.byteLength + 2 * h.key.length;
+
+/** A handle's tail cache; see the module comment. `bounds` are the replay bodies', the defaults but in a test. */
+export function createTailCache(bounds: { runs: number; bytes: number } = { runs: TRACK_MEMO_RUNS, bytes: TRACK_MEMO_BYTES }) {
   /**
    * One tail per run, shared by every reader; scans are serialised per run.
    *
@@ -43,8 +78,9 @@ export function createTailCache() {
   const tails = new Map<string, TrajectoryTail>();
   const scans = new Map<string, Promise<void>>();
   const tailUsedAt = new Map<string, number>();
-  /** Settled runs' track cores, least-recently-used first (`trackCoreOf`). */
-  const trackCores = new Map<string, TrackCore>();
+  /** Replay bodies, least-recently-used first, within `TRACK_MEMO_RUNS` and `TRACK_MEMO_BYTES` (`heldTrack`). */
+  const tracks = new Map<string, HeldTrack>();
+  let trackBytes = 0;
   /** Open SSE streams per run: a pinned tail is never evicted. */
   const tailPins = new Map<string, number>();
 
@@ -77,7 +113,38 @@ export function createTailCache() {
     tails.delete(runId);
     scans.delete(runId);
     tailUsedAt.delete(runId);
-    trackCores.delete(runId);
+    dropTrack(runId);
+  }
+
+  function dropTrack(id: string): void {
+    const held = tracks.get(id);
+    if (held === undefined) return;
+    tracks.delete(id);
+    trackBytes -= heldBytes(held);
+  }
+
+  /**
+   * The replay body held for `id` under exactly this `key`, or undefined. A
+   * hit is the newest use; an entry under another key is dropped on the
+   * spot, since what it was built from is gone.
+   */
+  function heldTrack(id: string, key: string): HeldTrack | undefined {
+    const held = tracks.get(id);
+    if (held === undefined) return undefined;
+    dropTrack(id);
+    if (held.key !== key) return undefined;
+    tracks.set(id, held);
+    trackBytes += heldBytes(held);
+    return held;
+  }
+
+  /** Keep a replay body, the least recently used going first until both bounds hold. */
+  function keepTrack(id: string, held: HeldTrack): void {
+    dropTrack(id);
+    if (heldBytes(held) > bounds.bytes) return;
+    tracks.set(id, held);
+    trackBytes += heldBytes(held);
+    while (tracks.size > bounds.runs || trackBytes > bounds.bytes) dropTrack(tracks.keys().next().value!);
   }
 
   /**
@@ -119,7 +186,7 @@ export function createTailCache() {
 
   /**
    * See `ApiHandle.release`. The entry index, its scan lock and the run's
-   * settled track core (a fan-out run's characters' too), and nothing else — because the entry index is both the
+   * held replay body (a fan-out run's characters' too), and nothing else — because the entry index is both the
    * heavy memo and the only one a pass is genuinely finished with when it has
    * published a run.
    *
@@ -130,9 +197,8 @@ export function createTailCache() {
    * also per-run in the strict sense — only `/api/run/<id>` and its feed touch
    * one — so dropping it costs nothing else this pass.
    *
-   * It is the heaviest per-run memo this handle holds, beside the settled
-   * track cores (`trackCoreOf`), which only a run that can no longer change
-   * gets. The run rows, the state series and the per-run totals used to be
+   * It is the heaviest per-run memo this handle holds, beside the replay
+   * bodies (`heldTrack`), which are bounded in bytes. The run rows, the state series and the per-run totals used to be
    * memoised here because each one cost a file open or a whole-file scan; they
    * are rows in the derived store now, shared only over a few seconds
    * (`sharedStore`). The one other, the trace window
@@ -142,13 +208,17 @@ export function createTailCache() {
   const release = (runId: string): void => {
     tailPins.delete(runId);
     dropTail(runId);
-    // A fan-out run's characters' settled cores, each under its session id (`<run-id>~<Character>`).
-    for (const key of [...trackCores.keys()]) if (key.startsWith(`${runId}~`)) trackCores.delete(key);
+    // A fan-out run's characters' bodies, each under its session id (`<run-id>~<Character>`).
+    for (const key of [...tracks.keys()]) if (key.startsWith(`${runId}~`)) dropTrack(key);
   };
 
-  const cachedRuns = (): { entries: number } => ({ entries: tails.size });
+  const cachedRuns = (): { entries: number; tracks: number; trackBytes: number } => ({
+    entries: tails.size,
+    tracks: tracks.size,
+    trackBytes,
+  });
 
-  return { tailFor, pin, unpin, evictTails, scan, trackCores, release, cachedRuns };
+  return { tailFor, pin, unpin, evictTails, scan, heldTrack, keepTrack, release, cachedRuns };
 }
 
 export type TailCache = ReturnType<typeof createTailCache>;

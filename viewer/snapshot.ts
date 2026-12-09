@@ -641,6 +641,8 @@ export function createRenderer(
 
   return async function render(nowArg?: number, stream?: RunStream, published?: PublishedTrace): Promise<SnapshotResult> {
     const now = nowArg ?? Date.now();
+    // A pass renders off a listing built for it, never one the handle has held since the last pass.
+    if (typeof (handle as Partial<ApiHandle>).staleListing === "function") (handle as ApiHandle).staleListing();
     /*
      * Every trace window a run's published track lists, by run: the ones the
      * bucket held before this pass and the ones this pass renders into the run

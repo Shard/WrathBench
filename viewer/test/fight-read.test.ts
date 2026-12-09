@@ -103,3 +103,43 @@ describe("fightTrackOf reads a record a chunk at a time", () => {
     expect(await fightTrackOf("events-fail", handleOf(rows, { stream: "events", read: 2 }).handle, false)).toEqual(noEvents);
   });
 });
+
+describe("fightTrackOf keeps what it read under the streams' stamps", () => {
+  /** `handleOf`'s handle with a `stat` whose stamps the test moves. */
+  function stamped(rows: { trace: Row[][]; events: Row[][] }, failAt?: { stream: "trace" | "events"; read: number }) {
+    const inner = handleOf(rows, failAt);
+    const stamps = { trace: "t1", events: "e1" };
+    const handle = Object.assign(Object.create(inner.handle) as SessionHandle, {
+      stat: async (stream: string) => (stream === "trace" || stream === "events" ? { stamp: stamps[stream], touched: 0 } : null),
+    });
+    return { handle, stamps, reads: inner.reads };
+  }
+
+  test("a session that can still change is read again only when a stream has been written", async () => {
+    const rows = record();
+    const { handle, stamps, reads } = stamped(rows);
+    const first = await fightTrackOf("stamped", handle, false);
+    const perRead = reads.trace;
+    expect(await fightTrackOf("stamped", handle, false)).toBe(first);
+    expect(reads.trace).toBe(perRead);
+    stamps.events = "e2";
+    expect(await fightTrackOf("stamped", handle, false)).toEqual(first!);
+    expect(reads.trace).toBe(2 * perRead);
+    // Settling is a key of its own: read once more, then kept whatever is written.
+    await fightTrackOf("stamped", handle, true);
+    stamps.trace = "t9";
+    await fightTrackOf("stamped", handle, true);
+    expect(reads.trace).toBe(3 * perRead);
+  });
+
+  test("a read that failed part-way is served and not kept", async () => {
+    const rows = record();
+    const { handle, reads } = stamped(rows, { stream: "trace", read: 2 });
+    await fightTrackOf("failed-once", handle, false);
+    const after = reads.trace;
+    // The stamps have not moved, but the failure was not kept: read again, and whole this time.
+    const whole = fightOf(flat(rows.trace, TRACE_KINDS) as FightTraceRow[], flat(rows.events, EVENT_KINDS) as FightEventRow[], BOSS_ENTRIES);
+    expect(await fightTrackOf("failed-once", handle, false)).toEqual(whole);
+    expect(reads.trace).toBeGreaterThan(after);
+  });
+});

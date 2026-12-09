@@ -84,6 +84,33 @@ describe("compressed JSON", () => {
   });
 });
 
+describe("Server-Timing", () => {
+  const timingOf = (res: Response): Record<string, { dur: number; desc?: string }> => {
+    const out: Record<string, { dur: number; desc?: string }> = {};
+    for (const metric of (res.headers.get("server-timing") ?? "").split(",")) {
+      const [name, ...params] = metric.trim().split(";");
+      const dur = params.find((p) => p.startsWith("dur="));
+      const desc = params.find((p) => p.startsWith("desc="));
+      out[name!] = { dur: Number(dur?.slice(4)), ...(desc === undefined ? {} : { desc: desc.slice(6, -1) }) };
+    }
+    return out;
+  };
+
+  test("an API answer says its total, its store reads and its encoding, encoded or not; nothing else carries it", async () => {
+    const runs = fixture();
+    const handle = api(runs);
+    for (const headers of [{}, { "accept-encoding": "br" }] as Record<string, string>[]) {
+      const res = await handle(new Request(`http://x/api/run/${RUN}`, { headers }));
+      const t = timingOf(res);
+      expect(Object.keys(t)).toEqual(["total", "store", "encode"]);
+      for (const m of Object.values(t)) expect(m.dur).toBeGreaterThanOrEqual(0);
+      // The run's row is a store read.
+      expect(t["store"]!.desc).toMatch(/^[1-9]\d* reads$/);
+    }
+    expect((await handle(new Request("http://x/no-such-page"))).headers.get("server-timing")).toBeNull();
+  });
+});
+
 describe("compressResponse", () => {
   const big = JSON.stringify({ xs: Array.from({ length: 2000 }, (_, i) => i) });
   const req = new Request("http://x/", { headers: { "accept-encoding": "br" } });
