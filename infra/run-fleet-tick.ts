@@ -20,8 +20,12 @@ import type { ModelListsSidecar } from "../runner/src/model-lists";
 
 /** The supervisor's memory the tick reads and writes; `main()` owns it. */
 export interface TickMemory {
-  /** The supervisor's processes: the run ids each was materialized with, and whether it has exited. */
-  procs: ReadonlyMap<string, { exited: boolean; runIds: readonly string[] }>;
+  /**
+   * The supervisor's processes: the run ids each was materialized with,
+   * whether it has exited, and whether it exited 0 with nothing it launched
+   * left running (`settledAtExit`, asked once at the reap; absent is unknown).
+   */
+  procs: ReadonlyMap<string, { exited: boolean; runIds: readonly string[]; settledAtExit?: boolean }>;
   assigned: Map<string, string>;
   liveJobs: Map<string, FleetJob>;
   sets: JobSets;
@@ -35,6 +39,8 @@ export interface TickMemory {
   announcedDone: Set<string>;
   /** Paused runs ended instead of resumed, this session; for the state file. */
   endedRuns: EndedRun[];
+  /** Runs whose settle on the exit proof could not be written: tried once, then the stale sweep's. */
+  settleRefused: Set<string>;
   /** The pinned-campaign jobs the newest tick generated (`spawnJob` reads them). */
   campaignJobs: FleetJob[];
   lastPlan: QueuePlan;
@@ -77,8 +83,11 @@ export interface TickIO {
 
 /** What the supervisor's memory says of its own jobs, as the planner reads it. */
 export function supervisorOf(mem: TickMemory): SupervisorView {
+  const ownRunIds = new Set([...mem.procs.values()].filter((p) => !p.exited).flatMap((p) => p.runIds));
   return {
-    ownRunIds: new Set([...mem.procs.values()].filter((p) => !p.exited).flatMap((p) => p.runIds)),
+    ownRunIds,
+    exitedRunIds: new Set([...mem.procs.values()].filter((p) => p.exited && p.settledAtExit === true).flatMap((p) => p.runIds.filter((id) => !ownRunIds.has(id)))),
+    settleRefused: mem.settleRefused,
     running: mem.sets.running,
     finished: mem.sets.finished,
     finishedRepeat: mem.finishedRepeat,
@@ -177,7 +186,15 @@ export function applyTick(
         for (const r of done.ended) {
           const e = plan.ends.find((x) => x.runId === r.runId)!;
           if (r.error !== undefined) {
-            say(`end ${e.runId}: could not write the termination — ${r.error}`);
+            // A settle on the exit proof is tried once: a full disk would
+            // refuse it every tick, and the stale sweep still stands behind it.
+            const onExit = plan.settledOnExit.includes(e.runId);
+            if (onExit) mem.settleRefused.add(e.runId);
+            say(
+              onExit
+                ? `end ${e.runId}: its roster exited with no verdict written, and the termination could not be written either — ${r.error}; its accounts stay held and the stale sweep ends it`
+                : `end ${e.runId}: could not write the termination — ${r.error}`,
+            );
             record({ job: `${e.ref ?? e.model}-${e.episode}`, event: "end-failed", detail: `${e.detail}; ${r.error}` });
             continue;
           }
@@ -186,7 +203,13 @@ export function applyTick(
           say(`end ${e.runId}: ${line}`);
           record({ job: `${e.ref ?? e.model}-${e.episode}`, event: "ended", detail: line });
         }
-        if (plan.ends.length > 0) void io.releaseEndedSessions(plan.ends, say);
+        {
+          // Only a run that ended goes back: one whose termination could not
+          // be written still holds its accounts, and its session with them.
+          const failed = new Set(done.ended.filter((r) => r.error !== undefined).map((r) => r.runId));
+          const release = plan.ends.filter((e) => !failed.has(e.runId));
+          if (release.length > 0) void io.releaseEndedSessions(release, say);
+        }
         break;
       case "campaign-file": {
         const error = done.fileErrors.get(step.runId);

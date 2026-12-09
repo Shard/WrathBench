@@ -234,6 +234,24 @@ export function rosterExitNote(drained: boolean, last: LastEpisode | undefined):
 }
 
 /**
+ * Whether a reaped roster settled every episode it launched: it exited 0,
+ * which it does only after awaiting each one, and no run pod of its is left
+ * (`hasLivePod`, asked only of a roster that can hold one; it answers true
+ * when the API does not, and a throw reads the same). What the tick's
+ * dead-run settle stands on (`planDeadRuns`); anything less leaves the
+ * roster's runs to the stale sweep.
+ */
+export async function rosterSettledAtExit(p: { exitCode: number | null; runPods: boolean; pid: number }, hasLivePod: (pid: number) => Promise<boolean>): Promise<boolean> {
+  if (p.exitCode !== 0) return false;
+  if (!p.runPods) return true;
+  try {
+    return !(await hasLivePod(p.pid));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Whether a spawn's roster starts with `--resume-roster`, given whether the
  * job's day jsonl is on disk. A resume always does. So does a respawn the same
  * day (the job toggled off and on), which then resumes its materialized roster

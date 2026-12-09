@@ -1420,7 +1420,8 @@ export function ownerlessAt(f: Pick<RunFact, "pause" | "endedAt" | "startedAt" |
  * brings it back on the next tick, same run id, same character. The scored
  * lanes are left to the stale sweep — a lapsed e90 is a failed attempt either
  * way, and the sweep's wait is the guard against ending a run that is merely
- * quiet.
+ * quiet — unless the supervisor's own exited roster proves the run dead
+ * (`planDeadRuns`), which ends it at once with the sweep's verdict.
  *
  * The same guards as the stale sweep, and for the same reason: a run the
  * supervisor's own processes hold (`running`, by run id) or that sits on an
@@ -1604,6 +1605,73 @@ export function planStaleRuns(opts: {
       episode: f.episode,
       reason: lapse.reason!,
       detail: lapse.detail!,
+      account: f.account,
+    });
+  }
+  return out;
+}
+
+/**
+ * Scored runs this supervisor can prove dead, settled now instead of after
+ * the stale sweep's wait. Pure.
+ *
+ * The sweep waits out a run's whole budget because quiet is not death: a run
+ * waiting on its provider writes nothing, and the run may be another
+ * process's. That wait held a dead fan-out run's ten eval-pool accounts for
+ * hours after its runner died on a full volume. The supervisor can do better
+ * for a run it launched itself: `exited` holds the run ids of its own roster
+ * processes that exited 0 with no run pod of theirs left
+ * (`rosterSettledAtExit`), and a roster exits 0 only after it awaited every
+ * episode it launched. Such a run, with no termination (a verdict its
+ * trajectory records counts as one), no pause, nothing that reads as a live
+ * owner (`live`: no fresh heartbeat, no growing trajectory) and a readable
+ * trajectory, is dead. It is ended with
+ * the verdict the sweep would write (`classifyLapse` over the gap so far:
+ * `stale`, harness weather), so it counts exactly as a swept run counts.
+ *
+ * Everything else is left to the sweep, as before: a lane that resumes a
+ * lapse (freeplay, a campaign with `resume: true`), a run whose process this
+ * supervisor did not spawn or no longer remembers (a restart forgets every
+ * child), a roster that exited non-zero or on a signal, a run on an account a
+ * live job holds, a hand launch, and a run whose settle already failed to
+ * write once (`refused`), so a full disk costs one attempt and one line.
+ */
+export function planDeadRuns(opts: {
+  /** The runs as the tick reads them (`implicitPauses` applied). */
+  runs: readonly RunFact[];
+  campaigns?: readonly Campaign[];
+  /** Roster ref names, so an ended run can name the job it was launched under. */
+  refs?: readonly string[];
+  /** Run ids of this supervisor's own exited-0 roster processes that no live process of it plays. */
+  exited: ReadonlySet<string>;
+  /** Run ids whose settle on this proof could not be written: the sweep's from then on. */
+  refused?: ReadonlySet<string>;
+  /** Accounts a live job holds, upper-cased. */
+  busyAccounts?: ReadonlySet<string>;
+  now: number;
+}): EndedRun[] {
+  const busy = opts.busyAccounts ?? new Set<string>();
+  const out: EndedRun[] = [];
+  for (const f of opts.runs) {
+    if (!opts.exited.has(f.runId) || opts.refused?.has(f.runId) === true) continue;
+    if (!f.runId.startsWith("fleet-") || f.archived === true) continue;
+    if (f.terminationReason !== null || f.pause !== null || f.live || f.modelResponses === null) continue;
+    // Past its budget it is the sweep's already: one end per run, not two.
+    if (staleForMs(f, opts.now) !== null) continue;
+    const campaignResume = campaignResumeOf(opts.campaigns, f.campaign, f.campaignVersion ?? null);
+    if (resumesOnPause(f.episode, campaignResume)) continue;
+    if (onBusyAccount(f, busy)) continue;
+    const lapse = classifyLapse({ episode: f.episode, campaignResume, pause: null, staleForMs: Math.max(0, opts.now - lastActivityOf(f)) });
+    if (lapse.kind === "resume") continue;
+    out.push({
+      runId: f.runId,
+      model: f.model,
+      effort: f.effort,
+      ...(f.compactWindow != null ? { compactWindow: f.compactWindow } : {}),
+      ref: refOfRunId(f.runId, f.episode, opts.refs ?? []) ?? null,
+      episode: f.episode,
+      reason: lapse.reason!,
+      detail: `${lapse.detail!} (its roster exited with no verdict written)`,
       account: f.account,
     });
   }
@@ -3105,6 +3173,15 @@ export function sessionsOf(job: { accounts?: readonly string[] | undefined; fano
 export interface SupervisorView {
   /** The run ids the live processes were materialized with. */
   ownRunIds: ReadonlySet<string>;
+  /**
+   * The run ids of this supervisor's own processes that exited 0 with nothing
+   * they launched left running, none of them also a live process's: the
+   * proof `planDeadRuns` settles on. Absent (a reader of the state file, a
+   * fresh boot) is no proof, and every such run waits for the stale sweep.
+   */
+  exitedRunIds?: ReadonlySet<string>;
+  /** Runs whose settle on that proof could not be written; the stale sweep's from then on. */
+  settleRefused?: ReadonlySet<string>;
   /** The jobs with a live process. */
   running: ReadonlySet<string>;
   /** The jobs whose process finished and that do not run again until rearmed. */
@@ -3233,7 +3310,7 @@ export interface TickHold {
 export interface TickPlan {
   /** The config as planned: the evals group applied. */
   config: FleetConfig;
-  /** The run facts the tick read, with `implicitPauses` applied. */
+  /** The run facts the tick read, with `implicitPauses` applied and this tick's settles of provably dead runs (`planDeadRuns`). */
   runs: RunFact[];
   /** The projection after this tick's ends and resumes. */
   states: ModelState[];
@@ -3260,6 +3337,8 @@ export interface TickPlan {
   drainReasons: Map<string, string>;
   /** Runs nothing came back for: ended this tick. */
   ends: EndedRun[];
+  /** Those of `ends` settled on the exit proof (`planDeadRuns`) rather than by the sweep or the resume planner. */
+  settledOnExit: string[];
   /** Runs whose trajectory records a termination their row lacks. */
   repairs: RunFact[];
   /** Stale character names to delete on free accounts. */
@@ -3305,7 +3384,6 @@ export function planTick(snap: TickSnapshot): TickPlan {
   const steps: TickStep[] = [];
   const holds: TickHold[] = [];
   const drainReasons = new Map<string, string>();
-  const held = (a: string): string | undefined => snap.holders.get(a.toUpperCase());
   const scoredGate = snap.scoredWait ?? undefined;
   const pending = new Map<string, FleetJob>();
   const finished = new Set(sup.finished);
@@ -3338,7 +3416,31 @@ export function planTick(snap: TickSnapshot): TickPlan {
   const ownAccounts = new Set(
     [...sup.assigned.values(), ...pinnedJobs(cfg).filter((j) => sup.running.has(j.name)).map((j) => j.account!)].map((a) => a.toUpperCase()),
   );
-  const runs = implicitPauses({ runs: snap.facts, campaigns: cfg.campaigns, running: ownRunIds, busyAccounts: ownAccounts, now });
+  const implicit = implicitPauses({ runs: snap.facts, campaigns: cfg.campaigns, running: ownRunIds, busyAccounts: ownAccounts, now });
+  // A scored run this supervisor can prove dead — its own roster exited 0
+  // under it, and it has no verdict and no live owner — is settled now, with
+  // the sweep's verdict, rather than when the sweep's wait runs out
+  // (`planDeadRuns`). Applied to the runs here, before anything reads them,
+  // so the accounts it held are free to this tick's draws; an end the write
+  // step could not make (`failed`) is not applied, and its accounts stay held.
+  const settled = planDeadRuns({
+    runs: implicit,
+    campaigns: cfg.campaigns,
+    refs: Object.keys(cfg.roster),
+    exited: sup.exitedRunIds ?? new Set(),
+    ...(sup.settleRefused !== undefined ? { refused: sup.settleRefused } : {}),
+    busyAccounts: new Set([...ownAccounts, ...[...sup.running].flatMap((n) => sup.liveJobs.get(n)?.accounts ?? []).map((a) => a.toUpperCase())]),
+    now,
+  });
+  const settledNow = settled.filter((e) => snap.failed?.ends?.has(e.runId) !== true);
+  const settledIds = new Set(settledNow.map((e) => e.runId));
+  const runs = applyEnded(implicit, settledNow, now);
+  // What the runs directory says holds an account, less a run settled above:
+  // the snapshot was read before its termination was written.
+  const held = (a: string): string | undefined => {
+    const by = snap.holders.get(a.toUpperCase());
+    return by !== undefined && settledIds.has(by) ? undefined : by;
+  };
   // The freeplay characters earlier harness series left standing: every fresh
   // launch on the shared world keeps those on its account, pinned ones
   // included (operator, 2026-11-15).
@@ -3620,6 +3722,8 @@ export function planTick(snap: TickSnapshot): TickPlan {
       busyAccounts: new Set([...runningMap.values()].map((a) => a.toUpperCase())),
       now,
     }),
+    // Every settle on the exit proof, a failed one too: the write step says what became of each.
+    ...settled,
   ];
   // A lapsed run is ended through the runner's own writer, once, and leaves
   // the paused set. Its session goes back with it, so the fresh attempt this
@@ -3946,6 +4050,7 @@ export function planTick(snap: TickSnapshot): TickPlan {
     ...(diskHold !== undefined ? { diskHold } : {}),
     drainReasons,
     ends,
+    settledOnExit: settled.map((e) => e.runId),
     repairs,
     sweeps,
     campaignJobs,

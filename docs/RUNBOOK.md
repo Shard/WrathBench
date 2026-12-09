@@ -949,6 +949,22 @@ holds its model, and every other launch on its account keeps its character.
 The scored lanes are left to the
 stale sweep: a lapsed `e90` is a failed attempt either way.
 
+The sweep's wait is there because quiet is not death, but it also held a dead
+run's accounts for hours, ten of them for a fan-out raid. So when the
+supervisor can prove a scored run dead it does not wait: the run was
+materialized in a roster this supervisor spawned, that roster exited 0 (it
+does so only after awaiting every episode it launched) with no run pod of its
+left, and the run has no termination, no pause, no live heartbeat and a
+readable trajectory. It writes the sweep's own verdict (`stale`, so the run
+counts exactly as a swept one) through the same writer, releases the session,
+and the accounts are free to that same tick's draws. Everything short of that
+proof waits for the sweep as before: a supervisor restart (it forgets its
+children), a run it did not spawn or a loop cycle the roster named itself, a
+roster that exited non-zero or on a signal, a run pod the API cannot rule out,
+a run on an account a live job holds, and the lanes that resume. A settle
+whose termination cannot be written (a full volume) is tried once and said
+once; its accounts stay held and the sweep ends the run.
+
 The proof of "no owner" is the run's **heartbeat**: a runner rewrites
 `heartbeat` in its run directory every twenty seconds and removes it on any
 exit it gets to make, so a fresh one (under two minutes) means a process owns

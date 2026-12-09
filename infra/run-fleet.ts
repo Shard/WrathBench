@@ -151,6 +151,7 @@ import {
   REPO_ROOT,
   rereadFleet,
   rosterExitNote,
+  rosterSettledAtExit,
   RUN_FACTS_CACHE,
   RUNS_DIR,
   SERVER_STATE_PATH,
@@ -651,6 +652,14 @@ interface JobProc {
   spawnedAt: number;
   exited: boolean;
   exitCode: number | null;
+  /**
+   * Set at the reap: the roster exited 0, which it does only after awaiting
+   * every episode it launched, and no run pod of its is left (asked of the
+   * API for a roster that can hold one; an API that does not answer reads as
+   * one left). The proof the tick settles a dead scored run on
+   * (`planDeadRuns`); false or absent leaves its runs to the stale sweep.
+   */
+  settledAtExit?: boolean;
 }
 
 const START_AT = Date.now();
@@ -1085,6 +1094,7 @@ async function main(): Promise<void> {
     complainedSkips,
     announcedDone,
     endedRuns,
+    settleRefused: new Set(),
     campaignJobs: [],
     lastPlan: { assign: [], waiting: [], skipped: [], done: [] },
     lastPaused: [],
@@ -1458,6 +1468,7 @@ async function main(): Promise<void> {
         if (sets.finished.has(name) && job !== undefined) finishedRepeat.set(name, job.repeat);
         const acct = assigned.get(name);
         assigned.delete(name);
+        p.settledAtExit = await rosterSettledAtExit(p, rosterHasLivePod);
         session.finished++;
         if (p.exitCode === 0) session.ok++;
         // A drain is said only when the last episode settled: one that ended
