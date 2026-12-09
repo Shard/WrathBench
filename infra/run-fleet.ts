@@ -1278,7 +1278,7 @@ async function main(): Promise<void> {
     } catch (e) {
       if (!podsApiComplained) {
         podsApiComplained = true;
-        say(`run pods: the Kubernetes API did not answer (${e instanceof Error ? e.message : String(e)}) — treating every draining roster as mid-episode until it does`);
+        say(`run pods: the Kubernetes API did not answer (${e instanceof Error ? e.message : String(e)}) — treating every roster that can hold a run pod as having one until it does`);
       }
       return true;
     }
