@@ -12,6 +12,7 @@
  * back as withdrawn.
  */
 import { beforeAll, describe, expect, test } from "bun:test";
+import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createApi } from "../viewer/api";
 import { createRenderer, renderSnapshot } from "../viewer/snapshot";
@@ -279,6 +280,64 @@ describe("a published fan-out run's windows, robust and shared out", () => {
     }
     expect(filled).toEqual(order);
   }, 300_000);
+});
+
+describe("a character whose token the strike cannot name is withheld", () => {
+  /** The ten-character Onyxia run alone in a runs directory of its own, its roster as `roster` leaves it. */
+  const alone = (roster: (dir: string) => void): string => {
+    const dir = tempDir("wb-roster-");
+    cpSync(join(runsDir, ONYXIA_KILLED_RUN), join(dir, ONYXIA_KILLED_RUN), { recursive: true });
+    roster(join(dir, ONYXIA_KILLED_RUN, "roster.json"));
+    return dir;
+  };
+  const characters = async (dir: string): Promise<{ served: string[]; listed: string[]; published: string[]; page: boolean }> => {
+    const h = createApi({ runsDir: dir, tilesDir: join(dir, "no-tiles"), publicMode: true, moduleUrl: "http://127.0.0.1:1" } as Parameters<typeof createApi>[0]);
+    const priv = createApi({ runsDir: dir, tilesDir: join(dir, "no-tiles"), publicMode: false, moduleUrl: "http://127.0.0.1:1" } as Parameters<typeof createApi>[0]);
+    const all = ((await (await priv(new Request(`http://x/api/run/${ONYXIA_KILLED_RUN}/track`))).json()) as TrackResponse).fanout!;
+    expect(all.length).toBe(10);
+    const served: string[] = [];
+    for (const c of all) {
+      // The private handle is unchanged: every character, whatever the roster says.
+      expect((await priv(new Request(`http://x/api/run/${c.id}/track`))).status).toBe(200);
+      if ((await h(new Request(`http://x/api/run/${c.id}/track`))).status === 200) served.push(c.character);
+      else for (const rest of ["/trace", `/trace/${1_760_000_100_000}`]) expect((await h(new Request(`http://x/api/run/${c.id}${rest}`))).status).toBe(404);
+    }
+    const listed = (((await (await h(new Request(`http://x/api/run/${ONYXIA_KILLED_RUN}/track`))).json()) as TrackResponse).fanout ?? []).map((c) => c.character);
+    const res = await renderSnapshot({ runsDir: dir, fanoutPassBytes: Number.POSITIVE_INFINITY });
+    const runs = JSON.parse(res.artifacts.find((a) => a.path === res.snap["runs.json"])!.body) as PublicRunsResponse;
+    const row = runs.runs.find((r) => r.runId === ONYXIA_KILLED_RUN);
+    const track = row?.snapshot?.track === undefined ? null : (JSON.parse(res.artifacts.find((a) => a.path === row.snapshot!.track)!.body) as TrackResponse);
+    const published = all.map((c) => c.character).filter((n) => res.artifacts.some((a) => a.path.includes(`/characters/${n}/`) || a.path.startsWith(`v1/run/${ONYXIA_KILLED_RUN}~${n}/`)));
+    expect((track?.fanout ?? []).map((c) => c.character)).toEqual(published);
+    return { served, listed, published, page: track !== null && row?.snapshot?.detail !== undefined };
+  };
+
+  test("no roster, or one that does not read: no character is served or published, and the run's own page still is", async () => {
+    for (const [what, roster] of [
+      ["missing", (p: string) => rmSync(p)],
+      ["malformed", (p: string) => writeFileSync(p, "{ not json")],
+    ] as const) {
+      const got = await characters(alone(roster));
+      expect({ what, ...got }).toEqual({ what, served: [], listed: [], published: [], page: true });
+    }
+  }, 120_000);
+
+  test("a roster with one token under the floor withholds that character alone; the other nine are published", async () => {
+    let short = "";
+    const got = await characters(
+      alone((p) => {
+        const roster = JSON.parse(readFileSync(p, "utf8")) as { character: string; token: string }[];
+        short = roster[3]!.character;
+        roster[3]!.token = "abc123";
+        writeFileSync(p, JSON.stringify(roster));
+      }),
+    );
+    expect(got.page).toBe(true);
+    expect(got.served).toHaveLength(9);
+    expect(got.served).not.toContain(short);
+    expect(got.listed).toEqual(got.served);
+    expect(got.published).toEqual(got.served);
+  }, 120_000);
 });
 
 describe("a published fan-out run's windows, a bounded share a pass", () => {

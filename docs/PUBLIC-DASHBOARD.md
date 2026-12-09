@@ -769,7 +769,11 @@ and its closed windows under its own id (`v1/run/<id>~<Name>/trace/<t0>.json`).
 A public handle answers a character's `/track`, `/trace` and `/trace/<t0>` for
 such a run only, through the projections a run's own replay crosses, with
 every one of the run's tokens struck, its characters' included (above); for
-every other fan-out run it answers none. Nothing
+every other fan-out run it answers none. It fails closed: a character whose
+own token the run's `roster.json` does not hold at a strikable length (no
+roster, one that does not read, or a token under the floor) is neither listed
+nor served nor published, while the run's own page still is
+(`hasStrikableRosterToken`). Nothing
 else of a character's is published: not its record, its events or calls, its
 session, its `fight` (withheld from every track, `PUBLISH_FIGHT`), and the
 run's detail carries neither the `fanout` list nor `fanoutLead`, so the run

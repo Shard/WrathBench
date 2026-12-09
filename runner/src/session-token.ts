@@ -89,6 +89,41 @@ export function rosterSessionTokens(dir: string, runId: string): string[] {
 }
 
 /**
+ * Each fan-out character's strikable session token from its run's
+ * `roster.json`, by the character's name: an entry that names a character and
+ * carries a token at or over the floor (and not the run id). Null when the run
+ * has no roster or one that does not read. What a public handle and the
+ * publisher check before they publish a character at all: one whose token
+ * cannot be struck is withheld, so a roster that is missing, malformed or
+ * short of a token fails closed. Read for this and the strike alone.
+ */
+export function rosterCharacterTokens(dir: string, runId: string): Map<string, string> | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(join(dir, ROSTER_FILE), "utf8"));
+  } catch {
+    return null;
+  }
+  const out = new Map<string, string>();
+  const walk = (v: unknown, depth: number): void => {
+    if (depth > 6 || v === null || typeof v !== "object") return;
+    const o = v as Record<string, unknown>;
+    if (typeof o["character"] === "string" && typeof o["token"] === "string") {
+      if (o["token"].length >= MIN_TOKEN_LENGTH && o["token"] !== runId) out.set(o["character"], o["token"]);
+      return;
+    }
+    for (const x of Object.values(o)) walk(x, depth + 1);
+  };
+  walk(raw, 0);
+  return out;
+}
+
+/** Whether a fan-out run's roster holds a strikable token for `character` (`rosterCharacterTokens`). */
+export function hasStrikableRosterToken(dir: string, runId: string, character: string): boolean {
+  return rosterCharacterTokens(dir, runId)?.has(character) === true;
+}
+
+/**
  * Every session token a run's copies must have struck: meta.json's
  * (`strikableSessionToken`) and, on a fan-out run, each character's
  * (`rosterSessionTokens`).

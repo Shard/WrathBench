@@ -39,6 +39,8 @@ import { latestFrameResponse } from "./camera-live";
 import { CLIP_CONTENT_TYPE, CLIP_MEDIA_ROUTE, clipMedia, clipsView, fileResponse, hadCamera, type ClipMediaKind } from "./camera";
 import { readMoves, readScratchpad } from "./runs";
 import { runDir } from "../runner/src/run-list";
+import { hasStrikableRosterToken, rosterCharacterTokens } from "../runner/src/session-token";
+import { join } from "node:path";
 import { moveViewsOf } from "./clickhouse";
 import { playtimeMs, recordSegments, segmentsFrom } from "../runner/src/sessions";
 import type { ApiContext } from "./api-context";
@@ -197,9 +199,17 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
    * characters stay as private as their run. No travel marks: those are the
    * trajectory's, and the run's one trajectory is no one character's.
    */
+  /** A fan-out run's characters a public handle serves: those whose roster token can be struck. */
+  function publicFanout(runId: string): { id: string; character: string }[] {
+    const tokens = rosterCharacterTokens(join(runsDir, runId), runId);
+    return fanoutSessions(runsDir, runId).filter((s) => tokens?.has(s.character) === true);
+  }
+
   async function fanoutCharacterRoute(id: string, parent: string, character: string, rest: string): Promise<Response> {
     const session = runDir(runsDir, parent) === null ? null : fanoutSession(runsDir, id);
     if (session === null || (await withheldRun(parent))) return notFound(`no such run: ${id}`);
+    // Fail closed: a public handle serves no character whose token the strike cannot name (`hasStrikableRosterToken`).
+    if (publicMode && !hasStrikableRosterToken(join(runsDir, parent), parent, character)) return notFound(`no such run: ${id}`);
     if (rest === "/trace") return pub(await traceIndex(session, Date.now()), projectTraceIndex, [parent]);
     const traceMatch = /^\/trace\/(\d+)$/.exec(rest);
     if (traceMatch !== null) {
@@ -510,8 +520,9 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
         // The closed trace windows, each `/trace/<t0>`. Absent on a run with
         // none, so a track from before the recorder is the bytes it was.
         ...(trace === null ? {} : { trace }),
-        // A fan-out run's characters, whose tracks the map replays together.
-        ...(isFanoutRun(runsDir, runId) ? { fanout: fanoutSessions(runsDir, runId) } : {}),
+        // A fan-out run's characters, whose tracks the map replays together:
+        // to a public handle only those it serves (`fanoutCharacterRoute`).
+        ...(isFanoutRun(runsDir, runId) ? { fanout: publicMode ? publicFanout(runId) : fanoutSessions(runsDir, runId) } : {}),
         // Absent where the character met no boss, so every other track is the bytes it was.
         ...(fight === null ? {} : { fight }),
       };
