@@ -31,15 +31,22 @@
  *   that is later. It has no health reading but the kill's. A kill outside
  *   any combat the record saw stands alone, at its own time.
  * - Otherwise the attempt is over once no member is both alive and in combat
- *   for `QUIET_MS`, or at once when the boss reads full health again: a
- *   **wipe** when at least half the members whose state is known were down,
- *   then or within `LAST_DOWN_MS` (the last ones standing often outlive the
- *   fight by a few seconds, and one who ran out does not undo it), a **reset**
- *   when the party walked away.
+ *   for `QUIET_MS`, or when the boss reads full health again: at once with
+ *   nobody fighting, and with the party fighting on only once `QUIET_MS`
+ *   passes with nothing lower read (a boss that reads 99, 100, 99 in a few
+ *   seconds is one pull), ending where it read full. A **wipe** when at least
+ *   half the members whose state is known went down since the pull, by its
+ *   end or within `LAST_DOWN_MS` after (the last ones standing often outlive
+ *   the fight by a few seconds, and one who ran out does not undo it), each
+ *   counted once however often it died: where a released character is alive
+ *   again at once (Naxxramas's graveyard), few are down at the end of a pull
+ *   that killed them all. A **reset** when the party walked away.
  * - A **party wipe** (`partyWipesOf`) is every member down at once, boss or no
  *   boss: a pack of trash ends an attempt as surely. A lost attempt at a boss
  *   no client read is only this: the record says the party fell, not to
- *   whom, so no encounter is made of it.
+ *   whom, so no encounter is made of it. `partyFallsOf` reads the same
+ *   cumulatively, every member fallen within one stretch of combat, which is
+ *   what a party released alive at once leaves.
  *
  * No phases: a boss's phases are thresholds this repository would have to
  * state from game knowledge. The lowest health an attempt reached says how
@@ -58,7 +65,7 @@ export const FIGHT_COMBAT = 2;
 export const QUIET_MS = 10_000;
 /** A reset becomes a wipe when enough members are down within this of its end. */
 const LAST_DOWN_MS = 120_000;
-/** A full-health reading within this of a lower one is a client behind the others, not the boss letting go. */
+/** With nobody fighting, a full-health reading within this of the latest lower one is a client behind the others, not the boss letting go. */
 const STALE_FULL_MS = 3_000;
 /** A kill line this long after an attempt closed still makes it a kill: the last blow can land as the last member falls. */
 const LATE_KILL_MS = 20_000;
@@ -104,7 +111,7 @@ export interface Encounter {
   low: number;
   /** `[ts, health %]`, at each change, from the pull; only the kill's 0 where nobody's target read the boss. */
   hp: [number, number][];
-  /** How many members were down when it ended, of how many whose state was known. */
+  /** How many members went down in it (since its pull, or within `LAST_DOWN_MS` of its end), each once, of how many whose state was known when it ended. */
   down: number;
   members: number;
   /** `[ts, map, x, y]`: where the boss was, at each move of `BOSS_STEP` yards; absent where no reading said. */
@@ -271,82 +278,112 @@ export function encountersOf(tracks: readonly (FightTrack | null | undefined)[])
   const attempts = new Map<number, number>();
   /** Each member's flags; absent until its first reading. */
   const bits = new Map<number, number>();
-  /** Since when nobody was alive and in combat, and how many were down and known then. */
-  let quiet: { since: number; down: number; known: number } | null = null;
-  /** The party's latest stretch of combat: from when some member was alive and in combat after a quiet of `QUIET_MS`, to when it went quiet (null while it lasts). */
-  let spell: { from: number; to: number | null } | null = null;
+  /** Since when nobody was alive and in combat. */
+  let quiet: number | null = null;
+  /** The party's latest stretch of combat. */
+  let spell: Stretch | null = null;
+  /**
+   * What an attempt carries while it is read and for `LAST_DOWN_MS` after:
+   * the members who went down since its pull, its latest reading below full,
+   * and the full-health reading it is held open over while the party fights on.
+   */
+  const held = new Map<Encounter, { fell: Set<number>; below: number; full: number | null }>();
 
+  const isDown = (b: number | undefined): boolean => b !== undefined && (b & FIGHT_DOWN) !== 0;
   const engaged = (): boolean => {
     for (const b of bits.values()) if ((b & FIGHT_COMBAT) !== 0 && (b & FIGHT_DOWN) === 0) return true;
     return false;
   };
-  const tally = (): { down: number; known: number } => {
-    let down = 0;
-    for (const b of bits.values()) if ((b & FIGHT_DOWN) !== 0) down++;
-    return { down, known: bits.size };
-  };
   /** The attempts just lost: a death soon after still counts among those down, and can make a reset a wipe. */
   let soft: Encounter[] = [];
-  const close = (e: Encounter, end: number, outcome: "kill" | null, t: { down: number; known: number }): void => {
+  const close = (e: Encounter, end: number, outcome: "kill" | null): void => {
+    const h = held.get(e)!;
+    // Down is everyone who fell since the pull, and anyone down at its end: a character
+    // released alive at once (Naxxramas's graveyard) still died in it.
+    for (const [member, b] of bits) if (isDown(b)) h.fell.add(member);
+    h.full = null;
     e.end = Math.max(end, e.pull);
-    e.down = t.down;
-    e.members = t.known;
-    e.outcome = outcome ?? (wiped(t) ? "wipe" : "reset");
+    e.down = h.fell.size;
+    e.members = bits.size;
+    e.outcome = outcome ?? (wiped({ down: e.down, known: e.members }) ? "wipe" : "reset");
     open.delete(e.entry);
     if (e.outcome !== "kill") soft.push(e);
+    else held.delete(e);
   };
   const begin = (entry: number, ts: number, hp: number | null): Encounter => {
     const attempt = (attempts.get(entry) ?? 0) + 1;
     attempts.set(entry, attempt);
     const e: Encounter = { entry, attempt, pull: ts, end: null, outcome: null, low: hp ?? 100, hp: hp === null ? [] : [[ts, hp]], down: 0, members: 0 };
+    for (const s of soft) held.delete(s);
     soft = [];
     out.push(e);
     open.set(entry, e);
+    held.set(e, { fell: new Set(), below: ts, full: null });
     return e;
   };
-  /** Close what a quiet spell has ended, as of `ts`. */
+  /** Close what a quiet spell has ended, and what has read full for `QUIET_MS` while the party fought on, as of `ts`. */
   const settle = (ts: number): void => {
-    if (quiet === null || open.size === 0 || ts - quiet.since < QUIET_MS) return;
-    for (const e of [...open.values()]) close(e, quiet.since, null, quiet);
+    for (const e of [...open.values()]) {
+      const full = held.get(e)!.full;
+      if (full !== null && ts - full >= QUIET_MS) close(e, full, null);
+    }
+    if (quiet === null || open.size === 0 || ts - quiet < QUIET_MS) return;
+    for (const e of [...open.values()]) close(e, quiet, null);
   };
 
   for (const m of merged) {
     settle(m.ts);
     if (m.order === 0) {
+      const fell = isDown(m.bits) && !isDown(bits.get(m.member));
       bits.set(m.member, m.bits);
-      const now = tally();
-      for (const e of soft) {
-        if (m.ts - e.end! > LAST_DOWN_MS || now.down <= e.down) continue;
-        e.down = now.down;
-        if (wiped(now)) e.outcome = "wipe";
+      if (fell) {
+        for (const e of open.values()) held.get(e)!.fell.add(m.member);
+        for (const e of soft) {
+          if (m.ts - e.end! > LAST_DOWN_MS) continue;
+          const h = held.get(e)!;
+          h.fell.add(m.member);
+          e.down = h.fell.size;
+          if (wiped({ down: e.down, known: e.members })) e.outcome = "wipe";
+        }
       }
-      soft = soft.filter((e) => m.ts - e.end! <= LAST_DOWN_MS);
-      if (engaged()) {
-        // A flag dropped for less than the quiet that ends an attempt is the same fight.
-        if (spell === null || (spell.to !== null && m.ts - spell.to >= QUIET_MS)) spell = { from: m.ts, to: null };
-        else spell.to = null;
-      } else if (spell !== null && spell.to === null) spell.to = m.ts;
+      soft = soft.filter((e) => {
+        if (m.ts - e.end! <= LAST_DOWN_MS) return true;
+        held.delete(e);
+        return false;
+      });
+      spell = stretchAt(spell, m.ts, engaged()).spell;
       if (engaged()) quiet = null;
-      else if (quiet === null) quiet = { since: m.ts, ...tally() };
-      // Later deaths in the same quiet spell still count: the last member down is what makes it a wipe.
-      else quiet = { since: quiet.since, ...tally(), down: Math.max(quiet.down, tally().down) };
+      else {
+        quiet ??= m.ts;
+        // The party stopped fighting while the boss read full: it let go when it read so.
+        for (const e of [...open.values()]) {
+          const full = held.get(e)!.full;
+          if (full !== null) close(e, full, null);
+        }
+      }
       continue;
     }
     if (m.order === 1) {
       const e = open.get(m.entry) ?? (m.hp < 100 && m.hp > 0 && engaged() ? begin(m.entry, m.ts, m.hp) : undefined);
       if (e === undefined) continue;
+      const h = held.get(e)!;
       if (m.at !== null) {
         const last = e.where?.[e.where.length - 1];
         if (last === undefined || last[1] !== m.at[0] || Math.hypot(last[2] - m.at[1], last[3] - m.at[2]) >= BOSS_STEP) (e.where ??= []).push([m.ts, ...m.at]);
       }
       if (m.hp >= 100) {
-        // Full health again: the boss let go, whatever anyone's combat flag still says. Not
-        // within a few seconds of a lower reading: that is another member's client a moment
-        // behind at the pull, or one targeting it late.
-        const last = e.hp[e.hp.length - 1];
-        if (last !== undefined && m.ts - last[0] > STALE_FULL_MS) close(e, quiet?.since ?? m.ts, null, quiet ?? tally());
+        // Full health again: the boss let go, whatever anyone's combat flag still says, but
+        // not yet while the party fights on: a boss that reads 99, 100, 99 in a few seconds
+        // is one pull, so the attempt is held open over the full reading until the party
+        // stops fighting or `QUIET_MS` passes with nothing lower read, and ends where it read
+        // full. With nobody fighting, not within a few seconds of the latest lower reading:
+        // that is another member's client a moment behind, or one targeting it late.
+        if (engaged()) h.full ??= m.ts;
+        else if (m.ts - h.below > STALE_FULL_MS) close(e, quiet ?? m.ts, null);
         continue;
       }
+      h.below = m.ts;
+      h.full = null;
       if (e.hp[e.hp.length - 1]?.[1] !== m.hp) e.hp.push([m.ts, m.hp]);
       if (m.hp < e.low) e.low = m.hp;
       continue;
@@ -355,7 +392,7 @@ export function encountersOf(tracks: readonly (FightTrack | null | undefined)[])
     if (e !== undefined) {
       if (e.hp[e.hp.length - 1]?.[1] !== 0) e.hp.push([m.ts, 0]);
       e.low = 0;
-      close(e, m.ts, "kill", tally());
+      close(e, m.ts, "kill");
       continue;
     }
     const last = [...out].reverse().find((x) => x.entry === m.entry);
@@ -366,6 +403,9 @@ export function encountersOf(tracks: readonly (FightTrack | null | undefined)[])
         last.low = 0;
         last.end = m.ts;
         last.outcome = "kill";
+        // A kill stays one: a death after it no longer makes it a wipe.
+        soft = soft.filter((x) => x !== last);
+        held.delete(last);
         continue;
       }
     }
@@ -376,7 +416,7 @@ export function encountersOf(tracks: readonly (FightTrack | null | undefined)[])
     const lone = begin(m.entry, after, null);
     lone.hp.push([m.ts, 0]);
     lone.low = 0;
-    close(lone, m.ts, "kill", tally());
+    close(lone, m.ts, "kill");
   }
   const end = merged[merged.length - 1]?.ts;
   if (end !== undefined) settle(end);
@@ -459,6 +499,75 @@ export function partyWipesOf(tracks: readonly (FightTrack | null | undefined)[])
     all = now;
   }
   return out;
+}
+
+/**
+ * When the whole party had fallen within one stretch of combat (`stretchAt`),
+ * oldest first: the instant the last member still standing in it went down,
+ * once per stretch, for a party of two or more. A member down when the
+ * stretch began counts as fallen in it. Where a released character is alive
+ * again at once (Naxxramas's graveyard), the party is never down at once,
+ * and `partyWipesOf` misses the wipe; this does not. Every instant
+ * `partyWipesOf` gives is one of these, or falls in a stretch that already
+ * gave one. What `bun wb inspect encounters` lists as the wipes no boss is
+ * named for; the set credit (`resetsOf`) keeps reading `partyWipesOf`.
+ */
+export function partyFallsOf(tracks: readonly (FightTrack | null | undefined)[]): number[] {
+  const flags: { ts: number; member: number; bits: number }[] = [];
+  tracks.forEach((t, member) => {
+    for (const [ts, bits] of t?.flags ?? []) flags.push({ ts, member, bits });
+  });
+  flags.sort((a, b) => a.ts - b.ts);
+  const members = new Set(flags.map((f) => f.member)).size;
+  if (members < 2) return [];
+  const down = (b: number | undefined): boolean => b !== undefined && (b & FIGHT_DOWN) !== 0;
+  const bits = new Map<number, number>();
+  const out: number[] = [];
+  let spell: Stretch | null = null;
+  let fell = new Set<number>();
+  let told = false;
+  let all = false;
+  for (const f of flags) {
+    const was = down(bits.get(f.member));
+    bits.set(f.member, f.bits);
+    const step = stretchAt(spell, f.ts, [...bits.values()].some((b) => (b & FIGHT_COMBAT) !== 0 && !down(b)));
+    spell = step.spell;
+    if (step.fresh) {
+      fell = new Set([...bits].filter(([, b]) => down(b)).map(([m]) => m));
+      told = false;
+    }
+    const within = spell !== null && (spell.to === null || f.ts - spell.to < QUIET_MS);
+    if (within && down(f.bits) && !was) fell.add(f.member);
+    const now = bits.size === members && [...bits.values()].every(down);
+    // Within a stretch, the last of the party to fall; outside one, every member down at once, as `partyWipesOf` reads it.
+    if (within ? !told && fell.size === members : now && !all) {
+      out.push(f.ts);
+      if (within) told = true;
+    }
+    all = now;
+  }
+  return out;
+}
+
+/** The party's stretch of combat: from when some member was alive and in combat after a quiet of `QUIET_MS`, to when it went quiet (null while it lasts). */
+interface Stretch {
+  from: number;
+  to: number | null;
+}
+
+/**
+ * The stretch after a change of the members' flags at `ts`, `engaged` when
+ * some member is alive and in combat after it; `fresh` when the change began
+ * a new one. A flag dropped for less than the quiet that ends an attempt is
+ * the same fight.
+ */
+function stretchAt(spell: Stretch | null, ts: number, engaged: boolean): { spell: Stretch | null; fresh: boolean } {
+  if (engaged) {
+    if (spell === null || (spell.to !== null && ts - spell.to >= QUIET_MS)) return { spell: { from: ts, to: null }, fresh: true };
+    return { spell: { from: spell.from, to: null }, fresh: false };
+  }
+  if (spell !== null && spell.to === null) return { spell: { from: spell.from, to: ts }, fresh: false };
+  return { spell, fresh: false };
 }
 
 /** Where the boss of an encounter was at `ts`: its last reading by then, or its first where `ts` is before it; null where the record never said. */

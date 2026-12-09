@@ -12,7 +12,7 @@ import { attemptOf, attemptOrder, boardDungeon, boardOf, compareAttempts, costOf
 import { BOSS_ENTRIES, dungeonById, routeOf, type Dungeon } from "../../runner/src/dungeons";
 import { projectDungeons } from "../public-projection";
 import type { CostFigure, ResultRun } from "../api-types";
-import { FIGHT_COMBAT, FIGHT_DOWN, fightOf, type FightEventRow, type FightTrack, type FightTraceRow } from "../encounters";
+import { encountersOf, FIGHT_COMBAT, FIGHT_DOWN, fightOf, type FightEventRow, type FightTrack, type FightTraceRow } from "../encounters";
 
 const DM: Dungeon = dungeonById("deadmines")!;
 const T0 = Date.UTC(2026, 10, 14, 8);
@@ -190,6 +190,36 @@ describe("a raid's encounters", () => {
     expect(naxx("episode-limit", raidOf(true)).bosses).toEqual([]);
     // The same raid with no readings, as a record from before them: nothing says the pull was lost, and the four are credited as they always were.
     expect(naxx("episode-limit", raidOf(false)).bosses).toEqual([30549]);
+  });
+
+  test("the encounter read counting a raid released alive at once as wiped, and a boss read full mid-pull as one pull, moves no board figure", () => {
+    const m = (min: number): number => T0 + min * MIN;
+    const s = 1000;
+    const GLUTH = 15932;
+    // Each pull: the boss read 99, a client's 100 four seconds on, 99 again, then falling; the raid falls one by one, each sent to the graveyard alive two seconds later.
+    const pull = (entry: number, from: number, low: number): [number, number, number][] => [[m(from) + s, entry, 99], [m(from) + 5 * s, entry, 100], [m(from) + 6 * s, entry, 99], [m(from + 2), entry, low]];
+    const fall = (i: number, from: number): number => m(from + 3) + i * 5 * s;
+    const kills: CharacterMarks["kills"] = [kill(16064, 30), ...HORSEMEN.map((e, i) => kill(e, 50 + [3, 2, 0, 1][i]!))];
+    const raiderFight = (i: number): FightTrack => ({
+      // Trash at 80, after the last pull: what the record holds after it.
+      flags: [...[29, 49, 69].flatMap((from, n) => (n === 1 ? [[m(from), FIGHT_COMBAT], [m(54), 0]] : [[m(from), FIGHT_COMBAT], [fall(i, from), FIGHT_DOWN], [fall(i, from) + 2 * s, 0]])), [m(80), FIGHT_COMBAT], [m(81), 0]] as [number, number][],
+      sights: [...pull(16063, 29, 50), ...pull(16063, 49, 40), ...pull(GLUTH, 69, 45)],
+      kills: kills.map((k) => [k.ts, k.entry] as [number, number]),
+    });
+    const raid10 = RAID.map((c, i) => marks(c, { kills, deaths: [fall(i, 29), fall(i, 69)], resurrects: [fall(i, 29) + 2 * s, fall(i, 69) + 2 * s], fight: raiderFight(i) }));
+    // The board as it read before the correction: the four done at the last of their kills, a wipe as every character dead at once (never, here), Gluth where it stopped.
+    expect(naxx("episode-limit", raid10)).toMatchObject({ bosses: [30549], lastBossMs: 53 * MIN, wipes: 0, deaths: 20, stoppedOn: { entry: GLUTH, lowestPct: 45 } });
+    // What the correction changes is the private read: one pull at each, each lost pull a wipe with all ten down.
+    const list = encountersOf(raid10.map((c) => c.fight ?? null));
+    expect(list.map((e) => [e.entry, e.attempt, e.outcome, e.down, e.members])).toEqual([
+      [16064, 1, "kill", 0, 10],
+      [16063, 1, "wipe", 10, 10],
+      [16064, 2, "kill", 0, 10],
+      [16063, 2, "kill", 0, 10],
+      [16065, 1, "kill", 0, 10],
+      [30549, 1, "kill", 0, 10],
+      [GLUTH, 1, "wipe", 10, 10],
+    ]);
   });
 
   test("a clear is the definition's end killed: a kill-target ending without it is counted and not cleared, and the clear is timed to the end's kill", () => {
