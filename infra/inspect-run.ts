@@ -736,6 +736,10 @@ export interface Extent {
  * of line numbers.
  */
 export interface InspectStore {
+  /** What the `source` lines call it; ClickHouse when unsaid. */
+  label?: string;
+  /** False on a store that holds no trajectory (the sqlite one): the trajectory views read the files. */
+  trajectory?: false;
   runs(ids: readonly string[]): Promise<Map<string, StoreRun>>;
   /** Each run's newest state sample, by its sqlite rowid. */
   latestStates(ids: readonly string[]): Promise<Map<string, StateRow>>;
@@ -1045,6 +1049,72 @@ export function clickhouseStore(cfg: ClickhouseConfig, fetchImpl: (url: URL, ini
   };
 }
 
+/**
+ * The sqlite store's file (collector/src/sqlite-store.ts `storeDbPath`, copied
+ * because this file imports nothing): WRATHBENCH_STORE_DB, else store.sqlite
+ * beside the runs directory.
+ */
+export function sqliteStorePathOf(env: Readonly<Record<string, string | undefined>>, runsDir: string): string {
+  const set = env["WRATHBENCH_STORE_DB"];
+  return set !== undefined && set.length > 0 ? set : join(runsDir, "..", "store.sqlite");
+}
+
+/**
+ * The store over the collector's sqlite file, opened read-only (spike). It
+ * holds the run rows and the state samples, keyed by series id, and no
+ * trajectory: `trajectory: false` sends every trajectory view to the files,
+ * which a reader cannot lock. A live run's run.sqlite is still never opened.
+ */
+export function sqliteInspectStore(path: string): InspectStore {
+  const db = new Database(path, { readonly: true });
+  db.exec("PRAGMA busy_timeout = 5000");
+  // The series id resolved by its own lookup, so each read is a primary-key range.
+  const sid = "(SELECT sid FROM series WHERE run_id = ?)";
+  const series = `FROM states t LEFT JOIN state_items i ON i.sid = t.sid AND i.ts = t.ts AND i.seq = t.seq WHERE t.sid = ${sid}`;
+  const sample = "t.ts, t.level, t.xp, t.money, t.quests_completed, t.map, t.x, t.y, t.z, i.items";
+  const unpack = (r: Record<string, unknown>): Record<string, unknown> => ({ ...r, items: r["items"] instanceof Uint8Array ? Bun.zstdDecompressSync(r["items"]).toString() : "" });
+  const q = {
+    run: db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE run_id = ?`),
+    latest: db.prepare(`SELECT t.ts, t.level, t.xp, t.money, t.quests_completed, t.turn, t.zone, t.next_level_xp FROM states t WHERE t.sid = ${sid} ORDER BY t.seq DESC LIMIT 1`),
+    quests: db.prepare(`SELECT t.ts, t.quests_completed AS quests FROM states t WHERE t.sid = ${sid} AND t.quests_completed IS NOT NULL ORDER BY t.ts, t.seq`),
+    samples: db.prepare(`SELECT ${sample} ${series} AND t.ts >= ? AND t.ts <= ? ORDER BY t.ts, t.seq`),
+    before: db.prepare(`SELECT ${sample} ${series} AND t.ts < ? ORDER BY t.ts DESC, t.seq DESC LIMIT 1`),
+  };
+  const none = (): never => {
+    throw new StoreError("the sqlite store holds no trajectory");
+  };
+  return {
+    label: "the sqlite store",
+    trajectory: false,
+    async runs(ids) {
+      const out = new Map<string, StoreRun>();
+      for (const id of ids) {
+        const r = q.run.get(id) as Record<string, unknown> | null;
+        if (r !== null) out.set(id, { ...runRowOf(r), archived: r["archived"] === 1 });
+      }
+      return out;
+    },
+    async latestStates(ids) {
+      const out = new Map<string, StateRow>();
+      for (const id of ids) {
+        const r = q.latest.get(id) as StateRow | null;
+        if (r !== null) out.set(id, r);
+      }
+      return out;
+    },
+    quests: async (id) => q.quests.all(id) as { ts: number; quests: number | null }[],
+    samples: async (id, since, until) => (q.samples.all(id, Math.floor(since), Math.floor(until)) as Record<string, unknown>[]).map(unpack),
+    async sampleBefore(id, ts) {
+      const r = q.before.get(id, Math.floor(ts)) as Record<string, unknown> | null;
+      return r === null ? null : unpack(r);
+    },
+    extent: none,
+    rows: none,
+    raws: none,
+    usage: none,
+  };
+}
+
 /** A store row as a record. `pad` is the request's pad, already placed. */
 function storeRec(row: StoreRow, pad: string | null): Rec {
   const raw = row.r === "" ? null : row.r;
@@ -1171,6 +1241,7 @@ type Via = { store: InspectStore; run: StoreRun | null; ext: Extent; line: strin
  */
 async function viaFor(ctx: Ctx, runId: string, dir: string, w: Window, needRow = false): Promise<Via> {
   if (ctx.store === null) return { store: null, line: `the files: ${ctx.noStore}` };
+  if (ctx.store.trajectory === false) return { store: null, line: `the files: ${ctx.store.label ?? "the store"} holds no trajectory` };
   const traj = join(dir, "trajectory.jsonl");
   try {
     const run = (await ctx.store.runs([runId])).get(runId) ?? null;
@@ -2570,11 +2641,11 @@ export async function inspectLive(opts: Ctx, out: Out): Promise<number> {
       const ids = found.map((f) => f.id);
       rows = await opts.store.runs(ids);
       states = await opts.store.latestStates(ids);
-      source = "ClickHouse for the rows and the newest samples; the heartbeats from the files";
+      source = `${opts.store.label ?? "ClickHouse"} for the rows and the newest samples; the heartbeats from the files`;
     } catch (e) {
       source = `the files: ClickHouse unreachable (${errorName(e)})`;
     }
-  } else if (opts.store !== null) source = "the heartbeats from the files; none to look up in ClickHouse";
+  } else if (opts.store !== null) source = `the heartbeats from the files; none to look up in ${opts.store.label ?? "ClickHouse"}`;
   for (const f of found) {
     let row: RunRow | null | undefined;
     let st: StateRow | null = null;
@@ -6622,8 +6693,11 @@ export async function main(
     return Number.isInteger(n) && n >= 1 && n <= MAX_LAST ? n : Number.NaN;
   };
   const cfg = clickhouseConfigOf(env);
-  const store = flags.has("--files") ? null : deps.store !== undefined ? deps.store : cfg === null ? null : clickhouseStore(cfg);
-  const noStore = flags.has("--files") ? "--files" : deps.store === null || cfg === null ? "ClickHouse not configured (no CLICKHOUSE_URL)" : "";
+  // No CLICKHOUSE_URL: the collector's sqlite file when there is one (spike).
+  const sqlitePath = sqliteStorePathOf(env, runsDir);
+  const local = cfg === null && existsSync(sqlitePath) ? sqliteInspectStore(sqlitePath) : null;
+  const store = flags.has("--files") ? null : deps.store !== undefined ? deps.store : cfg === null ? local : clickhouseStore(cfg);
+  const noStore = flags.has("--files") ? "--files" : deps.store === null || (cfg === null && local === null) ? "ClickHouse not configured (no CLICKHOUSE_URL)" : "";
   const base: Ctx = { runsDir, now, width, store, noStore };
   try {
     if (command === "live") return await inspectLive(base, out);
