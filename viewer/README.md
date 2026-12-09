@@ -374,7 +374,7 @@ disagree about which attempts belong to one character. The chain served is the
 wants to see 12. The gate is narrow: the block runs only for a run that is
 freeplay or names a `continuedFrom`, so a scored run's page pays nothing for it,
 and behind the gate it reads the same results listing the ladder does
-(`resultRuns`, held for fifteen seconds).
+(`resultRuns`, held for fifteen seconds and then served while the next one builds).
 
 `characterViewOf` itself is **universal**: every run
 the set holds gets a view, and a scored run's is a chain of one attempt. Null is
@@ -837,14 +837,24 @@ open stream is never evicted. An evicted run costs its next visit a re-read.
 
 ## Caching and compression
 
-What the viewer keeps between requests is either short or final:
+What the viewer keeps between requests is either short, or keyed on what it
+was built from, and every per-run memo is bounded in count and bytes:
 
 - **Corpus-wide store reads** (`runRows`, `totalsRows`, the latest readings,
   the liveness listing, the facts) and the fleet roster are shared for three
   seconds (`sharedStore` in `shared-store.ts`): every route and tab inside the window
   gets the one read in flight. A write through the config API drops the
-  roster at once. The listing build behind results, ladders and characters
-  keeps its own fifteen-second window.
+  roster at once.
+- **The listing build** behind results, ladders, models and characters keeps
+  its own fifteen-second window, stamped when the build settles. Past it, the
+  listing held is served at once and one build runs behind it for every
+  caller (`allResultRuns`): the ladder polls every thirty seconds, and a
+  whole-corpus build on the one event loop used to hold every request behind
+  it for about a second. A row so served is at most one build older. A listing
+  older than a minute (`RESULT_RUNS_STALE_MS`) is not served: the caller
+  waits, as the first request after a start does, so an idle viewer's next
+  visit and each publisher pass start on a fresh one. A build that fails
+  replaces nothing.
 - **`/api/fleet` reads no corpus-wide table but the liveness listing.** It is
   polled every five seconds by every open tab (the status badge), so the
   figures its table rows show (`runFacts`: level, xp, tokens, speed, actual
@@ -854,11 +864,29 @@ What the viewer keeps between requests is either short or final:
   the same three seconds for the same set of runs, and its
   `runCount` is the liveness listing it already read. Those cells used to cost
   the page the whole `/api/runs` (2.4 MB) a minute.
-- **A settled run's track** — terminated, its files quiet for five minutes —
-  has its store-derived half (points, inventory patches, moves) read once and
-  kept for the last six such runs, and is answered with a weak ETag and
-  `no-cache`, so a revisit is a 304. Not `immutable`: the body also names the
-  character's next attempt, which appears when a continuation starts.
+- **A replay's body** (`/api/run/<id>/track`, a fan-out character's too) is
+  kept as served, under a key that names everything it was built from
+  (`trackBody` in `api-run.ts`): the store's stamp of the run's `states` and
+  `moves` rows (`seriesStamp`: row counts and newest `ingested_at`, one small
+  query), and the body without its points, inventory and moves, which carries
+  the rest. The same key returns the same bytes; any write the collector makes
+  to the run moves the stamp and the next request rebuilds. A paused freeplay
+  character's 29 MB track is built once instead of on every visit. A settled
+  run (terminated, its files quiet for five minutes) keys on `settled`, as it
+  always has, and a body built while the store had not reached a series that
+  the files hold is served and not kept. The last twenty bodies are kept
+  (`TRACK_MEMO_RUNS`, two raids' characters), within 256 MiB
+  (`TRACK_MEMO_BYTES`), least recently used first, and a body goes with its
+  run's tail and on `release`. A settled run's track is answered with a weak
+  ETag and `no-cache`, so a revisit is a 304. Not `immutable`: the body also
+  names the character's next attempt, which appears when a continuation
+  starts. The boss-fight part of a track (`fight-read.ts`) is kept the same
+  way, under the stamps of the two session streams it reads.
+
+Every API response carries a `Server-Timing` header (`server-timing.ts`): the
+request's total, the time it waited on store reads (summed, so parallel reads
+can exceed the total) with their count, and the encoding's. A listing served
+while its next build runs shows no store time.
 
 JSON bodies over 8 KB are compressed — brotli at quality 4 where the client
 accepts it, gzip otherwise — with `Vary: Accept-Encoding` on every JSON body.

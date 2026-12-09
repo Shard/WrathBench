@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { comparabilityOf } from "../../runner/src/comparability";
 import { ConfigStore } from "../../runner/src/config-store";
 import { configFromArgs } from "../../runner/src/run";
-import { RESULT_RUNS_CACHE_MS, createApi } from "../api";
+import { RESULT_RUNS_CACHE_MS, RESULT_RUNS_STALE_MS, createApi } from "../api";
 import { harnessSeriesCensus } from "../api-evals";
 import { readFleet } from "../api-fleet";
 import { type RunStore, localRunStore } from "../clickhouse";
@@ -1224,6 +1224,155 @@ describe("the listing is built once per window", () => {
     } finally {
       Date.now = realNow;
       rmSync(runs, { recursive: true, force: true });
+    }
+  });
+
+  /**
+   * The local store with each listing build's one corpus-wide series read
+   * (`stateRowsByRun`, which nothing else reads) counted and held at a gate
+   * the test opens, so a build can be caught in flight; and failing on
+   * demand.
+   */
+  function gatedStore(runsDir: string): {
+    store: RunStore;
+    builds: () => number;
+    /** How many builds' series reads have returned. */
+    read: () => number;
+    hold: () => () => void;
+    fail: (on: boolean) => void;
+  } {
+    const inner = localRunStore(runsDir);
+    let builds = 0;
+    let read = 0;
+    let gate: Promise<void> | null = null;
+    let failing = false;
+    const store: RunStore = {
+      ...inner,
+      stateRowsByRun: async (ids) => {
+        builds += 1;
+        if (gate !== null) await gate;
+        if (failing) throw new Error("store unreachable");
+        const out = await inner.stateRowsByRun(ids);
+        read += 1;
+        return out;
+      },
+    };
+    return {
+      store,
+      builds: () => builds,
+      read: () => read,
+      hold: () => {
+        let open = () => {};
+        gate = new Promise<void>((resolve) => (open = resolve));
+        return () => {
+          gate = null;
+          open();
+        };
+      },
+      fail: (on) => void (failing = on),
+    };
+  }
+
+  /** Let every settled promise's callbacks run. */
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  /** Wait for a build behind an answer to reach its series read: it starts with the store's other reads. */
+  async function until(done: () => boolean): Promise<void> {
+    for (let i = 0; i < 200 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(done()).toBe(true);
+  }
+
+  test("past the window the held listing is served at once, and one build runs behind it for every caller", async () => {
+    const runs = freeplayFixture();
+    const { store, builds, read, hold } = gatedStore(runs);
+    const handle = createApi({ runsDir: runs, tilesDir: join(runs, "..", "minimap"), moduleUrl: "http://127.0.0.1:1", store });
+    const realNow = Date.now;
+    let clock = realNow();
+    Date.now = () => clock;
+    try {
+      // The first request after a start waits for the build: there is nothing to serve.
+      const first = await (await handle(new Request("http://x/api/results?episode=all"))).text();
+      expect(builds()).toBe(1);
+
+      clock += RESULT_RUNS_CACHE_MS;
+      const open = hold();
+      // Answered while the next build is held at the gate: none of these waited on it.
+      const during = await Promise.all(
+        Array.from({ length: 8 }, () => handle(new Request("http://x/api/results?episode=all")).then((r) => r.text())),
+      );
+      await until(() => builds() === 2);
+      // The same listing as before: `now` is the request's, and the clock has not moved since.
+      const before = await (await handle(new Request("http://x/api/results?episode=all"))).text();
+      for (const body of during) expect(body).toBe(before);
+      expect(JSON.parse(before).runs).toEqual(JSON.parse(first).runs);
+      expect(builds()).toBe(2);
+
+      open();
+      await until(() => read() === 2);
+      await settle();
+      // The finished build is the listing now, its window stamped when it settled: inside it, no build.
+      clock += RESULT_RUNS_CACHE_MS - 1;
+      await handle(new Request("http://x/api/results?episode=all"));
+      await settle();
+      expect(builds()).toBe(2);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  test("a listing older than RESULT_RUNS_STALE_MS is not served: the caller waits for the build", async () => {
+    const runs = freeplayFixture();
+    const { store, builds, hold } = gatedStore(runs);
+    const handle = createApi({ runsDir: runs, tilesDir: join(runs, "..", "minimap"), moduleUrl: "http://127.0.0.1:1", store });
+    const realNow = Date.now;
+    let clock = realNow();
+    Date.now = () => clock;
+    try {
+      await handle(new Request("http://x/api/results"));
+      clock += RESULT_RUNS_STALE_MS;
+      const open = hold();
+      let answered = false;
+      const waiting = handle(new Request("http://x/api/results")).then((r) => {
+        answered = true;
+        return r;
+      });
+      await until(() => builds() === 2);
+      expect(answered).toBe(false);
+      open();
+      expect((await waiting).status).toBe(200);
+      // Just inside the cap it would have been served at once.
+      clock += RESULT_RUNS_STALE_MS - 1;
+      const closed = hold();
+      expect((await handle(new Request("http://x/api/results"))).status).toBe(200);
+      await until(() => builds() === 3);
+      closed();
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  test("a build that fails behind a stale answer replaces nothing, and the next caller starts another", async () => {
+    const runs = freeplayFixture();
+    const { store, builds, fail } = gatedStore(runs);
+    const handle = createApi({ runsDir: runs, tilesDir: join(runs, "..", "minimap"), moduleUrl: "http://127.0.0.1:1", store });
+    const realNow = Date.now;
+    let clock = realNow();
+    Date.now = () => clock;
+    try {
+      const first = (await (await handle(new Request("http://x/api/results"))).json()) as { runs: unknown[] };
+      clock += RESULT_RUNS_CACHE_MS;
+      fail(true);
+      const stale = await handle(new Request("http://x/api/results"));
+      expect(stale.status).toBe(200);
+      expect(((await stale.json()) as { runs: unknown[] }).runs).toEqual(first.runs);
+      await until(() => builds() === 2);
+      await settle();
+      fail(false);
+      // The failure is not the listing: the held one is served again, and the next build starts.
+      const again = await handle(new Request("http://x/api/results"));
+      expect(((await again.json()) as { runs: unknown[] }).runs).toEqual(first.runs);
+      await until(() => builds() === 3);
+    } finally {
+      Date.now = realNow;
     }
   });
 });

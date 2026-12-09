@@ -4,7 +4,10 @@
  * - Entry indexes (`TrajectoryTail`) are dropped once nobody has asked for a
  *   run in `TAIL_IDLE_MS`, except while an SSE stream is reading one.
  * - A settled run's track is read from the store once and revalidated by
- *   ETag after that; a live run's is read fresh every time and never cached.
+ *   ETag after that. A run that can still change has its track kept under
+ *   the store's stamp of its rows, rebuilt when they move, never kept when
+ *   it was built off the files, and never stored by a browser. A kept body is
+ *   byte for byte what a handle holding nothing builds.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -50,11 +53,25 @@ function writeRun(runs: string, id: string, opts: { terminated?: boolean; ageMs?
       JSON.stringify([{ name: "Hearthstone", count: 1, equipped: false }]),
     ]);
   }
+  db.run(
+    `CREATE TABLE move (run_id TEXT, ts INTEGER, move_id INTEGER, map INTEGER, x REAL, y REAL, z REAL, target TEXT, status TEXT)`,
+  );
+  db.run(`INSERT INTO move VALUES (?,?,?,?,?,?,?,?,?)`, [id, 1150, 1, 0, -6200, 390, 385, "Northshire Abbey", "moving"]);
   db.close();
   if (opts.ageMs !== undefined) {
     const t = (Date.now() - opts.ageMs) / 1000;
     for (const f of ["trajectory.jsonl", "run.sqlite", "meta.json"]) utimesSync(join(dir, f), t, t);
   }
+}
+
+/** One more state sample, its inventory changed: what a run still being written adds. */
+function appendState(runs: string, id: string, ts: number): void {
+  const db = new Database(join(runs, id, "run.sqlite"));
+  db.run(`INSERT INTO state VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
+    id, ts, 3, 0, 0, -6230, 381, 385, 1, 1, 7, 1,
+    JSON.stringify([{ name: "Hearthstone", count: 1, equipped: false }, { name: "Linen Cloth", count: 2, equipped: false }]),
+  ]);
+  db.close();
 }
 
 function handleOf(runs: string, store?: RunStore): ReturnType<typeof createApi> {
@@ -165,12 +182,11 @@ describe("the track of a settled run", () => {
     expect(stale.status).toBe(200);
   });
 
-  test("a live run's track, or one that ended a moment ago, is read fresh and never cached", async () => {
+  test("a live run's track, or one that ended a moment ago, carries no validator and is never stored by a browser", async () => {
     const runs = tempDir("viewer-track-live-");
     writeRun(runs, "live");
     writeRun(runs, "just-ended", { terminated: true });
-    const { store, reads } = countingStore(runs);
-    const handle = handleOf(runs, store);
+    const handle = handleOf(runs);
     for (const id of ["live", "just-ended"]) {
       for (let i = 0; i < 2; i++) {
         const res = await handle(new Request(`http://x/api/run/${id}/track`));
@@ -179,6 +195,92 @@ describe("the track of a settled run", () => {
         expect(res.headers.get("cache-control")).toBe("no-store");
       }
     }
-    expect(reads.items).toBe(4);
+  });
+});
+
+describe("the track of a run that can still change", () => {
+  /**
+   * The local store, counting the inventory reads (one per build) and able to
+   * lag: with `lag` on, it has not reached the run's states yet, so the build
+   * reads them off the files.
+   */
+  function storeOf(runs: string): { store: RunStore; reads: { items: number; stamps: number }; lag: (on: boolean) => void } {
+    const inner = localRunStore(runs);
+    const reads = { items: 0, stamps: 0 };
+    let lagging = false;
+    return {
+      reads,
+      lag: (on) => void (lagging = on),
+      store: {
+        ...inner,
+        stateRows: async (id) => (lagging ? [] : inner.stateRows(id)),
+        stateItemRows: (id) => {
+          reads.items += 1;
+          return inner.stateItemRows(id);
+        },
+        seriesStamp: (id) => {
+          reads.stamps += 1;
+          return inner.seriesStamp(id);
+        },
+      },
+    };
+  }
+
+  const track = async (handle: ReturnType<typeof createApi>, id: string): Promise<string> =>
+    await (await handle(new Request(`http://x/api/run/${id}/track`))).text();
+
+  test("is built once while the store's rows stand, and again as soon as they move", async () => {
+    const runs = tempDir("viewer-track-paused-");
+    writeRun(runs, "paused");
+    const { store, reads } = storeOf(runs);
+    const handle = handleOf(runs, store);
+
+    const first = await track(handle, "paused");
+    expect(await track(handle, "paused")).toBe(first);
+    expect(await track(handle, "paused")).toBe(first);
+    // Asked of the store every time, built once.
+    expect(reads.stamps).toBe(3);
+    expect(reads.items).toBe(1);
+    expect(handle.cachedRuns().tracks).toBe(1);
+
+    appendState(runs, "paused", 1300);
+    const moved = await track(handle, "paused");
+    expect(reads.items).toBe(2);
+    expect(moved).not.toBe(first);
+    expect((JSON.parse(moved) as { points: unknown[] }).points.length).toBe(4);
+    expect(await track(handle, "paused")).toBe(moved);
+    expect(reads.items).toBe(2);
+  });
+
+  test("a held body is byte for byte the body a handle with nothing held builds from the same rows", async () => {
+    const runs = tempDir("viewer-track-same-");
+    writeRun(runs, "paused");
+    writeRun(runs, "done", { terminated: true, ageMs: TRACK_SETTLE_MS + 60_000 });
+    for (const publicMode of [false, true]) {
+      const held = createApi({ runsDir: runs, tilesDir: join(runs, "..", "minimap"), moduleUrl: "http://127.0.0.1:1", publicMode });
+      for (const id of ["paused", "done"]) {
+        const built = await track(held, id);
+        const again = await track(held, id);
+        const fresh = createApi({ runsDir: runs, tilesDir: join(runs, "..", "minimap"), moduleUrl: "http://127.0.0.1:1", publicMode });
+        expect(again).toBe(built);
+        expect(again).toBe(await track(fresh, id));
+      }
+      expect(held.cachedRuns().tracks).toBe(2);
+    }
+  });
+
+  test("a body built off the files while the store lags is served and not held", async () => {
+    const runs = tempDir("viewer-track-lag-");
+    writeRun(runs, "paused");
+    const { store, reads, lag } = storeOf(runs);
+    const handle = handleOf(runs, store);
+    const whole = await track(handle, "paused");
+    lag(true);
+    const handleLagging = handleOf(runs, store);
+    // The files answer what the store has not reached: the same points, read from run.sqlite.
+    expect(await track(handleLagging, "paused")).toBe(whole);
+    expect(await track(handleLagging, "paused")).toBe(whole);
+    expect(handleLagging.cachedRuns().tracks).toBe(0);
+    expect(reads.items).toBe(3);
   });
 });

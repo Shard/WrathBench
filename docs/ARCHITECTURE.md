@@ -937,6 +937,17 @@ run's samples reach the store folded from its trace by the same code the
 files path runs (`runner/src/trace-samples.ts`), each with a stable ordinal
 for its key, and its milestones from its `events` stream.
 
+**What the viewer holds is keyed on what it was built from.** The viewer is one
+process with one event loop, so a slow build holds every request behind it.
+The whole-corpus listing behind the ladders, results and models is rebuilt
+behind the one it serves once its fifteen-second window passes, so a poll
+never waits on it; a listing a minute old is waited for instead. A replay's
+body is kept under the store's stamp of the run's series (row counts and
+newest `ingested_at`) and everything else it carries, so a paused character's
+track is built once and rebuilt as soon as the collector writes to it. Both
+are bounded, and every API answer says in `Server-Timing` how much of its time
+was the store's (`viewer/README.md`, "Caching and compression").
+
 With no `CLICKHOUSE_URL` the viewer builds the same rows in memory by running
 the collector's own ingestion over the runs directory — which is what a bare
 clone, `bun run viewer` on a laptop and every test get. It is the same code

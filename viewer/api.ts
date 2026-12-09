@@ -84,6 +84,7 @@ import { playtimeMs, recordSegments } from "../runner/src/sessions";
 import type { RunTotals } from "../runner/src/run-totals";
 import type { ApiContext } from "./api-context";
 import { sharedStore, STORE_SHARE_MS } from "./shared-store";
+import { outsideStoreClock, serverTimingOf, timedStore, withStoreClock } from "./server-timing";
 import { createTailCache } from "./api-tails";
 import { createResultsApi } from "./api-results";
 import { createRunApi } from "./api-run";
@@ -266,6 +267,15 @@ const HIGHLIGHT_CACHE_MS = 15_000;
  */
 export const RESULT_RUNS_CACHE_MS = 15_000;
 
+/**
+ * How old a held listing may be and still be served while the next one builds
+ * (`allResultRuns`). Above the thirty-second poll of the ladder and the
+ * results page, with room for a slow build, so a page left open never waits
+ * on one; no more than the publisher's minute between passes, so a pass
+ * starts on a listing built for it. Past it a caller waits for the build.
+ */
+export const RESULT_RUNS_STALE_MS = 60_000;
+
 /** `/api/info`'s `previewSeries`, spread in: the field when the store's `site` block names one, nothing otherwise. */
 export function previewSeriesField(site: SiteSettings): { previewSeries?: string } {
   return site.previewSeries === undefined ? {} : { previewSeries: site.previewSeries };
@@ -302,7 +312,7 @@ export type ApiHandle = ((req: Request) => Promise<Response>) & {
    * streaming pass asserts about itself, and what an operator would want if the
    * publisher ever grows again.
    */
-  cachedRuns(): { entries: number };
+  cachedRuns(): { entries: number; tracks: number; trackBytes: number };
   /**
    * The runs a public handle withholds, sorted: every run whose driver is not a
    * model (`isNotAModelRun`, by driver or by stamp), every fan-out run
@@ -325,9 +335,10 @@ export function createApi(opts: ApiOptions): ApiHandle {
    * Its corpus-wide reads are shared over `STORE_SHARE_MS` and nothing longer
    * (`sharedStore`): enough that the fleet page's tabs and routes, polling
    * every few seconds, cost one query rather than one each, and short enough
-   * that nothing here can be meaningfully wrong about a live run.
+   * that nothing here can be meaningfully wrong about a live run. Every read
+   * is timed onto its request's `Server-Timing` (`timedStore`).
    */
-  const store = sharedStore(opts.store ?? storeFor(runsDir));
+  const store = timedStore(sharedStore(opts.store ?? storeFor(runsDir)));
   /*
    * The fleet config, read as the supervisor reads it, on the same window:
    * `/api/fleet`, `/api/models` and `/api/campaigns` all ask for it per poll,
@@ -400,14 +411,15 @@ export function createApi(opts: ApiOptions): ApiHandle {
    * fan-out character's bodies name its run, so its token and every other
    * character's are struck from them.
    */
-  const publicText = (text: string, runIds: readonly string[]): string => {
+  const strikeTokens = (runIds: readonly string[]): string[] => {
     const tokens: string[] = [];
     for (const id of runIds) {
       const d = runDir(runsDir, id);
       if (d !== null) tokens.push(...strikableSessionTokens(d, id));
     }
-    return strikeSessionTokens(text, tokens);
+    return tokens;
   };
+  const publicText = (text: string, runIds: readonly string[]): string => strikeSessionTokens(text, strikeTokens(runIds));
   const dashboardDir = opts.dashboardDir;
   /** Per-handle, so a test's temp dir never inherits another's build id. */
   const buildCache: { mtime: number; id: string | null } = { mtime: -1, id: null };
@@ -740,34 +752,44 @@ export function createApi(opts: ApiOptions): ApiHandle {
   }
 
   /**
-   * The listing, built at most once per `RESULT_RUNS_CACHE_MS`.
+   * The listing, built at most once per `RESULT_RUNS_CACHE_MS`, and served
+   * stale while the next build runs.
    *
-   * The pending promise is what is stored, not just the settled value, so a
-   * burst of concurrent callers shares one build rather than starting one
-   * each: that burst is the whole point. The publisher fetches `/api/run/<id>`
-   * and `/api/run/<id>/track` for every run with eight workers, and both call
-   * for this listing on a freeplay run, so hundreds of fleet-wide queries used
-   * to leave in a few seconds.
+   * One build at a time, shared: the pending build is held apart from the
+   * listing it will replace, so a burst of concurrent callers shares one build
+   * rather than starting one each. The publisher fetches `/api/run/<id>` and
+   * `/api/run/<id>/track` for every run with eight workers, and both call for
+   * this listing on a freeplay run, so hundreds of fleet-wide queries used to
+   * leave in a few seconds.
+   *
+   * Past the window, a caller is answered with the listing held and the next
+   * build starts behind it: the ladder polls every thirty seconds, so with the
+   * window at fifteen nearly every poll used to wait on a whole-corpus build,
+   * and every request behind it on the one event loop. A row so served is at
+   * most one build older than it would have been. Only while the held listing
+   * is younger than `RESULT_RUNS_STALE_MS`: an older one is waited for, as
+   * the first request after a start waits, so an idle viewer's next visit and
+   * the publisher's next pass never start on an old listing.
    *
    * The build's own clock goes with it: the rows a window serves were all
    * measured against the `now` of the build that made them, so a live run's
-   * playtime can read up to `RESULT_RUNS_CACHE_MS` short. `/api/results` still
-   * stamps its `now` at request time, which is the figure a client ages
-   * against. Fifteen seconds of that is below what any of these surfaces show.
+   * playtime can read short by the listing's age. `/api/results` still stamps
+   * its `now` at request time, which is the figure a client ages against.
    *
    * Per handle, like the series census and the build id, so a test that builds
    * its own `createApi` starts with an empty window. It is not conditioned on
    * which store is behind it: the local store is a memo over the same files,
    * and one rule is easier to be right about than two.
    *
-   * The window is restamped when the build *settles*, not when it starts: a
+   * The window is stamped when a build *settles*, not when it starts: a
    * build of the whole corpus is the expensive thing here, and a start stamp
    * would spend most of a fifteen-second window building and leave the
-   * finished rows standing for whatever was left. A build that throws is not
-   * kept at all — the window would otherwise serve the failure until it
-   * expired.
+   * finished rows standing for whatever was left. A build that throws replaces
+   * nothing: its waiting callers see the failure, the listing held stays as
+   * it was, and the next caller starts another.
    */
   let listingCache: { at: number; value: Promise<ResultRun[]> } | undefined;
+  let listingBuild: Promise<ResultRun[]> | undefined;
   /**
    * The listing a handle serves. A public handle's results, ladders, episodes,
    * campaigns and character chains are all built off this, so a run withheld
@@ -779,20 +801,31 @@ export function createApi(opts: ApiOptions): ApiHandle {
   }
   /** Every run, withheld or not: what the scripted reference line is read from. */
   function allResultRuns(): Promise<ResultRun[]> {
-    const now = Date.now();
-    if (listingCache === undefined || now - listingCache.at >= RESULT_RUNS_CACHE_MS) {
-      const build = buildResultRuns();
-      listingCache = { at: now, value: build };
-      build.then(
-        () => {
-          if (listingCache?.value === build) listingCache = { at: Date.now(), value: build };
-        },
-        () => {
-          if (listingCache?.value === build) listingCache = undefined;
-        },
-      );
-    }
-    return listingCache.value;
+    const age = listingCache === undefined ? Infinity : Date.now() - listingCache.at;
+    if (age < RESULT_RUNS_CACHE_MS) return listingCache!.value;
+    const stale = age < RESULT_RUNS_STALE_MS;
+    const next = rebuildListing(stale);
+    return stale ? listingCache!.value : next;
+  }
+  /**
+   * The one listing build in flight, started if there is none; see
+   * `allResultRuns`. One started `behind` a stale answer is on no request's
+   * `Server-Timing` clock, as no request waits on it.
+   */
+  function rebuildListing(behind: boolean): Promise<ResultRun[]> {
+    if (listingBuild !== undefined) return listingBuild;
+    const build = behind ? outsideStoreClock(buildResultRuns) : buildResultRuns();
+    listingBuild = build;
+    build.then(
+      () => {
+        listingCache = { at: Date.now(), value: build };
+        listingBuild = undefined;
+      },
+      () => {
+        listingBuild = undefined;
+      },
+    );
+    return build;
   }
 
   /**
@@ -878,6 +911,7 @@ export function createApi(opts: ApiOptions): ApiHandle {
     allResultRuns,
     struckFor,
     publicText,
+    strikeTokens,
     tails,
     runRowAndLead,
     statesOfRun,
@@ -1194,12 +1228,25 @@ export function createApi(opts: ApiOptions): ApiHandle {
   return Object.assign(
     async function handle(req: Request): Promise<Response> {
       evictTails();
+      const t0 = performance.now();
+      const { clock, result } = withStoreClock(() => route(req));
+      const res = await result;
+      const t1 = performance.now();
       /*
        * Every JSON body leaves through the one encoder (`compress.ts`), so no
        * route has to remember it, and nothing that is not JSON — the SSE tail
        * above all — is ever read or buffered by it.
        */
-      return await compressResponse(req, await route(req));
+      const out = await compressResponse(req, res);
+      // Where an API answer's time went (`server-timing.ts`); a response whose headers are fixed goes as it is.
+      if (new URL(req.url).pathname.startsWith("/api")) {
+        try {
+          out.headers.set("server-timing", serverTimingOf(performance.now() - t0, clock, performance.now() - t1));
+        } catch {
+          /* immutable headers */
+        }
+      }
+      return out;
     },
     { release, cachedRuns, unpublishedRuns },
   );

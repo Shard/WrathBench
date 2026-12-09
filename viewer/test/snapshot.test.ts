@@ -751,16 +751,23 @@ describe("createRenderer", () => {
       moduleUrl: "http://127.0.0.1:1",
     });
     const seen: number[] = [];
+    const tracks: number[] = [];
     await createRenderer({ runsDir: runs, api })(111, {
       batch: 1,
-      sink: async () => void seen.push(api.cachedRuns().entries),
+      sink: async () => {
+        seen.push(api.cachedRuns().entries);
+        tracks.push(api.cachedRuns().tracks);
+      },
     });
     expect(seen.length).toBeGreaterThan(1);
     for (const held of seen) expect(held).toBeLessThanOrEqual(1);
+    // The replay bodies go with their run: never more than one batch's.
+    for (const held of tracks) expect(held).toBeLessThanOrEqual(1);
     // And the last run is released too, so nothing is left holding the tree.
-    // The entry index is the only per-run memo left: run rows, state series
-    // and totals are rows in the derived store now, not caches here.
-    expect(api.cachedRuns().entries).toBe(0);
+    // The entry index and the replay bodies are the only per-run memos left:
+    // run rows, state series and totals are rows in the derived store now,
+    // not caches here.
+    expect(api.cachedRuns()).toEqual({ entries: 0, tracks: 0, trackBytes: 0 });
   });
 
   test("streaming the per-run artifacts changes nothing but when they are let go of", async () => {

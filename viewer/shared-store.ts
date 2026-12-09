@@ -93,5 +93,7 @@ export function sharedStore(store: RunStore, windowMs = STORE_SHARE_MS): RunStor
     stateItemRows: (id) => store.stateItemRows(id),
     stateRowsByRun: (ids) => store.stateRowsByRun(ids),
     moveRows: (id) => store.moveRows(id),
+    // What a replay's memo is checked against: it must be the store as it is now.
+    seriesStamp: (id) => store.seriesStamp(id),
   };
 }

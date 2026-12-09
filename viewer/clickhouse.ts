@@ -252,6 +252,25 @@ export interface RunStore {
    */
   stateRowsByRun(runIds: readonly string[]): Promise<Map<string, StatePointRow[]>>;
   moveRows(runId: string): Promise<MoveTableRow[]>;
+  /**
+   * What one run's `states` and `moves` rows are, as of now, in one small
+   * query (`SeriesStamp`): what a replay's memo is keyed on (`api-run.ts`).
+   */
+  seriesStamp(runId: string): Promise<SeriesStamp>;
+}
+
+/**
+ * A run's `states` and `moves` rows, summarised so that any write to either
+ * moves it: the row count catches an append, the newest `ingested_at` a row
+ * written again over its own key (a replay, a replaced trace). `items` is a
+ * column of `states`, so its rows move with them. Two equal stamps mean the
+ * store would answer the run's series reads with the same rows.
+ */
+export interface SeriesStamp {
+  states: number;
+  statesAt: number;
+  moves: number;
+  movesAt: number;
 }
 
 // ------------------------------------------------------------- the ClickHouse
@@ -440,6 +459,21 @@ export function clickhouseStore(cfg: ClickhouseConfig): RunStore {
     },
     moveRows: (runId) =>
       rows<MoveTableRow>(`SELECT * FROM moves FINAL WHERE run_id = ${lit(runId)} ORDER BY ts, seq`),
+    /*
+     * Two aggregates over the run's key range, `FINAL` as every series read
+     * is, so a row not yet merged away is counted once: the key columns and
+     * `ingested_at`, never `items`. `max` of no rows is 0 here, not null.
+     */
+    async seriesStamp(runId) {
+      const id = lit(runId);
+      const r = await rows<{ t: string; n: number; at: number }>(
+        `SELECT 'states' AS t, count() AS n, max(ingested_at) AS at FROM states FINAL WHERE run_id = ${id}
+         UNION ALL
+         SELECT 'moves' AS t, count() AS n, max(ingested_at) AS at FROM moves FINAL WHERE run_id = ${id}`,
+      );
+      const of = (t: string) => r.find((x) => x.t === t) ?? { n: 0, at: 0 };
+      return { states: of("states").n, statesAt: of("states").at, moves: of("moves").n, movesAt: of("moves").at };
+    },
   };
 }
 
@@ -807,6 +841,22 @@ export function localRunStore(runsDir: string): RunStore {
       return all<MoveTableRow>("moves")
         .filter((r) => r.run_id === runId)
         .sort(byTsSeq);
+    },
+    async seriesStamp(runId) {
+      await refresh();
+      const of = (table: string): { n: number; at: number } => {
+        let n = 0;
+        let at = 0;
+        for (const r of all<{ run_id: string; ingested_at: number }>(table)) {
+          if (r.run_id !== runId) continue;
+          n += 1;
+          if (r.ingested_at > at) at = r.ingested_at;
+        }
+        return { n, at };
+      };
+      const s = of("states");
+      const m = of("moves");
+      return { states: s.n, statesAt: s.at, moves: m.n, movesAt: m.at };
     },
   };
 }

@@ -33,18 +33,17 @@ import { SEG_MS } from "@wrathbench/inspector/codec/trace";
 import { nearbyWindow, traceIndex, traceSegment } from "@wrathbench/inspector";
 import { fanoutSession, fanoutSessions, isFanoutRun, runSession } from "./runs-source";
 import { fightTrackOf } from "./fight-read";
-import { LARGEST_PARTY } from "../runner/src/dungeons";
 import { parseFanoutSessionId } from "../runner/src/run-reader";
 import { latestFrameResponse } from "./camera-live";
 import { CLIP_CONTENT_TYPE, CLIP_MEDIA_ROUTE, clipMedia, clipsView, fileResponse, hadCamera, type ClipMediaKind } from "./camera";
-import { readMoves, readScratchpad } from "./runs";
+import { readMoves, readScratchpad, readStateItems, readStates } from "./runs";
 import { runDir } from "../runner/src/run-list";
 import { hasStrikableRosterToken, rosterCharacterTokens } from "../runner/src/session-token";
 import { join } from "node:path";
-import { moveViewsOf } from "./clickhouse";
+import { moveViewsOf, statePointOf } from "./clickhouse";
 import { playtimeMs, recordSegments, segmentsFrom } from "../runner/src/sessions";
 import type { ApiContext } from "./api-context";
-import type { TrackCore } from "./api-tails";
+import type { HeldTrack, TrackCore } from "./api-tails";
 
 /**
  * How often the live tail rescans, and the biggest entries window a client may
@@ -86,14 +85,8 @@ function entriesWindowAt(entries: readonly { ts: number }[], at: number, limit: 
  */
 export const TRACK_SETTLE_MS = 5 * 60_000;
 
-/**
- * How many settled track cores are kept; each is one replay's points,
- * inventory patches and moves. A fan-out run's replay asks for one per
- * character, so the memo holds two of the largest party the dungeon registry
- * stages (`LARGEST_PARTY`): at six, a ten-character raid evicted its own
- * members on every open.
- */
-export const TRACK_MEMO_RUNS = Math.max(6, 2 * LARGEST_PARTY);
+/** A track's shell (`trackBody`): no points, no inventory, no moves. */
+const EMPTY_CORE: TrackCore = { points: [], moves: [] };
 
 /** Whether a request's `If-None-Match` names this ETag (weak comparison, as RFC 9110 has for it). */
 function ifNoneMatch(req: Request, etag: string): boolean {
@@ -136,12 +129,12 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
     withResolved,
     resultRuns,
     statesOfRun,
-    stateItemsOfRun,
     withheldRun,
     closedWindows,
     traceSegs,
+    strikeTokens,
   } = ctx;
-  const { tailFor, pin, unpin, scan, trackCores } = tails;
+  const { tailFor, pin, unpin, scan, heldTrack, keepTrack } = tails;
 
   /**
    * Whether a run can no longer change underneath its track: terminated, and
@@ -154,36 +147,64 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
 
   /**
    * The store-derived half of a run's track: its points with the inventory as
-   * patches, and its moves. For a live run, read fresh every time. For a
-   * settled one, read once and kept (`trackCores`): those rows cannot change
-   * any more, and reading them is the expensive part of the route — a long
-   * run's whole `items` history out of the store, hundreds of milliseconds and
-   * tens of MB a call. Nothing invalidates an entry but eviction: the LRU
-   * bound, `release`, and the run's tail being dropped.
+   * patches, and its moves, read whole. Reading them is the expensive part of
+   * the route — a long run's whole `items` history out of the store, hundreds
+   * of milliseconds and tens of MB a call, then the inventory parsed and
+   * diffed — so the body built from them is held (`trackBody`), and this runs
+   * only when that body's key has moved.
+   *
+   * `storeOnly` says the core is what the store's rows alone make: every
+   * series came off the store, or its file fallback found nothing either.
+   * That is what lets a run that can still change hold its body against the
+   * store's stamp, which says nothing about the files.
    */
-  async function trackCoreOf(runId: string, settled: boolean): Promise<TrackCore> {
-    const held = settled ? trackCores.get(runId) : undefined;
-    if (held !== undefined) {
-      trackCores.delete(runId);
-      trackCores.set(runId, held);
-      return held;
-    }
-    const [states, items, moveRows] = await Promise.all([
-      statesOfRun(runId),
-      stateItemsOfRun(runId),
-      store.moveRows(runId),
-    ]);
-    const core: TrackCore = {
-      ...trackFrom(states, items),
-      // Same fallback as the track's own points: a run whose moves the
-      // collector has not reached yet still draws its intentions.
-      moves: moveRows.length > 0 ? moveViewsOf(moveRows) : await readMoves(runsDir, runId),
-    };
-    if (settled) {
-      trackCores.set(runId, core);
-      while (trackCores.size > TRACK_MEMO_RUNS) trackCores.delete(trackCores.keys().next().value!);
-    }
-    return core;
+  async function trackCoreOf(runId: string): Promise<{ core: TrackCore; storeOnly: boolean }> {
+    const [stored, storedItems, moveRows] = await Promise.all([store.stateRows(runId), store.stateItemRows(runId), store.moveRows(runId)]);
+    // The store-then-files fallbacks of `statesOfRun` and `stateItemsOfRun`, off the rows already read.
+    const states = stored.length > 0 ? stored.map(statePointOf) : readStates(runsDir, runId);
+    const items = storedItems.length > 0 ? storedItems : readStateItems(runsDir, runId);
+    // Same fallback as the track's own points: a run whose moves the
+    // collector has not reached yet still draws its intentions.
+    const moves = moveRows.length > 0 ? moveViewsOf(moveRows) : await readMoves(runsDir, runId);
+    const storeOnly =
+      (stored.length > 0 || states.length === 0) && (storedItems.length > 0 || items.length === 0) && (moveRows.length > 0 || moves.length === 0);
+    return { core: { ...trackFrom(states, items), moves }, storeOnly };
+  }
+
+  /**
+   * A replay body, held or built.
+   *
+   * The key names everything the body is built from: the store's stamp of
+   * the run's series (`seriesStamp`) — or `settled` for a run that can no
+   * longer change (`isSettled`), which is the rule this memo has always kept
+   * — and the body with its points, inventory and moves left out (`shell`),
+   * which carries everything else: the row's fields, the character's
+   * attempts, the trace windows, the travel marks, the fight, the fan-out
+   * list. A public handle's key also carries the session tokens it strikes.
+   * The stamp is read before the series, so a write that lands between the
+   * two leaves a body newer than its key, and the next request rebuilds.
+   *
+   * A body built while any series came off the files instead of the store is
+   * served and not held, unless the run is settled (`storeOnly`). What is
+   * served is the text the route always served, so a held body is byte for
+   * byte the body a fresh build makes from the same rows.
+   */
+  async function trackBody(
+    id: string,
+    settled: boolean,
+    shell: (core: TrackCore) => TrackResponse,
+    strike: readonly string[],
+  ): Promise<HeldTrack> {
+    const stamp = settled ? "settled" : JSON.stringify(await store.seriesStamp(id));
+    const key = [stamp, publicMode ? strikeTokens(strike).join("\n") : "", JSON.stringify(shell(EMPTY_CORE))].join("\u0000");
+    const held = heldTrack(id, key);
+    if (held !== undefined) return held;
+    const { core, storeOnly } = await trackCoreOf(id);
+    const body = shell(core);
+    const text = JSON.stringify(publicMode ? struckFor(projectTrack(body), strike) : body);
+    const built: HeldTrack = { key, body: new TextEncoder().encode(text), etag: `W/"${Bun.hash(text).toString(36)}"` };
+    if (settled || storeOnly) keepTrack(id, built);
+    return built;
   }
 
   /**
@@ -228,13 +249,13 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
     }
     if (rest !== "/track") return notFound(`no such route for ${id}`);
     const run = await runRowOne(parent, Date.now(), false);
-    const core = await trackCoreOf(id, isSettled(run));
+    const settled = isSettled(run);
     const trace = await closedWindows(`${runsDir}\0${id}`, session, Date.now());
     // Not read for a public body while the field is withheld, as for a run's own track: the read walks the whole trace.
-    const fight = publicMode && !PUBLISH_FIGHT ? null : await fightTrackOf(`${runsDir}\0${id}`, session, isSettled(run));
+    const fight = publicMode && !PUBLISH_FIGHT ? null : await fightTrackOf(`${runsDir}\0${id}`, session, settled);
     // The character's own class, off its sheet: the run's row is the launch's first character's.
     const klass = (await session.session().catch(() => null))?.character?.class;
-    const body: TrackResponse = {
+    const shell = (core: TrackCore): TrackResponse => ({
       runId: id,
       characterName: character,
       model: run.model,
@@ -246,8 +267,10 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
       ...(typeof klass === "number" ? { class: klass } : {}),
       ...(trace === null ? {} : { trace }),
       ...(fight === null ? {} : { fight }),
-    };
-    return pub(body, projectTrack, [parent]);
+    });
+    // Served as `pub` serves a body, settled or not: a character's feed has never carried a validator.
+    const { body } = await trackBody(id, settled, shell, [parent]);
+    return new Response(body, { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
   }
 
   async function runRoute(req: Request, url: URL, path: string): Promise<Response | null> {
@@ -479,7 +502,8 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
       // for both — pays nothing for them; a cold replay pays the page's scan.
       await scan(runId, tail);
       const settled = isSettled(run);
-      const core = await trackCoreOf(runId, settled);
+      // Taken once: the getter sorts a fresh copy, and the shell is built twice (`trackBody`).
+      const travel = tail.travel;
       /*
        * The character's part in the boss fights, off its own record; a fan-out
        * run's is each character's. Not read for a public body while the field
@@ -491,7 +515,8 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
         isFanoutRun(runsDir, runId) || (publicMode && !PUBLISH_FIGHT)
           ? null
           : await fightTrackOf(`${runsDir}\0${runId}`, runSession(runsDir, runId), settled);
-      const body: TrackResponse = {
+      const fanout = isFanoutRun(runsDir, runId) ? { fanout: publicMode ? publicFanout(runId) : fanoutSessions(runsDir, runId) } : {};
+      const shell = (core: TrackCore): TrackResponse => ({
         runId,
         characterName: run.character,
         model: run.model,
@@ -504,7 +529,7 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
         moves: core.moves,
         // How the character crossed each gap — flights, hearths, graveyard
         // releases — derived from the trajectory at read time, never stored.
-        travel: tail.travel,
+        travel,
         // Absent, not null, on a run with no character — as on the detail route.
         ...(character === null
           ? {}
@@ -522,11 +547,13 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
         ...(trace === null ? {} : { trace }),
         // A fan-out run's characters, whose tracks the map replays together:
         // to a public handle only those it serves (`fanoutCharacterRoute`).
-        ...(isFanoutRun(runsDir, runId) ? { fanout: publicMode ? publicFanout(runId) : fanoutSessions(runsDir, runId) } : {}),
+        ...fanout,
         // Absent where the character met no boss, so every other track is the bytes it was.
         ...(fight === null ? {} : { fight }),
-      };
-      if (!settled) return pub(body, projectTrack, [runId]);
+      });
+      const { body, etag } = await trackBody(runId, settled, shell, [runId]);
+      // A run that can still change is served as `pub` serves a body: no validator, never stored.
+      if (!settled) return new Response(body, { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
       /*
        * A settled run's track revalidates rather than re-downloads: a weak
        * ETag over the body as served (weak because the bytes on the wire
@@ -535,12 +562,10 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
        * the character's `next` attempt, which appears when a continuation
        * starts, and the trace windows, the last of which may still be settling.
        */
-      const text = JSON.stringify(publicMode ? struckFor(projectTrack(body), [runId]) : body);
-      const etag = `W/"${Bun.hash(text).toString(36)}"`;
       // `Vary` on the 304 too: it stands for a body that varied on it.
       const headers = { etag, "cache-control": "no-cache", vary: "Accept-Encoding" };
       if (ifNoneMatch(req, etag)) return new Response(null, { status: 304, headers });
-      return new Response(text, { headers: { "content-type": "application/json; charset=utf-8", ...headers } });
+      return new Response(body, { headers: { "content-type": "application/json; charset=utf-8", ...headers } });
     }
 
     if (rest === "/trace") {
