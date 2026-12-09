@@ -1,8 +1,11 @@
 /**
  * The snippet child's filesystem confinement: the child is exec'd under a
  * Landlock ruleset by `wrath-mcp/mcp/src/sandbox/confine.ts`, so a snippet cannot
- * read `.env` — or anything else outside the interpreter, `runner/`, `sdk/`
- * and `node_modules/` — by any path or API. Against the real child process, no
+ * read `.env` — or anything else outside the interpreter, the stack's
+ * packages and `node_modules/`, and the host's copy of the child's own runner
+ * modules (`childMirror`) — by any path or API. None of `runner/` is readable:
+ * not its source, and not the private build inputs a release image carries
+ * there. Against the real child process, no
  * game stack. The network, exec and scope halves of the same ruleset are in
  * sandbox-net.test.ts; the ruleset itself is pinned in sandbox-confine.test.ts.
  *
@@ -14,9 +17,10 @@
  * gives (`EACCES` when present, `ENOENT` when absent — never a read).
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { join, resolve } from "node:path";
-import { SandboxHost, sandboxChildEnv } from "../src/sandbox/host";
-import { Scratchpad } from "@wrathbench/mcp";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { SANDBOX_CHILD_MODULES, SandboxHost, sandboxChildEnv } from "../src/sandbox/host";
+import { Scratchpad, Workspace } from "@wrathbench/mcp";
 import { API_MD_PATH } from "@wrathbench/sdk";
 import { tempDirs } from "./fixtures/temp-dirs";
 
@@ -117,5 +121,96 @@ describe("sandbox filesystem confinement", () => {
       if (prev === undefined) delete process.env["WRATHBENCH_MODULE_SECRET"];
       else process.env["WRATHBENCH_MODULE_SECRET"] = prev;
     }
+  });
+});
+
+/**
+ * The runner's side of the grant. The child reads its runner modules from the
+ * host's copy (`childMirror`), so nothing under `runner/` is the child's: not
+ * the runner's own source, and not the private build inputs a release image
+ * lays in `runner/src/reference/` and `runner/src/modules/`, which are
+ * gitignored and planted here (and removed after) only when absent.
+ */
+describe("the runner's grant: the child's own modules and nothing else of runner/", () => {
+  const RUNNER_SRC = join(REPO_ROOT, "runner", "src");
+
+  /** Every runner file the entry's import graph reaches, relative to runner/src. */
+  function childImportGraph(): string[] {
+    const transpiler = new Bun.Transpiler({ loader: "ts" });
+    const seen = new Set<string>();
+    const queue = [join(RUNNER_SRC, "sandbox", "entry.ts")];
+    while (queue.length > 0) {
+      const file = queue.pop()!;
+      if (seen.has(file)) continue;
+      seen.add(file);
+      for (const im of transpiler.scanImports(readFileSync(file, "utf8"))) {
+        const to = Bun.resolveSync(im.path, dirname(file));
+        if (to.startsWith(RUNNER_SRC + sep) && !to.includes(`${sep}node_modules${sep}`)) queue.push(to);
+      }
+    }
+    return [...seen].map((f) => relative(RUNNER_SRC, f)).sort();
+  }
+
+  test("the copied modules are exactly the child's import graph inside runner/, and none is private", () => {
+    expect([...SANDBOX_CHILD_MODULES].sort()).toEqual(childImportGraph());
+    for (const rel of SANDBOX_CHILD_MODULES) expect(rel).not.toMatch(/^(reference|modules)\//);
+  });
+
+  /** Plant `rel` under runner/src unless it is there already; the cleanup removes only what was planted. */
+  function plant(rel: string): { path: string; cleanup: () => void } {
+    const path = join(RUNNER_SRC, rel);
+    if (existsSync(path)) return { path, cleanup: () => {} };
+    let top = path;
+    while (!existsSync(dirname(top))) top = dirname(top);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "export const planted = true;\n");
+    return { path, cleanup: () => rmSync(top, { recursive: true, force: true }) };
+  }
+
+  test("a snippet imports the SDK and reads what it is meant to; runner/ source and private inputs are EACCES", async () => {
+    const reference = plant(join("reference", "index.ts"));
+    const seed = plant(join("modules", `sandbox-fs-test-${process.pid}`, "0123456789ab", "main.ts"));
+    try {
+      const host = makeHost();
+      expect((await host.evalSnippet("typeof sdk.createSession")).value).toBe('"function"');
+      expect((await host.evalSnippet(readCode(API_MD_PATH))).value).toBe('"READ"');
+      for (const path of [
+        reference.path,
+        seed.path,
+        join(RUNNER_SRC, "run.ts"),
+        join(RUNNER_SRC, "sandbox", "host.ts"),
+        // The child's own modules, at their real paths: the child reads its copy.
+        join(RUNNER_SRC, "context.ts"),
+        join(REPO_ROOT, "runner", "package.json"),
+      ]) {
+        expect({ path, read: (await host.evalSnippet(readCode(path))).value }).toEqual({ path, read: '"EACCES"' });
+      }
+      // Not even a listing: the names under runner/src/ are not the child's either.
+      const list = await host.evalSnippet(
+        `try { (await import("node:fs")).readdirSync(${JSON.stringify(RUNNER_SRC)}); return "LISTED"; } catch (e) { return e.code ?? String(e); }`,
+      );
+      expect(list.value).toBe('"EACCES"');
+    } finally {
+      reference.cleanup();
+      seed.cleanup();
+    }
+  });
+
+  test("the program loop's snippet still reads its workspace's deployed versions", async () => {
+    const workspace = new Workspace(join(tempDir("wrathbench-sbxfs-ws-"), "program"));
+    expect(workspace.write("main.ts", "export async function idle() {}\n").ok).toBe(true);
+    const version = workspace.snapshot();
+    const host = makeHost({ program: { workspace, onFact: () => {} } });
+    expect((await host.evalSnippet(readCode(join(workspace.versionDir(version), "main.ts")))).value).toBe('"READ"');
+    expect((await host.evalSnippet(readCode(join(RUNNER_SRC, "run.ts")))).value).toBe('"EACCES"');
+  });
+
+  test("a child started again finds the copy whole, even after it was removed under the host", async () => {
+    const host = makeHost();
+    expect((await host.evalSnippet("typeof sdk.createSession")).value).toBe('"function"');
+    const mirror = (host as unknown as { mirror: string }).mirror;
+    await host.stop();
+    expect(existsSync(mirror)).toBe(false);
+    expect((await host.evalSnippet("typeof sdk.createSession")).value).toBe('"function"');
   });
 });

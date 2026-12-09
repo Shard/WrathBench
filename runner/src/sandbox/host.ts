@@ -7,13 +7,15 @@
  * Everything about the child's lifecycle, its timeout, its confinement and
  * its environment is the stack's (`wrath-mcp/mcp/src/sandbox/host.ts`), and
  * so is the session record, which the stack's host drains from its child on
- * its own tick. This file names the runner's directory as one the confined
- * child may read, because the extension's code lives here, and hands the
+ * its own tick. This file names the runner files the confined child may read,
+ * because the entry and the extension's code live here, and hands the
  * loop the death, flight and party transitions the stack recorded
  * (`../session-record.ts`), in the shapes the loop has always drained.
  */
 
-import { join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import {
   SandboxHost as StackSandboxHost,
   type EvalLink,
@@ -55,11 +57,81 @@ export type HarnessNotice = StackNotice<
   | "reflect_ended"
 >;
 
-/** The child entry the runner's host spawns: the stack's child with the benchmark's extension. */
+/**
+ * The child entry's source: the stack's child with the benchmark's extension.
+ * The host spawns its copy of it (`childMirror`), not this file.
+ */
 export const RUNNER_SANDBOX_ENTRY = join(import.meta.dir, "entry.ts");
 
-/** The runner's workspace, which the confined child must read for that entry and its extension. */
-const RUNNER_DIR = join(import.meta.dir, "..", "..");
+/** `runner/src`, which the child's runner modules are named relative to. */
+const RUNNER_SRC = join(import.meta.dir, "..");
+
+/**
+ * The runner modules the confined child loads, relative to `runner/src`: the
+ * entry, the extension and what those import inside the runner. Nothing else
+ * of the runner's is the child's to read (`childMirror`).
+ *
+ * A new runner import in the child's graph belongs here, or the child fails
+ * to start; `runner/test/sandbox-fs.test.ts` holds this list to the graph.
+ */
+export const SANDBOX_CHILD_MODULES: readonly string[] = [
+  "sandbox/entry.ts",
+  "sandbox/child-extension.ts",
+  "sandbox/snippet-delta.ts",
+  "context.ts",
+  "characters.ts",
+  "ambient-events.ts",
+];
+
+/** The stack packages the child's runner modules import by name. */
+const CHILD_PACKAGES = ["@wrathbench/mcp", "@wrathbench/sdk"] as const;
+
+/** The directory holding the `package.json` of the package `name` resolves to from the runner. */
+function packageDir(name: string): string {
+  let dir = dirname(realpathSync(Bun.resolveSync(name, RUNNER_SRC)));
+  for (;;) {
+    const manifest = join(dir, "package.json");
+    if (existsSync(manifest) && (JSON.parse(readFileSync(manifest, "utf8")) as { name?: string }).name === name) return dir;
+    const up = dirname(dir);
+    if (up === dir) throw new Error(`no package.json for ${name} above ${Bun.resolveSync(name, RUNNER_SRC)}`);
+    dir = up;
+  }
+}
+
+/**
+ * Lay out what the confined child loads from the runner in `dir`, and only
+ * that: copies of `SANDBOX_CHILD_MODULES` at their paths under `runner/src`,
+ * a `package.json` and a `tsconfig.json` equivalent to the runner's (the
+ * latter extends the root's base config, which the stack already grants), and
+ * a `node_modules` holding one link per stack package they import, to the
+ * packages the stack grants anyway.
+ *
+ * Why a copy and not a grant: Bun lists the directory of every module it
+ * loads and each directory above it while it looks for `node_modules`, so the
+ * child could only load its modules in place with `runner/` itself readable,
+ * and a Landlock grant on a directory is a grant on everything beneath it:
+ * the runner's own source, its campaign and episode definitions, and in the
+ * release image the build inputs that are not public (`runner/src/reference/`,
+ * `runner/src/modules/`). With the copy, the child's grant is this directory,
+ * and none of `runner/` is readable from a snippet.
+ */
+export function childMirror(dir: string): string {
+  for (const rel of SANDBOX_CHILD_MODULES) {
+    const to = join(dir, rel);
+    mkdirSync(dirname(to), { recursive: true });
+    copyFileSync(join(RUNNER_SRC, rel), to);
+  }
+  writeFileSync(join(dir, "package.json"), `${JSON.stringify({ name: "@wrathbench/runner-sandbox-child", private: true, type: "module" })}\n`);
+  const base = join(RUNNER_SRC, "..", "..", "tsconfig.base.json");
+  writeFileSync(join(dir, "tsconfig.json"), `${JSON.stringify({ extends: realpathSync(base), compilerOptions: { resolveJsonModule: true } })}\n`);
+  for (const name of CHILD_PACKAGES) {
+    const link = join(dir, "node_modules", name);
+    mkdirSync(dirname(link), { recursive: true });
+    rmSync(link, { force: true });
+    symlinkSync(packageDir(name), link);
+  }
+  return join(dir, "sandbox", "entry.ts");
+}
 
 /** The runner's host options: the stack's, with the run's session record in place of a bare writer. */
 export type RunnerSandboxHostOptions = Omit<SandboxHostOptions, "record"> & {
@@ -88,20 +160,40 @@ export class SandboxHost extends StackSandboxHost {
   private characters: CharacterRoster | undefined;
 
   private readonly resultNote: RunnerSandboxHostOptions["resultNote"];
+  /** This host's copy of the child's runner modules (`childMirror`), and the one runner path its child may read. */
+  private readonly mirror: string;
 
   constructor(opts: RunnerSandboxHostOptions) {
     const { session, recordTickMs, signals, resultNote, ...stack } = opts;
     const tick = recordTickMs !== undefined ? { tickMs: recordTickMs } : {};
+    // Never under the runs directory: a run's directory holds its roster's tokens.
+    const mirror = mkdtempSync(join(tmpdir(), "wrathbench-sandbox-child-"));
+    const entry = childMirror(mirror);
     super({
       ...stack,
-      entryPath: opts.entryPath ?? RUNNER_SANDBOX_ENTRY,
-      readDirs: [RUNNER_DIR, ...(opts.readDirs ?? [])],
+      entryPath: opts.entryPath ?? entry,
+      readDirs: [mirror, ...(opts.readDirs ?? [])],
       // A fan-out run records too, with no writer of its own here: each seat brings its character's.
       ...(session !== undefined ? { record: { writer: session.writer, ...tick } } : signals !== undefined ? { record: { ...tick } } : {}),
     });
+    this.mirror = mirror;
     this.session = session;
     this.signals = session?.signals ?? signals;
     this.resultNote = resultNote;
+  }
+
+  /**
+   * Every child start, a respawn included, finds the mirror whole: a run
+   * lasts days, and something may clear the temp directory under it.
+   */
+  override async start(): Promise<void> {
+    if (!SANDBOX_CHILD_MODULES.every((rel) => existsSync(join(this.mirror, rel)))) childMirror(this.mirror);
+    return super.start();
+  }
+
+  override async stop(): Promise<void> {
+    await super.stop();
+    rmSync(this.mirror, { recursive: true, force: true });
   }
 
   override async evalSnippet(code: string, link?: EvalLink, character?: string): Promise<SnippetResult> {
