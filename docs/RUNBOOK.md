@@ -1260,7 +1260,7 @@ Age alone does not bound the directory. A raid of ten characters writes about
 6 to 12 GB the age rules cannot touch, and a data volume that fills kills
 every run appending to it: the trajectory write fails, the verdict write
 fails after it, and the run is left with no verdict. So the directory also
-has a byte budget, `worldserver.logRetention.maxGB` (default 30, `0` for
+has a byte budget, `worldserver.logRetention.maxGB` (default 50, `0` for
 none). Over it, the pass deletes the oldest files it can prove closed until it
 is under: a past day's file, whatever the window, and, with worlds per eval,
 an ended world's. A world is marked ended only once its pod is gone and its

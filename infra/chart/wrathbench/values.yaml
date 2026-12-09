@@ -377,7 +377,7 @@ worldserver:
   # 30 of the volume's 100Gi leaves the runs, worlds and config their room.
   logRetention:
     days: 3
-    maxGB: 30
+    maxGB: 50
     schedule: "17 * * * *"
     resources:
       requests:
