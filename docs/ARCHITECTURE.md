@@ -870,7 +870,8 @@ A scored level episode starts a freshly created level-1 character of the race an
   day after the video made from them, and the video is kept.
 - Server state in the AzerothCore databases; the server is authoritative for XP, level, deaths, quests, gold.
 - A single-node ClickHouse holding a **derived, disposable** copy of all of it,
-  filled by `collector/`.
+  filled by `collector/`; or, where a deployment chooses it, one sqlite file
+  holding the part of that copy the readers read ("The derived store", below).
 
 The files under `data/runs/` are the evidence record — the thing a result
 claim points at — and stay the write path and the only authoritative copy.
@@ -926,7 +927,8 @@ code, same bytes, by construction.
 **The viewer reads the store; the supervisor still reads the files.** Every
 listing route answers from ClickHouse, and so does `bun wb inspect` for a
 run's row, samples and trajectory, which it once read by walking a live run's
-`run.sqlite` (`docs/RUNBOOK.md`, "Inspect a run"). The live-progress path — "is this run
+`run.sqlite` (`docs/RUNBOOK.md`, "Inspect a run"); on the sqlite store below it
+reads the row and samples there and the trajectory off the file. The live-progress path — "is this run
 going right now", the supervisor's own polling, the per-run trajectory tail
 behind `/entries` and the SSE stream — still reads files directly, because it
 asks about a process that is writing at this instant. The live map is the
@@ -948,7 +950,22 @@ track is built once and rebuilt as soon as the collector writes to it. Both
 are bounded, and every API answer says in `Server-Timing` how much of its time
 was the store's (`viewer/README.md`, "Caching and compression").
 
-With no `CLICKHOUSE_URL` the viewer builds the same rows in memory by running
+**A deployment may keep the store in one sqlite file instead.** ClickHouse is
+the default. A deployment that names a file in `WRATHBENCH_STORE_DB` (the
+chart's `sqliteStore.enabled`, compose's `infra/compose.sqlite.yml`) gets the
+same collector writing that file and every reader reading it, by one rule
+(`derivedStoreOf`, `collector/src/sqlite-store.ts`). It keeps the run rows,
+totals, samples and moves the readers read, on the same keys, with each
+series' newest readings and row counts kept as it writes so every read is a
+key lookup; it keeps none of the trajectory text, which is read from the
+files, and so offers no SQL over it. It holds one writer, enforced by a lease
+in the file, and needs every reader on the writer's filesystem (WAL's index is
+shared memory): one node, never NFS. A reader started before the file exists
+waits for it rather than falling back to memory. Every route serves the same
+bytes off it as off ClickHouse, which the tests hold the stores to
+(`collector/README.md`, "The sqlite store").
+
+With neither configured the viewer builds the same rows in memory by running
 the collector's own ingestion over the runs directory — which is what a bare
 clone, `bun run viewer` on a laptop and every test get. It is the same code
 path, so a row means the same thing on both; it simply holds the answer in a
