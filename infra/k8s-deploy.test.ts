@@ -510,4 +510,20 @@ describe("k8s-deploy.sh with the launch gate alone", () => {
     expect(r.calls.filter((l) => l.startsWith("smoke "))).toEqual(["smoke SMOKE infra/smoke/quest-accept-status.ts"]);
     expect(r.out).toContain("DEPLOYED and verified by 1 direct smoke(s).");
   });
+
+  test("a smoke named by its bare name runs as infra/smoke/<name>.ts", () => {
+    const r = run({ preflight: { ...PREFLIGHT, smokes: [{ script: "quest-accept-status", account: "SMOKE" }] } });
+    expect(r.exitCode).toBe(0);
+    expect(r.calls.filter((l) => l.startsWith("smoke "))).toEqual(["smoke SMOKE infra/smoke/quest-accept-status.ts"]);
+  });
+
+  test("a stored path is refused before anything is drained or run", () => {
+    for (const script of ["/wrathbench/data/runs/x/a.ts", "infra/smoke/../../runner/src/x.ts"]) {
+      const r = run({ preflight: { ...PREFLIGHT, deploySmokes: [{ script, account: "SMOKE" }] } });
+      expect(r.exitCode).not.toBe(0);
+      expect(r.out).toContain("preflight names a smoke this window will not run");
+      expect(r.calls.filter((l) => l.startsWith("smoke "))).toEqual([]);
+      expect(r.calls.some((l) => l.includes("--replicas="))).toBe(false);
+    }
+  });
 });

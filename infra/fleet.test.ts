@@ -220,16 +220,16 @@ describe("parseFleet", () => {
     // would be an account list, so the file still fails: nothing to disable.
     const onGate = parseFleet(
       fleetJson([{ ref: "glm", episode: "e90", account: "SMOKE" }], {
-        preflight: { enabled: true, account: "SMOKE", smokes: ["x.ts"] },
+        preflight: { enabled: true, account: "SMOKE", smokes: ["preflight"] },
       }),
     );
     expect(onGate.jobs[0]!.enabled).toBe(false);
     expect(onGate.refusals[0]).toMatchObject({ pin: "glm-e90", jobs: ["glm-e90"] });
     expect(onGate.refusals[0]!.why).toMatch(/account SMOKE is the preflight gate's/);
     expect(() =>
-      parseFleet(fleetJson([], { accounts: { pool: ["GATE"] }, preflight: { enabled: true, account: "GATE", smokes: ["x.ts"] } })),
+      parseFleet(fleetJson([], { accounts: { pool: ["GATE"] }, preflight: { enabled: true, account: "GATE", smokes: ["preflight"] } })),
     ).toThrow(/preflight account GATE is also in accounts.pool — the gate's account is reserved/);
-    expect(() => parseFleet(fleetJson([], { preflight: { enabled: true, account: "POOL01", smokes: ["x.ts"] } }))).toThrow(
+    expect(() => parseFleet(fleetJson([], { preflight: { enabled: true, account: "POOL01", smokes: ["preflight"] } }))).toThrow(
       /preflight account POOL01 is also a generated pool account — the gate's account is reserved/,
     );
   });
@@ -241,9 +241,9 @@ describe("parseFleet", () => {
     expect(() => parseFleet(fleetJson([{ ref: "glm", episode: "freeplay", account: "TENANT01" }]))).toThrow(/queue glm: TENANT01 is a hosted tenant account/);
     expect(() => parseFleet(fleetJson([{ ref: "glm", episode: "e90", account: "tenant99", enabled: false }]))).toThrow(tenant);
     expect(() => parseFleet(fleetJson([], { preflight: { enabled: false, account: "TENANT02", smokes: [] } }))).toThrow(/preflight: TENANT02 is a hosted tenant account/);
-    expect(() => parseFleet(fleetJson([], { preflight: { enabled: true, account: "SMOKE", smokes: [{ script: "x.ts", account: "tenant03" }] } }))).toThrow(tenant);
+    expect(() => parseFleet(fleetJson([], { preflight: { enabled: true, account: "SMOKE", smokes: [{ script: "preflight", account: "tenant03" }] } }))).toThrow(tenant);
     expect(() =>
-      parseFleet(fleetJson([], { preflight: { enabled: true, account: "SMOKE", smokes: ["x.ts"], deploySmokes: [{ script: "y.ts", account: "TENANT04" }] } })),
+      parseFleet(fleetJson([], { preflight: { enabled: true, account: "SMOKE", smokes: ["preflight"], deploySmokes: [{ script: "preflight", account: "TENANT04" }] } })),
     ).toThrow(tenant);
     // The pattern is the tenant pool's exactly, so a near name is an ordinary account.
     expect(parseFleet(fleetJson([{ ref: "glm", episode: "e90", account: "TENANT" }], { accounts: { pool: ["RUNNER", "TENANT100"] } })).accounts.pool).toEqual([

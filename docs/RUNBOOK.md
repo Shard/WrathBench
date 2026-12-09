@@ -371,7 +371,7 @@ entry, campaign or queue job). "Changing the config shape" is how a shape
 change ships.
 
 ```
-preflight   the gate ("The preflight gate"): enabled, account, smokes [{script, account}], timeoutMs,
+preflight   the gate ("The preflight gate"): enabled, account, smokes [{script (a smoke's name), account}], timeoutMs,
             deploySmokes (empty), deployTimeoutMs. Its accounts may not be in the
             pool or on a job.
 accounts    { pool?: [...], max? }, or absent — the one account pool: every account a run that
@@ -1665,6 +1665,13 @@ top-level `preflight` block of the config, hot-reloaded like the jobs;
   with the fleet down, under the one deadline `deployTimeoutMs`; the
   supervisor never runs them. The game-surface regression smokes run on
   demand instead (`bun wb smoke suite`, "The lean path").
+
+A smoke runs with the fleet's whole environment, so an entry's `script` names
+one of the smokes the image ships, never a path: `preflight`, or the older
+`infra/smoke/preflight.ts` form, and only a regular file directly under
+`infra/smoke/` (`infra/preflight-smoke.ts`). A config write naming anything
+else, or a smoke that is not there, is refused; a stored row that slips past
+that fails the gate, or the deploy window, without running it.
 
 **The budget.** Whatever the window smokes stays within about a minute, since
 it runs while the fleet is held with nothing running. Today that is the gate

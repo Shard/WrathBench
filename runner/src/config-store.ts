@@ -51,6 +51,7 @@
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { resolveSmoke } from "../../infra/preflight-smoke";
 import { parseFleet } from "../../infra/run-fleet-config";
 import {
   CONFIG_DB_BUSY_TIMEOUT_MS,
@@ -267,7 +268,13 @@ export function splitFleet(raw: unknown): ConfigRow[] {
  */
 export function validateFleet(doc: unknown, env: Record<string, string | undefined> = process.env): void {
   try {
-    parseFleet(doc, { env });
+    const { preflight } = parseFleet(doc, { env });
+    // The parser takes a smoke by name only; a write also has to name one this
+    // tree ships, so the gate is never stored pointing at nothing.
+    for (const s of [...preflight.smokes, ...preflight.deploySmokes]) {
+      const smoke = resolveSmoke(s.script);
+      if (!smoke.ok) throw new Error(`preflight: ${smoke.reason}`);
+    }
     if (typeof doc === "object" && doc !== null) parseSiteBlock((doc as { site?: unknown }).site);
   } catch (e) {
     throw new ConfigRejected(e instanceof Error ? e.message : String(e));

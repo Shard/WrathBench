@@ -129,7 +129,7 @@ PREFLIGHT_JSON="$("${KUBECTL[@]}" exec -i "${RUNNER_DEPLOY}" -- env NO_COLOR=1 F
 PREFLIGHT_ACCOUNT=""
 PREFLIGHT_TIMEOUT_S=""
 DEPLOY_TIMEOUT_S=""
-SMOKES=(); SMOKE_ACCOUNTS=(); DEPLOY_SMOKES=(); DEPLOY_SMOKE_ACCOUNTS=()
+SMOKES=(); SMOKE_ACCOUNTS=(); DEPLOY_SMOKES=(); DEPLOY_SMOKE_ACCOUNTS=(); REFUSED_SMOKE=""
 while IFS=$'\t' read -r key value account; do
   case "${key}" in
     account) PREFLIGHT_ACCOUNT="${value}" ;;
@@ -137,13 +137,23 @@ while IFS=$'\t' read -r key value account; do
     deploytimeout) DEPLOY_TIMEOUT_S="${value}" ;;
     smoke) SMOKES+=("${value}"); SMOKE_ACCOUNTS+=("${account}") ;;
     deploysmoke) DEPLOY_SMOKES+=("${value}"); DEPLOY_SMOKE_ACCOUNTS+=("${account}") ;;
+    refused) REFUSED_SMOKE="${value}" ;;
   esac
 done < <(
-  printf '%s' "${PREFLIGHT_JSON}" | "${BUN_PLAIN_ENV[@]}" bun -e '
+  # A smoke runs in the runner pod with its whole environment, so the window
+  # runs only a smoke this checkout ships under infra/smoke/, by the same rule
+  # the store and the supervisor apply (infra/preflight-smoke.ts), and always
+  # as infra/smoke/<name>.ts.
+  printf '%s' "${PREFLIGHT_JSON}" | "${BUN_PLAIN_ENV[@]}" SMOKE_RESOLVER="${REPO_ROOT}/infra/preflight-smoke.ts" bun -e '
+    const { resolveSmoke } = await import(process.env.SMOKE_RESOLVER);
     const pf = JSON.parse(await Bun.stdin.text());
     const account = pf.account ?? "SMOKE";
+    const line = (kind, script, acct) => {
+      const r = resolveSmoke(String(script));
+      return r.ok ? `${kind}\tinfra/smoke/${r.name}.ts\t${acct}` : `refused\t${r.reason.replace(/[\t\n]/g, " ")}\t-`;
+    };
     const entry = (kind) => (s) =>
-      typeof s === "string" ? `${kind}\t${s}\t${account}` : `${kind}\t${s.script}\t${s.account ?? account}`;
+      typeof s === "string" ? line(kind, s, account) : line(kind, s.script, s.account ?? account);
     process.stdout.write([
       `account\t${account}`,
       `timeout\t${Math.ceil((Number(pf.timeoutMs) || 900000) / 1000)}`,
@@ -153,6 +163,7 @@ done < <(
     ].join("\n") + "\n");
   ' | strip_ansi
 )
+[[ -z "${REFUSED_SMOKE}" ]] || die "preflight names a smoke this window will not run: ${REFUSED_SMOKE}"
 require_num "preflight.timeoutMs (seconds)" "${PREFLIGHT_TIMEOUT_S}"
 require_num "preflight.deployTimeoutMs (seconds)" "${DEPLOY_TIMEOUT_S}"
 require_num "HEALTH_WAIT_S" "${HEALTH_WAIT_S}"
