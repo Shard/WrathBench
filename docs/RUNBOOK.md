@@ -152,8 +152,8 @@ own, in the run directory's `roster.json`, so `audit` reads every character's
 fingerprint from there and reduces their files together, a line per character
 with its files and bytes, each record naming its character (`~Name` or
 `--character Name` for one). Every byte of every character's files is read
-inside the container, about 0.6 GB per character per three hours of raid;
-only the counts, or `--last` records capped at four times `--width`, cross
+inside the container (a ten-character raid of five hours is about 4.6 GB,
+reduced in under a minute); only the counts, or `--last` records capped at four times `--width`, cross
 `kubectl exec`, so narrow a long raid with `--since` or one character. A
 session with no files is said to be never written only when the directory
 still holds a day file from before the run began, and deleted by retention
