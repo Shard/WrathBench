@@ -91,6 +91,7 @@ bun wb inspect messages <run-id> [--last 50] [--wakes] [--text]   # each turn's 
 bun wb inspect program <run-id> [--last 20] [--version N] [--diff-seed] [--full]   # the program workspace: files, versions with their loads, starts and errors, one version's source, the diff from its seed
 bun wb inspect audit <run-id> [--op WB_MOVE_RESULT [--status S]] [--since 1h]
 bun wb inspect audit <run-id> --summary --op move_path,WB_MOVE_RESULT   # move verdicts by op
+bun wb inspect audit '<run-id>~Name' --op WB_MOVE_RESULT --last 20      # one fan-out character (or --character Name); without it, all of them
 bun wb inspect audit --smoke edge-drop --op move_edge_drop --since 1h   # a smoke's sessions (from the smoke-session ledger)
 bun wb inspect encounters <run-id> [--json] [--until T] # boss pulls as the run view derives them: kill, wipe or reset, lowest health, who was down; party wipes no boss is named for; per dungeon, the route bosses done and the one it stopped on, as the board reads them
 bun wb inspect publisher [<run-id>]                  # last flip, versions per run, the secret scan, last passes
@@ -98,10 +99,9 @@ bun wb inspect publisher [<run-id>]                  # last flip, versions per r
 
 All read-only and bounded: a trajectory line is never printed whole, only
 capped fields of it, and the session token is struck from everything printed.
-Every view that takes a run id but `audit` takes a fan-out character's
-session id too (`<run-id>~<Name>`): `session` reads that character alone, the
-rest the run. `audit` refuses one: each character's session has its own token,
-which it does not read.
+Every view that takes a run id takes a fan-out character's session id too
+(`<run-id>~<Name>`): `session` and `audit` read that character alone, the
+rest the run.
 A run is live when its row has neither a termination nor a pause; one with
 neither whose heartbeat is older than two minutes has lost its process and
 reads `ownerless`.
@@ -147,7 +147,19 @@ named by the token's fingerprint, the first 16 hex characters of its SHA-256
 the token from the run's `meta.json` and hands it and its fingerprint on
 stdin to `infra/inspect-audit.pl` inside the worldserver container, which
 reduces the files there and prints counts or struck records, never a file
-name. A smoke has no run: every smoke names its sessions through `smokeToken`
+name. A fan-out run's `config.token` names no session: each character has its
+own, in the run directory's `roster.json`, so `audit` reads every character's
+fingerprint from there and reduces their files together, a line per character
+with its files and bytes, each record naming its character (`~Name` or
+`--character Name` for one). Every byte of every character's files is read
+inside the container (a ten-character raid of five hours is about 4.6 GB,
+reduced in under a minute); only the counts, or `--last` records capped at four times `--width`, cross
+`kubectl exec`, so narrow a long raid with `--since` or one character. A
+session with no files is said to be never written only when the directory
+still holds a day file from before the run began, and deleted by retention
+only when the run ended before the oldest day file left, since retention
+deletes oldest first; otherwise the line gives both dates and says it cannot
+tell. A smoke has no run: every smoke names its sessions through `smokeToken`
 (`infra/smoke/lib/session.ts`), which records each fingerprint under the
 smoke's name in `data/runs/smoke-sessions.jsonl`, so `--smoke <name>` (or
 `<name>-<role>`, like `group-a`) reads that smoke's sessions.
@@ -1311,11 +1323,14 @@ bun wb server log-retention --apply    # a Job from the CronJob, now; waits and 
 To read one run's audit while it is kept, `bun wb inspect audit <run-id>`. To
 keep one past the window, raise `days` in the deploying cluster's values, or
 copy its day files out before the pass. They are named by the fingerprint of
-`config.token` in the run's `meta.json`; the fingerprint is no secret and may
+`config.token` in the run's `meta.json` (on a fan-out run, of each
+character's token in its `roster.json`); the fingerprint is no secret and may
 go in argv, the token never does:
 
 ```
 fp=$(kubectl -n wrathbench exec deploy/wrathbench-runner -- bun -p 'require("crypto").createHash("sha256").update(JSON.parse(require("fs").readFileSync("data/runs/<run-id>/meta.json","utf8")).config.token).digest("hex").slice(0,16)')
+# a fan-out run's character <Name> instead:
+fp=$(kubectl -n wrathbench exec deploy/wrathbench-runner -- bun -p 'require("crypto").createHash("sha256").update(JSON.parse(require("fs").readFileSync("data/runs/<run-id>/roster.json","utf8")).find((e) => e.character === "<Name>").token).digest("hex").slice(0,16)')
 kubectl -n wrathbench exec deploy/wrathbench-worldserver -- sh -c 'cd /azerothcore/env/dist/logs/wrathbench && for f in "$1".????-??-??.jsonl; do [ -f "$f" ] && cat "$f"; done' sh "$fp" > <run-id>.audit.jsonl
 ```
 
