@@ -838,7 +838,7 @@ open stream is never evicted. An evicted run costs its next visit a re-read.
 ## Caching and compression
 
 What the viewer keeps between requests is either short, or keyed on what it
-was built from, and every per-run memo is bounded in count and bytes:
+was built from:
 
 - **Corpus-wide store reads** (`runRows`, `totalsRows`, the latest readings,
   the liveness listing, the facts) and the fleet roster are shared for three
@@ -853,8 +853,9 @@ was built from, and every per-run memo is bounded in count and bytes:
   it for about a second. A row so served is at most one build older. A listing
   older than a minute (`RESULT_RUNS_STALE_MS`) is not served: the caller
   waits, as the first request after a start does, so an idle viewer's next
-  visit and each publisher pass start on a fresh one. A build that fails
-  replaces nothing.
+  visit starts on a fresh one, and so does each publisher pass while the
+  publisher sleeps a minute or more between them (five on the cluster). A
+  build that fails replaces nothing.
 - **`/api/fleet` reads no corpus-wide table but the liveness listing.** It is
   polled every five seconds by every open tab (the status badge), so the
   figures its table rows show (`runFacts`: level, xp, tokens, speed, actual
@@ -874,14 +875,16 @@ was built from, and every per-run memo is bounded in count and bytes:
   character's 29 MB track is built once instead of on every visit. A settled
   run (terminated, its files quiet for five minutes) keys on `settled`, as it
   always has, and a body built while the store had not reached a series that
-  the files hold is served and not kept. The last twenty bodies are kept
-  (`TRACK_MEMO_RUNS`, two raids' characters), within 256 MiB
-  (`TRACK_MEMO_BYTES`), least recently used first, and a body goes with its
-  run's tail and on `release`. A settled run's track is answered with a weak
-  ETag and `no-cache`, so a revisit is a 304. Not `immutable`: the body also
-  names the character's next attempt, which appears when a continuation
-  starts. The boss-fight part of a track (`fight-read.ts`) is kept the same
-  way, under the stamps of the two session streams it reads.
+  the files hold is served and not kept. A public handle (the publisher's,
+  which releases each run once rendered) keeps settled runs' bodies only. The
+  last twenty bodies are kept (`TRACK_MEMO_RUNS`, two raids' characters),
+  within 256 MiB (`TRACK_MEMO_BYTES`), least recently used first, and a body
+  goes with its run's tail and on `release`. A settled run's track is
+  answered with a weak ETag and `no-cache`, so a revisit is a 304. Not
+  `immutable`: the body also names the character's next attempt, which
+  appears when a continuation starts. The boss-fight part of a track
+  (`fight-read.ts`) is kept the same way, under the stamps of the two session
+  streams it reads, for the last forty sessions.
 
 Every API response carries a `Server-Timing` header (`server-timing.ts`): the
 request's total, the time it waited on store reads (summed, so parallel reads

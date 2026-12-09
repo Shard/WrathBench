@@ -250,6 +250,8 @@ describe("the track of a run that can still change", () => {
     expect((JSON.parse(moved) as { points: unknown[] }).points.length).toBe(4);
     expect(await track(handle, "paused")).toBe(moved);
     expect(reads.items).toBe(2);
+    // And it is the body a handle holding nothing builds from the moved rows.
+    expect(moved).toBe(await track(handleOf(runs), "paused"));
   });
 
   test("a held body is byte for byte the body a handle with nothing held builds from the same rows", async () => {
@@ -265,7 +267,8 @@ describe("the track of a run that can still change", () => {
         expect(again).toBe(built);
         expect(again).toBe(await track(fresh, id));
       }
-      expect(held.cachedRuns().tracks).toBe(2);
+      // A public handle (the publisher's, which releases each run it renders) keeps a settled run's alone.
+      expect(held.cachedRuns().tracks).toBe(publicMode ? 1 : 2);
     }
   });
 

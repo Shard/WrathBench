@@ -195,15 +195,22 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
     shell: (core: TrackCore) => TrackResponse,
     strike: readonly string[],
   ): Promise<HeldTrack> {
-    const stamp = settled ? "settled" : JSON.stringify(await store.seriesStamp(id));
-    const key = [stamp, publicMode ? strikeTokens(strike).join("\n") : "", JSON.stringify(shell(EMPTY_CORE))].join("\u0000");
-    const held = heldTrack(id, key);
+    /*
+     * A public handle is the publisher's, which renders a run once a pass and
+     * `release`s it: a body of a run that can still change would only be held
+     * until then, at the peak of the pass, and cost it a stamp query a track.
+     * It keeps a settled run's, as it always has.
+     */
+    const holds = settled || !publicMode;
+    const stamp = settled ? "settled" : holds ? JSON.stringify(await store.seriesStamp(id)) : "";
+    const key = holds ? [stamp, publicMode ? strikeTokens(strike).join("\n") : "", JSON.stringify(shell(EMPTY_CORE))].join("\u0000") : "";
+    const held = holds ? heldTrack(id, key) : undefined;
     if (held !== undefined) return held;
     const { core, storeOnly } = await trackCoreOf(id);
     const body = shell(core);
     const text = JSON.stringify(publicMode ? struckFor(projectTrack(body), strike) : body);
     const built: HeldTrack = { key, body: new TextEncoder().encode(text), etag: `W/"${Bun.hash(text).toString(36)}"` };
-    if (settled || storeOnly) keepTrack(id, built);
+    if (settled || (holds && storeOnly)) keepTrack(id, built);
     return built;
   }
 

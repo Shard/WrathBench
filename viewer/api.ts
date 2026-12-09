@@ -271,8 +271,9 @@ export const RESULT_RUNS_CACHE_MS = 15_000;
  * How old a held listing may be and still be served while the next one builds
  * (`allResultRuns`). Above the thirty-second poll of the ladder and the
  * results page, with room for a slow build, so a page left open never waits
- * on one; no more than the publisher's minute between passes, so a pass
- * starts on a listing built for it. Past it a caller waits for the build.
+ * on one; no more than the publisher's sleep between passes (a minute by
+ * default, five on the cluster), so a pass starts on a listing built for it.
+ * Past it a caller waits for the build.
  */
 export const RESULT_RUNS_STALE_MS = 60_000;
 
