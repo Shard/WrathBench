@@ -581,7 +581,10 @@ reject. No game account or module needed.
 publisher read their run listings from ClickHouse; the store is derived and
 disposable, and `data/runs` remains the evidence record and the write path
 (docs/ARCHITECTURE.md, "The derived store"; `collector/README.md` for the
-tables and the resume rules).
+tables and the resume rules). To run without ClickHouse, on one sqlite file
+the collector writes in `data/store/`, add `-f infra/compose.sqlite.yml` after
+`-f infra/compose.yml` on every command (docs/RUNBOOK.md, "Choosing the
+derived store").
 
 Start order is what `depends_on` already encodes: ClickHouse healthy, then the
 collector, which applies `collector/schema.sql` at every start — every

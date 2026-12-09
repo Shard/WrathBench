@@ -427,12 +427,31 @@ const FANOUT_CHARACTERS_MAX = 40;
  */
 export const SAMPLER_MEMO_MAX = FANOUT_CHARACTERS_MAX + 16;
 
-function streamStat(reader: SessionReader): string {
+/** The trace's shape (`traceStatOf`), and the newest segment it names; null with no segment. */
+function streamShape(reader: SessionReader): { stat: string; newest: string | null } {
   const segs = reader.segments("trace");
   const newest = segs[segs.length - 1];
-  if (newest === undefined) return "0";
+  if (newest === undefined) return { stat: "0", newest: null };
   const st = statSync(newest.path, { throwIfNoEntry: false });
-  return `${segs.length}:${newest.stem}:${st?.size ?? 0}`;
+  return { stat: `${segs.length}:${newest.stem}:${st?.size ?? 0}`, newest: newest.stem };
+}
+function streamStat(reader: SessionReader): string {
+  return streamShape(reader).stat;
+}
+
+/**
+ * A session record's trace as `sessionSamplesOf` keys its fold: the segment
+ * count and the newest segment's name and size. Equal shapes fold to the
+ * same samples, so a caller that kept the shape it last folded (the
+ * collector, across a restart) can tell it has nothing to read without
+ * folding. Null when the record cannot be read.
+ */
+export function traceStatOf(sessionDir: string): string | null {
+  try {
+    return streamStat(new SessionReader(sessionDir));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -456,12 +475,25 @@ export function characterSamplesOf(dir: string, character: string): StateSample[
 
 /** The samples a session record's trace yields, the turns read off the run's trajectory in `dir`. */
 export function sessionSamplesOf(sessionDir: string, dir: string): StateSample[] {
+  return sessionSamplesRead(sessionDir, dir).samples;
+}
+
+/**
+ * `sessionSamplesOf`, and whether the samples cover the whole trace as it
+ * stood (`stat`, its shape when read). A tail stops without an error at a
+ * segment it cannot read (one being compressed or renamed, say), so a read
+ * is whole only when it reached the newest segment the shape names. A short
+ * read keeps its samples, a prefix of the fold, but not the shape: the next
+ * call reads on from where it stopped, and the collector keeps no mark of a
+ * shape it did not read whole.
+ */
+export function sessionSamplesRead(sessionDir: string, dir: string): { samples: StateSample[]; stat: string | null; complete: boolean } {
   const reader = new SessionReader(sessionDir);
-  let stat: string;
+  let shape: { stat: string; newest: string | null };
   try {
-    stat = streamStat(reader);
+    shape = streamShape(reader);
   } catch {
-    return [];
+    return { samples: [], stat: null, complete: false };
   }
   const turns = turnIndexOf(dir);
   let kept = samplerMemo.get(sessionDir);
@@ -469,16 +501,19 @@ export function sessionSamplesOf(sessionDir: string, dir: string): StateSample[]
   samplerMemo.delete(sessionDir);
   samplerMemo.set(sessionDir, kept);
   if (samplerMemo.size > SAMPLER_MEMO_MAX) samplerMemo.delete(samplerMemo.keys().next().value as string);
-  if (kept.stat === stat) return kept.samples;
+  if (kept.stat === shape.stat) return { samples: kept.samples, stat: shape.stat, complete: true };
+  let complete = false;
   try {
     const { rows, cursor } = reader.tail("trace", kept.cursor);
     kept.samples.push(...kept.sampler.push(rows));
     kept.cursor = cursor;
-    kept.stat = stat;
+    // Segment stems sort by time: a cursor at (or past) the newest one read everything the shape names.
+    complete = shape.newest === null || (cursor !== undefined && cursor.segment >= shape.newest);
+    if (complete) kept.stat = shape.stat;
   } catch {
     /* a segment mid-rename: the next read picks it up */
   }
-  return kept.samples;
+  return { samples: kept.samples, stat: shape.stat, complete };
 }
 
 /** A 0.5 run's `state` rows, oldest first, as stored; empty when it has none. */

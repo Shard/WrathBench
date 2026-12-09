@@ -285,7 +285,7 @@ export interface ExportSource {
 /**
  * The viewer's public handle over a runs tree, as the snapshot renderer builds
  * it, on the store derived from that tree in memory (`localRunStore`) whatever
- * CLICKHOUSE_URL says: the export reads the tree it is pointed at, and never
+ * CLICKHOUSE_URL or WRATHBENCH_STORE_DB says: the export reads the tree it is pointed at, and never
  * reaches a shared store.
  */
 function publicHandle(src: ExportSource): ApiHandle {

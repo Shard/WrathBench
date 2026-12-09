@@ -224,7 +224,8 @@ so the pod annotation below can checksum the same bytes.
 {{- end -}}
 {{- if include "wrathbench.on.clickhouse" $ }}
 {{/*
-The derived store (collector/README.md), and the collector that fills it.
+The derived store (collector/README.md). The collector that fills it is
+templates/collector.yaml, which exists with the sqlite store too.
 
 A StatefulSet rather than a Deployment, and its own PVC rather than a subPath
 on the data volume: ClickHouse is the one workload here that wants exclusive
@@ -388,88 +389,4 @@ spec:
         resources:
           requests:
             storage: {{ .Values.storage.clickhouse.size }}
-{{- if .Values.collector.enabled }}
----
-{{/*
-The collector (collector/README.md): tails data/runs into ClickHouse.
-
-The runner image, not oven/bun as under compose, for the reason the publisher
-gives: compose bind-mounts the repo and there is no repo to mount here. At the
-viewer group's tag, with the viewer it feeds: the viewer's listings read these
-tables, so the two move together. A viewer release that changes schema.sql is
-refused (infra/k8s-release-viewer.sh): `bun wb inspect` reads this store from
-the runner pod, at the fleet's tag.
-
-This service is written to read the runs volume only — it opens each
-run.sqlite readonly and never writes into the tree — but the volume is mounted
-writable: a live run's run.sqlite is in WAL (runner/src/rundb.ts), and a
-readonly handle on a WAL-mode file creates and maps its -wal and -shm beside
-it. Its own writable path is its offset database, which is as disposable as
-the store: delete it and the next start is a full replay.
-
-Recreate, not RollingUpdate: two collectors would not corrupt anything (every
-key is natural and every insert idempotent) but they would both re-read the
-same bytes, and the offset database is RWO and single-writer.
-*/}}
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: {{ include "wrathbench.fullname" . }}-collector
-  labels:
-    {{- include "wrathbench.labels" . | nindent 4 }}
-    app.kubernetes.io/component: collector
-spec:
-  replicas: 1
-  strategy:
-    type: Recreate
-  selector:
-    matchLabels:
-      app.kubernetes.io/instance: {{ .Release.Name }}
-      app.kubernetes.io/component: collector
-  template:
-    metadata:
-      labels:
-        {{- include "wrathbench.podLabels" . | nindent 8 }}
-        app.kubernetes.io/component: collector
-        {{- with .Values.podLabels }}{{ toYaml . | nindent 8 }}{{ end }}
-      {{- with .Values.podAnnotations }}
-      annotations: {{ toYaml . | nindent 8 }}
-      {{- end }}
-    spec:
-      {{- with .Values.priorityClassName }}
-      priorityClassName: {{ . }}
-      {{- end }}
-      nodeSelector: {{ toYaml .Values.nodeSelector | nindent 8 }}
-      securityContext: {{- include "wrathbench.podSecurityContext" . | nindent 8 }}
-      {{- include "wrathbench.imagePullSecrets" . | nindent 6 }}
-      # Only the fleet pod holds an API token (templates/run-pods.yaml).
-      automountServiceAccountToken: false
-      containers:
-        - name: collector
-          image: {{ include "wrathbench.image.viewerGroup" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          securityContext: {{- include "wrathbench.containerSecurityContext" . | nindent 12 }}
-          workingDir: /wrathbench
-          command: ["bun", "collector/src/main.ts"]
-          env:
-            {{- include "wrathbench.clickhouseEnv" . | nindent 12 }}
-            - name: WRATHBENCH_RUNS_DIR
-              value: /wrathbench/data/runs
-            - name: WRATHBENCH_COLLECTOR_DB
-              value: /wrathbench/data/collector/collector.sqlite
-          resources: {{ toYaml .Values.collector.resources | nindent 12 }}
-          volumeMounts:
-            # Writable for the WAL side files only (see above).
-            - name: data
-              mountPath: /wrathbench/data/runs
-              subPath: runs
-            # The only thing the collector owns.
-            - name: data
-              mountPath: /wrathbench/data/collector
-              subPath: collector
-      volumes:
-        - name: data
-          persistentVolumeClaim:
-            claimName: {{ include "wrathbench.fullname" . }}-data
-{{- end }}
 {{- end }}

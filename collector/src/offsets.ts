@@ -7,9 +7,11 @@
  * (`schema.sql`). It exists so the ordinary restart is cheap, not so that
  * anything is correct.
  *
- * `bun:sqlite`, in WAL mode, with one writer and no readers but itself: none
- * of the reasons `runner/src/rundb.ts` keeps a run's database on a rollback
- * journal apply here, because nothing else ever opens this file.
+ * `bun:sqlite`, in WAL mode, with one writer: none of the reasons
+ * `runner/src/rundb.ts` keeps a run's database on a rollback journal apply
+ * here. On the sqlite store this is that store's own file
+ * (collector/src/sqlite-store.ts), which readers open too, hence the busy
+ * timeout below.
  */
 
 import { Database } from "bun:sqlite";
@@ -54,6 +56,13 @@ export class OffsetStore {
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new Database(path);
+    /*
+     * As the sqlite store's own handle (collector/src/sqlite-store.ts), whose
+     * file this may be: another process's write lock there (a standby asking
+     * for the lease, an operator's --once refused) is waited out, not an
+     * offset write failed at once.
+     */
+    this.db.exec("PRAGMA busy_timeout = 5000");
     this.db.exec("PRAGMA journal_mode = WAL");
     this.db.exec(SCHEMA);
   }

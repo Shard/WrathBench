@@ -167,7 +167,11 @@ and the publisher's state where they live, and `worlds` the world records under
   file`: normal; a live run trails by a few seconds. Past two minutes the
   line says the collector is behind or down and the newest records are
   missing: add `--files`.
-- `the files: <why>`: no `CLICKHOUSE_URL`, ClickHouse unreachable, the run
+- `the sqlite store for the row and samples; the trajectory from the files`:
+  a deployment on the sqlite store (`WRATHBENCH_STORE_DB`), which holds no
+  trajectory. Normal there; the row and level are the store's, a few seconds
+  behind, and the trajectory views read the file.
+- `the files: <why>`: no store configured, ClickHouse unreachable, the run
   not in it yet, or `--files`. A v1 run is read whole off its files: the row
   is meta.json's and the level, quests and `stuck`'s samples are its session
   record's, which no reader can hold. For a live 0.5 run the verdict reads

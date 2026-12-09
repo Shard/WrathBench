@@ -25,7 +25,7 @@ import { createApi } from "./api";
 import { writeHoldFromEnv } from "./write-hold";
 import { json } from "./http";
 import { SESSION_STORE_ENV, sessionStoreFromEnv } from "../runner/src/session-store";
-import { clickhouseConfigFromEnv } from "./clickhouse";
+import { storeLabel } from "./clickhouse";
 import { allowedHostsFromEnv } from "./host-guard";
 import { adminFromEnv, groupsEnvValue, groupsFromEnv, type Groups } from "./groups";
 
@@ -118,13 +118,14 @@ const tilesDir = process.env["WRATHBENCH_MINIMAP_DIR"] ?? "data/minimap";
 const dashboardDir = process.env["WRATHBENCH_DASHBOARD_DIR"] ?? "dashboard/dist";
 /*
  * The derived store (docs/ARCHITECTURE.md, "The derived store"). Configured,
- * the viewer answers every listing route from ClickHouse; unconfigured, it
- * builds the same rows in memory from the runs directory with the collector's
- * own code, which is what a laptop and a bare clone get. The choice is printed
- * at startup, because "why is this slow" and "why is this empty" have
- * different answers on the two.
+ * the viewer answers every listing route from ClickHouse or the collector's
+ * sqlite file; unconfigured, it builds the same rows in memory from the runs
+ * directory with the collector's own code, which is what a laptop and a bare
+ * clone get. The choice is printed at startup, because "why is this slow" and
+ * "why is this empty" have different answers on each. Both configured is
+ * refused here, before anything listens.
  */
-const clickhouse = clickhouseConfigFromEnv();
+const storeIs = storeLabel();
 const publicMode = process.env["WRATHBENCH_VIEWER_PUBLIC"] === "1";
 /*
  * Public mode withholds minimap tiles, the only Blizzard-derived bytes the
@@ -184,7 +185,7 @@ const server = Bun.serve({
 });
 
 console.log(
-  `wrathbench viewer: http://${host}:${server.port}  (runs: ${runsDir}${sessionStore === null ? "" : `, sessions: ${sessionStore}`}, store:${clickhouse === null ? "local (no CLICKHOUSE_URL)" : clickhouse.url})` +
+  `wrathbench viewer: http://${host}:${server.port}  (runs: ${runsDir}${sessionStore === null ? "" : `, sessions: ${sessionStore}`}, store:${storeIs})` +
     `  (hosts: localhost, any IP${allowedHosts.map((h) => `, ${h}`).join("")})` +
     `  (groups: ${groupsEnvValue(groups)}${admin ? `; admin on${writeHold !== null ? `, writes held: viewer ${writeHold.viewer}, fleet ${writeHold.fleet}` : ""}` : ""})` +
     (built ? "" : "  [dashboard not built — run `bun run --cwd dashboard build`]") +

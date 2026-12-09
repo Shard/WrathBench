@@ -286,7 +286,10 @@ spec:
   policyTypes: [Egress]
   egress:
     {{- include "wrathbench.np.dns" . | nindent 4 }}
+    {{- /* On the sqlite store it reaches nothing: the file is on its own volume. */}}
+    {{- if include "wrathbench.on.clickhouse" $ }}
     {{- include "wrathbench.np.clickhouse" . | nindent 4 }}
+    {{- end }}
 {{- end }}
 {{- /* On whenever templates/log-retention.yaml renders the CronJob. */}}
 {{- $r := .Values.worldserver.logRetention | default dict }}

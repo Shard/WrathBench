@@ -7,7 +7,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { appendFileSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadRunConfig } from "../runner/src/config";
 import { MIN_TOKEN_LENGTH as RUNNER_MIN_TOKEN_LENGTH } from "../runner/src/session-token";
@@ -46,8 +46,14 @@ import {
   REDACTED,
   RUN_DB_BUSY_TIMEOUT_MS,
   scanByRowid,
+  SQLITE_STORE_VERSION as INSPECT_SQLITE_STORE_VERSION,
+  storeChoiceOf,
   verdictOf,
 } from "./inspect-run";
+import { Collector } from "../collector/src/collector";
+import { readConfig as readCollectorConfig } from "../collector/src/config";
+import { OffsetStore } from "../collector/src/offsets";
+import { derivedStoreOf, markFilled, openStoreForWrite, sqliteSink, SQLITE_STORE_VERSION as COLLECTOR_SQLITE_STORE_VERSION } from "../collector/src/sqlite-store";
 import { memoryStore } from "./inspect-memory-store";
 import { tempDirs } from "./temp-dirs";
 import { writeLegacy05Run, type Legacy05State } from "../runner/test/fixtures/legacy05-writer";
@@ -193,7 +199,7 @@ describe("the live rule", () => {
       expect(at("character")).toContain("Testwick on TESTACCT");
       expect(at("trace")).toContain("none (no session record");
     }
-    expect((await inspect(["run", "run-live", "--runs-dir", RUNS])).out.find((l) => l.startsWith("source"))).toBe("source     the files: ClickHouse not configured (no CLICKHOUSE_URL)");
+    expect((await inspect(["run", "run-live", "--runs-dir", RUNS])).out.find((l) => l.startsWith("source"))).toBe("source     the files: no store (CLICKHOUSE_URL and WRATHBENCH_STORE_DB unset)");
     expect((await inspect(["run", "run-live", "--runs-dir", RUNS, "--files"], NOW, STORE)).out.find((l) => l.startsWith("source"))).toBe("source     the files: --files");
   });
 
@@ -209,6 +215,70 @@ describe("the live rule", () => {
     const files = await inspect(["live", "--runs-dir", RUNS]);
     expect(files.out.some((l) => l.includes("run-live") && l.includes(" unread ") && l.includes("L?"))).toBe(true);
     expect(files.out.some((l) => l.includes("run-ownerless") && l.includes("ownerless") && l.includes("L4 300xp"))).toBe(true);
+  });
+});
+
+describe("on the collector's sqlite store", async () => {
+  // What the collector writes of RUNS, as the service writes it.
+  const path = join(tmp("inspect-sqlite-"), "store.sqlite");
+  const db = openStoreForWrite(path);
+  const offsets = new OffsetStore(path);
+  await new Collector({ cfg: readCollectorConfig({ runsDir: RUNS, stateDb: path, sessionStore: null }), sink: sqliteSink(db), offsets, log: () => {} }).pass();
+  // A copy before its first pass is marked done: what a store still filling looks like.
+  const filling = join(tmp("inspect-sqlite-filling-"), "store.sqlite");
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  copyFileSync(path, filling);
+  markFilled(db, NOW);
+  offsets.close();
+  db.close();
+  const over = async (argv: string[], env: Record<string, string> = { WRATHBENCH_STORE_DB: path }) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await main(argv, env, (l) => out.push(l), (l) => err.push(l), NOW);
+    return { code, out, err, at: (label: string): string => out.find((l) => l.startsWith(label)) ?? "" };
+  };
+
+  test("a live run's row and samples come from it, and its trajectory from the files", async () => {
+    const r = await over(["run", "run-live", "--runs-dir", RUNS]);
+    expect(r.code).toBe(0);
+    expect(r.at("verdict")).toContain("live: no termination, no pause; heartbeat 5s ago");
+    expect(r.at("source")).toBe("source     the sqlite store for the row and samples; the trajectory from the files");
+    expect(r.at("level")).toContain("L4");
+    expect(r.at("activity")).toContain("6 snippets");
+    expect(r.at("character")).toContain("Testwick on TESTACCT");
+  });
+
+  test("inspect live reads the rows from it and names it", async () => {
+    const r = await over(["live", "--runs-dir", RUNS]);
+    expect(r.out.some((l) => l.includes("run-live") && l.includes(" live ") && l.includes("L4 300xp"))).toBe(true);
+    expect(r.out.at(-1)).toBe("source    the sqlite store for the rows and the newest samples; the heartbeats from the files");
+  });
+
+  test("a file not there yet, and both stores named, each say so", async () => {
+    const missing = join(tmp("inspect-sqlite-none-"), "store.sqlite");
+    const r = await over(["run", "run-ended", "--runs-dir", RUNS], { WRATHBENCH_STORE_DB: missing });
+    expect(r.at("source")).toBe(`source     the files: the sqlite store at ${missing} is not there yet (the collector creates it)`);
+    const f = await over(["run", "run-ended", "--runs-dir", RUNS], { WRATHBENCH_STORE_DB: filling });
+    expect(f.at("source")).toBe(`source     the files: the sqlite store at ${filling} has not finished its first pass: the collector is still filling it`);
+    const both = await over(["live", "--runs-dir", RUNS], { WRATHBENCH_STORE_DB: path, CLICKHOUSE_URL: "http://ch.invalid:8123" });
+    expect(both.code).toBe(2);
+    expect(both.err.join("\n")).toContain("both CLICKHOUSE_URL and WRATHBENCH_STORE_DB are set");
+    // A layout from a newer collector than this build: the files, and why.
+    const newer = join(tmp("inspect-sqlite-newer-"), "store.sqlite");
+    openStoreForWrite(newer).close();
+    const n = new Database(newer);
+    n.exec(`PRAGMA user_version = ${COLLECTOR_SQLITE_STORE_VERSION + 1}`);
+    n.close();
+    const r2 = await over(["run", "run-ended", "--runs-dir", RUNS], { WRATHBENCH_STORE_DB: newer });
+    expect(r2.at("source")).toContain(`the files: the sqlite store at ${newer} is layout ${COLLECTOR_SQLITE_STORE_VERSION + 1}`);
+    expect(r2.at("source")).toContain("the collector is a newer build than this one");
+  });
+
+  test("its copy of the store rule and the layout version are the collector's", () => {
+    const cases: Record<string, string>[] = [{}, { CLICKHOUSE_URL: "http://ch:8123" }, { WRATHBENCH_STORE_DB: "/s.sqlite" }, { CLICKHOUSE_URL: "", WRATHBENCH_STORE_DB: "/s.sqlite" }];
+    for (const env of cases) expect(storeChoiceOf(env)).toEqual(derivedStoreOf(env));
+    expect(() => storeChoiceOf({ CLICKHOUSE_URL: "http://ch:8123", WRATHBENCH_STORE_DB: "/x" })).toThrow(/both/);
+    expect(INSPECT_SQLITE_STORE_VERSION).toBe(COLLECTOR_SQLITE_STORE_VERSION);
   });
 });
 

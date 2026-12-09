@@ -130,9 +130,10 @@ export interface ApiOptions {
   /**
    * Where run rows, state series and the per-run derivations are read from
    * (`clickhouse.ts`). Absent means `storeFor(runsDir)`: ClickHouse when
-   * `CLICKHOUSE_URL` is set, and otherwise a store the collector fills in
-   * memory from the runs directory — which is what a bare clone, a test and a
-   * one-shot render get.
+   * `CLICKHOUSE_URL` is set, the collector's sqlite file when
+   * `WRATHBENCH_STORE_DB` names one, and otherwise a store the collector fills
+   * in memory from the runs directory — which is what a bare clone, a test and
+   * a one-shot render get.
    */
   store?: RunStore;
   /**
@@ -477,7 +478,12 @@ export function createApi(opts: ApiOptions): ApiHandle {
     const out = rows
       .filter((r) => r.archived === 0)
       .map((r) => runRowOf(r, latest.get(r.run_id), now));
-    out.sort((a, b) => (b.startedAt ?? b.mtime ?? 0) - (a.startedAt ?? a.mtime ?? 0));
+    /*
+     * Newest first, and runs that started in the same millisecond by run id
+     * (byte order, never a locale's). The tie was unpinned before, resting on
+     * whichever order a store happened to read in; only tied rows can move.
+     */
+    out.sort((a, b) => (b.startedAt ?? b.mtime ?? 0) - (a.startedAt ?? a.mtime ?? 0) || (a.runId < b.runId ? -1 : a.runId > b.runId ? 1 : 0));
     return out;
   }
 

@@ -44,6 +44,8 @@ import { runCredentialOf } from "../runner/src/run-credential";
 import { fanoutLead, parseFanoutSessionId } from "../runner/src/run-reader";
 import { sessionStoreOf } from "../runner/src/session-store";
 import { num } from "../runner/src/values";
+import { derivedStoreOf } from "../collector/src/sqlite-store";
+import { sqliteRunStore } from "./sqlite-store";
 
 // ------------------------------------------------------------- the row shapes
 
@@ -941,10 +943,29 @@ export function latestStatesOf(rows: readonly StateTableRow[]): Map<string, Late
 }
 
 /**
- * The store a handle should use: ClickHouse when it is configured, the local
- * one otherwise. One place decides, so the viewer, the snapshot renderer and
- * the publisher cannot disagree about which store they are on.
+ * The store a handle should use, by the collector's own rule
+ * (`derivedStoreOf`): ClickHouse when `CLICKHOUSE_URL` is set, the sqlite
+ * file `WRATHBENCH_STORE_DB` names when that is, and the local one otherwise.
+ * Both set throws, so a process configured that way fails at its start. One
+ * place decides, so the viewer, the snapshot renderer and the publisher cannot
+ * disagree about which store they are on.
+ *
+ * A named sqlite file is used whether or not it exists yet
+ * (`sqliteRunStore` opens it once it does): falling back to the in-memory
+ * twin because the collector had not written it at this process's start
+ * would hold the corpus in memory for the process's life.
  */
-export function storeFor(runsDir: string, cfg: ClickhouseConfig | null = clickhouseConfigFromEnv()): RunStore {
-  return cfg === null ? localRunStore(runsDir) : clickhouseStore(cfg);
+export function storeFor(runsDir: string, env: Readonly<Record<string, string | undefined>> = process.env): RunStore {
+  const chosen = derivedStoreOf(env);
+  if (chosen.kind === "clickhouse") return clickhouseStore(clickhouseConfigFromEnv(env as Record<string, string | undefined>)!);
+  if (chosen.kind === "sqlite") return sqliteRunStore(chosen.path);
+  return localRunStore(runsDir);
+}
+
+/** What `storeFor` chose, for a startup line. */
+export function storeLabel(env: Readonly<Record<string, string | undefined>> = process.env): string {
+  const chosen = derivedStoreOf(env);
+  if (chosen.kind === "clickhouse") return clickhouseConfigFromEnv(env as Record<string, string | undefined>)!.url;
+  if (chosen.kind === "sqlite") return `sqlite ${chosen.path}`;
+  return "local (no CLICKHOUSE_URL or WRATHBENCH_STORE_DB)";
 }

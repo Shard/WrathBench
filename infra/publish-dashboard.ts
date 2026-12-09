@@ -56,6 +56,7 @@ import { publishLoop, type ObjectStore, type PassRenderer, type SnapshotArtifact
 import { describePublishSettings, publishSettingsFromEnv } from "./publish-settings";
 import { describeFindings, envSecrets, runTokenSecrets, SecretScanner } from "../runner/src/secret-scan";
 import { groupsEnvValue, groupsFromEnv, type Groups } from "../viewer/groups";
+import { sqliteStoreNotReady } from "../collector/src/sqlite-store";
 
 const RUNS_DIR = Bun.env.WRATHBENCH_RUNS_DIR ?? "data/runs";
 const STATE_PATH = Bun.env.WRATHBENCH_PUBLISH_STATE ?? "data/publish/state.json";
@@ -137,7 +138,7 @@ const store: ObjectStore = {
 };
 
 // One renderer for the process, not one per pass. Its handle reads run rows
-// and per-run totals from the derived store (CLICKHOUSE_URL, or a local one
+// and per-run totals from the derived store (CLICKHOUSE_URL, WRATHBENCH_STORE_DB, or a local one
 // the collector fills in memory), so a pass no longer re-reads a trajectory to
 // count what it publishes. The one memo a streaming pass does not keep is the
 // per-run entry index, which it releases as each batch flushes — see
@@ -174,6 +175,11 @@ const refreshScanner = (): void => {
 // `published` is the engine's record of the trace windows already in the
 // bucket, so a pass renders only the segments that closed since the last one.
 const render: PassRenderer = async (sink, published) => {
+  // A sqlite store not yet filled (a new deployment on it, or a rebuild) holds
+  // only what the collector's first pass has reached: publishing it would
+  // publish short listings. The pass is given up before anything is written.
+  const notReady = sqliteStoreNotReady();
+  if (notReady !== null) throw new Error(`skipping this pass, nothing published: ${notReady}`);
   refreshScanner();
   const result = await renderer(undefined, { sink, batch: BATCH }, published);
   // The card draws the ladder, which is the evals group's. With a delay it

@@ -1,8 +1,8 @@
 # Run viewer
 
 The read-only HTTP API over recorded runs, and the process that hosts the
-dashboard. It reads `data/runs/` (and the collector's ClickHouse store when
-there is one) and answers the dashboard's questions: which runs are live, what
+dashboard. It reads `data/runs/` (and the collector's derived store, ClickHouse
+or its sqlite file, when there is one) and answers the dashboard's questions: which runs are live, what
 a run did and spent, where every character is. It exists so an operator can
 watch a run and see where it is stuck without tailing 3 MB of JSONL by hand.
 The UI is `dashboard/`; the public site is a static snapshot rendered through
@@ -106,11 +106,19 @@ is created empty, and every page serves its labelled empty state.
 - `CLICKHOUSE_URL`, with `CLICKHOUSE_USER` / `CLICKHOUSE_PASSWORD` /
   `CLICKHOUSE_DATABASE`, point the listing routes at the derived store
   (`clickhouse.ts`; what it is and how it is filled are docs/ARCHITECTURE.md
-  and `collector/README.md`). Unset, the viewer builds the same rows in memory
-  by running the collector's own ingestion over the runs directory — the same
-  code, so a row means the same thing, but it does once per start what the
-  store does once, ever. That is a quickstart, not a deployment. Which one is
-  in use is printed in the startup line.
+  and `collector/README.md`). `WRATHBENCH_STORE_DB` points them at the
+  collector's sqlite file instead (`sqlite-store.ts`), the single-node
+  alternative: read-only, opened once the file exists and reopened when it
+  is replaced. Until the collector has finished its first pass over the file
+  the store is not ready, and the viewer answers as it does when ClickHouse
+  does not answer, never with the short listings of a store still filling and
+  never by falling back to memory; a rebuilt file needs no restart. Both set is refused at startup. Neither, the viewer
+  builds the same rows in memory by running the collector's own ingestion
+  over the runs directory — the same code, so a row means the same thing,
+  but it does once per start what the store does once, ever. That is a
+  quickstart, not a deployment. Which one is in use is printed in the
+  startup line, and `storeFor` in `clickhouse.ts` is the one rule, the
+  collector's (`derivedStoreOf`).
 
 ## This directory is the API; the UI is the dashboard
 
@@ -323,7 +331,7 @@ two minutes — "no termination reason" alone is not enough, because a killed
 process never writes one.
 
 Token totals are the collector's: it scans each trajectory incrementally into
-`run_totals` (ClickHouse, or the in-memory store without one), keeping a few
+`run_totals` (ClickHouse, the sqlite file, or the in-memory store without either), keeping a few
 numbers rather than a summary per entry, and the viewer reads rows.
 
 ## A freeplay character is aggregated at read time
@@ -895,6 +903,23 @@ Every API response carries a `Server-Timing` header (`server-timing.ts`): the
 request's total, the time it waited on store reads (summed, so parallel reads
 can exceed the total) with their count, and the encoding's. A listing served
 while its next build runs shows no store time.
+
+On the sqlite store every read is synchronous, so it holds the event loop
+while it runs. All but two are key lookups or reads of a table of one row per
+run, well under a millisecond. The two that are not: the corpus-wide series
+read behind the results and ladder build (`stateRowsByRun`, every listed
+run's samples; 430 ms for 400,000 synthetic samples on a workstation, where
+ClickHouse's answer to it is parsed as JSON on the same loop), and one long
+run's series on its own page (`stateRows`, about 10 ms per 20,000 samples).
+
+The listing's order and the map's do not rest on the store's: runs that
+started in the same millisecond are listed by run id (byte order). That tie
+was unpinned before, left to whichever order a store read in; only tied rows
+can have moved. `test/viewer-sqlite-store.test.ts` serves the listing, map
+and run routes off the in-memory store, the same read in reverse and the
+sqlite file, and requires the same bytes from each; its ClickHouse leg runs
+`clickhouseStore`'s parsing over a stand-in that answers each query from the
+in-memory store, so it does not run the SQL itself.
 
 JSON bodies over 8 KB are compressed — brotli at quality 4 where the client
 accepts it, gzip otherwise — with `Vary: Accept-Encoding` on every JSON body.

@@ -1,6 +1,8 @@
 # collector
 
-The service that tails the recorded runs under `data/runs/` into ClickHouse.
+The service that tails the recorded runs under `data/runs/` into ClickHouse,
+or into one sqlite file where a deployment chooses that instead ("The sqlite
+store", below).
 It exists for the viewer (`viewer/`), which can then answer a question
 about a thousand runs with one query instead of a thousand file opens, and for
 `bun wb inspect` (`infra/inspect-run.ts`), which reads a run from it rather
@@ -42,6 +44,7 @@ Configuration is environment only:
 | `CLICKHOUSE_URL` | `http://127.0.0.1:8123` | the HTTP interface |
 | `CLICKHOUSE_USER` / `CLICKHOUSE_PASSWORD` | `default` / empty | credentials |
 | `CLICKHOUSE_DATABASE` | `wrathbench` | must match `schema.sql` |
+| `WRATHBENCH_STORE_DB` | unset | the sqlite store's file instead of ClickHouse; refused beside a `CLICKHOUSE_URL` |
 | `WRATHBENCH_DATA` | `data` | the data directory |
 | `WRATHBENCH_RUNS_DIR` | `<data>/runs` | the tree to watch |
 | `WRATHBENCH_SESSION_STORE` | unset | a standalone wrath-mcp's session store, read beside the runs |
@@ -63,7 +66,7 @@ Each source has its own resume rule, because each changes differently:
 | --- | --- | --- |
 | `trajectory.jsonl` | append-only | byte offset + next line ordinal |
 | `episodic.jsonl` | append-only | byte offset + next line ordinal |
-| `session/trace` (v1) | append-only segments | folded in memory per run; a restart folds it again onto the same keys |
+| `session/trace` (v1) | append-only segments | folded in memory per run; the samples added, the trace's shape and the fold's revision (`TRACE_SAMPLES_DERIVATION`) kept in the offsets, so a restart skips an unchanged trace and adds only past what was added; a new revision re-adds every series once |
 | `session/events` (v1) | append-only segments | stream cursor (segment, offset) + row ordinal |
 | `session/calls` (v1) | append-only segments | stream cursor (segment, offset) + move ordinal |
 | `run.sqlite` `state` (0.5) | append-only | sqlite rowid watermark |
@@ -205,6 +208,66 @@ query that, not a SQL sum, for a codex run's tokens.
 Archived runs are ingested too, flagged `archived = 1`. The viewer hides them
 and the fleet scheduler must see them; that filter belongs in the query, not in
 what gets stored.
+
+## The sqlite store
+
+A deployment that wants no ClickHouse sets `WRATHBENCH_STORE_DB` to a file
+path (and no `CLICKHOUSE_URL`): the collector then writes that one
+`bun:sqlite` file (`src/sqlite-store.ts`) and every reader — the viewer, the
+publisher, the snapshot renderer, `bun wb inspect` — reads it by the same
+rule (`derivedStoreOf`; inspect keeps a pinned copy). ClickHouse stays the
+default; the chart's `sqliteStore.enabled` and `infra/compose.sqlite.yml`
+switch a deployment over (docs/RUNBOOK.md, "Choosing the derived store").
+
+It holds what the readers read and nothing else: `runs`, `run_totals`,
+`states` and `moves`, on the same natural keys, so `INSERT OR REPLACE` makes
+a replay idempotent as `ReplacingMergeTree` does. `turns`, `events`,
+`milestones` and `episodic` are not kept: the trajectory stays the record in
+its file and inspect reads it there, and there is no SQL over every
+trajectory's text. Kept at insert time, so every read is a key lookup or a
+range on a primary key: each series' newest readings (`latest`), its row
+counts and newest `ingested_at` (`series`, what a replay's memo is keyed on),
+and the inventory split out of `states` and zstd'd (`state_items`). Its
+offsets are in the same file, so the file is the whole of the collector's
+state, and a layout version in `PRAGMA user_version` makes a build refuse a
+file another one laid out rather than read missing columns.
+
+The constraints, plainly:
+
+- **One writer.** A lease row in the file names the collector that writes it,
+  with a heartbeat renewed by every batch and every 15 s. A second collector
+  service stands by until the lease is released (a clean exit gives it up) or
+  two minutes stale; a one-shot `--once` refuses. A writer that lost its
+  lease commits nothing more and exits.
+- **Readers on the same host's filesystem.** WAL keeps readers and the writer
+  out of each other's way through shared memory beside the file, so every
+  process that opens it must be on one kernel: one node in the cluster (the
+  data volume is RWO, and every pod that mounts it is already on its node),
+  one machine under compose. Never NFS, never an RWX volume. Every reader's
+  mount is writable, because a read-only handle on a WAL file still creates
+  and maps its `-shm`.
+- **Synchronous reads.** `bun:sqlite` holds the reader's event loop for a
+  query's length (viewer/README.md says which reads are long).
+
+- **Not ready until filled.** The collector marks the file once its first
+  pass over the runs is done (`markFilled`). Until then — a new deployment
+  on the store, or a rebuild — every reader treats it as not ready
+  (`StoreNotReady`): the viewer errors as for an unreachable ClickHouse, the
+  publisher skips its pass, inspect reads the files. A store still filling
+  holds only what the pass has reached, and none of them may present that as
+  the corpus.
+
+Rebuilding is the same as for ClickHouse, with one file in place of a
+database: stop the collector, delete the file with its `-wal` and `-shm`,
+start it again; its first pass is the replay. Readers reopen the new file by
+themselves.
+
+The offsets say what was added, not what the store still holds. A restart
+skips a v1 trace it has read whole (its mark: the samples added, the trace's
+shape and the fold's revision), and a read that stopped at a segment it could
+not open leaves no mark, so the next pass reads it again. Rows a store lost
+while its offsets survived are not refilled by a restart: on ClickHouse a
+purge needs `--replay`, or the offsets file deleted.
 
 ## The memory budget
 

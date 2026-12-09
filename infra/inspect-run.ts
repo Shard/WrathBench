@@ -52,8 +52,13 @@
  * the samples the collector folds from each trace, a fan-out character's
  * under `<run-id>~<Character>`.
  *
+ * A deployment on the collector's sqlite store instead (WRATHBENCH_STORE_DB,
+ * collector/src/sqlite-store.ts) holds the rows and the samples and no
+ * trajectory: every view takes the run's row and samples from it and reads
+ * the trajectory off the file, as `--files` does.
+ *
  * Every view prints a `source` line: how far ClickHouse is behind the file, or
- * that it read the files instead and why (no CLICKHOUSE_URL, ClickHouse
+ * that it read the files instead and why (no store configured, the store
  * unreachable, the run not in it yet, or `--files`). Falling back is safe for
  * the trajectory, which a reader cannot lock; run.sqlite is opened in a
  * fallback only when the run has no fresh heartbeat, and otherwise the view
@@ -344,7 +349,7 @@ export function describeVerdict(v: Verdict, meta: Record<string, unknown> | null
     case "no-row":
       return `no run row in run.sqlite (a failed launch, or a directory holding only launch files); ${heartbeatPhrase(v)}`;
     case "unread":
-      return `unread: ${heartbeatPhrase(v)}, so its process is up; the row is read from ClickHouse, which is not there, and a live run's run.sqlite is not opened`;
+      return `unread: ${heartbeatPhrase(v)}, so its process is up; the row is read from the derived store, which is not there, and a live run's run.sqlite is not opened`;
     case "terminated":
       return `terminated: ${v.reason}${v.detail !== null ? ` — ${v.detail}` : ""}`;
     case "paused": {
@@ -736,6 +741,10 @@ export interface Extent {
  * of line numbers.
  */
 export interface InspectStore {
+  /** What the `source` lines call it; ClickHouse when unsaid. */
+  label?: string;
+  /** False on a store that holds no trajectory (the sqlite one): the trajectory views read the files. */
+  trajectory?: false;
   runs(ids: readonly string[]): Promise<Map<string, StoreRun>>;
   /** Each run's newest state sample, by its sqlite rowid. */
   latestStates(ids: readonly string[]): Promise<Map<string, StateRow>>;
@@ -1045,6 +1054,103 @@ export function clickhouseStore(cfg: ClickhouseConfig, fetchImpl: (url: URL, ini
   };
 }
 
+/**
+ * Which derived store this process reads (collector/src/sqlite-store.ts
+ * `derivedStoreOf`, copied because this file imports nothing, and pinned to
+ * it by the test): ClickHouse at CLICKHOUSE_URL, else the collector's sqlite
+ * file at WRATHBENCH_STORE_DB, else none; both set is refused.
+ */
+export type StoreChoice = { kind: "clickhouse"; url: string } | { kind: "sqlite"; path: string } | { kind: "memory" };
+export function storeChoiceOf(env: Readonly<Record<string, string | undefined>>): StoreChoice {
+  const url = env["CLICKHOUSE_URL"] ?? "";
+  const path = env["WRATHBENCH_STORE_DB"] ?? "";
+  if (url.length > 0 && path.length > 0) {
+    throw new Error("both CLICKHOUSE_URL and WRATHBENCH_STORE_DB are set: a deployment has one derived store, so unset one of them");
+  }
+  if (url.length > 0) return { kind: "clickhouse", url };
+  if (path.length > 0) return { kind: "sqlite", path };
+  return { kind: "memory" };
+}
+
+/** The sqlite store's layout version (collector/src/sqlite-store.ts `SQLITE_STORE_VERSION`), pinned by the test. */
+export const SQLITE_STORE_VERSION = 1;
+
+/** What the `source` lines call the sqlite store. */
+export const SQLITE_LABEL = "the sqlite store";
+
+/**
+ * The store over the collector's sqlite file, opened read-only. It holds the
+ * run rows and the state samples, keyed by series id, and no trajectory:
+ * `trajectory: false` makes every view take the run's row and samples from
+ * here and its trajectory from the files, which a reader cannot lock. A live
+ * run's run.sqlite is still never opened. Throws on a file another build laid
+ * out, which the caller reports.
+ */
+export function sqliteInspectStore(path: string): InspectStore {
+  const db = new Database(path, { readonly: true });
+  db.exec("PRAGMA busy_timeout = 5000");
+  const version = (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
+  if (version !== SQLITE_STORE_VERSION) {
+    db.close();
+    // The collector moves at the viewer's tag and this file at the fleet's: a newer layout is this build's to catch up with.
+    const fix =
+      version > SQLITE_STORE_VERSION
+        ? "the collector is a newer build than this one; until the fleet's release carries this file's, --files reads the files"
+        : "the collector rebuilds it when it starts on an empty file (docs/RUNBOOK.md, \"Choosing the derived store\")";
+    throw new StoreError(`${SQLITE_LABEL} at ${path} is layout ${version}, and this build reads layout ${SQLITE_STORE_VERSION}: ${fix}`);
+  }
+  // Not filled: the collector's first pass is still running (collector/src/sqlite-store.ts `markFilled`).
+  if (db.query("SELECT 1 FROM filled WHERE id = 1").get() === null) {
+    db.close();
+    throw new StoreError(`${SQLITE_LABEL} at ${path} has not finished its first pass: the collector is still filling it`);
+  }
+  // The series id resolved by its own lookup, so each read is a primary-key range.
+  const sid = "(SELECT sid FROM series WHERE run_id = ?)";
+  const series = `FROM states t LEFT JOIN state_items i ON i.sid = t.sid AND i.ts = t.ts AND i.seq = t.seq WHERE t.sid = ${sid}`;
+  const sample = "t.ts, t.level, t.xp, t.money, t.quests_completed, t.map, t.x, t.y, t.z, i.items";
+  const unpack = (r: Record<string, unknown>): Record<string, unknown> => ({ ...r, items: r["items"] instanceof Uint8Array ? Bun.zstdDecompressSync(r["items"]).toString() : "" });
+  const q = {
+    run: db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE run_id = ?`),
+    latest: db.prepare(`SELECT t.ts, t.level, t.xp, t.money, t.quests_completed, t.turn, t.zone, t.next_level_xp FROM states t WHERE t.sid = ${sid} ORDER BY t.seq DESC LIMIT 1`),
+    quests: db.prepare(`SELECT t.ts, t.quests_completed AS quests FROM states t WHERE t.sid = ${sid} AND t.quests_completed IS NOT NULL ORDER BY t.ts, t.seq`),
+    samples: db.prepare(`SELECT ${sample} ${series} AND t.ts >= ? AND t.ts <= ? ORDER BY t.ts, t.seq`),
+    before: db.prepare(`SELECT ${sample} ${series} AND t.ts < ? ORDER BY t.ts DESC, t.seq DESC LIMIT 1`),
+  };
+  const none = (): never => {
+    throw new StoreError(`${SQLITE_LABEL} holds no trajectory`);
+  };
+  return {
+    label: SQLITE_LABEL,
+    trajectory: false,
+    async runs(ids) {
+      const out = new Map<string, StoreRun>();
+      for (const id of ids) {
+        const r = q.run.get(id) as Record<string, unknown> | null;
+        if (r !== null) out.set(id, { ...runRowOf(r), archived: r["archived"] === 1 });
+      }
+      return out;
+    },
+    async latestStates(ids) {
+      const out = new Map<string, StateRow>();
+      for (const id of ids) {
+        const r = q.latest.get(id) as StateRow | null;
+        if (r !== null) out.set(id, r);
+      }
+      return out;
+    },
+    quests: async (id) => q.quests.all(id) as { ts: number; quests: number | null }[],
+    samples: async (id, since, until) => (q.samples.all(id, Math.floor(since), Math.floor(until)) as Record<string, unknown>[]).map(unpack),
+    async sampleBefore(id, ts) {
+      const r = q.before.get(id, Math.floor(ts)) as Record<string, unknown> | null;
+      return r === null ? null : unpack(r);
+    },
+    extent: none,
+    rows: none,
+    raws: none,
+    usage: none,
+  };
+}
+
 /** A store row as a record. `pad` is the request's pad, already placed. */
 function storeRec(row: StoreRow, pad: string | null): Rec {
   const raw = row.r === "" ? null : row.r;
@@ -1161,8 +1267,30 @@ interface Ctx extends Options {
   noStore: string;
 }
 
-/** Where one run's view reads: the store with what it holds, or the files and the `source` line saying why. */
-type Via = { store: InspectStore; run: StoreRun | null; ext: Extent; line: string } | { store: null; line: string };
+/** The run's row and its samples, from a store, whatever the trajectory is read from. */
+interface Facts {
+  store: InspectStore;
+  run: StoreRun | null;
+}
+
+/**
+ * Where one run's view reads: the store with what it holds, or the files and
+ * the `source` line saying why. A store that holds no trajectory (the sqlite
+ * one) gives the second shape with `facts`: the trajectory from the files,
+ * and the run's row and samples from the store, so a live run's row still
+ * comes from somewhere other than its run.sqlite.
+ */
+type Via = { store: InspectStore; run: StoreRun | null; ext: Extent; line: string } | { store: null; line: string; facts?: Facts };
+
+/** The store's name on a `source` line: ClickHouse unless it says otherwise. */
+function storeName(store: InspectStore): string {
+  return store.label ?? "ClickHouse";
+}
+
+/** Where a view takes the run's row and samples: the store that holds them, or null for the files. */
+function factsOf(via: Via): Facts | null {
+  return via.store !== null ? { store: via.store, run: via.run } : (via.facts ?? null);
+}
 
 /**
  * Where a view of one run reads. `run` needs the run's row from the store; the
@@ -1171,10 +1299,19 @@ type Via = { store: InspectStore; run: StoreRun | null; ext: Extent; line: strin
  */
 async function viaFor(ctx: Ctx, runId: string, dir: string, w: Window, needRow = false): Promise<Via> {
   if (ctx.store === null) return { store: null, line: `the files: ${ctx.noStore}` };
+  const name = storeName(ctx.store);
+  if (ctx.store.trajectory === false) {
+    try {
+      const run = (await ctx.store.runs([runId])).get(runId) ?? null;
+      return { store: null, facts: { store: ctx.store, run }, line: `${name} for the row and samples${run === null ? " (the run is not in it yet)" : ""}; the trajectory from the files` };
+    } catch (e) {
+      return { store: null, line: `the files: ${name} unreadable (${errorName(e)})` };
+    }
+  }
   const traj = join(dir, "trajectory.jsonl");
   try {
     const run = (await ctx.store.runs([runId])).get(runId) ?? null;
-    if (run === null && needRow) return { store: null, line: "the files: the run is not in ClickHouse yet" };
+    if (run === null && needRow) return { store: null, line: `the files: the run is not in ${name} yet` };
     const ext = await ctx.store.extent(runId, w);
     let size = 0;
     try {
@@ -1182,16 +1319,16 @@ async function viaFor(ctx: Ctx, runId: string, dir: string, w: Window, needRow =
     } catch {
       /* no trajectory */
     }
-    if (ext.newestTs === null && size > 0) return { store: null, line: `the files: ${run === null ? "the run" : "its trajectory"} is not in ClickHouse yet` };
+    if (ext.newestTs === null && size > 0) return { store: null, line: `the files: ${run === null ? "the run" : "its trajectory"} is not in ${name} yet` };
     return { store: ctx.store, run, ext, line: freshness(ext.newestTs, size > 0 ? newestInFile(traj) : null) };
   } catch (e) {
-    return { store: null, line: `the files: ClickHouse unreachable (${errorName(e)})` };
+    return { store: null, line: `the files: ${name} unreachable (${errorName(e)})` };
   }
 }
 
 /** Why a fallback leaves run.sqlite shut: the one sentence every such line ends with. */
 function notOpened(heartbeat: number | null, now: number): string {
-  return `not read: heartbeat ${fmtAge(now - (heartbeat ?? now))} ago, so the run may be live, and a live run's run.sqlite is not opened (ClickHouse holds it)`;
+  return `not read: heartbeat ${fmtAge(now - (heartbeat ?? now))} ago, so the run may be live, and a live run's run.sqlite is not opened (the derived store holds it)`;
 }
 
 // ------------------------------------------------------------------ inspect run
@@ -2378,12 +2515,13 @@ function fanoutKey(runId: string, character: string): string {
 /** Each fan-out character's newest reading and its quest samples: the store's under its key, else its record's. */
 async function characterReadings(via: Via, runId: string, refs: readonly SessionRef[]): Promise<{ ref: SessionRef; character: string; st: StateRow | null; quests: { ts: number; quests: number | null }[] }[]> {
   const keys = refs.map((r) => fanoutKey(runId, r.character ?? "?"));
-  const states = via.store !== null ? await via.store.latestStates(keys) : null;
+  const facts = factsOf(via);
+  const states = facts !== null ? await facts.store.latestStates(keys) : null;
   const out = [];
   for (const [i, ref] of refs.entries()) {
     const character = ref.character ?? "?";
     const st = states !== null ? (states.get(keys[i]!) ?? null) : traceLatest(ref.session);
-    const quests = via.store !== null ? await via.store.quests(keys[i]!) : eventQuests(ref.session, st);
+    const quests = facts !== null ? await facts.store.quests(keys[i]!) : eventQuests(ref.session, st);
     out.push({ ref, character, st, quests });
   }
   return out;
@@ -2406,8 +2544,20 @@ export async function inspectRun(runId: string, opts: Ctx & Window, out: Out): P
   try {
     const v1 = isV1Dir(dir);
     const fanout = !v1 && isFanoutDir(dir, meta);
+    // A store's row when it has one (a store without the trajectory included); else the files'.
+    const facts = factsOf(via);
     const row: RunRow | null | undefined =
-      via.store !== null ? via.run : v1 || fanout ? v1Row(dir, runId, meta, owned) : owned ? undefined : db === null ? null : readRow(db, runId);
+      via.store !== null
+        ? via.run
+        : facts?.run != null
+          ? facts.run
+          : v1 || fanout
+            ? v1Row(dir, runId, meta, owned)
+            : owned
+              ? undefined
+              : db === null
+                ? null
+                : readRow(db, runId);
     const verdict = verdictOf(row, heartbeat, opts.now);
     say("run", `${runId}${dir.includes(`/${ARCHIVE_DIR}/`) ? " (archived)" : ""}${fanout ? " (fan-out)" : ""}`);
     say("verdict", describeVerdict(verdict, meta, opts.now));
@@ -2448,10 +2598,10 @@ export async function inspectRun(runId: string, opts: Ctx & Window, out: Out): P
     if (fanout) {
       const lead = leadOf(characters.map((c) => ({ character: c.character, level: c.st?.level ?? null, xp: xpOf(c.st) })));
       say("level", `per character below${lead === null ? "; none has a level yet" : `; the lead is ${lead.character}, L${lead.level} ${lead.xp ?? "?"}xp`}`);
-    } else if (via.store !== null) {
-      say("level", levelLine((await via.store.latestStates([runId])).get(runId) ?? null, opts.now));
+    } else if (facts !== null && (via.store !== null || facts.run !== null)) {
+      say("level", levelLine((await facts.store.latestStates([runId])).get(runId) ?? null, opts.now));
       // The newest sample's count is its process's, so the run's is its own line.
-      const quests = questLine(await via.store.quests(runId));
+      const quests = questLine(await facts.store.quests(runId));
       if (quests !== null) say("quests", quests);
     } else if (v1) {
       const latest = traceLatest(join(dir, "session"));
@@ -2570,11 +2720,11 @@ export async function inspectLive(opts: Ctx, out: Out): Promise<number> {
       const ids = found.map((f) => f.id);
       rows = await opts.store.runs(ids);
       states = await opts.store.latestStates(ids);
-      source = "ClickHouse for the rows and the newest samples; the heartbeats from the files";
+      source = `${storeName(opts.store)} for the rows and the newest samples; the heartbeats from the files`;
     } catch (e) {
-      source = `the files: ClickHouse unreachable (${errorName(e)})`;
+      source = `the files: ${storeName(opts.store)} unreachable (${errorName(e)})`;
     }
-  } else if (opts.store !== null) source = "the heartbeats from the files; none to look up in ClickHouse";
+  } else if (opts.store !== null) source = `the heartbeats from the files; none to look up in ${storeName(opts.store)}`;
   for (const f of found) {
     let row: RunRow | null | undefined;
     let st: StateRow | null = null;
@@ -2600,7 +2750,7 @@ export async function inspectLive(opts: Ctx, out: Out): Promise<number> {
       const level = lead === null ? "L?" : `L${lead.level} ${lead.xp ?? "?"}xp (${lead.character})`;
       const age = row?.started_at != null ? `up ${fmtAge(opts.now - row.started_at)}` : "";
       const reason = v.reason !== null ? ` ${v.reason}` : "";
-      const missing = rows !== null && !rows.has(f.id) ? "  (not in ClickHouse yet)" : "";
+      const missing = rows !== null && !rows.has(f.id) ? `  (not in ${opts.store === null ? "the store" : storeName(opts.store)} yet)` : "";
       out(cap(`  ${f.id}  ${v.state}${reason}  hb ${fmtAge(opts.now - f.hb)}  ${level}  ${age}  ${row?.model ?? ""}  fan-out, ${refs.length} character(s)${missing}`, opts.width));
       for (const r of readings) out(cap(`      ${r.character}  L${r.level ?? "?"} ${r.xp ?? "?"}xp${r.ts !== null ? `  sampled ${fmtAge(opts.now - r.ts)} ago` : ""}`, opts.width));
       continue;
@@ -2626,7 +2776,7 @@ export async function inspectLive(opts: Ctx, out: Out): Promise<number> {
     const level = st === null ? "L?" : `L${st.level ?? "?"} ${xpOf(st) ?? "?"}xp`;
     const age = row?.started_at != null ? `up ${fmtAge(opts.now - row.started_at)}` : "";
     const reason = v.reason !== null ? ` ${v.reason}` : "";
-    const missing = rows !== null && !rows.has(f.id) ? "  (not in ClickHouse yet)" : "";
+    const missing = rows !== null && !rows.has(f.id) ? `  (not in ${opts.store === null ? "the store" : storeName(opts.store)} yet)` : "";
     out(cap(`  ${f.id}  ${v.state}${reason}  hb ${fmtAge(opts.now - f.hb)}  ${level}  ${age}  ${row?.model ?? ""}${missing}`, opts.width));
   }
   out(cap(`source    ${source}`, opts.width));
@@ -3069,7 +3219,8 @@ function snippetPadWrites(r: Rec): string | null {
 /** The run's driver: the row's, else meta's, else a request's adapter label up to its colon. A live run's row is read only from ClickHouse. */
 function driverName(adapter: string | null, dir: string, runId: string, via: Via, now: number): string {
   let fromRow: string | null = null;
-  if (via.store !== null && via.run !== null) fromRow = via.run.driver;
+  const facts = factsOf(via);
+  if (facts !== null && facts.run !== null) fromRow = facts.run.driver;
   else if (!ownedAt(heartbeatAt(dir), now)) {
     const db = openDb(dir);
     try {
@@ -4173,9 +4324,10 @@ async function sessionProgress(
   t: StuckThresholds,
 ): Promise<{ samples: ProgressSample[]; writes: number[]; deaths: number[]; schemaBatches: number; progress: ProgressVerdict }> {
   let rows: Record<string, unknown>[];
-  if (via.store !== null) {
-    const before = await via.store.sampleBefore(key, w.since);
-    rows = [...(before !== null ? [before] : []), ...(await via.store.samples(key, w.since, w.until))];
+  const facts = factsOf(via);
+  if (facts !== null) {
+    const before = await facts.store.sampleBefore(key, w.since);
+    rows = [...(before !== null ? [before] : []), ...(await facts.store.samples(key, w.since, w.until))];
   } else rows = traceSamples(session, w);
   const samples = rows.map((r) => progressSampleOf(r, r["ts"] as number));
   const rec = recordWrites(session, w);
@@ -4455,7 +4607,7 @@ export async function inspectSession(runId: string, opts: SessionOptions, out: O
   ].filter((b) => b !== null);
   const whose = fanout ? `${refs.length} character(s): ${refs.map((r) => r.character).join(", ")}` : (refs[0]!.character ?? "its character");
   say(`${runId}: the ${opts.stream} stream of ${whose}${filters.length > 0 ? ` · ${filters.join(" · ")}` : ""} · ${opts.forward ? "the first" : "the last"} ${shown.length}, UTC`);
-  say(`source    the files: the session record${fanout ? "s" : ""} (ClickHouse does not hold these streams whole)`);
+  say(`source    the files: the session record${fanout ? "s" : ""} (the derived store does not hold these streams whole)`);
   for (const r of shown) {
     const who = fanout ? `${whoOf(r.who).padEnd(pad)}  ` : "";
     say(`${clock(r.ts)}  ${who}${r.kind.padEnd(kindPad)}  ${sessionRowText(r)}`);
@@ -5314,7 +5466,8 @@ export async function inspectRequests(runId: string, opts: RequestsOptions, out:
   const meta = readMeta(dir);
   const config = obj(meta?.["config"]);
   const via = await viaFor(opts, runId, dir, { since: null, until: null });
-  const driver = (via.store !== null ? via.run?.driver : null) ?? str(config["driver"]) ?? "?";
+  const facts = factsOf(via);
+  const driver = facts?.run?.driver ?? str(config["driver"]) ?? "?";
   const shape = DRIVER_USAGE[driver] ?? "response";
   const r = requestReducer(shape);
   if (via.store !== null) await storeRead(via.store, runId, REQUESTS_SPEC, { since: null, until: null }, via.ext.window, true, r.fn);
@@ -5322,7 +5475,7 @@ export async function inspectRequests(runId: string, opts: RequestsOptions, out:
   const scan = r.done();
   const heartbeat = heartbeatAt(dir);
   const owned = ownedAt(heartbeat, opts.now);
-  const row = via.store !== null ? via.run : isV1Dir(dir) || isFanoutDir(dir, meta) ? metaRow(meta) : null;
+  const row = facts?.run != null ? facts.run : via.store !== null ? via.run : isV1Dir(dir) || isFanoutDir(dir, meta) ? metaRow(meta) : null;
   const start = row?.started_at ?? finite(meta?.["startedAt"]) ?? scan.first ?? opts.now;
   const end = row?.ended_at ?? finite(meta?.["endedAt"]) ?? (owned ? opts.now : (scan.last ?? opts.now));
   const notes: string[] = [];
@@ -5334,14 +5487,14 @@ export async function inspectRequests(runId: string, opts: RequestsOptions, out:
     const fanout = sessionDir(dir) === null;
     for (const ref of refs) {
       const key = fanout ? fanoutKey(runId, ref.character ?? "?") : runId;
-      const samples = via.store !== null ? await storeSamples(via.store, key, start, end) : traceSamples(ref.session, { since: start, until: end }).map((x) => progressSampleOf(x, x["ts"] as number));
+      const samples = facts !== null ? await storeSamples(facts.store, key, start, end) : traceSamples(ref.session, { since: start, until: end }).map((x) => progressSampleOf(x, x["ts"] as number));
       tracks.push({ name: ref.character, samples, writes: recordWrites(ref.session, { since: start, until: end }).writes });
     }
   } else if (isFanoutDir(dir, meta)) {
     notes.push("no character has a session record yet: levels, turn-ins and stalls are unknown");
   } else {
     let samples: ProgressSample[] = [];
-    if (via.store !== null) samples = await storeSamples(via.store, runId, start, end);
+    if (facts !== null) samples = await storeSamples(facts.store, runId, start, end);
     else if (!owned) {
       const db = openDb(dir);
       try {
@@ -6463,7 +6616,7 @@ const USAGE = `usage: bun infra/inspect-run.ts live
 common: [--runs-dir DIR] (else WRATHBENCH_RUNS_DIR, else data/runs) [--width N] [--files]; D is 90s, 30m, 2h, 1d, epoch ms or ISO
 <run-id> may be a fan-out character's session id, <run-id>~<Name>: session reads that character alone (--character), the rest the run
 --next N: the first N items from --since (or the file's start) instead of the last N
---files: read the files, not ClickHouse (CLICKHOUSE_URL); a live run's run.sqlite is still not opened
+--files: read the files, not the derived store (CLICKHOUSE_URL or WRATHBENCH_STORE_DB); a live run's run.sqlite is still not opened
 stuck: with no run id, every run with a live owner; --window and --max-gap are durations (2h, 15m), the rest whole numbers
 session: a v1 run's record, events by default; a fan-out run's characters together unless --character; --kind key shows the restating rows, --kind health the creatures' health readings
 requests: per request, wake and hour over the run (or --since/--until) and up to each cut from its start: --at-level (the first character to reach it),
@@ -6621,9 +6774,35 @@ export async function main(
     const n = Number(flags.get(f));
     return Number.isInteger(n) && n >= 1 && n <= MAX_LAST ? n : Number.NaN;
   };
-  const cfg = clickhouseConfigOf(env);
-  const store = flags.has("--files") ? null : deps.store !== undefined ? deps.store : cfg === null ? null : clickhouseStore(cfg);
-  const noStore = flags.has("--files") ? "--files" : deps.store === null || cfg === null ? "ClickHouse not configured (no CLICKHOUSE_URL)" : "";
+  /*
+   * The store by the collector's own rule (`storeChoiceOf`): ClickHouse, the
+   * collector's sqlite file, or none, and each "none" says why on the source line.
+   */
+  let store: InspectStore | null = null;
+  let noStore = "";
+  if (flags.has("--files")) noStore = "--files";
+  else if (deps.store !== undefined) {
+    store = deps.store;
+    noStore = "no store (CLICKHOUSE_URL and WRATHBENCH_STORE_DB unset)";
+  } else {
+    let choice: StoreChoice;
+    try {
+      choice = storeChoiceOf(env);
+    } catch (e) {
+      err((e as Error).message);
+      return 2;
+    }
+    if (choice.kind === "clickhouse") store = clickhouseStore(clickhouseConfigOf(env)!);
+    else if (choice.kind === "memory") noStore = "no store (CLICKHOUSE_URL and WRATHBENCH_STORE_DB unset)";
+    else if (!existsSync(choice.path)) noStore = `${SQLITE_LABEL} at ${choice.path} is not there yet (the collector creates it)`;
+    else {
+      try {
+        store = sqliteInspectStore(choice.path);
+      } catch (e) {
+        noStore = (e as Error).message;
+      }
+    }
+  }
   const base: Ctx = { runsDir, now, width, store, noStore };
   try {
     if (command === "live") return await inspectLive(base, out);

@@ -753,8 +753,23 @@ clickhouse:
       # queries into memory kills.
       memory: 8Gi
 
-# Tails data/runs into ClickHouse. Nothing else writes to the store, and the
-# runner does not know it exists.
+# The derived store as one sqlite file instead of ClickHouse (collector/
+# README.md, "The sqlite store"; docs/RUNBOOK.md, "Choosing the derived
+# store"). Off by default. On turns ClickHouse off whatever `clickhouse.enabled`
+# says (no StatefulSet, no volume, no CLICKHOUSE_* variable, no Secret key),
+# keeps the collector as the file's one writer, and mounts the data volume's
+# `store` subPath, writable, on the collector, the viewer, the publisher and the
+# runner pod, each told the file in WRATHBENCH_STORE_DB. Every one of those pods
+# is on the data volume's one node already, which the file requires: WAL's
+# index is shared memory, so never NFS or another shared filesystem. Turning it
+# on starts from an empty file, filled by the collector's first pass (a replay
+# of every run); until then the listings are empty and a run's own page reads
+# its files.
+sqliteStore:
+  enabled: false
+
+# Tails data/runs into the derived store, ClickHouse or the sqlite file.
+# Nothing else writes to the store, and the runner does not know it exists.
 collector:
   enabled: true
   resources:

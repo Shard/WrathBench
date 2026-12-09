@@ -120,7 +120,11 @@ carries a `source` line: `ClickHouse through <time>, 8s behind the file`,
 flagged as the collector being behind or down past two minutes, or `the
 files: <why>` when there is no `CLICKHOUSE_URL`, ClickHouse does not answer,
 the run is not in it yet, or `--files` was given. The fallback reads
-`trajectory.jsonl`, which a reader cannot lock. A v1 run is read whole off
+`trajectory.jsonl`, which a reader cannot lock. On the sqlite store
+(`WRATHBENCH_STORE_DB`, "Choosing the derived store" below) the row and the
+samples come from the file and the trajectory always from the files:
+`source  the sqlite store for the row and samples; the trajectory from the
+files`. A v1 run is read whole off
 its files: its row is `meta.json`'s and its level, quests and samples are its
 session record's, none of which a reader can hold. A fan-out run is read per
 character, each off its own record in `sessions/<Character>/` (the store's
@@ -2625,6 +2629,64 @@ bun wb config set roster/ml-module-alone '{"model":"module-alone","driver":"modu
   do count toward their own campaign square's `runsPerCell`, and the entry's
   `model` is what its runs record (`module/<id>@<hash12>` on a hand launch
   that names none).
+
+### Choosing the derived store
+
+The listings, the publisher and `bun wb inspect` read a derived store the
+collector fills from `data/runs` (`collector/README.md`). There are two, and a
+deployment runs one:
+
+- **ClickHouse**, the default: the chart's `clickhouse` StatefulSet, compose's
+  `clickhouse` service.
+- **One sqlite file**, opt-in: the chart's `sqliteStore.enabled: true`, or
+  compose with `-f infra/compose.yml -f infra/compose.sqlite.yml` on every
+  command (and `mkdir -p data/store` first). ClickHouse is then not run at
+  all. The file is `data/store/store.sqlite` on the data volume, named to the
+  collector, viewer, publisher and runner pod in `WRATHBENCH_STORE_DB`.
+
+The sqlite store's constraints are hard ones. **One writer**: the collector,
+enforced by a lease in the file; a second collector service waits, a
+`--once` refuses, and a collector killed without exiting holds it for two
+minutes. **Every reader on the writer's host filesystem**: WAL's index is
+shared memory, so the file must live on a block or local volume that every
+pod reading it mounts on the same node (the data volume already is), and
+never on NFS or an RWX volume. Every pod's `store` mount is writable, readers
+included.
+
+Switching either way starts from an empty store: the collector's first pass
+on the new one is a replay of every run, which takes minutes on a large tree
+and reads every trajectory once. The file is marked filled only when that
+pass finishes, and until then it is **not ready**: the viewer answers every
+store-backed route as it does when ClickHouse does not answer (an error, never
+a short listing), the publisher gives up each pass before writing anything
+(`publish: pass N failed — skipping this pass, nothing published: the sqlite
+store … has not finished its first pass`), and inspect reads the files and
+says why. A replay's memory is the collector's peak (`collector.resources`),
+well above its steady state. The chart change ships only in a full release.
+
+**Rebuilding the sqlite store** (a layout change refused at startup, or any
+doubt about what it holds): stop the collector, delete the file with its
+`-wal` and `-shm`, and start the collector again; its first pass is the
+replay, and the store is not ready until it finishes. The viewer, publisher
+and inspect reopen the new file by themselves.
+
+The collector's offsets record what it has added, not what the store still
+holds: it keeps, per v1 series, how many trace samples it added and skips a
+trace it has read whole. So a store that loses rows while the offsets survive
+is not refilled by a restart. On the sqlite store the offsets live in the
+same file, so deleting it removes both; on ClickHouse, a purge of stored rows
+needs `--replay` (or `data/collector/collector.sqlite` deleted) to refill them.
+
+```
+# compose
+docker compose -f infra/compose.yml -f infra/compose.sqlite.yml stop collector
+rm -f data/store/store.sqlite data/store/store.sqlite-wal data/store/store.sqlite-shm
+docker compose -f infra/compose.yml -f infra/compose.sqlite.yml start collector
+```
+
+On the cluster the same three steps are a scale of the collector Deployment
+to zero, the delete from a pod that mounts `store` (the runner pod), and a
+scale back to one: the operator's to run, as any write is.
 
 ### Archiving runs
 

@@ -421,6 +421,33 @@ here: run.ts never opens it, and a run pod mounts no config. */}}
 {{- end -}}
 
 {{/*
+The sqlite derived store's file (collector/src/sqlite-store.ts), and the mount
+that holds it: the data volume's `store` subPath, at one path in every pod that
+reads or writes it (the collector, the viewer, the publisher and the runner
+pod, where `bun wb inspect` runs). Writable on the readers too: a read-only
+handle on a WAL file creates and maps its -shm beside it, as the config store
+does. Both render nothing with `sqliteStore` off, and are included through
+`with … | trim`, so a deployment on ClickHouse renders what it always did.
+*/}}
+{{- define "wrathbench.sqliteStoreEnv" -}}
+{{- if include "wrathbench.on.sqliteStore" . }}
+# The derived store as one sqlite file (values.yaml `sqliteStore`).
+- name: WRATHBENCH_STORE_DB
+  value: /wrathbench/data/store/store.sqlite
+{{- end }}
+{{- end -}}
+{{- define "wrathbench.sqliteStoreMount" -}}
+{{- if include "wrathbench.on.sqliteStore" . }}
+# The sqlite derived store's directory (WRATHBENCH_STORE_DB). Writable: the
+# collector writes it, and a reader's read-only handle on its WAL still maps
+# the -shm beside it.
+- name: data
+  mountPath: /wrathbench/data/store
+  subPath: store
+{{- end }}
+{{- end -}}
+
+{{/*
 The derived store's coordinates, for every pod that reads or writes it: the
 collector, the viewer and the publisher. The password comes from the Secret by
 reference and never reaches a manifest or argv, the same way the database
@@ -585,12 +612,14 @@ reads it.
 {{- define "wrathbench.on.codex" -}}{{ if and .Values.groups.runner.enabled .Values.codex.enabled }}true{{ end }}{{- end -}}
 {{- define "wrathbench.on.viewer" -}}{{ if and .Values.groups.viewer.enabled .Values.viewer.enabled }}true{{ end }}{{- end -}}
 {{- define "wrathbench.on.publisher" -}}{{ if and .Values.groups.viewer.enabled .Values.publisher.enabled }}true{{ end }}{{- end -}}
-{{- define "wrathbench.on.clickhouse" -}}{{ if and .Values.groups.viewer.enabled .Values.clickhouse.enabled }}true{{ end }}{{- end -}}
+{{- /* The sqlite derived store (values.yaml `sqliteStore`) turns ClickHouse off, whatever `clickhouse.enabled` says. */}}
+{{- define "wrathbench.on.sqliteStore" -}}{{ if and .Values.groups.viewer.enabled .Values.sqliteStore.enabled }}true{{ end }}{{- end -}}
+{{- define "wrathbench.on.clickhouse" -}}{{ if and .Values.groups.viewer.enabled .Values.clickhouse.enabled (not .Values.sqliteStore.enabled) }}true{{ end }}{{- end -}}
 {{- /* A world per eval (values.yaml `worlds`): the fleet creates them, and only for scored and probing attempts. */}}
 {{- define "wrathbench.on.worlds" -}}{{ if and .Values.worlds.enabled (include "wrathbench.on.fleet" .) .Values.groups.evals.enabled }}true{{ end }}{{- end -}}
 {{- /* The in-chart game (values.yaml `game`): MySQL, the authserver, the long-lived worldserver and their Jobs. */}}
 {{- define "wrathbench.on.game" -}}{{ if .Values.game.enabled }}true{{ end }}{{- end -}}
-{{- define "wrathbench.on.collector" -}}{{ if and (include "wrathbench.on.clickhouse" .) .Values.collector.enabled }}true{{ end }}{{- end -}}
+{{- define "wrathbench.on.collector" -}}{{ if and (or (include "wrathbench.on.clickhouse" .) (include "wrathbench.on.sqliteStore" .)) .Values.collector.enabled }}true{{ end }}{{- end -}}
 
 {{/*
 WRATHBENCH_GROUPS, the groups that are on, for every long-lived pod that reads
