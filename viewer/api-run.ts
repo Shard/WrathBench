@@ -38,7 +38,7 @@ import { latestFrameResponse } from "./camera-live";
 import { CLIP_CONTENT_TYPE, CLIP_MEDIA_ROUTE, clipMedia, clipsView, fileResponse, hadCamera, type ClipMediaKind } from "./camera";
 import { readMoves, readScratchpad, readStateItems, readStates } from "./runs";
 import { runDir } from "../runner/src/run-list";
-import { hasStrikableRosterToken, rosterCharacterTokens } from "../runner/src/session-token";
+import { hasStrikableRosterToken, rosterCharacterTokens, strikeSessionTokens } from "../runner/src/session-token";
 import { join } from "node:path";
 import { moveViewsOf, statePointOf } from "./clickhouse";
 import { playtimeMs, recordSegments, segmentsFrom } from "../runner/src/sessions";
@@ -119,7 +119,6 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
     store,
     publicMode,
     pub,
-    struckFor,
     publicText,
     fleetRoster,
     tails,
@@ -154,9 +153,11 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
    * only when that body's key has moved.
    *
    * `storeOnly` says the core is what the store's rows alone make: every
-   * series came off the store, or its file fallback found nothing either.
-   * That is what lets a run that can still change hold its body against the
-   * store's stamp, which says nothing about the files.
+   * series came off the store, none of them empty. That is what lets a run
+   * that can still change hold its body against the store's stamp, which says
+   * nothing about the files: an empty series reads the files, and those may
+   * gain rows before the store does. A run with no moves or no inventory is
+   * therefore rebuilt each time until it settles, as it always was.
    */
   async function trackCoreOf(runId: string): Promise<{ core: TrackCore; storeOnly: boolean }> {
     const [stored, storedItems, moveRows] = await Promise.all([store.stateRows(runId), store.stateItemRows(runId), store.moveRows(runId)]);
@@ -166,8 +167,8 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
     // Same fallback as the track's own points: a run whose moves the
     // collector has not reached yet still draws its intentions.
     const moves = moveRows.length > 0 ? moveViewsOf(moveRows) : await readMoves(runsDir, runId);
-    const storeOnly =
-      (stored.length > 0 || states.length === 0) && (storedItems.length > 0 || items.length === 0) && (moveRows.length > 0 || moves.length === 0);
+    // An empty series is not the store's word: its files may gain rows the collector has not reached, with the stamp unmoved.
+    const storeOnly = stored.length > 0 && storedItems.length > 0 && moveRows.length > 0;
     return { core: { ...trackFrom(states, items), moves }, storeOnly };
   }
 
@@ -203,12 +204,15 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
      */
     const holds = settled || !publicMode;
     const stamp = settled ? "settled" : holds ? JSON.stringify(await store.seriesStamp(id)) : "";
-    const key = holds ? [stamp, publicMode ? strikeTokens(strike).join("\n") : "", JSON.stringify(shell(EMPTY_CORE))].join("\u0000") : "";
+    // Read once, for the key and the strike alike: a body is never filed under tokens other than the ones struck from it.
+    const tokens = publicMode ? strikeTokens(strike) : [];
+    const key = holds ? [stamp, tokens.join("\n"), JSON.stringify(shell(EMPTY_CORE))].join("\u0000") : "";
     const held = holds ? heldTrack(id, key) : undefined;
     if (held !== undefined) return held;
     const { core, storeOnly } = await trackCoreOf(id);
     const body = shell(core);
-    const text = JSON.stringify(publicMode ? struckFor(projectTrack(body), strike) : body);
+    // `struckFor`, over the tokens already read.
+    const text = JSON.stringify(publicMode ? JSON.parse(strikeSessionTokens(JSON.stringify(projectTrack(body)), tokens)) : body);
     const built: HeldTrack = { key, body: new TextEncoder().encode(text), etag: `W/"${Bun.hash(text).toString(36)}"` };
     if (settled || (holds && storeOnly)) keepTrack(id, built);
     return built;

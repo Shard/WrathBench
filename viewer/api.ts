@@ -271,11 +271,17 @@ export const RESULT_RUNS_CACHE_MS = 15_000;
  * How old a held listing may be and still be served while the next one builds
  * (`allResultRuns`). Above the thirty-second poll of the ladder and the
  * results page, with room for a slow build, so a page left open never waits
- * on one; no more than the publisher's sleep between passes (a minute by
- * default, five on the cluster), so a pass starts on a listing built for it.
- * Past it a caller waits for the build.
+ * on one; past it a caller waits for the build. A publisher pass does not
+ * rely on it: it drops the held listing at its start (`staleListing`).
  */
 export const RESULT_RUNS_STALE_MS = 60_000;
+
+/**
+ * How long a listing build may run before the next caller gives up on it and
+ * starts another (`rebuildListing`): the window, which is how long a build
+ * that never settled was waited on before the stale-while-revalidate listing.
+ */
+export const RESULT_RUNS_BUILD_MS = RESULT_RUNS_CACHE_MS;
 
 /** `/api/info`'s `previewSeries`, spread in: the field when the store's `site` block names one, nothing otherwise. */
 export function previewSeriesField(site: SiteSettings): { previewSeries?: string } {
@@ -324,6 +330,12 @@ export type ApiHandle = ((req: Request) => Promise<Response>) & {
    * in-process only, so no public reader learns the ids.
    */
   unpublishedRuns(): Promise<string[]>;
+  /**
+   * Let go of the held listing, and any build in flight: the next caller waits
+   * for one started after this. What a publisher pass calls at its start, so
+   * it never renders off a listing older than the pass.
+   */
+  staleListing(): void;
 };
 
 export function createApi(opts: ApiOptions): ApiHandle {
@@ -769,8 +781,11 @@ export function createApi(opts: ApiOptions): ApiHandle {
    * and every request behind it on the one event loop. A row so served is at
    * most one build older than it would have been. Only while the held listing
    * is younger than `RESULT_RUNS_STALE_MS`: an older one is waited for, as
-   * the first request after a start waits, so an idle viewer's next visit and
-   * the publisher's next pass never start on an old listing.
+   * the first request after a start waits, so an idle viewer's next visit
+   * never starts on an old listing; a publisher pass drops the held one at
+   * its start (`staleListing`), so it never starts on one built before it. A
+   * build that has not settled in `RESULT_RUNS_BUILD_MS` is given up on
+   * (`rebuildListing`).
    *
    * The build's own clock goes with it: the rows a window serves were all
    * measured against the `now` of the build that made them, so a live run's
@@ -789,8 +804,11 @@ export function createApi(opts: ApiOptions): ApiHandle {
    * nothing: its waiting callers see the failure, the listing held stays as
    * it was, and the next caller starts another.
    */
-  let listingCache: { at: number; value: Promise<ResultRun[]> } | undefined;
-  let listingBuild: Promise<ResultRun[]> | undefined;
+  let listingCache: { at: number; seq: number; value: Promise<ResultRun[]> } | undefined;
+  let listingBuild: { started: number; seq: number; value: Promise<ResultRun[]> } | undefined;
+  /** Builds in the order they started; one below `listingFloor` may never become the listing (`staleListing`). */
+  let listingSeq = 0;
+  let listingFloor = 0;
   /**
    * The listing a handle serves. A public handle's results, ladders, episodes,
    * campaigns and character chains are all built off this, so a run withheld
@@ -812,21 +830,42 @@ export function createApi(opts: ApiOptions): ApiHandle {
    * The one listing build in flight, started if there is none; see
    * `allResultRuns`. One started `behind` a stale answer is on no request's
    * `Server-Timing` clock, as no request waits on it.
+   *
+   * A build that has not settled `RESULT_RUNS_BUILD_MS` after it started is
+   * abandoned: the next caller starts another, as the window used to pass a
+   * build that never settled (the store's fetch has no timeout, and a dropped
+   * connection would otherwise hold every caller past the stale cap, and the
+   * publisher's every later pass, for good). Whatever an abandoned build
+   * settles to later becomes the listing only if no build started after it
+   * already has.
    */
   function rebuildListing(behind: boolean): Promise<ResultRun[]> {
-    if (listingBuild !== undefined) return listingBuild;
-    const build = behind ? outsideStoreClock(buildResultRuns) : buildResultRuns();
+    const now = Date.now();
+    if (listingBuild !== undefined && now - listingBuild.started < RESULT_RUNS_BUILD_MS) return listingBuild.value;
+    const seq = ++listingSeq;
+    const build = { started: now, seq, value: behind ? outsideStoreClock(buildResultRuns) : buildResultRuns() };
     listingBuild = build;
-    build.then(
+    build.value.then(
       () => {
-        listingCache = { at: Date.now(), value: build };
-        listingBuild = undefined;
+        if (seq >= listingFloor && (listingCache === undefined || listingCache.seq < seq)) listingCache = { at: Date.now(), seq, value: build.value };
+        if (listingBuild === build) listingBuild = undefined;
       },
       () => {
-        listingBuild = undefined;
+        if (listingBuild === build) listingBuild = undefined;
       },
     );
-    return build;
+    return build.value;
+  }
+
+  /**
+   * Make the next caller wait for a listing built after this call: what a
+   * publisher pass asks for at its start (`ApiHandle.staleListing`), so a pass
+   * never starts on a listing a rebuild finished just after the last one.
+   */
+  function staleListing(): void {
+    listingCache = undefined;
+    listingBuild = undefined;
+    listingFloor = listingSeq + 1;
   }
 
   /**
@@ -1249,7 +1288,7 @@ export function createApi(opts: ApiOptions): ApiHandle {
       }
       return out;
     },
-    { release, cachedRuns, unpublishedRuns },
+    { release, cachedRuns, unpublishedRuns, staleListing },
   );
 }
 

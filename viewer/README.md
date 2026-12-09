@@ -853,9 +853,12 @@ was built from:
   it for about a second. A row so served is at most one build older. A listing
   older than a minute (`RESULT_RUNS_STALE_MS`) is not served: the caller
   waits, as the first request after a start does, so an idle viewer's next
-  visit starts on a fresh one, and so does each publisher pass while the
-  publisher sleeps a minute or more between them (five on the cluster). A
-  build that fails replaces nothing.
+  visit starts on a fresh one. A publisher pass drops the held listing at its
+  start (`staleListing`), so it renders off one built for it. A build that
+  fails replaces nothing, and one that has not settled in fifteen seconds
+  (`RESULT_RUNS_BUILD_MS`, as long as the old window waited on a hung build)
+  is given up on: the next caller starts another, and the late one never
+  replaces a listing built after it.
 - **`/api/fleet` reads no corpus-wide table but the liveness listing.** It is
   polled every five seconds by every open tab (the status badge), so the
   figures its table rows show (`runFacts`: level, xp, tokens, speed, actual
@@ -874,8 +877,10 @@ was built from:
   to the run moves the stamp and the next request rebuilds. A paused freeplay
   character's 29 MB track is built once instead of on every visit. A settled
   run (terminated, its files quiet for five minutes) keys on `settled`, as it
-  always has, and a body built while the store had not reached a series that
-  the files hold is served and not kept. A public handle (the publisher's,
+  always has, and a body built while any of the run's series was empty in the
+  store (so read off the files, which may gain rows before the store does) is
+  served and not kept: a live run with no moves or no inventory is rebuilt
+  each time, as before. A public handle (the publisher's,
   which releases each run once rendered) keeps settled runs' bodies only. The
   last twenty bodies are kept (`TRACK_MEMO_RUNS`, two raids' characters),
   within 256 MiB (`TRACK_MEMO_BYTES`), least recently used first, and a body

@@ -12,7 +12,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createApi } from "../api";
 import { TAIL_IDLE_MS } from "../api-tails";
@@ -22,7 +22,7 @@ import { tempDirs } from "../../runner/test/fixtures/temp-dirs";
 
 const tempDir = tempDirs();
 
-function writeRun(runs: string, id: string, opts: { terminated?: boolean; ageMs?: number } = {}): void {
+function writeRun(runs: string, id: string, opts: { terminated?: boolean; ageMs?: number; states?: number } = {}): void {
   const dir = join(runs, id);
   mkdirSync(dir, { recursive: true });
   const config = { runId: id, character: "Memo", model: "m" };
@@ -47,7 +47,7 @@ function writeRun(runs: string, id: string, opts: { terminated?: boolean; ageMs?
     `CREATE TABLE state (run_id TEXT, ts INTEGER, level INTEGER, xp INTEGER, map INTEGER, x REAL, y REAL, z REAL,
        event_count INTEGER, last_seq INTEGER, money INTEGER, quests_completed INTEGER, items TEXT)`,
   );
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < (opts.states ?? 3); i++) {
     db.run(`INSERT INTO state VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
       id, 1100 + i * 50, 2, 10 * i, 0, -6240 + i, 380, 385, 1, 1, 5, 0,
       JSON.stringify([{ name: "Hearthstone", count: 1, equipped: false }]),
@@ -286,4 +286,81 @@ describe("the track of a run that can still change", () => {
     expect(handleLagging.cachedRuns().tracks).toBe(0);
     expect(reads.items).toBe(3);
   });
+
+  test("an empty track, store and files alike, is not held: the files may gain rows before the store does", async () => {
+    const runs = tempDir("viewer-track-empty-");
+    writeRun(runs, "fresh", { states: 0 });
+    const inner = localRunStore(runs);
+    // The collector has the run's row and none of its series yet, and its stamp stays at nothing.
+    const store: RunStore = {
+      ...inner,
+      stateRows: async () => [],
+      stateItemRows: async () => [],
+      moveRows: async () => [],
+      seriesStamp: async () => ({ states: 0, statesAt: 0, moves: 0, movesAt: 0 }),
+    };
+    const handle = handleOf(runs, store);
+    expect((JSON.parse(await track(handle, "fresh")) as { points: unknown[] }).points.length).toBe(0);
+    expect(handle.cachedRuns().tracks).toBe(0);
+    appendState(runs, "fresh", 1500);
+    appendState(runs, "fresh", 1600);
+    // The stamp has not moved; the files have, and the body shows them, as a handle holding nothing does.
+    const after = await track(handle, "fresh");
+    expect((JSON.parse(after) as { points: unknown[] }).points.length).toBe(2);
+    expect(after).toBe(await track(handleOf(runs, store), "fresh"));
+  });
+});
+
+describe("the track a public handle holds", () => {
+  const TOKEN_A = "a".repeat(32);
+  const TOKEN_B = "b".repeat(32);
+
+  /** The run's session token, as its meta.json carries it; the files' times kept, so the run stays settled. */
+  function setToken(runs: string, id: string, token: string): void {
+    const path = join(runs, id, "meta.json");
+    const meta = JSON.parse(readFileSync(path, "utf8")) as { config: Record<string, unknown> };
+    meta.config["token"] = token;
+    const st = statSync(path);
+    writeFileSync(path, JSON.stringify(meta));
+    utimesSync(path, st.atime, st.mtime);
+  }
+
+  test("is keyed on the session tokens it struck, read once for the key and the strike", async () => {
+    const runs = tempDir("viewer-track-token-");
+    writeRun(runs, "done", { terminated: true, ageMs: TRACK_SETTLE_MS + 60_000 });
+    // Two move targets that carry the two tokens, as a model that logged its token wrote one.
+    const db = new Database(join(runs, "done", "run.sqlite"));
+    for (const [i, t] of [TOKEN_A, TOKEN_B].entries()) {
+      db.run(`INSERT INTO move VALUES (?,?,?,?,?,?,?,?,?)`, ["done", 1160 + i, 2 + i, 0, -6200, 390, 385, `walk to ${t}`, "moving"]);
+    }
+    db.close();
+    const t = (TRACK_SETTLE_MS + 60_000) / 1000;
+    for (const f of ["run.sqlite", "trajectory.jsonl"]) utimesSync(join(runs, "done", f), Date.now() / 1000 - t, Date.now() / 1000 - t);
+    setToken(runs, "done", TOKEN_A);
+    const { store, reads } = (() => {
+      const inner = localRunStore(runs);
+      const reads = { items: 0 };
+      return {
+        reads,
+        store: { ...inner, stateItemRows: (id: string) => (reads.items++, inner.stateItemRows(id)) } as RunStore,
+      };
+    })();
+    const handle = createApi({ runsDir: runs, tilesDir: join(runs, "..", "minimap"), moduleUrl: "http://127.0.0.1:1", publicMode: true, store });
+    const first = await track(handle, "done");
+    expect(first).not.toContain(TOKEN_A);
+    expect(first).toContain(TOKEN_B);
+    expect(await track(handle, "done")).toBe(first);
+    expect(reads.items).toBe(1);
+    expect(handle.cachedRuns().tracks).toBe(1);
+
+    // Another token: the body held under the first is not served, and the new one is struck.
+    setToken(runs, "done", TOKEN_B);
+    const second = await track(handle, "done");
+    expect(reads.items).toBe(2);
+    expect(second).not.toContain(TOKEN_B);
+    expect(second).toContain(TOKEN_A);
+  });
+
+  const track = async (handle: ReturnType<typeof createApi>, id: string): Promise<string> =>
+    await (await handle(new Request(`http://x/api/run/${id}/track`))).text();
 });

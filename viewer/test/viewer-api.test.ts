@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { comparabilityOf } from "../../runner/src/comparability";
 import { ConfigStore } from "../../runner/src/config-store";
 import { configFromArgs } from "../../runner/src/run";
-import { RESULT_RUNS_CACHE_MS, RESULT_RUNS_STALE_MS, createApi } from "../api";
+import { RESULT_RUNS_BUILD_MS, RESULT_RUNS_CACHE_MS, RESULT_RUNS_STALE_MS, createApi } from "../api";
 import { harnessSeriesCensus } from "../api-evals";
 import { readFleet } from "../api-fleet";
 import { type RunStore, localRunStore } from "../clickhouse";
@@ -1374,5 +1374,116 @@ describe("the listing is built once per window", () => {
     } finally {
       Date.now = realNow;
     }
+  });
+
+  /** The local store whose listing builds are held, build by build, until `release(n)` (1-based) lets the n-th go. */
+  function hangingStore(runsDir: string): { store: RunStore; builds: () => number; read: () => number; hang: (n: number) => void; release: (n: number) => void } {
+    const inner = localRunStore(runsDir);
+    let builds = 0;
+    let read = 0;
+    const gates = new Map<number, { wait: Promise<void>; open: () => void }>();
+    const store: RunStore = {
+      ...inner,
+      stateRowsByRun: async (ids) => {
+        const n = ++builds;
+        const gate = gates.get(n);
+        if (gate !== undefined) await gate.wait;
+        const out = await inner.stateRowsByRun(ids);
+        read += 1;
+        return out;
+      },
+    };
+    return {
+      store,
+      builds: () => builds,
+      read: () => read,
+      hang: (n) => {
+        let open = () => {};
+        const wait = new Promise<void>((resolve) => (open = resolve));
+        gates.set(n, { wait, open });
+      },
+      release: (n) => gates.get(n)?.open(),
+    };
+  }
+
+  test("a build that never settles holds no one for good: past RESULT_RUNS_BUILD_MS the next caller starts another", async () => {
+    const runs = freeplayFixture();
+    const { store, builds, hang } = hangingStore(runs);
+    const handle = createApi({ runsDir: runs, tilesDir: join(runs, "..", "minimap"), moduleUrl: "http://127.0.0.1:1", store });
+    const realNow = Date.now;
+    let clock = realNow();
+    Date.now = () => clock;
+    try {
+      await handle(new Request("http://x/api/results"));
+      // The store stops answering: the build started behind the next stale answer never settles.
+      hang(2);
+      clock += RESULT_RUNS_CACHE_MS;
+      expect((await handle(new Request("http://x/api/results"))).status).toBe(200);
+      await until(() => builds() === 2);
+      // The held listing is now too old to serve, and the hung build is past its ceiling: a caller is answered off a new build.
+      clock += RESULT_RUNS_STALE_MS;
+      const res = await Promise.race([
+        handle(new Request("http://x/api/results")),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2_000)),
+      ]);
+      expect(res?.status).toBe(200);
+      expect(builds()).toBe(3);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  test("an abandoned build that settles late does not replace a listing built after it", async () => {
+    const runs = freeplayFixture();
+    const { store, builds, read, hang, release } = hangingStore(runs);
+    const handle = createApi({ runsDir: runs, tilesDir: join(runs, "..", "minimap"), moduleUrl: "http://127.0.0.1:1", store });
+    const realNow = Date.now;
+    let clock = realNow();
+    Date.now = () => clock;
+    try {
+      await handle(new Request("http://x/api/results"));
+      hang(2);
+      clock += RESULT_RUNS_CACHE_MS;
+      await handle(new Request("http://x/api/results"));
+      await until(() => builds() === 2);
+      // Build 2 is past its ceiling: build 3 starts behind the stale answer, and settles.
+      clock += RESULT_RUNS_BUILD_MS;
+      await handle(new Request("http://x/api/results"));
+      await until(() => read() === 2);
+      await settle();
+      // Build 2 settles at the end of build 3's window. Had it replaced build 3's
+      // listing, its window would run on past the next ask and no build would start.
+      clock += RESULT_RUNS_CACHE_MS - 1;
+      release(2);
+      await until(() => read() === 3);
+      await settle();
+      clock += 2;
+      await handle(new Request("http://x/api/results"));
+      await until(() => builds() === 4);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  test("staleListing makes the next caller wait for a build started after it, inside the window too", async () => {
+    const runs = freeplayFixture();
+    const { store, builds, hang, release } = hangingStore(runs);
+    const handle = createApi({ runsDir: runs, tilesDir: join(runs, "..", "minimap"), moduleUrl: "http://127.0.0.1:1", store });
+    await handle(new Request("http://x/api/results"));
+    expect(builds()).toBe(1);
+    handle.staleListing();
+    hang(2);
+    let answered = false;
+    const waiting = handle(new Request("http://x/api/results")).then((r) => {
+      answered = true;
+      return r;
+    });
+    await until(() => builds() === 2);
+    expect(answered).toBe(false);
+    release(2);
+    expect((await waiting).status).toBe(200);
+    // And that build is the listing: inside its window, no other starts.
+    await handle(new Request("http://x/api/results"));
+    expect(builds()).toBe(2);
   });
 });
