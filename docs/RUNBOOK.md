@@ -954,8 +954,10 @@ run's accounts for hours, ten of them for a fan-out raid. So when the
 supervisor can prove a scored run dead it does not wait: the run was
 materialized in a roster this supervisor spawned, that roster exited 0 (it
 does so only after awaiting every episode it launched) with no run pod of its
-left, and the run has no termination, no pause, no live heartbeat and a
-readable trajectory. It writes the sweep's own verdict (`stale`, so the run
+left (only a listing from the Kubernetes API rules one out), and the run has
+no termination, no pause, a readable trajectory and the same proof of no owner
+the resuming lanes wait for: a cold heartbeat, or with none the quiet its idle
+watchdog permits. It writes the sweep's own verdict (`stale`, so the run
 counts exactly as a swept one) through the same writer, releases the session,
 and the accounts are free to that same tick's draws. Everything short of that
 proof waits for the sweep as before: a supervisor restart (it forgets its

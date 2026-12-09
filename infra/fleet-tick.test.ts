@@ -9,14 +9,14 @@ import { describe, expect, test } from "bun:test";
 
 import { parseFleet, type FleetConfig, type FleetJob, type JobSpawn } from "./run-fleet-config";
 import { effectiveJobs, type TickIO, type TickMemory } from "./run-fleet-tick";
-import { planDeadRuns, type EndedRun, type NameSweep } from "./run-fleet-plan";
+import { planDeadRuns, planTick, type EndedRun, type NameSweep } from "./run-fleet-plan";
 import { rosterSettledAtExit } from "./run-fleet-state";
 import type { RunFact, UnstampedRun } from "../runner/src/run-fact";
 import type { CampaignFile } from "../runner/src/campaign-file";
 import type { SubscriptionUsage } from "../runner/src/subscription-usage";
 import { countedFact } from "../runner/test/fixtures/counted-fact";
 import { emptyModelLists } from "../runner/src/model-lists";
-import { planOf } from "./fixtures/tick";
+import { planOf, snapshotOf } from "./fixtures/tick";
 import { checkedIn, defsBlock, definition, partyDefinition } from "../runner/test/fixtures/campaigns";
 
 const NOW = Date.UTC(2026, 10, 15, 12);
@@ -590,7 +590,7 @@ function raidFleet(): FleetConfig {
   );
 }
 
-/** A fan-out raid run on every eval account, its runner gone five minutes ago with no verdict written. */
+/** A fan-out raid run on every eval account, its runner gone five minutes ago with no verdict written and its heartbeat left cold. */
 function deadRaid(over: Partial<RunFact> = {}): RunFact {
   return run(RAID, {
     model: "opus",
@@ -606,7 +606,7 @@ function deadRaid(over: Partial<RunFact> = {}): RunFact {
     credential: "claude-2",
     startedAt: NOW - 40 * 60_000,
     endedAt: NOW - 5 * 60_000,
-    heartbeatAt: null,
+    heartbeatAt: NOW - 5 * 60_000,
     episodeMs: 4 * H,
     terminationReason: null,
     ...over,
@@ -668,6 +668,40 @@ describe("a scored run the supervisor can prove dead", () => {
     // Nor one whose verdict is in its trajectory only: that is a repair, not an end.
     const recorded = tick(raidScenario({ facts: [deadRaid({ terminationReason: "harness-error", recordedTermination: { reason: "harness-error", detail: null, at: NOW - 5 * 60_000 } })] }));
     expect(recorded.io.ended).toEqual([]);
+  });
+
+  test("the runs directory naming it the holder of its accounts does not keep them: the snapshot predates its end", () => {
+    const o = tick(raidScenario({ holders: Object.fromEntries(EVAL.map((a) => [a, RAID])) }));
+    expect(partySpawn(o)?.accounts).toEqual(EVAL.slice(0, 5));
+    // Another run holding one is still a holder.
+    expect(partySpawn(tick(raidScenario({ holders: { EVAL01: "fleet-someone-else" } })))?.accounts).toEqual(EVAL.slice(1, 6));
+  });
+
+  test("one of its accounts under a live job of the supervisor's keeps it waiting", () => {
+    // A pool job's account (`assigned`).
+    const pooled = tick(raidScenario({ running: [{ job: policyJob("glm", "e90", 1), account: "EVAL03", runIds: ["fleet-glm-e90-a1"] }] }));
+    expect(pooled.io.ended).toEqual([]);
+    // A running job's accounts no config job yields: a fan-out job of a campaign gone from the config.
+    const fanned: FleetJob = { refs: ["opus"], ref: "opus", episode: "probing", repeat: 1, name: "gone-party", enabled: true, source: "pinned", account: "EVAL09", accounts: ["EVAL09", "EVAL10"], fanout: true };
+    expect(tick(raidScenario({ running: [{ job: fanned, account: "EVAL09", runIds: ["fleet-gone-party-a1"] }] })).io.ended).toEqual([]);
+  });
+
+  test("with no heartbeat it waits out the quiet its idle watchdog permits, then is settled", () => {
+    const quiet = (min: number): RunFact => deadRaid({ heartbeatAt: null, idleMs: 20 * 60_000, endedAt: NOW - min * 60_000 });
+    expect(tick(raidScenario({ facts: [quiet(5)] })).io.ended).toEqual([]);
+    expect(tick(raidScenario({ facts: [quiet(25)] })).io.ended[0]).toBe(`${RAID} stale: offline: no activity for 25m — ended stale (its roster exited with no verdict written)`);
+  });
+
+  test("a run on a lane that resumes is never settled, even where the offline pause does not reach it", () => {
+    // A view the live supervisor never builds (it drops a live process's ids
+    // from the exited ones): the run reads as the supervisor's own, so
+    // `implicitPauses` leaves it as read, and only the settle's lane guard stands.
+    const cfg = fleet({ policy: { worlds: "evals" }, "campaign-defs": defsBlock(definition({ id: "onyxia", resume: true })), campaigns: { onyxia: { version: 1, assignments: [{ model: "opus", runsPerCell: 1 }] } } }, { WRATHBENCH_EVAL_POOL_SIZE: "10" });
+    const snap = snapshotOf(cfg, { runs: [deadRaid()], now: NOW, stamp: STAMP });
+    const plan = planTick({ ...snap, supervisor: { ...snap.supervisor, ownRunIds: new Set([RAID]), exitedRunIds: new Set([RAID]) } });
+    expect(plan.runs.find((f) => f.runId === RAID)?.pause).toBeNull();
+    expect(plan.ends).toEqual([]);
+    expect(plan.settledOnExit).toEqual([]);
   });
 
   test("a run with a live owner, or an unreadable trajectory, waits", () => {

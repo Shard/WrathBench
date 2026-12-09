@@ -1624,8 +1624,9 @@ export function planStaleRuns(opts: {
  * (`rosterSettledAtExit`), and a roster exits 0 only after it awaited every
  * episode it launched. Such a run, with no termination (a verdict its
  * trajectory records counts as one), no pause, nothing that reads as a live
- * owner (`live`: no fresh heartbeat, no growing trajectory) and a readable
- * trajectory, is dead. It is ended with
+ * owner (`live`: no fresh heartbeat, no growing trajectory), no owner by its
+ * own record either (`ownerlessAt`: a cold heartbeat, or with none the quiet
+ * its idle watchdog permits) and a readable trajectory, is dead. It is ended with
  * the verdict the sweep would write (`classifyLapse` over the gap so far:
  * `stale`, harness weather), so it counts exactly as a swept run counts.
  *
@@ -1658,6 +1659,11 @@ export function planDeadRuns(opts: {
     if (f.terminationReason !== null || f.pause !== null || f.live || f.modelResponses === null) continue;
     // Past its budget it is the sweep's already: one end per run, not two.
     if (staleForMs(f, opts.now) !== null) continue;
+    // The proof covers every run id the roster was started with, entries it
+    // skipped included, so the run must also show no owner by its own
+    // record: a cold heartbeat, or with none the silence its idle watchdog
+    // permits (`ownerlessAt`), the bar the resuming lanes' offline pause meets.
+    if (ownerlessAt(f) > opts.now) continue;
     const campaignResume = campaignResumeOf(opts.campaigns, f.campaign, f.campaignVersion ?? null);
     if (resumesOnPause(f.episode, campaignResume)) continue;
     if (onBusyAccount(f, busy)) continue;
