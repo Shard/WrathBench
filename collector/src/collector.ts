@@ -41,6 +41,8 @@ export interface CollectorDeps {
   now?: () => number;
   chunkBytes?: number;
   log?: (msg: string) => void;
+  /** Told after each pass `run` finishes without throwing: the sqlite store marks its first (`markFilled`). */
+  onPass?: (stats: PassStats) => void;
 }
 
 export class Collector {
@@ -147,6 +149,7 @@ export class Collector {
       const started = this.now();
       try {
         const s = await this.pass();
+        this.deps.onPass?.(s);
         if (s.ingested > 0) {
           log(
             `collector: ${s.ingested}/${s.seen} runs, ${s.trajectoryLines} trajectory lines, ` +

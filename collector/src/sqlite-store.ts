@@ -26,6 +26,8 @@
  *   `RunStore.seriesStamp` answers, so a replay's memo check reads one row.
  * - `writer`, the lease that keeps the collector the only writer
  *   (`WriterLease`).
+ * - `filled`, set once the collector's first pass over the file is done;
+ *   readers treat a file without it as not ready (`StoreNotReady`).
  *
  * The collector's offsets live in the same file (`OffsetStore` opens it by
  * path), so a rebuild is: stop the collector, delete the file (and its `-wal`
@@ -38,7 +40,7 @@
  */
 
 import { Database } from "bun:sqlite";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 import { SinkAborted, type Sink } from "./sink";
@@ -165,7 +167,58 @@ CREATE TABLE IF NOT EXISTS latest (
   items_ts, items_seq, items
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS writer (id INTEGER PRIMARY KEY CHECK (id = 1), holder TEXT NOT NULL, since INTEGER NOT NULL, beat INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS filled (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL);
 `;
+
+/**
+ * The file's first pass is done (`filled`): written by the collector once its
+ * first pass over the runs has finished, and never again for the life of the
+ * file. Until then the store holds only what that pass has reached, so a
+ * reader treats a file without it as not ready (`StoreNotReady`) rather than
+ * serve short listings as the corpus: a new deployment on the store, or a
+ * rebuild, would otherwise have the publisher publish them.
+ */
+export function markFilled(db: Database, at: number): void {
+  db.query("INSERT OR IGNORE INTO filled (id, at) VALUES (1, ?)").run(at);
+}
+
+/** A reader of a store whose file is missing or whose first pass has not finished. */
+export class StoreNotReady extends Error {
+  constructor(path: string, why: "missing" | "filling") {
+    super(
+      why === "missing"
+        ? `the sqlite store at ${path} is not there yet: the collector creates it and fills it on its first pass`
+        : `the sqlite store at ${path} has not finished its first pass: the collector is still filling it`,
+    );
+    this.name = "StoreNotReady";
+  }
+}
+
+/**
+ * Why the configured store may not be read yet, or null when it may (or is
+ * not the sqlite one): what the publisher asks before a pass, so it publishes
+ * nothing rather than a store the collector is still filling.
+ */
+export function sqliteStoreNotReady(env: Readonly<Record<string, string | undefined>> = process.env): string | null {
+  const chosen = derivedStoreOf(env);
+  if (chosen.kind !== "sqlite") return null;
+  const r = storeReadiness(chosen.path);
+  return r.ready ? null : r.error.message;
+}
+
+/** Whether a store file is ready to read: there, and its first pass finished. Opens it read-only for the one question. */
+export function storeReadiness(path: string): { ready: true } | { ready: false; error: StoreNotReady } {
+  if (!existsSync(path)) return { ready: false, error: new StoreNotReady(path, "missing") };
+  const db = new Database(path, { readonly: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    const filled = db.query("SELECT count(*) AS n FROM sqlite_master WHERE name = 'filled'").get() as { n: number };
+    if (filled.n === 0 || db.query("SELECT 1 FROM filled WHERE id = 1").get() === null) return { ready: false, error: new StoreNotReady(path, "filling") };
+    return { ready: true };
+  } finally {
+    db.close();
+  }
+}
 
 /** `state_items.items` is zstd-compressed JSON: ~5x smaller, and only the one-run inventory replay reads it. */
 export function packItems(json: string): Uint8Array {
@@ -448,8 +501,34 @@ export function sqliteSink(db: Database, lease: WriterLease | null = null): Sink
     };
   };
 
+  /*
+   * A series' newest readings recomputed from its rows as they now stand, the
+   * rule `latestStatesOf` and ClickHouse's `argMaxIf` over `FINAL` apply:
+   * what a rewrite needs, since a sample rewritten without a reading it had
+   * (a new fold, a replaced trace) hands that reading back to the sample
+   * before it, which keeping the maximum at insert cannot do. Each is a
+   * backward walk of the series' primary key to its first match.
+   */
+  const newest = {
+    level: db.prepare(`SELECT ts, seq, level, xp FROM states WHERE sid = ? AND level > 0 ORDER BY ts DESC, seq DESC LIMIT 1`),
+    money: db.prepare(`SELECT ts, seq, money AS v FROM states WHERE sid = ? AND money IS NOT NULL ORDER BY ts DESC, seq DESC LIMIT 1`),
+    quests: db.prepare(`SELECT ts, seq, quests_completed AS v FROM states WHERE sid = ? AND quests_completed IS NOT NULL ORDER BY ts DESC, seq DESC LIMIT 1`),
+    items: db.prepare(`SELECT ts, seq, items FROM state_items WHERE sid = ? ORDER BY ts DESC, seq DESC LIMIT 1`),
+  };
+  const recompute = (sid: number): Latest => {
+    const it = newest.items.get(sid) as { ts: number; seq: number; items: Uint8Array } | null;
+    return {
+      level: newest.level.get(sid) as Latest["level"],
+      money: newest.money.get(sid) as Latest["money"],
+      quests: newest.quests.get(sid) as Latest["quests"],
+      items: it === null ? null : { ts: it.ts, seq: it.seq, v: unpackItems(it.items) },
+    };
+  };
+
   const writeStates = (rows: readonly Record<string, unknown>[]): void => {
     const touched = new Map<string, Latest>();
+    /** The series a batch rewrote a sample of: their readings are recomputed after it. */
+    const rewritten = new Map<string, number>();
     const t: Tally = new Map();
     for (const row of rows) {
       const runId = String(row["run_id"]);
@@ -457,6 +536,7 @@ export function sqliteSink(db: Database, lease: WriterLease | null = null): Sink
       const ts = Number(row["ts"]);
       const seq = Number(row["seq"]);
       const added = states(sid, row);
+      if (!added) rewritten.set(runId, sid);
       tally(t, sid, added, Number(row["ingested_at"] ?? 0));
       const it = typeof row["items"] === "string" ? row["items"] : "";
       if (it.length > 0) items.run(sid, ts, seq, packItems(it));
@@ -474,6 +554,7 @@ export function sqliteSink(db: Database, lease: WriterLease | null = null): Sink
       if (typeof row["quests_completed"] === "number" && later(p, l.quests)) l.quests = { ...p, v: row["quests_completed"] };
       if (it.length > 0 && later(p, l.items)) l.items = { ...p, v: it };
     }
+    for (const [runId, sid] of rewritten) touched.set(runId, recompute(sid));
     flushTally(t, stamp.states);
     for (const [runId, l] of touched) {
       putLatest.run(

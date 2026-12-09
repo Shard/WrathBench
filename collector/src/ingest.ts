@@ -52,7 +52,7 @@ import { dirname, join } from "node:path";
 import { Database } from "bun:sqlite";
 import { SessionReader, type CallRow, type EventRow, type StreamCursor } from "@wrathbench/mcp/record";
 import { openRunDb } from "../../runner/src/rundb";
-import { FANOUT_SEP, fanoutCharacters, fanoutSessionDir, fanoutSessionId, isFanoutRunDir, isV1RunDir, milestoneOfEvent, readRunRow, SESSIONS_DIR, sessionDirOfRun, sessionSamplesOf, traceStatOf, turnIndexOf } from "../../runner/src/run-reader";
+import { FANOUT_SEP, fanoutCharacters, fanoutSessionDir, fanoutSessionId, isFanoutRunDir, isV1RunDir, milestoneOfEvent, readRunRow, SESSIONS_DIR, sessionDirOfRun, sessionSamplesRead, traceStatOf, turnIndexOf } from "../../runner/src/run-reader";
 import { RUN_TOTALS_DERIVATION, RunTotalsScanner } from "../../runner/src/run-totals";
 import { TRACE_SAMPLES_DERIVATION } from "../../runner/src/trace-samples";
 import { type CountCache, readRunFact, type RecordCountScanner } from "../../runner/src/run-fact";
@@ -353,20 +353,31 @@ export class Ingester {
      * samples nor, when the trace has not moved since, folds it at all. The
      * fold is per process, so without this the first pass after every restart
      * refolded every v1 trace and rewrote every sample onto its own key.
+     *
+     * A mark is written only for a read that reached the trace's newest
+     * segment (`sessionSamplesRead`'s `complete`). A tail that stopped at a
+     * segment it could not read leaves the mark as it was, so the next pass,
+     * or the next process, reads the trace again rather than taking the short
+     * count for the whole.
      */
     const kept = parseTraceMark(this.deps.offsets.signature(runId, "trace"));
-    const stat = traceStatOf(session);
-    if (!this.statesAdded.has(runId) && kept !== null && stat !== null && kept.stat === stat) {
-      this.statesAdded.set(runId, kept.n);
-      return 0;
+    if (!this.statesAdded.has(runId) && kept !== null) {
+      const now = traceStatOf(session);
+      if (now !== null && kept.stat === now) {
+        this.statesAdded.set(runId, kept.n);
+        return 0;
+      }
     }
-    const samples = sessionSamplesOf(session, dir);
+    const { samples, stat, complete } = sessionSamplesRead(session, dir);
+    const mark = (): void => {
+      if (complete && stat !== null) this.deps.offsets.setSignature(runId, "trace", traceMark(samples.length, stat));
+    };
     const from = this.statesAdded.get(runId) ?? kept?.n ?? 0;
-    // Fewer than were added: another trace than the one read (a replaced run). Add it whole.
+    // Fewer than were added: another trace than the one read (a replaced run), or a short read. Add it whole.
     const start = samples.length < from ? 0 : from;
     if (samples.length === start) {
       this.statesAdded.set(runId, samples.length);
-      if (stat !== null) this.deps.offsets.setSignature(runId, "trace", traceMark(samples.length, stat));
+      mark();
       return 0;
     }
     const ingestedAt = this.deps.now();
@@ -400,7 +411,7 @@ export class Ingester {
     }
     await this.deps.batcher.flushAll();
     this.statesAdded.set(runId, samples.length);
-    if (stat !== null) this.deps.offsets.setSignature(runId, "trace", traceMark(samples.length, stat));
+    mark();
     return samples.length - start;
   }
 

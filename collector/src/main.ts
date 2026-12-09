@@ -22,7 +22,7 @@ import { readConfig } from "./config";
 import { Collector, openOffsets } from "./collector";
 import { applySchema } from "./schema";
 import { clickhouseSink, type Sink } from "./sink";
-import { derivedStoreOf, LEASE_BEAT_MS, openStoreForWrite, sqliteSink, WriterLease } from "./sqlite-store";
+import { derivedStoreOf, LEASE_BEAT_MS, markFilled, openStoreForWrite, sqliteSink, WriterLease } from "./sqlite-store";
 
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
@@ -67,6 +67,8 @@ async function main(): Promise<number> {
 
   let lease: WriterLease | null = null;
   let sink: Sink;
+  /** The sqlite store's "first pass done", told after every whole pass; nothing on ClickHouse. */
+  let filledAfterPass: (() => void) | undefined;
   if (sqlitePath !== null) {
     let db;
     try {
@@ -98,6 +100,9 @@ async function main(): Promise<number> {
     }
     lease = held;
     sink = sqliteSink(db, lease);
+    // Readers wait for this before they serve the file (`StoreNotReady`); a filled file stays filled.
+    const store = db;
+    filledAfterPass = () => markFilled(store, Date.now());
     console.log(`collector: writing the sqlite store at ${sqlitePath} as ${lease.holder}`);
   } else {
     /*
@@ -135,7 +140,7 @@ async function main(): Promise<number> {
   }
 
   const offsets = openOffsets(cfg);
-  const collector = new Collector({ cfg, sink, offsets, log: (m) => console.log(m) });
+  const collector = new Collector({ cfg, sink, offsets, log: (m) => console.log(m), ...(filledAfterPass !== undefined ? { onPass: () => filledAfterPass!() } : {}) });
   if (replay) {
     console.log(`collector: replay — forgetting every offset under ${cfg.runsDir}`);
     collector.replayFromZero();
@@ -155,6 +160,7 @@ async function main(): Promise<number> {
   try {
     if (once) {
       const stats = await collector.pass();
+      filledAfterPass?.();
       console.log(
         `collector: pass over ${stats.seen} runs — ${stats.trajectoryLines} trajectory lines, ` +
           `${stats.episodicLines} episodic lines, ${stats.states} states, ${stats.moves} moves, ` +
