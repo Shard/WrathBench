@@ -602,7 +602,7 @@ describe.skipIf(helm === null)("the chart's log-retention CronJob", () => {
     expect(c!.command.join(" ")).not.toContain("jsonl");
     expect(c!.env.find((e) => e.name === "WRATHBENCH_LOG_RETENTION_DAYS")?.value).toBe("3");
     expect(c!.env.find((e) => e.name === "WRATHBENCH_MODULE_SECRET")).not.toHaveProperty("value");
-    expect(c!.env.find((e) => e.name === "WRATHBENCH_AUDIT_MAX_GB")?.value).toBe("30");
+    expect(c!.env.find((e) => e.name === "WRATHBENCH_AUDIT_MAX_GB")?.value).toBe("50");
     expect(c!.env.find((e) => e.name === "WRATHBENCH_RUNS_DIR")).toBeUndefined();
   }, 30_000);
 
