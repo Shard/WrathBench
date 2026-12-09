@@ -582,7 +582,13 @@ copy-and-delete projection is not statically bounded. The rules, mapped to
   `viewer/api.ts`), from every body that carries a run's text: the
   run's own detail, entries, track and scratchpad, its trace windows and the
   trace index's tail, each position's episodic status and trace tail on the
-  live map (`live.json`), and a character's attempts. The
+  live map (`live.json`), and a character's attempts. A run's tokens are
+  meta.json's and, on a fan-out run, every character's in its `roster.json`
+  (`strikableSessionTokens`), which is read for this alone and never served,
+  copied or logged: so every one of them is struck from the run's own bodies
+  and from each of its characters', whichever character's text carries it.
+  The publisher's scan also matches every one of them by value
+  (`runTokenSecrets`), so a body the strike missed is held back. The
   aggregates carry no model-written text. A token too short to be a secret
   (a run from before token hardening used its run id) is left alone.
 - **Paths**: a container-internal prefix is made repo-relative — every
@@ -761,21 +767,28 @@ track lists the characters (`fanout`: each one's session id
 the run's version (`fanoutTrackKey`, `v1/run/<id>/<ver>/characters/<Name>/track.json`),
 and its closed windows under its own id (`v1/run/<id>~<Name>/trace/<t0>.json`).
 A public handle answers a character's `/track`, `/trace` and `/trace/<t0>` for
-such a run only, through the projections a run's own replay crosses, the
-token strike included; for every other fan-out run it answers none. Nothing
+such a run only, through the projections a run's own replay crosses, with
+every one of the run's tokens struck, its characters' included (above); for
+every other fan-out run it answers none. Nothing
 else of a character's is published: not its record, its events or calls, its
 session, its `fight` (withheld from every track, `PUBLISH_FIGHT`), and the
 run's detail carries neither the `fanout` list nor `fanoutLead`, so the run
 page names no character: its level is the lead's and its race and class the
-launch's first character's. The accounts and session tokens in `meta.json`
-and `roster.json` reach nothing; a character's own token never reaches its
-record, whose writer strikes it (`wrath-mcp/docs/SESSION-FORMAT.md`).
+launch's first character's. The accounts in `meta.json` and `roster.json`
+reach nothing, and neither do the tokens: a character's record has its own
+token struck by its writer (`wrath-mcp/docs/SESSION-FORMAT.md`), and every
+token of the run is struck at the boundary and matched by the scan, whoever's
+text carries it.
 
 A character's windows are many (a ten-character six-hour raid is some 65 MB
 of them), so a pass renders at most `FANOUT_SEGMENT_BYTES` of a run's, oldest
-first across its characters, and each character's published track lists
-only the windows the bucket holds or that pass writes. Such a run fills in
-over a few passes and is not skipped as cold until it is whole. The publisher
+first across its characters, and at most `FANOUT_PASS_BYTES` across all such
+runs, shared out before the pass renders to the runs not yet whole, newest
+ended first. Each character's published track lists only the windows the
+bucket holds or that pass writes; a window or a character's track that is
+missing or does not read is left out of that pass and tried again, and never
+costs the run its page. Such a run fills in over a few passes and is not
+skipped as cold until it is whole. The publisher
 keeps a character's windows as its run's: a secret-scan hit in one holds the
 whole run back, and a withdrawn run takes its characters' windows with it
 (`classifyPath`, `planWithdraw`).

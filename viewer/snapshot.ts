@@ -241,6 +241,8 @@ export interface RendererOptions {
   api?: ((req: Request) => Promise<Response>) | ApiHandle;
   /** A published fan-out run's window bytes a pass renders (`FANOUT_SEGMENT_BYTES` by default); a test's knob. */
   fanoutSegmentBytes?: number;
+  /** All published fan-out runs' window bytes a pass renders (`FANOUT_PASS_BYTES` by default); a test's knob. */
+  fanoutPassBytes?: number;
   /**
    * The longest a cold run goes without being rendered in full
    * (`FULL_RENDER_MS` by default). The bound on how stale an input the cold
@@ -293,12 +295,20 @@ const RUN_CONCURRENCY = 8;
 /**
  * How many bytes of a published fan-out run's characters' trace windows one
  * pass renders, per run (`renderFanout`). A raid's windows run to about 100 KB
- * each, a ten-character six-hour raid to some 65 MB, and a batch is up to
- * `RUN_CONCURRENCY` runs held until the sink takes them: at this bound a batch
- * of eight raids publishing for the first time holds under 200 MB of windows,
- * and such a raid is whole on the site within three passes.
+ * each, so a ten-character six-hour raid is some 65 MB of them, whole on the
+ * site within three passes.
  */
 export const FANOUT_SEGMENT_BYTES = 24 * 1024 * 1024;
+
+/**
+ * How many bytes of trace windows one pass renders across every published
+ * fan-out run (`fanoutShare`): four runs' worth, some 900 windows to encode and
+ * PUT beside the pass's other work, and the most a batch can hold of them
+ * whatever runs it carries. A backlog (every board run after a restart, or
+ * the first release that publishes them) fills in newest first over passes
+ * rather than in one pass long enough to let the live data go stale.
+ */
+export const FANOUT_PASS_BYTES = 4 * FANOUT_SEGMENT_BYTES;
 
 /**
  * Where a streaming pass hands off each batch of per-run artifacts.
@@ -507,6 +517,13 @@ export function createRenderer(
    * And an entry stands for at most `fullRenderMs`, so every run is rendered
    * in full that often whatever its fingerprint says.
    */
+  /**
+   * Whether each published fan-out run's last render published every window
+   * its characters have (`renderFanout`'s `complete`), whatever its cold
+   * fingerprint: what orders the pass's share (`fanoutShare`). Per process,
+   * a boolean per run.
+   */
+  const fanoutWhole = new Map<string, boolean>();
   const coldRuns = new Map<
     string,
     {
@@ -719,26 +736,33 @@ export function createRenderer(
      * answers a character of a run it publishes and of no other, and its
      * closed windows the bucket does not hold yet, as the run's own are.
      *
-     * Bounded by `FANOUT_SEGMENT_BYTES` a pass: ten characters' six hours are
-     * hundreds of windows of a raid's fights, far more than one batch should
-     * hold. The windows are taken oldest first across the characters, so the
-     * replay fills in from the start for all of them together, and each
+     * Bounded twice a pass, in bytes as written: `FANOUT_SEGMENT_BYTES` a run
+     * and `FANOUT_PASS_BYTES` across them (`budget`, the run's share of the
+     * pass, settled before the runs are rendered). Ten characters' six hours
+     * are hundreds of windows of a raid's fights, far more than one batch
+     * should hold. The windows are taken oldest first across the characters,
+     * so the replay fills in from the start for all of them together, and each
      * character's published track lists only the windows the bucket holds or
      * this pass writes, as a track must; `complete` says whether that is every
      * one, and a run that is not is rendered again next pass. The characters
-     * are read one at a time. One that answers no track is left out of the
-     * run's list; a window that goes missing is the run going away mid-pass
-     * (`"gone"`), and the run is dropped like any other half going missing.
+     * are read one at a time. One whose track does not read is left out of the
+     * run's list this pass, and a window that is missing or does not read is
+     * not listed this pass: either leaves the run incomplete, to be tried
+     * again, and neither costs the run its page.
      */
     const renderFanout = async (
-      runId: string,
       list: readonly { id: string; character: string }[],
       published: PublishedTrace | undefined,
-    ): Promise<{ characters: { id: string; character: string; track: TrackResponse }[]; segments: SnapshotArtifact[]; complete: boolean } | "gone"> => {
+      budget: number,
+    ): Promise<{ characters: { id: string; character: string; track: TrackResponse }[]; segments: SnapshotArtifact[]; complete: boolean }> => {
       const characters: { id: string; character: string; track: TrackResponse; listed: number[] }[] = [];
+      let complete = true;
       for (const c of list) {
-        const t = await getIfPresent<TrackResponse>(`/api/run/${encodeURIComponent(c.id)}/track`);
-        if (t === null) continue;
+        const t = await getIfPresent<TrackResponse>(`/api/run/${encodeURIComponent(c.id)}/track`).catch(() => null);
+        if (t === null) {
+          complete = false;
+          continue;
+        }
         const track = projectTrack(t);
         characters.push({ id: c.id, character: c.character, track, listed: track.trace === undefined ? [] : unpackSegs(track.trace.segs, track.trace.segMs) });
       }
@@ -750,15 +774,14 @@ export function createRenderer(
       const written = new Set<string>();
       let bytes = 0;
       for (const { c, t0 } of todo) {
-        if (bytes >= (opts.fanoutSegmentBytes ?? FANOUT_SEGMENT_BYTES)) break;
-        const seg = await getIfPresent<TraceSegment>(`/api/run/${encodeURIComponent(c.id)}/trace/${t0}`);
-        if (seg === null) return "gone";
+        if (bytes >= budget) break;
+        const seg = await getIfPresent<TraceSegment>(`/api/run/${encodeURIComponent(c.id)}/trace/${t0}`).catch(() => null);
+        if (seg === null) continue;
         const body = envelope(projectTraceSegment(seg));
-        bytes += body.length;
+        bytes += Buffer.byteLength(body, "utf8");
         segments.push({ path: traceSegmentKey(c.id, t0), body, contentType: "application/json", cacheControl: IMMUTABLE_CACHE });
         written.add(`${c.id} ${t0}`);
       }
-      let complete = true;
       const out = characters.map((c) => {
         const kept = c.listed.filter((t0) => has(c.id, t0) || written.has(`${c.id} ${t0}`));
         if (kept.length < c.listed.length) complete = false;
@@ -828,6 +851,38 @@ export function createRenderer(
     // Only a pass that can see the bucket may skip: it must know the objects are still there.
     const holds = published?.object?.bind(published);
     const wall = clock();
+    /*
+     * Each published fan-out run's share of this pass's character windows
+     * (`renderFanout`), each up to `FANOUT_SEGMENT_BYTES` until
+     * `FANOUT_PASS_BYTES` is shared out: first the runs whose last render left
+     * windows out (or that this process has not rendered yet), then the ones
+     * it published whole, which a live run's newly closed windows can need;
+     * within each, the newest ended first and a live one first of all.
+     * Settled before the runs are rendered, so the pool's order cannot decide
+     * it. A share a run does not spend is not handed on this pass, so a run
+     * published whole costs an older one its share only when there is share
+     * left over for it anyway. After a restart every such run is unrendered
+     * once, which can cost the older ones a pass.
+     */
+    const fanoutShare = new Map<string, number>();
+    {
+      const perRun = opts.fanoutSegmentBytes ?? FANOUT_SEGMENT_BYTES;
+      let left = opts.fanoutPassBytes ?? FANOUT_PASS_BYTES;
+      // Off the results rows, which keep a run's end and liveness where the public listing row does not.
+      const ends = new Map(results.runs.map((r) => [r.runId, r.live ? Number.MAX_SAFE_INTEGER : (r.endedAt ?? r.startedAt ?? 0)]));
+      const endOf = (id: string): number => ends.get(id) ?? 0;
+      const tier = (id: string): number => (fanoutWhole.get(id) === true ? 1 : 0);
+      const candidates = rows
+        .map((r) => r.runId)
+        .filter((id) => statSync(join(opts.runsDir, id, "sessions"), { throwIfNoEntry: false })?.isDirectory() === true)
+        .sort((a, b) => tier(a) - tier(b) || endOf(b) - endOf(a) || (a < b ? -1 : a > b ? 1 : 0));
+      for (const id of candidates) {
+        if (left <= 0) break;
+        const share = Math.min(perRun, left);
+        fanoutShare.set(id, share);
+        left -= share;
+      }
+    }
     for (let start = 0; start < rows.length; start += groupSize) {
       const group = rows.slice(start, start + groupSize);
       const perRun: (SnapshotArtifact[] | undefined)[] = new Array(group.length);
@@ -899,8 +954,8 @@ export function createRenderer(
           }
           if (segmentMissing) continue;
           // A published fan-out run's characters, their tracks and their windows (`renderFanout`).
-          const fan = track.fanout === undefined || track.fanout.length === 0 ? null : await renderFanout(row.runId, track.fanout, published);
-          if (fan === "gone") continue;
+          const fan = track.fanout === undefined || track.fanout.length === 0 ? null : await renderFanout(track.fanout, published, fanoutShare.get(row.runId) ?? 0);
+          if (fan !== null) fanoutWhole.set(row.runId, fan.complete);
           const runTrack: TrackResponse = fan === null ? track : { ...track, fanout: fan.characters.map((c) => ({ id: c.id, character: c.character })) };
           if (track.trace !== undefined) traceListed.set(row.runId, new Set(unpackSegs(track.trace.segs, track.trace.segMs)));
           // The version covers everything the row points at, so a window that

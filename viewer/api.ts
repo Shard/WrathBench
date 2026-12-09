@@ -45,7 +45,7 @@ import {
   projectHighlight,
   projectRuns,
 } from "./public-projection";
-import { strikableSessionToken, strikeSessionTokens } from "../runner/src/session-token";
+import { strikableSessionTokens, strikeSessionTokens } from "../runner/src/session-token";
 import { closedWindowsMemo, createInspectorApi } from "@wrathbench/inspector";
 import { fanoutSessions, isFanoutRun, isWithheldFanoutRun, isWithheldSeededRun, runSession, runsSource } from "./runs-source";
 import { attachSessionStore, isBareSessionId } from "../runner/src/session-store";
@@ -394,14 +394,17 @@ export function createApi(opts: ApiOptions): ApiHandle {
    * action replies: a model that logged one carried it into its own text, and
    * those trajectories keep it. Every public body that carries a run's
    * model-written text names its runs to `pub` (or, for the scratchpad, here),
-   * and each run's token is read fresh from its meta.json and struck by value.
+   * and each run's tokens are read fresh and struck by value: its meta.json's
+   * and, on a fan-out run, every character's from its `roster.json`
+   * (`strikableSessionTokens`), which is read for this and nothing else. A
+   * fan-out character's bodies name its run, so its token and every other
+   * character's are struck from them.
    */
   const publicText = (text: string, runIds: readonly string[]): string => {
     const tokens: string[] = [];
     for (const id of runIds) {
       const d = runDir(runsDir, id);
-      const t = d === null ? null : strikableSessionToken(d, id);
-      if (t !== null) tokens.push(t);
+      if (d !== null) tokens.push(...strikableSessionTokens(d, id));
     }
     return strikeSessionTokens(text, tokens);
   };

@@ -31,9 +31,15 @@ import { newSessionToken, type FanoutConfig } from "./config";
 import { PROGRAM_RESUME_KEPT } from "./prompt";
 import { openSessionRecord, type RecordSignals } from "./session-record";
 import type { SandboxHost } from "./sandbox/host";
+import { ROSTER_FILE } from "./session-token";
 
-/** The file in a fan-out run's directory that keeps each character's account and token. Never served, copied or published. */
-export const ROSTER_FILE = "roster.json";
+/**
+ * The file in a fan-out run's directory that keeps each character's account
+ * and token. Never served, copied or published; read beside the runner only to
+ * strike its tokens from public bodies and match them by value
+ * (`rosterSessionTokens`, `runner/src/session-token.ts`, where it is named).
+ */
+export { ROSTER_FILE };
 
 /** The entries a run directory's roster file holds; none when it has no file or one that does not read. */
 export function readRoster(runDir: string): RosterEntry[] {

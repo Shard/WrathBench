@@ -810,7 +810,9 @@ A scored level episode starts a freshly created level-1 character of the race an
   named as the server spells the character, beside one model-side
   trajectory, and the launch's `meta.json` says so (`config.fanout`). Its
   `roster.json` holds the characters' session tokens; only the runner reads
-  it back, on a resume. Each character is read as a v1 run is, under its
+  it back, on a resume, and the viewer's public boundary and the publisher's
+  scan read its tokens only to strike them and match them by value, never to
+  serve or log them (`strikableSessionTokens`). Each character is read as a v1 run is, under its
   session id `<id>~<Character>` (`~` never occurs in a run id): the viewer
   serves it as a session of its own and its replay feed under that id
   (`viewer/README.md`, "A fan-out run's characters"), and the

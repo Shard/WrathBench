@@ -117,7 +117,7 @@ describe("the one fan-out exception, on a public handle", () => {
 
 describe("a publisher pass over the fixture", () => {
   test("publishes the solo runs and the board, withdraws the probe fan-out runs, and site verify finds nothing", async () => {
-    const res = await renderSnapshot({ runsDir });
+    const res = await renderSnapshot({ runsDir, fanoutPassBytes: Number.POSITIVE_INFINITY }); // every run in one pass: the share is tested below
     const objects = new Map(res.artifacts.map((a) => [a.path, a.body]));
     // A clip's video and poster are streamed beside the bodies; site verify only looks them up.
     const media = new Set((res.media ?? []).map((m) => m.path));
@@ -198,6 +198,87 @@ describe("a fan-out character on a public handle", () => {
     // The window crosses the same projection a run's own does: the target withheld, the rest as recorded.
     expect(body).toEqual(projectTraceSegment(raw));
   }, 60_000);
+});
+
+describe("a published fan-out run's windows, robust and shared out", () => {
+  const traceOf = (res: Awaited<ReturnType<typeof renderSnapshot>>, runId: string) =>
+    res.artifacts.filter((a) => {
+      const c = classifyPath(a.path);
+      return c.kind === "trace" && c.runId === runId && c.seg !== runId;
+    });
+
+  test("a character's window that is missing or does not read leaves the run incomplete, never without its page, and is published once it reads", async () => {
+    const pub = handle(true);
+    const run = (await (await get(true, `/api/run/${ONYXIA_KILLED_RUN}/track`)).json()) as TrackResponse;
+    const [a, b] = [run.fanout![0]!, run.fanout![1]!];
+    const windowsOf = async (id: string): Promise<number[]> => {
+      const t = (await (await get(true, `/api/run/${id}/track`)).json()) as TrackResponse;
+      return unpackSegs(t.trace!.segs, t.trace!.segMs);
+    };
+    const [broken, gone] = [(await windowsOf(a.id))[0]!, (await windowsOf(b.id))[0]!];
+    let failing = true;
+    const api = async (req: Request): Promise<Response> => {
+      const path = new URL(req.url).pathname;
+      if (failing && path === `/api/run/${a.id}/trace/${broken}`) return new Response("torn", { status: 500 });
+      if (failing && path === `/api/run/${b.id}/trace/${gone}`) return new Response("{}", { status: 404 });
+      return await pub(req);
+    };
+    const segs = new Set<string>();
+    const published = { traceSegment: (id: string, t0: number) => segs.has(`${id} ${t0}`) };
+    const render = createRenderer({ runsDir, api, fanoutPassBytes: Number.POSITIVE_INFINITY });
+    const first = await render(Date.now(), undefined, published);
+    const runs = JSON.parse(first.artifacts.find((x) => x.path === first.snap["runs.json"])!.body) as PublicRunsResponse;
+    const row = runs.runs.find((r) => r.runId === ONYXIA_KILLED_RUN)!;
+    expect(row.snapshot?.track).toBeDefined();
+    const trackOf = (res: typeof first, character: string): TrackResponse =>
+      JSON.parse(res.artifacts.find((x) => x.path === fanoutTrackKey(row.snapshot!.track, character))!.body) as TrackResponse;
+    const listed = (t: TrackResponse): number[] => (t.trace === undefined ? [] : unpackSegs(t.trace.segs, t.trace.segMs));
+    expect(listed(trackOf(first, a.character))).not.toContain(broken);
+    expect(listed(trackOf(first, b.character))).not.toContain(gone);
+    expect(listed(trackOf(first, a.character)).length).toBeGreaterThan(0);
+    for (const x of traceOf(first, ONYXIA_KILLED_RUN)) {
+      const c = classifyPath(x.path);
+      if (c.kind === "trace") segs.add(`${c.seg} ${c.t0}`);
+    }
+    failing = false;
+    const second = await render(Date.now(), undefined, published);
+    const paths = traceOf(second, ONYXIA_KILLED_RUN).map((x) => x.path);
+    expect(paths.sort()).toEqual([traceSegmentKey(a.id, broken), traceSegmentKey(b.id, gone)].sort());
+    const row2 = (JSON.parse(second.artifacts.find((x) => x.path === second.snap["runs.json"])!.body) as PublicRunsResponse).runs.find((r) => r.runId === ONYXIA_KILLED_RUN)!;
+    const own = JSON.parse(second.artifacts.find((x) => x.path === fanoutTrackKey(row2.snapshot!.track, a.character))!.body) as TrackResponse;
+    expect(listed(own)).toContain(broken);
+  }, 120_000);
+
+  test("the pass's share goes to the newest ended run first", async () => {
+    const rows = ((await (await get(false, "/api/runs")).json()) as { runs: { runId: string; endedAt: number | null }[] }).runs.filter((r) => PUBLISHED.includes(r.runId));
+    const newest = [...rows].sort((x, y) => (y.endedAt ?? 0) - (x.endedAt ?? 0))[0]!.runId;
+    const res = await createRenderer({ runsDir, fanoutSegmentBytes: 1, fanoutPassBytes: 1 })(Date.now());
+    const withWindows = PUBLISHED.filter((id) => traceOf(res, id).length > 0);
+    expect(withWindows).toEqual([newest]);
+    expect(traceOf(res, newest).length).toBe(1);
+  }, 120_000);
+
+  test("a run published whole gives up its place, so every run fills in, newest ended first, however recently the others ended", async () => {
+    const rows = ((await (await get(false, "/api/runs")).json()) as { runs: { runId: string; endedAt: number | null }[] }).runs.filter((r) => PUBLISHED.includes(r.runId));
+    const order = [...rows].sort((x, y) => (y.endedAt ?? 0) - (x.endedAt ?? 0) || (x.runId < y.runId ? -1 : 1)).map((r) => r.runId);
+    const segs = new Set<string>();
+    const published = { traceSegment: (id: string, t0: number) => segs.has(`${id} ${t0}`) };
+    // One whole run a pass. The fixture's files are fresh, so no run is ever cold-skipped here.
+    const render = createRenderer({ runsDir, fanoutSegmentBytes: 1e9, fanoutPassBytes: 1e9 });
+    const filled: string[] = [];
+    for (let pass = 0; pass <= order.length; pass++) {
+      const res = await render(Date.now(), undefined, published);
+      const got = PUBLISHED.filter((id) => traceOf(res, id).length > 0);
+      for (const a of res.artifacts) {
+        const c = classifyPath(a.path);
+        if (c.kind === "trace") segs.add(`${c.seg} ${c.t0}`);
+      }
+      filled.push(...got);
+      if (pass === order.length) expect(got).toEqual([]);
+      else expect(got.length).toBe(1);
+    }
+    expect(filled).toEqual(order);
+  }, 300_000);
 });
 
 describe("a published fan-out run's windows, a bounded share a pass", () => {

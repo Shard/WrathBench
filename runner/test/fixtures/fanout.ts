@@ -20,6 +20,8 @@ interface FanoutCharacter {
   name: string;
   guid: string;
   readings: TraceReading[];
+  /** Lines the character said, each a trace `state` row's `chat` event: `[ts, kind, text]`. */
+  chat?: [number, "say" | "party" | "raid" | "yell" | "whisper" | "emote", string][];
 }
 
 export const FANOUT_CHARACTERS: FanoutCharacter[] = [
@@ -32,8 +34,14 @@ export const FANOUT_CHARACTERS: FanoutCharacter[] = [
  * character's session, as a finished run's are; `episode` stamps its launch
  * config with an episode id, which it has none of by default, and `driver`
  * replaces the frozen run's `stub`, which a public handle withholds anyway.
+ * `tokens` gives each character its own roster token, by name, in the shape
+ * the runner writes (`writeRoster`); without it the roster is the older shape
+ * with one token for all.
  */
-export async function writeFanoutRun(runsDir: string, o: { runId?: string; characters?: FanoutCharacter[]; closed?: boolean; episode?: string; driver?: string } = {}): Promise<string> {
+export async function writeFanoutRun(
+  runsDir: string,
+  o: { runId?: string; characters?: FanoutCharacter[]; closed?: boolean; episode?: string; driver?: string; tokens?: Record<string, string> } = {},
+): Promise<string> {
   const runId = o.runId ?? FANOUT_RUN;
   const characters = o.characters ?? FANOUT_CHARACTERS;
   const dir = join(runsDir, runId);
@@ -51,7 +59,11 @@ export async function writeFanoutRun(runsDir: string, o: { runId?: string; chara
   };
   writeFileSync(join(dir, "meta.json"), JSON.stringify(meta, null, 2));
   writeFileSync(join(dir, "trajectory.jsonl"), readFileSync(join(V1P1_SRC, "trajectory.jsonl"), "utf8").replaceAll(V1P1_RUN, runId));
-  writeFileSync(join(dir, "roster.json"), JSON.stringify({ characters: characters.map((c) => ({ character: c.name, token: FANOUT_ROSTER_TOKEN })) }), { mode: 0o600 });
+  const roster =
+    o.tokens === undefined
+      ? { characters: characters.map((c) => ({ character: c.name, token: FANOUT_ROSTER_TOKEN })) }
+      : characters.map((c, i) => ({ character: c.name, account: `FAN${String.fromCharCode(65 + i)}`, token: o.tokens![c.name] ?? FANOUT_ROSTER_TOKEN, in: false }));
+  writeFileSync(join(dir, "roster.json"), JSON.stringify(roster), { mode: 0o600 });
   for (const [i, c] of characters.entries()) {
     const clock = { now: c.readings[0]?.ts ?? Date.now() };
     const character: SessionCharacter = { guid: c.guid, name: c.name, race: 1, class: 1 };
@@ -61,6 +73,10 @@ export async function writeFanoutRun(runsDir: string, o: { runId?: string; chara
       clock.now = r.ts;
       const t = traceOfReading(r);
       writer.ingest(recordDrain({ trace: t.trace, dict: t.dict, character }));
+    }
+    for (const [ts, kind, text] of c.chat ?? []) {
+      clock.now = ts;
+      writer.ingest(recordDrain({ trace: [{ ts, kind: "state", data: { chat: [[kind, text]] } }], character }));
     }
     if (o.closed === true) await writer.close();
   }

@@ -119,7 +119,7 @@ export function createTailCache() {
 
   /**
    * See `ApiHandle.release`. The entry index, its scan lock and the run's
-   * settled track core, and nothing else — because the entry index is both the
+   * settled track core (a fan-out run's characters' too), and nothing else — because the entry index is both the
    * heavy memo and the only one a pass is genuinely finished with when it has
    * published a run.
    *
@@ -142,6 +142,8 @@ export function createTailCache() {
   const release = (runId: string): void => {
     tailPins.delete(runId);
     dropTail(runId);
+    // A fan-out run's characters' settled cores, each under its session id (`<run-id>~<Character>`).
+    for (const key of [...trackCores.keys()]) if (key.startsWith(`${runId}~`)) trackCores.delete(key);
   };
 
   const cachedRuns = (): { entries: number } => ({ entries: tails.size });

@@ -22,7 +22,10 @@ import { bestLevelOf, characterSamplesOf, fanoutCharacters, fanoutLead, fanoutRe
 import { localRunStore, withFanoutLeads } from "../../viewer/clickhouse";
 import { positionsFromStore, readPositions } from "../../viewer/positions";
 import { readRun } from "../src/run-list";
-import type { TrackResponse } from "../../viewer/api-types";
+import type { TraceSegment, TrackResponse } from "../../viewer/api-types";
+import { projectTraceSegment } from "../../viewer/public-projection";
+import { runTokenSecrets, SecretScanner } from "../src/secret-scan";
+import { REDACTED } from "@wrathbench/mcp/redact";
 import { FANOUT_ROSTER_TOKEN, FANOUT_RUN, writeFanoutRun } from "./fixtures/fanout";
 import { DEAD_RUN, poisonedRunsDir } from "./fixtures/poisoned-runs";
 import { tempDirs } from "./fixtures/temp-dirs";
@@ -290,6 +293,61 @@ describe("a public pass beside a deadmines-solo run", () => {
     expect((await (await get(pub, "/api/results?episode=all&includeOverrides=1")).text()).includes(FANOUT_RUN)).toBe(true);
     expect(await (await get(pub, "/api/positions")).text()).not.toContain(`${FANOUT_RUN}~`);
     expect(await pub.unpublishedRuns()).not.toContain(FANOUT_RUN);
+  });
+});
+
+describe("a published fan-out run's characters' tokens, wherever their text carries them", () => {
+  // Each character's own session token, in roster.json alone: hex, as the module's are.
+  const TOKENS = { Alfa: "a1".repeat(20), Bravo: "b2".repeat(20) };
+  const [ALFA_TS, BRAVO_TS] = [1762000200000, 1762000300000];
+  const characters = [
+    // (a) a character's own token in its own window, and (b) one character's token in another's.
+    { name: "Alfa", guid: "901", readings: [{ ts: ALFA_TS, level: 5, xp: 900, map: 0, x: -9460, y: 60, z: 57, money: 250 }], chat: [[ALFA_TS + 1000, "say", `mine is ${TOKENS.Alfa}`]] as [number, "say" | "party", string][] },
+    { name: "Bravo", guid: "902", readings: [{ ts: BRAVO_TS, level: 3, xp: 120, map: 0, x: -9450, y: 70, z: 57, money: 40 }], chat: [[BRAVO_TS + 1000, "party", `Alfa's is ${TOKENS.Alfa}, mine ${TOKENS.Bravo}`]] as [number, "say" | "party", string][] },
+  ];
+  const write = async (): Promise<string> => {
+    const runs = poisonedRunsDir();
+    await writeFanoutRun(runs, { episode: "deadmines-solo", driver: "openai", closed: true, characters, tokens: TOKENS });
+    return runs;
+  };
+  const windowOf = (ts: number): number => ts - (ts % 300_000);
+  const leaks = (text: string): string[] => Object.entries(TOKENS).filter(([, t]) => text.includes(t)).map(([n]) => n);
+
+  test("are in the private windows, and struck from every public one and every published body", async () => {
+    const runs = await write();
+    const pub = handleFor(runs, true);
+    const priv = handleFor(runs, false);
+    for (const [name, ts] of [["Alfa", ALFA_TS], ["Bravo", BRAVO_TS]] as const) {
+      const path = `/api/run/${FANOUT_RUN}~${name}/trace/${windowOf(ts)}`;
+      // The fixture's text really is there to strike: the private window has it.
+      expect({ name, private: leaks(await (await get(priv, path)).text()).length > 0 }).toEqual({ name, private: true });
+      const res = await get(pub, path);
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect({ name, leaks: leaks(text) }).toEqual({ name, leaks: [] });
+      expect(text).toContain(REDACTED);
+      // The track and index under the character's id too.
+      for (const rest of ["/track", "/trace"]) expect({ name, rest, leaks: leaks(await (await get(pub, `/api/run/${FANOUT_RUN}~${name}${rest}`)).text()) }).toEqual({ name, rest, leaks: [] });
+    }
+    const after = await createRenderer({ runsDir: runs })(Date.now());
+    const windows = after.artifacts.filter((a) => a.path.startsWith(`v1/run/${FANOUT_RUN}~`) && a.path.includes("/trace/"));
+    expect(windows.length).toBe(2);
+    for (const a of after.artifacts) expect({ path: a.path, leaks: leaks(a.body) }).toEqual({ path: a.path, leaks: [] });
+  });
+
+  test("the publisher's scan knows every roster token by value, and refuses a window the strike missed", async () => {
+    const runs = await write();
+    const known = runTokenSecrets(runs);
+    for (const t of Object.values(TOKENS)) expect(known.some((k) => k.value === t && k.label === "session-token")).toBe(true);
+    const scanner = new SecretScanner(known);
+    const priv = handleFor(runs, false);
+    // A window as the public projection makes it, with the strike bypassed.
+    const raw = (await (await get(priv, `/api/run/${FANOUT_RUN}~Bravo/trace/${windowOf(BRAVO_TS)}`)).json()) as TraceSegment;
+    const unstruck = JSON.stringify(projectTraceSegment(raw));
+    expect(leaks(unstruck).sort()).toEqual(["Alfa", "Bravo"]);
+    expect(scanner.scan(unstruck).some((f) => f.rule === "known:session-token")).toBe(true);
+    const struck = await (await get(handleFor(runs, true), `/api/run/${FANOUT_RUN}~Bravo/trace/${windowOf(BRAVO_TS)}`)).text();
+    expect(scanner.scan(struck).some((f) => f.rule === "known:session-token")).toBe(false);
   });
 });
 
