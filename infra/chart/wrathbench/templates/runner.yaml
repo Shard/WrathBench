@@ -68,6 +68,7 @@ spec:
             # (templates/networkpolicy.yaml).
             {{- include "wrathbench.clickhouseEnv" . | nindent 12 }}
             {{- end }}
+            {{- with include "wrathbench.sqliteStoreEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
             {{- /* The party stager and its smokes, run here by hand: staging on only. */}}
             {{- with include "wrathbench.stagerEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
             {{- if include "wrathbench.on.codex" $ }}
@@ -82,6 +83,7 @@ spec:
             - name: data
               mountPath: /wrathbench/data/runs
               subPath: runs
+            {{- with include "wrathbench.sqliteStoreMount" . | trim }}{{ . | nindent 12 }}{{ end }}
             - name: data
               mountPath: /wrathbench/data/wiki
               subPath: wiki

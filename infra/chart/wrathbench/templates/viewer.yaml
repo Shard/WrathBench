@@ -45,6 +45,9 @@ keeps the readiness probe (Host: the pod IP) and a port-forward working.
 {{- if and (or $store.claimName $store.hostPath) (include "wrathbench.on.clickhouse" $) }}
 {{- fail "viewer.sessionStore: with ClickHouse on the viewer lists runs from the collector's store, and the collector is not given the session store, so its sessions would never list. Turn clickhouse.enabled off (the viewer then builds its listing in memory, store included)." }}
 {{- end }}
+{{- if and (or $store.claimName $store.hostPath) (include "wrathbench.on.sqliteStore" $) }}
+{{- fail "viewer.sessionStore: with sqliteStore on the viewer lists runs from the collector's sqlite file, and the collector is not given the session store, so its sessions would never list. Turn sqliteStore.enabled and clickhouse.enabled off (the viewer then builds its listing in memory, store included)." }}
+{{- end }}
 {{- $psc := .Values.viewer.podSecurityContext }}
 {{- if or (eq (int $psc.runAsUser) 0) (eq (int $psc.fsGroup) 0) }}
 {{- fail "viewer.podSecurityContext: the pod runs as non-root, so runAsUser and fsGroup may not be 0 (a session store recorded by root cannot be read here)" }}
@@ -119,6 +122,7 @@ spec:
             # polling still reads run.sqlite directly.
             {{- include "wrathbench.clickhouseEnv" . | nindent 12 }}
             {{- end }}
+            {{- with include "wrathbench.sqliteStoreEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
             - name: WRATHBENCH_VIEWER_LAN
               value: "1"
             - name: WRATHBENCH_VIEWER_PORT
@@ -230,6 +234,7 @@ spec:
             - name: data
               mountPath: /wrathbench/data/runs
               subPath: runs
+            {{- with include "wrathbench.sqliteStoreMount" . | trim }}{{ . | nindent 12 }}{{ end }}
             - name: data
               mountPath: /wrathbench/data/minimap
               subPath: minimap

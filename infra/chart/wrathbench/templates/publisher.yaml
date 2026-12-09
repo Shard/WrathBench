@@ -71,6 +71,7 @@ spec:
             # the publisher needs the same coordinates the viewer does.
             {{- include "wrathbench.clickhouseEnv" . | nindent 12 }}
             {{- end }}
+            {{- with include "wrathbench.sqliteStoreEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
             # What was uploaded last, so a pass PUTs only what changed. On the
             # PVC so a restart re-uploads nothing.
             - name: WRATHBENCH_PUBLISH_STATE
@@ -98,6 +99,7 @@ spec:
             - name: data
               mountPath: /wrathbench/data/runs
               subPath: runs
+            {{- with include "wrathbench.sqliteStoreMount" . | trim }}{{ . | nindent 12 }}{{ end }}
             # The only path this service writes on purpose.
             - name: data
               mountPath: /wrathbench/data/publish
