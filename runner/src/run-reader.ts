@@ -436,6 +436,21 @@ function streamStat(reader: SessionReader): string {
 }
 
 /**
+ * A session record's trace as `sessionSamplesOf` keys its fold: the segment
+ * count and the newest segment's name and size. Equal shapes fold to the
+ * same samples, so a caller that kept the shape it last folded (the
+ * collector, across a restart) can tell it has nothing to read without
+ * folding. Null when the record cannot be read.
+ */
+export function traceStatOf(sessionDir: string): string | null {
+  try {
+    return streamStat(new SessionReader(sessionDir));
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Every sample a v1 run's trace yields, oldest first, each with the turn in
  * flight. Kept per session and read on from where it was left, so a live run
  * polled every few seconds folds only what is new.

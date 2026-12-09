@@ -228,6 +228,7 @@ export async function startRig(opts: RigOptions): Promise<Rig> {
   mkdirSync(bucketDir, { recursive: true });
   // Nothing here may read the operator's stores, whatever .env says.
   delete process.env["CLICKHOUSE_URL"];
+  delete process.env["WRATHBENCH_STORE_DB"];
   process.env["WRATHBENCH_CONFIG_DB"] = configDbPath;
 
   let fixture: Fixture | null = null;

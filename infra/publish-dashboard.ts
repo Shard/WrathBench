@@ -137,7 +137,7 @@ const store: ObjectStore = {
 };
 
 // One renderer for the process, not one per pass. Its handle reads run rows
-// and per-run totals from the derived store (CLICKHOUSE_URL, or a local one
+// and per-run totals from the derived store (CLICKHOUSE_URL, WRATHBENCH_STORE_DB, or a local one
 // the collector fills in memory), so a pass no longer re-reads a trajectory to
 // count what it publishes. The one memo a streaming pass does not keep is the
 // per-run entry index, which it releases as each batch flushes — see
