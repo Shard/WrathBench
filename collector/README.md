@@ -66,7 +66,7 @@ Each source has its own resume rule, because each changes differently:
 | --- | --- | --- |
 | `trajectory.jsonl` | append-only | byte offset + next line ordinal |
 | `episodic.jsonl` | append-only | byte offset + next line ordinal |
-| `session/trace` (v1) | append-only segments | folded in memory per run; the samples added and the trace's shape kept in the offsets, so a restart skips an unchanged trace and adds only past what was added |
+| `session/trace` (v1) | append-only segments | folded in memory per run; the samples added, the trace's shape and the fold's revision (`TRACE_SAMPLES_DERIVATION`) kept in the offsets, so a restart skips an unchanged trace and adds only past what was added; a new revision re-adds every series once |
 | `session/events` (v1) | append-only segments | stream cursor (segment, offset) + row ordinal |
 | `session/calls` (v1) | append-only segments | stream cursor (segment, offset) + move ordinal |
 | `run.sqlite` `state` (0.5) | append-only | sqlite rowid watermark |

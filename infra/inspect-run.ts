@@ -1092,7 +1092,12 @@ export function sqliteInspectStore(path: string): InspectStore {
   const version = (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
   if (version !== SQLITE_STORE_VERSION) {
     db.close();
-    throw new StoreError(`${SQLITE_LABEL} at ${path} is layout ${version}, and this build reads layout ${SQLITE_STORE_VERSION}: rebuild it (docs/RUNBOOK.md)`);
+    // The collector moves at the viewer's tag and this file at the fleet's: a newer layout is this build's to catch up with.
+    const fix =
+      version > SQLITE_STORE_VERSION
+        ? "the collector is a newer build than this one; until the fleet's release carries this file's, --files reads the files"
+        : "the collector rebuilds it when it starts on an empty file (docs/RUNBOOK.md, \"Choosing the derived store\")";
+    throw new StoreError(`${SQLITE_LABEL} at ${path} is layout ${version}, and this build reads layout ${SQLITE_STORE_VERSION}: ${fix}`);
   }
   // The series id resolved by its own lookup, so each read is a primary-key range.
   const sid = "(SELECT sid FROM series WHERE run_id = ?)";

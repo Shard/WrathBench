@@ -256,6 +256,15 @@ describe("on the collector's sqlite store", async () => {
     const both = await over(["live", "--runs-dir", RUNS], { WRATHBENCH_STORE_DB: path, CLICKHOUSE_URL: "http://ch.invalid:8123" });
     expect(both.code).toBe(2);
     expect(both.err.join("\n")).toContain("both CLICKHOUSE_URL and WRATHBENCH_STORE_DB are set");
+    // A layout from a newer collector than this build: the files, and why.
+    const newer = join(tmp("inspect-sqlite-newer-"), "store.sqlite");
+    openStoreForWrite(newer).close();
+    const n = new Database(newer);
+    n.exec(`PRAGMA user_version = ${COLLECTOR_SQLITE_STORE_VERSION + 1}`);
+    n.close();
+    const r2 = await over(["run", "run-ended", "--runs-dir", RUNS], { WRATHBENCH_STORE_DB: newer });
+    expect(r2.at("source")).toContain(`the files: the sqlite store at ${newer} is layout ${COLLECTOR_SQLITE_STORE_VERSION + 1}`);
+    expect(r2.at("source")).toContain("the collector is a newer build than this one");
   });
 
   test("its copy of the store rule and the layout version are the collector's", () => {

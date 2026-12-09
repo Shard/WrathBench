@@ -296,6 +296,11 @@ const ROUTES = [
   `/api/run/${FANOUT_RUN}`,
   `/api/run/${FANOUT_RUN}~Alfa/track`,
   "/api/character/run-a",
+  "/api/info",
+  "/api/episodes",
+  "/api/campaigns",
+  "/api/dungeons",
+  "/api/highlight",
 ];
 
 describe("every route serves the same bytes off each store, whatever order it reads in", () => {
@@ -310,25 +315,28 @@ describe("every route serves the same bytes off each store, whatever order it re
     globalThis.fetch = realFetch;
   });
 
-  const handleOf = (store: RunStore) =>
-    createApi({ runsDir: RUNS, tilesDir: join(RUNS, "..", "no-tiles"), moduleUrl: "http://127.0.0.1:1", store, configDbPath: join(RUNS, "..", "no-config.sqlite") });
+  const handleOf = (store: RunStore, publicMode = false) =>
+    createApi({ runsDir: RUNS, tilesDir: join(RUNS, "..", "no-tiles"), moduleUrl: "http://127.0.0.1:1", store, publicMode, configDbPath: join(RUNS, "..", "no-config.sqlite") });
   /** A body with the clock it was served at set aside, which is each request's own. */
   const body = async (handle: ReturnType<typeof createApi>, route: string): Promise<string> => {
     const res = await handle(new Request(`http://x${route}`));
-    return `${res.status} ${(await res.text()).replace(/"now":\d+/g, '"now":0')}`;
+    // And the game server's state as `/api/fleet` reads it when nothing has written one: stamped at the request.
+    const text = (await res.text()).replace(/"now":\d+/g, '"now":0').replace(/"server":\{[^}]*\}/g, (s) => s.replace(/"(since|updatedAt)":\d+/g, '"$1":0'));
+    return `${res.status} ${text}`;
   };
 
-  test("the twin, the twin reversed, the sqlite file and ClickHouse", async () => {
+  test.each([false, true])("the twin, the twin reversed, the sqlite file and ClickHouse (public handle: %p)", async (publicMode) => {
     const stores: [string, RunStore][] = [
       ["memory", localRunStore(RUNS)],
       ["memory reversed", reversed(localRunStore(RUNS))],
       ["sqlite", sqliteRunStore(SQL_PATH)],
       ["clickhouse", clickhouseStore({ url: `http://${CH_HOST}:8123`, user: "u", password: "", database: "wrathbench" })],
     ];
-    const handles = stores.map(([name, s]) => [name, handleOf(s)] as const);
+    const handles = stores.map(([name, s]) => [name, handleOf(s, publicMode)] as const);
     for (const route of ROUTES) {
       const want = await body(handles[0]![1], route);
-      expect(want.startsWith("200 "), `${route}: ${want.slice(0, 200)}`).toBe(true);
+      // A public handle withholds what it never publishes (the fan-out probe): the same answer off each store, whatever it is.
+      if (!publicMode) expect(want.startsWith("200 "), `${route}: ${want.slice(0, 200)}`).toBe(true);
       for (const [name, h] of handles.slice(1)) expect(await body(h, route), `${route} off ${name}`).toBe(want);
     }
   });

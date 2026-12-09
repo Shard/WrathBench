@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Trajectory } from "../../runner/src/trajectory";
 import { traceSamplesOf } from "../../runner/src/run-reader";
+import { TRACE_SAMPLES_DERIVATION } from "../../runner/src/trace-samples";
 import { recordDrain, traceOfReading, writeReadings } from "../../runner/test/fixtures/v1-session";
 import { Collector } from "../src/collector";
 import { readConfig } from "../src/config";
@@ -178,6 +179,17 @@ describe("a restart reads a v1 run's trace from where the last process left it",
     await third.collector.pass();
     expect(third.sink.states).toBe(grown);
     third.close();
+
+    // A mark another revision of the fold left: every sample is added again, from the first.
+    const db = new Database(path);
+    const mark = (db.query(`SELECT sig FROM file_signature WHERE run_id = 'run-v1' AND file = 'trace'`).get() as { sig: string }).sig;
+    expect(mark).toStartWith(`d${TRACE_SAMPLES_DERIVATION}:${grown}|`);
+    db.query(`UPDATE file_signature SET sig = ? WHERE run_id = 'run-v1' AND file = 'trace'`).run(mark.replace(/^d\d+:/, `d${TRACE_SAMPLES_DERIVATION + 1}:`));
+    db.close();
+    const fourth = proc();
+    await fourth.collector.pass();
+    expect(fourth.sink.states).toBe(grown);
+    fourth.close();
     await session.writer.close();
   });
 });

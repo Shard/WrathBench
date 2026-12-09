@@ -65,6 +65,18 @@ export interface StateSample {
 /** At most this long between two samples while the character moves or its health changes. */
 export const SAMPLE_HEARTBEAT_MS = 60_000;
 
+/**
+ * The revision of what a trace folds to. The collector keeps, per series, how
+ * many samples it added and the trace's shape when it did, and on a restart
+ * skips a trace whose shape has not moved, so a change to the fold would
+ * otherwise never reach a finished run's stored samples. Raise it with any
+ * change that gives the same trace different samples: the collector then
+ * re-adds every series' samples once, from the first, on its next pass.
+ *
+ * 1: the fold as it stood when the collector began keeping its count.
+ */
+export const TRACE_SAMPLES_DERIVATION = 1;
+
 /** Worn: inventory slots 0-18 (19-22 are the bags themselves). */
 const EQUIPMENT_LAST_SLOT = 18;
 /** The backpack (`bag` 255) holds slots 23-38; the worn bags are 19-22. */

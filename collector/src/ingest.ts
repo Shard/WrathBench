@@ -54,6 +54,7 @@ import { SessionReader, type CallRow, type EventRow, type StreamCursor } from "@
 import { openRunDb } from "../../runner/src/rundb";
 import { FANOUT_SEP, fanoutCharacters, fanoutSessionDir, fanoutSessionId, isFanoutRunDir, isV1RunDir, milestoneOfEvent, readRunRow, SESSIONS_DIR, sessionDirOfRun, sessionSamplesOf, traceStatOf, turnIndexOf } from "../../runner/src/run-reader";
 import { RUN_TOTALS_DERIVATION, RunTotalsScanner } from "../../runner/src/run-totals";
+import { TRACE_SAMPLES_DERIVATION } from "../../runner/src/trace-samples";
 import { type CountCache, readRunFact, type RecordCountScanner } from "../../runner/src/run-fact";
 import { isBareSessionDir } from "../../runner/src/session-store";
 import { strikableSessionToken, strikeSessionToken } from "../../runner/src/session-token";
@@ -144,11 +145,17 @@ function parseEventsCursor(sig: string | null): { cursor: StreamCursor | undefin
   return m === null ? { cursor: undefined, n: 0 } : { cursor: { segment: m[1]!, offset: Number(m[2]) }, n: Number(m[3]) };
 }
 
-/** The trace samples an earlier pass added and the trace's shape when it did, `<count>|<shape>`. */
+/**
+ * The trace samples an earlier pass added and the trace's shape when it did,
+ * `d<fold revision>:<count>|<shape>`. A mark from another revision of the fold
+ * is no mark: its count is of samples the current fold may number otherwise,
+ * so the series is added again from its first sample.
+ */
 function parseTraceMark(sig: string | null): { n: number; stat: string } | null {
-  const m = sig === null ? null : /^(\d+)\|(.+)$/.exec(sig);
-  return m === null ? null : { n: Number(m[1]), stat: m[2]! };
+  const m = sig === null ? null : /^d(\d+):(\d+)\|(.+)$/.exec(sig);
+  return m === null || Number(m[1]) !== TRACE_SAMPLES_DERIVATION ? null : { n: Number(m[2]), stat: m[3]! };
 }
+const traceMark = (n: number, stat: string): string => `d${TRACE_SAMPLES_DERIVATION}:${n}|${stat}`;
 
 /** (size, mtime) of a file, and which file it is (inode, device); null when it is not there. */
 function sigOf(path: string): { sig: string; size: number; mtime: number; ino: number; dev: number } | null {
@@ -359,7 +366,7 @@ export class Ingester {
     const start = samples.length < from ? 0 : from;
     if (samples.length === start) {
       this.statesAdded.set(runId, samples.length);
-      if (stat !== null) this.deps.offsets.setSignature(runId, "trace", `${samples.length}|${stat}`);
+      if (stat !== null) this.deps.offsets.setSignature(runId, "trace", traceMark(samples.length, stat));
       return 0;
     }
     const ingestedAt = this.deps.now();
@@ -393,7 +400,7 @@ export class Ingester {
     }
     await this.deps.batcher.flushAll();
     this.statesAdded.set(runId, samples.length);
-    if (stat !== null) this.deps.offsets.setSignature(runId, "trace", `${samples.length}|${stat}`);
+    if (stat !== null) this.deps.offsets.setSignature(runId, "trace", traceMark(samples.length, stat));
     return samples.length - start;
   }
 
