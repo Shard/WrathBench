@@ -1200,6 +1200,45 @@ describe("trace segments", () => {
     expect(store.objects.has(segKey("runA", T0))).toBe(true);
     expect(state.traceSegs).toEqual({ runA: [[T0, 1]] });
   });
+
+  test("a published fan-out run's character's windows are its run's, filed under the character's id", async () => {
+    expect(classifyPath(segKey("runA~Healer", T0))).toEqual({ kind: "trace", runId: "runA", seg: "runA~Healer", t0: T0 });
+    expect(classifyPath(segKey("runA", T0))).toEqual({ kind: "trace", runId: "runA", seg: "runA", t0: T0 });
+    // Not a character's name: letters only. Never a version of the run either.
+    expect(classifyPath(segKey("runA~Heal3r", T0)).kind).toBe("other");
+    expect(classifyPath(segKey("runA~", T0)).kind).toBe("other");
+    const store = new FakeStore();
+    const state = emptyState();
+    const render = withSegments(snapshot("gen1", [{ id: "runA", ver: "v1" }]), [["runA~Healer", T0], ["runA~Tank", T0], ["runA~Tank", T0 + SEG]]);
+    await publishPass(render, store, state);
+    expect(state.traceSegs).toEqual({ "runA~Healer": [[T0, 1]], "runA~Tank": [[T0, 2]] });
+    expect(state.runVersions).toEqual({ runA: ["v1"] });
+    store.reset();
+    await publishPass(render, store, state);
+    expect(store.puts().filter((p) => p.includes("/trace/"))).toEqual([]);
+  });
+
+  test("a character's window the secret scan refuses holds its whole run back", async () => {
+    const store = new FakeStore();
+    const state = emptyState();
+    const leak = `key=${"ab".repeat(20)}`;
+    const scanner = new SecretScanner();
+    let held: readonly { runId: string }[] = [];
+    const pass: PassRenderer = async (sink) => {
+      const a = snapshot("gen0", [{ id: "runA", ver: "v1" }]).artifacts.filter((x) => classifyPath(x.path).kind === "run");
+      held = (await sink([...a, json(segKey("runA~Healer", T0), { chat: leak })])) ?? [];
+      // The renderer re-points a held-back run's row: never published, so no row names it.
+      const result = snapshot("gen1", [{ id: "runB", ver: "v1" }]);
+      await sink(result.artifacts.filter((x) => classifyPath(x.path).kind === "run"));
+      return { ...result, artifacts: result.artifacts.filter((x) => classifyPath(x.path).kind !== "run") };
+    };
+    const report = await publishPass(pass, store, state, { scan: (body) => scanner.scan(body) });
+    expect(held.map((h) => h.runId)).toEqual(["runA"]);
+    expect(report.heldBack).toEqual(["runA"]);
+    expect(store.objects.has(segKey("runA~Healer", T0))).toBe(false);
+    expect(store.objects.has("v1/run/runA/v1/detail.json")).toBe(false);
+    expect(store.objects.has("v1/run/runB/v1/detail.json")).toBe(true);
+  });
 });
 
 // ------------------------------------------------------------- withdrawn runs
@@ -1262,6 +1301,24 @@ describe("a run that is never published is withdrawn", () => {
     expect(retry.deleted).toEqual([...stuck].sort());
     expect(state.pendingDeletes).toEqual([]);
     for (const k of refKeys) expect(store.objects.has(k)).toBe(false);
+  });
+
+  test("a withdrawn fan-out run takes its characters' windows with it, and no other run's", async () => {
+    const store = new FakeStore();
+    const state = emptyState();
+    const chars = [`${REF}~Healer`, `${REF}~Tank`];
+    const r = snapshot("g1", [{ id: "run-model", ver: "m1" }, { id: REF, ver: "r1" }]);
+    const charKeys = chars.flatMap((id) => WINDOWS.slice(0, 2).map((t0) => traceSegmentPath(id, t0)));
+    // A run whose id only begins like this one's is not its character.
+    const other = traceSegmentPath(`${REF}x~Tank`, WINDOWS[0]!);
+    await publish({ ...r, artifacts: [...r.artifacts, ...charKeys.map((k) => json(k, { k }, IMMUTABLE)), json(other, { other }, IMMUTABLE)] }, store, state);
+    expect(Object.keys(state.traceSegs).sort()).toEqual([`${REF}x~Tank`, ...chars].sort());
+    store.reset();
+    const report = await publish(after("g2"), store, state);
+    expect([...report.deleted].filter((p) => p.includes("~")).sort()).toEqual([...charKeys].sort());
+    for (const k of charKeys) expect(store.objects.has(k)).toBe(false);
+    expect(store.objects.has(other)).toBe(true);
+    expect(Object.keys(state.traceSegs)).toEqual([`${REF}x~Tank`]);
   });
 
   test("prune: false skips the housekeeping, never the withdrawal", async () => {

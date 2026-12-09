@@ -79,8 +79,8 @@ import { EPISODE_IDS, isTaskEpisode } from "../runner/src/episodes";
 import type { ClipsResponse, VideoPartView, HighlightResponse, ApiInfoResponse, EntriesResponse, LiveNearby, NearbyWindow, PositionsResponse, ResultsResponse, ResultRun, RunDetailResponse, RunListRow, RunsResponse, TraceSegment, TrackResponse } from "./api-types";
 import type { CampaignsResponse, DungeonsResponse, EpisodesResponse } from "./api-types-evals";
 import type { ToolsResponse, FleetResponse, ModelsResponse } from "./api-types-runner";
-import { unpackSegs } from "@wrathbench/inspector/codec/trace";
-import { clipMediaKey, traceSegmentKey, ENTRIES_WINDOW, PUBLIC_NEARBY_KEY, PUBLIC_NEARBY_SPAN_MS } from "./public-keys";
+import { packSegs, unpackSegs } from "@wrathbench/inspector/codec/trace";
+import { clipMediaKey, fanoutTrackKey, traceSegmentKey, ENTRIES_WINDOW, PUBLIC_NEARBY_KEY, PUBLIC_NEARBY_SPAN_MS } from "./public-keys";
 import {
   PUBLIC_ATTRIBUTION,
   projectCampaigns,
@@ -239,6 +239,10 @@ export interface RendererOptions {
    * which is what a plain function injected by a test is.
    */
   api?: ((req: Request) => Promise<Response>) | ApiHandle;
+  /** A published fan-out run's window bytes a pass renders (`FANOUT_SEGMENT_BYTES` by default); a test's knob. */
+  fanoutSegmentBytes?: number;
+  /** All published fan-out runs' window bytes a pass renders (`FANOUT_PASS_BYTES` by default); a test's knob. */
+  fanoutPassBytes?: number;
   /**
    * The longest a cold run goes without being rendered in full
    * (`FULL_RENDER_MS` by default). The bound on how stale an input the cold
@@ -287,6 +291,24 @@ export const FULL_RENDER_MS = 6 * 60 * 60_000;
  * its scans per run, not globally.
  */
 const RUN_CONCURRENCY = 8;
+
+/**
+ * How many bytes of a published fan-out run's characters' trace windows one
+ * pass renders, per run (`renderFanout`). A raid's windows run to about 100 KB
+ * each, so a ten-character six-hour raid is some 65 MB of them, whole on the
+ * site within three passes.
+ */
+export const FANOUT_SEGMENT_BYTES = 24 * 1024 * 1024;
+
+/**
+ * How many bytes of trace windows one pass renders across every published
+ * fan-out run (`fanoutShare`): four runs' worth, some 900 windows to encode and
+ * PUT beside the pass's other work, and the most a batch can hold of them
+ * whatever runs it carries. A backlog (every board run after a restart, or
+ * the first release that publishes them) fills in newest first over passes
+ * rather than in one pass long enough to let the live data go stale.
+ */
+export const FANOUT_PASS_BYTES = 4 * FANOUT_SEGMENT_BYTES;
 
 /**
  * Where a streaming pass hands off each batch of per-run artifacts.
@@ -495,12 +517,26 @@ export function createRenderer(
    * And an entry stands for at most `fullRenderMs`, so every run is rendered
    * in full that often whatever its fingerprint says.
    */
+  /**
+   * Whether each published fan-out run's last render published every window
+   * its characters have (`renderFanout`'s `complete`), whatever its cold
+   * fingerprint: what orders the pass's share (`fanoutShare`). Per process,
+   * a boolean per run.
+   */
+  const fanoutWhole = new Map<string, boolean>();
   const coldRuns = new Map<
     string,
     {
       fingerprint: string;
       snapshot: NonNullable<RunListRow["snapshot"]>;
       trace: number[] | null;
+      /**
+       * A published fan-out run's characters: each one's windows its track
+       * lists, and whether those are every closed window it has. A run whose
+       * characters' windows are still being published (`FANOUT_SEGMENT_BYTES`)
+       * is never skipped: the next pass publishes more of them.
+       */
+      fanout: { complete: boolean; trace: [string, number[]][] } | null;
       renderedAt: number;
       /** The clip keys its `clips.json` names, and that body, for the home page's clip. */
       media: string[];
@@ -694,6 +730,69 @@ export function createRenderer(
     const envelope = (payload: object): string =>
       JSON.stringify({ generatedAt: now, attribution: PUBLIC_ATTRIBUTION, ...payload });
 
+    /**
+     * A published fan-out run's characters (operator, 2026-12-09: a board's runs'
+     * characters are published): each one's track off the public handle, which
+     * answers a character of a run it publishes and of no other, and its
+     * closed windows the bucket does not hold yet, as the run's own are.
+     *
+     * Bounded twice a pass, in bytes as written: `FANOUT_SEGMENT_BYTES` a run
+     * and `FANOUT_PASS_BYTES` across them (`budget`, the run's share of the
+     * pass, settled before the runs are rendered). Ten characters' six hours
+     * are hundreds of windows of a raid's fights, far more than one batch
+     * should hold. The windows are taken oldest first across the characters,
+     * so the replay fills in from the start for all of them together, and each
+     * character's published track lists only the windows the bucket holds or
+     * this pass writes, as a track must; `complete` says whether that is every
+     * one, and a run that is not is rendered again next pass. The characters
+     * are read one at a time. One whose track does not read is left out of the
+     * run's list this pass, and a window that is missing or does not read is
+     * not listed this pass: either leaves the run incomplete, to be tried
+     * again, and neither costs the run its page.
+     */
+    const renderFanout = async (
+      list: readonly { id: string; character: string }[],
+      published: PublishedTrace | undefined,
+      budget: number,
+    ): Promise<{ characters: { id: string; character: string; track: TrackResponse }[]; segments: SnapshotArtifact[]; complete: boolean }> => {
+      const characters: { id: string; character: string; track: TrackResponse; listed: number[] }[] = [];
+      let complete = true;
+      for (const c of list) {
+        const t = await getIfPresent<TrackResponse>(`/api/run/${encodeURIComponent(c.id)}/track`).catch(() => null);
+        if (t === null) {
+          complete = false;
+          continue;
+        }
+        const track = projectTrack(t);
+        characters.push({ id: c.id, character: c.character, track, listed: track.trace === undefined ? [] : unpackSegs(track.trace.segs, track.trace.segMs) });
+      }
+      const has = (sid: string, t0: number): boolean => published?.traceSegment(sid, t0) === true;
+      const todo = characters
+        .flatMap((c) => c.listed.filter((t0) => !has(c.id, t0)).map((t0) => ({ c, t0 })))
+        .sort((a, b) => a.t0 - b.t0 || (a.c.id < b.c.id ? -1 : a.c.id > b.c.id ? 1 : 0));
+      const segments: SnapshotArtifact[] = [];
+      const written = new Set<string>();
+      let bytes = 0;
+      for (const { c, t0 } of todo) {
+        if (bytes >= budget) break;
+        const seg = await getIfPresent<TraceSegment>(`/api/run/${encodeURIComponent(c.id)}/trace/${t0}`).catch(() => null);
+        if (seg === null) continue;
+        const body = envelope(projectTraceSegment(seg));
+        bytes += Buffer.byteLength(body, "utf8");
+        segments.push({ path: traceSegmentKey(c.id, t0), body, contentType: "application/json", cacheControl: IMMUTABLE_CACHE });
+        written.add(`${c.id} ${t0}`);
+      }
+      const out = characters.map((c) => {
+        const kept = c.listed.filter((t0) => has(c.id, t0) || written.has(`${c.id} ${t0}`));
+        if (kept.length < c.listed.length) complete = false;
+        if (c.track.trace === undefined || kept.length === c.listed.length) return { id: c.id, character: c.character, track: c.track };
+        const { trace: _whole, ...rest } = c.track;
+        const track: TrackResponse = kept.length === 0 ? rest : { ...rest, trace: { segMs: c.track.trace.segMs, segs: packSegs(kept, c.track.trace.segMs) } };
+        return { id: c.id, character: c.character, track: projectTrack(track) };
+      });
+      return { characters: out, segments, complete };
+    };
+
     /*
      * Per-run artifacts first: `runs.json` rows carry the resulting paths, so
      * the run addressing has to settle before the snap bodies are hashed. `ver`
@@ -752,6 +851,38 @@ export function createRenderer(
     // Only a pass that can see the bucket may skip: it must know the objects are still there.
     const holds = published?.object?.bind(published);
     const wall = clock();
+    /*
+     * Each published fan-out run's share of this pass's character windows
+     * (`renderFanout`), each up to `FANOUT_SEGMENT_BYTES` until
+     * `FANOUT_PASS_BYTES` is shared out: first the runs whose last render left
+     * windows out (or that this process has not rendered yet), then the ones
+     * it published whole, which a live run's newly closed windows can need;
+     * within each, the newest ended first and a live one first of all.
+     * Settled before the runs are rendered, so the pool's order cannot decide
+     * it. A share a run does not spend is not handed on this pass, so a run
+     * published whole costs an older one its share only when there is share
+     * left over for it anyway. After a restart every such run is unrendered
+     * once, which can cost the older ones a pass.
+     */
+    const fanoutShare = new Map<string, number>();
+    {
+      const perRun = opts.fanoutSegmentBytes ?? FANOUT_SEGMENT_BYTES;
+      let left = opts.fanoutPassBytes ?? FANOUT_PASS_BYTES;
+      // Off the results rows, which keep a run's end and liveness where the public listing row does not.
+      const ends = new Map(results.runs.map((r) => [r.runId, r.live ? Number.MAX_SAFE_INTEGER : (r.endedAt ?? r.startedAt ?? 0)]));
+      const endOf = (id: string): number => ends.get(id) ?? 0;
+      const tier = (id: string): number => (fanoutWhole.get(id) === true ? 1 : 0);
+      const candidates = rows
+        .map((r) => r.runId)
+        .filter((id) => statSync(join(opts.runsDir, id, "sessions"), { throwIfNoEntry: false })?.isDirectory() === true)
+        .sort((a, b) => tier(a) - tier(b) || endOf(b) - endOf(a) || (a < b ? -1 : a > b ? 1 : 0));
+      for (const id of candidates) {
+        if (left <= 0) break;
+        const share = Math.min(perRun, left);
+        fanoutShare.set(id, share);
+        left -= share;
+      }
+    }
     for (let start = 0; start < rows.length; start += groupSize) {
       const group = rows.slice(start, start + groupSize);
       const perRun: (SnapshotArtifact[] | undefined)[] = new Array(group.length);
@@ -772,7 +903,9 @@ export function createRenderer(
             wall - cold.renderedAt < fullRenderMs &&
             Object.values(cold.snapshot).every((key) => holds!(key)) &&
             cold.media.every((key) => holds!(key)) &&
-            (cold.trace ?? []).every((t0) => published!.traceSegment(row.runId, t0))
+            (cold.trace ?? []).every((t0) => published!.traceSegment(row.runId, t0)) &&
+            (cold.fanout === null ||
+              (cold.fanout.complete && cold.fanout.trace.every(([sid, t0s]) => t0s.every((t0) => published!.traceSegment(sid, t0)))))
           ) {
             row.snapshot = cold.snapshot;
             reused.push(...Object.values(cold.snapshot), ...cold.media);
@@ -820,6 +953,10 @@ export function createRenderer(
             });
           }
           if (segmentMissing) continue;
+          // A published fan-out run's characters, their tracks and their windows (`renderFanout`).
+          const fan = track.fanout === undefined || track.fanout.length === 0 ? null : await renderFanout(track.fanout, published, fanoutShare.get(row.runId) ?? 0);
+          if (fan !== null) fanoutWhole.set(row.runId, fan.complete);
+          const runTrack: TrackResponse = fan === null ? track : { ...track, fanout: fan.characters.map((c) => ({ id: c.id, character: c.character })) };
           if (track.trace !== undefined) traceListed.set(row.runId, new Set(unpackSegs(track.trace.segs, track.trace.segMs)));
           // The version covers everything the row points at, so a window that
           // grew, a scratchpad rewritten, or a track that gained a field
@@ -830,8 +967,16 @@ export function createRenderer(
           // a year cannot be corrected in place.
           // The clips join the hash only where there are any, so a run without
           // keeps the key it always had.
+          // A fan-out run's characters' tracks join it only where there are any, so every other run keeps its key.
           const ver = hash12(
-            [addressable(detail), addressable(track), addressable(entries), scratchpad ?? "", ...(camera === null ? [] : [addressable(camera.clips)])].join("\n"),
+            [
+              addressable(detail),
+              addressable(runTrack),
+              addressable(entries),
+              scratchpad ?? "",
+              ...(camera === null ? [] : [addressable(camera.clips)]),
+              ...(fan === null ? [] : fan.characters.map((c) => `${c.character}\n${addressable(c.track)}`)),
+            ].join("\n"),
           );
           // Run ids are `isValidRunId`-safe (`[A-Za-z0-9._-]+`), so they are bucket
           // keys as-is; anything else never got a run directory to be listed from.
@@ -851,12 +996,15 @@ export function createRenderer(
           });
           perRun[i] = [
             immutable(paths.detail, envelope(detail)),
-            immutable(paths.track, envelope(track)),
+            immutable(paths.track, envelope(runTrack)),
             immutable(paths.entries!, envelope(entries)),
             ...(paths.scratchpad === undefined ? [] : [immutable(paths.scratchpad, envelope({ text: scratchpad }))]),
             ...(paths.clips === undefined || camera === null ? [] : [immutable(paths.clips, envelope(camera.clips))]),
+            // Beside the run's own track, under its version: found from the run's row (`fanoutTrackKey`).
+            ...(fan === null ? [] : fan.characters.map((c) => immutable(fanoutTrackKey(paths.track, c.character), envelope(c.track)))),
             // In the same batch, so in the same run wave as the track listing them.
             ...segments,
+            ...(fan === null ? [] : fan.segments),
           ];
           row.snapshot = paths;
           perRunMedia[i] = camera?.media ?? [];
@@ -868,6 +1016,13 @@ export function createRenderer(
               fingerprint,
               snapshot: paths,
               trace: track.trace === undefined ? null : unpackSegs(track.trace.segs, track.trace.segMs),
+              fanout:
+                fan === null
+                  ? null
+                  : {
+                      complete: fan.complete,
+                      trace: fan.characters.map((c): [string, number[]] => [c.id, c.track.trace === undefined ? [] : unpackSegs(c.track.trace.segs, c.track.trace.segMs)]),
+                    },
               renderedAt: wall,
               media: (camera?.media ?? []).map((m) => m.path),
               clips: camera?.clips ?? null,

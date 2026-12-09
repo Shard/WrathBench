@@ -8,7 +8,8 @@
  * on; with none, the first by name.
  *
  * Private only: the public build has no inspector mount, and a published
- * fan-out run (`deadmines-solo` only) carries no `fanout` list.
+ * fan-out run's detail carries no `fanout` list (its track does, for the
+ * replay, which reads each character's published track instead).
  */
 
 import { useSearchParams } from "@solidjs/router";

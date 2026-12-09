@@ -54,7 +54,7 @@
  * The rule when a field is arguable: withhold.
  */
 
-import type { AchievementFacts, ActiveSegment, ActionNoteView, CharacterStatus, ItemSample, AgentPosition, ApiInfoResponse, ApiSiteInfo, ThemeToken, AreaFacts, ComparabilityView, CostFigure, CostView, DeathFacts, DeathSite, EntriesResponse, EntrySummary, EpisodeIdView, LevelMark, MilestoneMark, MilestoneTimes, PartyDetailView, PartyStampView, PositionsResponse, ResultRun, ResultsResponse, RunDetailResponse, RunListRow, RunRow, RunsResponse, SpellFacts, StatePoint, CharacterAttempt, CharacterResponse, CharacterTotals, CharacterView, TalentFacts, TaxiFacts, TokenTotals, TpsFacts, TrackPoint, TradeFacts, MoveIntentView, TrackInvEntry, TrackInvGone, TrackInvItem, TrackInventory, TrackInvRow, TrackResponse, TrackTravelMark, PositionTrace, TraceAura, TraceCast, TraceEventWire, TraceIndexResponse, TraceSegment, TraceItemName, TraceQuestReq, TraceSegRuns, TraceState, TrackTrace, LiveNearby, NearbySelfView, NearbyStateView, NearbyWindow, ChapterType, ChapterView, ClipsResponse, HighlightResponse, VideoPartView } from "./api-types";
+import type { AchievementFacts, ActiveSegment, ActionNoteView, CharacterStatus, ItemSample, AgentPosition, ApiInfoResponse, ApiSiteInfo, ThemeToken, AreaFacts, ComparabilityView, CostFigure, CostView, DeathFacts, DeathSite, EntriesResponse, EntrySummary, EpisodeIdView, FanoutSessionView, LevelMark, MilestoneMark, MilestoneTimes, PartyDetailView, PartyStampView, PositionsResponse, ResultRun, ResultsResponse, RunDetailResponse, RunListRow, RunRow, RunsResponse, SpellFacts, StatePoint, CharacterAttempt, CharacterResponse, CharacterTotals, CharacterView, TalentFacts, TaxiFacts, TokenTotals, TpsFacts, TrackPoint, TradeFacts, MoveIntentView, TrackInvEntry, TrackInvGone, TrackInvItem, TrackInventory, TrackInvRow, TrackResponse, TrackTravelMark, PositionTrace, TraceAura, TraceCast, TraceEventWire, TraceIndexResponse, TraceSegment, TraceItemName, TraceQuestReq, TraceSegRuns, TraceState, TrackTrace, LiveNearby, NearbySelfView, NearbyStateView, NearbyWindow, ChapterType, ChapterView, ClipsResponse, HighlightResponse, VideoPartView } from "./api-types";
 import type { ArmSummary, CampaignView, CampaignsResponse, DungeonsResponse, EpisodesResponse, Square } from "./api-types-evals";
 import type { FleetAccountView, FleetEndedView, FleetJobView, FleetPausedView, ResumeHoldCode, FleetRunFacts, FleetPreflightView, FleetResponse, FleetServerView, ModelEpisodeView, ModelRowView, ModelRunView, ModelsResponse, TierView, ToolsResponse } from "./api-types-runner";
 import { EPISODE_IDS, hasBoard, isTaskEpisode } from "../runner/src/episodes";
@@ -96,7 +96,7 @@ import {
   type NearbyStateKey,
   type NearbyUnitTypeName,
 } from "@wrathbench/inspector/codec/nearby";
-import { CLIP_MEDIA_KEY, PUBLIC_NEARBY_SPAN_MS } from "./public-keys";
+import { CLIP_MEDIA_KEY, PUBLIC_NEARBY_SPAN_MS, publicFanoutId } from "./public-keys";
 import { CHAPTER_TYPES, fitTimeline } from "./video-time";
 
 /**
@@ -1644,6 +1644,17 @@ export function projectFight(f: FightTrack): FightTrack {
   };
 }
 
+/** A fan-out run's characters as its published track lists them: id and name, each id the run's own character's. */
+function projectFanout(runId: string, list: readonly FanoutSessionView[]): FanoutSessionView[] {
+  const out: FanoutSessionView[] = [];
+  for (const s of Array.isArray(list) ? list : []) {
+    const named = typeof s?.id === "string" ? publicFanoutId(s.id) : null;
+    if (named === null || named.runId !== runId || named.character !== s.character) continue;
+    out.push({ id: s.id, character: named.character });
+  }
+  return out;
+}
+
 export function projectTrack(t: TrackResponse): TrackResponse {
   return scrubPathsValue<TrackResponse>({
     runId: t.runId,
@@ -1699,6 +1710,16 @@ export function projectTrack(t: TrackResponse): TrackResponse {
     // Which windows have a published segment. Absent stays absent: a run with
     // no trace keeps the bytes, and so the key, it had before the recorder.
     ...(t.trace === undefined ? {} : { trace: projectTrackTrace(t.trace) }),
+    /*
+     * A published fan-out run's characters, whose tracks its replay draws
+     * (operator, 2026-12-09): each one's id and name, and only an id that is
+     * this run's and a character's (`publicFanoutId`). A run the public handle
+     * withholds is never served, so its list never reaches here. Absent stays
+     * absent.
+     */
+    ...(t.fanout === undefined ? {} : { fanout: projectFanout(t.runId, t.fanout) }),
+    // A fan-out character's class, off its own sheet: the number a single run's row carries as `class`.
+    ...(typeof t.class === "number" && Number.isInteger(t.class) ? { class: t.class } : {}),
     // The boss fights, as numbers (`projectFight`). Absent stays absent.
     ...(t.fight === undefined || !PUBLISH_FIGHT ? {} : { fight: projectFight(t.fight) }),
   });

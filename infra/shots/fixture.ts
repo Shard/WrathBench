@@ -1121,6 +1121,11 @@ function writeDungeonRun(
     const usage = o.turnUsd === undefined ? {} : { usage: { prompt_tokens: 9000, completion_tokens: 400, cost: o.turnUsd } };
     traj.append({ t: "response", turn, message: { role: "assistant", content: `Turn ${turn}.` }, ...usage });
   }
+  // A fan-out run's roster, in the runner's shape: each character's own token, which only the strike reads.
+  if (o.fanout) {
+    const roster = characters.map((c, i) => ({ character: c.name, account: `FIXTURE${i + 1}`, token: createHash("sha256").update(`${runId}-${c.name}-roster`).digest("hex"), in: false }));
+    writeFileSync(join(dir, "roster.json"), JSON.stringify(roster), { mode: 0o600 });
+  }
   const writers = characters.map((c, i) => {
     const sdir = o.fanout ? join(dir, SESSIONS_DIR, c.name) : sessionDirOf(dir);
     const id = createHash("sha256").update(`${runId}-${c.name}-fixture-token`).digest("hex").slice(0, 16);

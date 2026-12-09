@@ -148,4 +148,20 @@ describe("where the known values come from", () => {
     expect(runTokenSecrets(runs)).toEqual([{ label: "session-token", value: token }]);
     expect(runTokenSecrets(join(runs, "absent"))).toEqual([]);
   });
+
+  test("runTokenSecrets: a fan-out run's characters' tokens from its roster.json, in either shape, under the same floor", () => {
+    const runs = tempDir("wrathbench-scan-fanout-");
+    const [own, a, b, old] = [hex(32), hex(32), hex(32), hex(32)];
+    mkdirSync(join(runs, "f1"));
+    writeFileSync(join(runs, "f1", "meta.json"), JSON.stringify({ config: { token: own } }));
+    // The runner's shape, a short token below the floor, and the run's own id: only the two real ones count.
+    writeFileSync(join(runs, "f1", "roster.json"), JSON.stringify([{ character: "Alfa", account: "A", token: a, in: true }, { character: "Bravo", account: "B", token: b, in: false }, { character: "Short", account: "C", token: "abc", in: false }, { character: "Self", account: "D", token: "f1", in: false }]));
+    mkdirSync(join(runs, "f2"));
+    writeFileSync(join(runs, "f2", "roster.json"), JSON.stringify({ characters: [{ character: "Old", token: old }] }));
+    mkdirSync(join(runs, "f3"));
+    writeFileSync(join(runs, "f3", "roster.json"), "not json");
+    const values = runTokenSecrets(runs).map((s) => s.value).sort();
+    expect(values).toEqual([own, a, b, old].sort());
+    expect(runTokenSecrets(runs).every((s) => s.label === "session-token")).toBe(true);
+  });
 });

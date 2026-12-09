@@ -122,7 +122,9 @@ export function report(text: string, writtenAt: number | null, logLines: readonl
     `${Object.keys(state.runVersions).length} with a published version (${lenText || "none"}); ${uploaded.length} objects uploaded, ${runPaths} under ${RUN_PREFIX}; ${state.pendingDeletes.length} delete(s) pending`,
   );
   const segRuns = Object.values(state.traceSegs);
-  say("traces", `${segRuns.length} run(s) with trace segments, ${segRuns.reduce((n, r) => n + windows(r), 0)} window(s)`);
+  // A fan-out character's windows count toward its run (`<run-id>~<Character>`).
+  const segRunIds = new Set(Object.keys(state.traceSegs).map((k) => k.split("~")[0]));
+  say("traces", `${segRunIds.size} run(s) with trace segments, ${segRuns.reduce((n, r) => n + windows(r), 0)} window(s)`);
   const scan = scanOf(raw);
   if (scan === null) say("scan", "no scan recorded (a publisher that does not scan, or one that has not passed yet)");
   else {
@@ -156,10 +158,16 @@ export function report(text: string, writtenAt: number | null, logLines: readonl
       say("run", `${runId}: ${versions?.length ?? 0} version(s), current ${current ?? "none"}${versions !== undefined && versions.length > 1 ? ` (older ${versions.slice(0, -1).join(", ")})` : ""}`);
       say("objects", `${objects.length} under ${prefix}, ${underCurrent} of them the current version's`);
       const segs = state.traceSegs[runId];
-      if (segs === undefined) say("trace", "no segments published");
-      else {
+      // A published fan-out run's windows are its characters', each under its own id.
+      const characters = Object.keys(state.traceSegs).filter((k) => k.startsWith(`${runId}~`)).sort();
+      if (segs === undefined && characters.length === 0) say("trace", "no segments published");
+      if (segs !== undefined) {
         const t0s = unpackSegs(segs);
         say("trace", `${t0s.length} window(s), ${iso(t0s[0])} → ${iso(t0s.at(-1)! + SEG_MS)}, in ${segs.length} run(s) of consecutive windows`);
+      }
+      if (characters.length > 0) {
+        const counts = characters.map((k) => `${k.slice(runId.length + 1)} ${unpackSegs(state.traceSegs[k]!).length}`);
+        say("trace", `${characters.length} character(s), window(s) each: ${counts.join(", ")}`);
       }
       const held = scan?.withheld.filter((w) => w.path.startsWith(prefix)) ?? [];
       if (held.length > 0) say("withheld", held.map((w) => `${w.path.slice(prefix.length)}: ${describeFindings(w.findings)}`).join("; "));

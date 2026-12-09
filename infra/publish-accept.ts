@@ -14,7 +14,8 @@
  * 1. **Is the generation complete?** The manifest names a key per aggregate and
  *    `runs.json` names four per run; `live.json` names its live runs' newest
  *    trace segments and each track lists its own, of which the walk takes the
- *    newest. Every one of them must be fetchable. The manifest is written
+ *    newest; a published fan-out run's track names its characters' tracks,
+ *    which the walk reads too. Every one of them must be fetchable. The manifest is written
  *    last precisely so this cannot be half true, so a miss here is a real
  *    defect and is reported as one. The units around each live run are in
  *    `nearby.json`, which `live.json` names (`nearbyKey`) and which is written
@@ -88,7 +89,7 @@ import {
 import { REDACTED_PROSE } from "../viewer/redact-prose";
 import { LOCAL_PATH_ROOTS } from "../viewer/scrub-paths";
 import { unpackSegs } from "@wrathbench/inspector/codec/trace";
-import { PUBLIC_NEARBY_SPAN_MS } from "../viewer/public-keys";
+import { PUBLIC_NEARBY_SPAN_MS, fanoutTrackKey, publicFanoutId } from "../viewer/public-keys";
 import { describeFindings, SecretScanner } from "../runner/src/secret-scan";
 import { isNotAModelRun } from "../runner/src/drivers";
 import { LIVE_PATH, MANIFEST_PATH, NEARBY_PATH, classifyPath, traceSegmentPath } from "./publish-core";
@@ -961,6 +962,13 @@ export async function verifyPublication(source: AcceptSource, opts: VerifyOption
   // runs; the walk is latency-bound, so it overlaps runs the way the renderer
   // overlaps its reads. Findings are sorted afterwards so a report does not
   // depend on which fetch finished first.
+  /** A track's newest listed window, under the id its windows are filed by: walked below. */
+  const newestSegment = (track: Record<string, unknown> | null, id: string): void => {
+    const trace = track?.["trace"] as { segMs?: unknown; segs?: unknown } | undefined;
+    if (trace === undefined || typeof trace.segMs !== "number" || !Array.isArray(trace.segs)) return;
+    const newest = unpackSegs(trace.segs as [number, number][], trace.segMs).at(-1);
+    if (newest !== undefined) segmentKeys.add(traceSegmentPath(id, newest));
+  };
   let next = 0;
   const worker = async (): Promise<void> => {
     for (let i = next++; i < rows.length; i = next++) {
@@ -976,11 +984,20 @@ export async function verifyPublication(source: AcceptSource, opts: VerifyOption
         if (typeof key !== "string") continue;
         const body = await inspect(key);
         if (which === "clips" && body !== null) mediaKeys.push(...clipMediaKeys(body));
-        const trace = which === "track" ? (body?.["trace"] as { segMs?: unknown; segs?: unknown } | undefined) : undefined;
-        if (trace !== undefined && typeof trace.segMs === "number" && Array.isArray(trace.segs)) {
-          const newest = unpackSegs(trace.segs as [number, number][], trace.segMs).at(-1);
-          const runId = (row as Record<string, unknown>)["runId"];
-          if (newest !== undefined && typeof runId === "string") segmentKeys.add(traceSegmentPath(runId, newest));
+        const runId = (row as Record<string, unknown>)["runId"];
+        if (which !== "track" || typeof runId !== "string") continue;
+        newestSegment(body, runId);
+        /*
+         * A published fan-out run's characters: each track its run's lists
+         * sits beside the run's own (`fanoutTrackKey`), and each lists its own
+         * windows. Only an id that is this run's character is followed; any
+         * other is drift the re-projection reports.
+         */
+        const fanout = body?.["fanout"];
+        for (const c of Array.isArray(fanout) ? fanout : []) {
+          const named = typeof (c as { id?: unknown })?.id === "string" ? publicFanoutId((c as { id: string }).id) : null;
+          if (named === null || named.runId !== runId) continue;
+          newestSegment(await inspect(fanoutTrackKey(key, named.character)), (c as { id: string }).id);
         }
       }
     }

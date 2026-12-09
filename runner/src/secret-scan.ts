@@ -33,7 +33,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { MIN_SECRET_CHARS } from "@wrathbench/mcp/redact";
-import { strikableSessionToken } from "./session-token";
+import { strikableSessionTokens } from "./session-token";
 
 /** One rule's matches in one body. */
 export interface ScanFinding {
@@ -243,8 +243,9 @@ export function envSecrets(env: Record<string, string | undefined>): { secrets: 
 }
 
 /**
- * Every run's session token in a runs directory, read fresh from each run's
- * meta.json (`strikableSessionToken`, the same reading the public strike uses).
+ * Every run's session tokens in a runs directory, read fresh from each run's
+ * meta.json and, on a fan-out run, every character's from its `roster.json`
+ * (`strikableSessionTokens`, the same reading the public strike uses).
  */
 export function runTokenSecrets(runsDir: string): KnownSecret[] {
   let names: string[];
@@ -255,8 +256,7 @@ export function runTokenSecrets(runsDir: string): KnownSecret[] {
   }
   const out: KnownSecret[] = [];
   for (const runId of names) {
-    const token = strikableSessionToken(join(runsDir, runId), runId);
-    if (token !== null) out.push({ label: "session-token", value: token });
+    for (const token of strikableSessionTokens(join(runsDir, runId), runId)) out.push({ label: "session-token", value: token });
   }
   return out;
 }

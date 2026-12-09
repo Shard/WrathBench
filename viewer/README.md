@@ -459,9 +459,14 @@ run whose driver is not a model, and the publisher hands it back as withdrawn,
 unless the run is an attempt of a one-agent eval with a board (`deadmines-solo`,
 `onyxia-solo`, `naxxramas-solo`; `isWithheldFanoutRun`): those ids' runs are
 published with their tables (operator delegated, 2026-11-15, for the first),
-the run's own detail, track, entries and scratchpad, without the `fanout`
-list or `fanoutLead`, so no character's session or feed is published.
-`roster.json`, the characters' session tokens, is never read.
+the run's own detail, track, entries and scratchpad, and each character's
+replay feed (`/track` and its trace windows, operator 2026-12-09), which a
+public handle answers for such a run's characters and no other's. The run's
+track lists them (`fanout`); its detail carries neither that list nor
+`fanoutLead`, and no character's session record or `fight` is published.
+`roster.json`, the characters' session tokens, is read for one thing: a public
+body that names the run has every one of those tokens struck from it
+(`publicText`, `strikableSessionTokens`). It is never served, copied or logged.
 
 ## Token accounting
 

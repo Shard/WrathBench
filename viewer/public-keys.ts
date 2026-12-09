@@ -12,9 +12,35 @@
  * the publisher uploads to it and the snapshot client fetches it, so the two
  * cannot drift. The run id is encoded as every other per-run key is
  * (`snapshot.ts`), so an id with a reserved character still names one object.
+ * A published fan-out character's windows are filed under its id
+ * (`publicFanoutId`), which encodes to itself.
  */
 export function traceSegmentKey(runId: string, t0: number): string {
   return `v1/run/${encodeURIComponent(runId)}/trace/${t0}.json`;
+}
+
+/**
+ * The run and character a published fan-out character's id names, or null for
+ * an id that is not one. The id is the viewer's session id,
+ * `<run-id>~<Character>` (`parseFanoutSessionId`, `runner/src/run-reader.ts`,
+ * restated here so the dashboard bundles it): `~` never occurs in a run id, and
+ * a character's name is letters only, so the id is a bucket key as it stands.
+ */
+export function publicFanoutId(id: string): { runId: string; character: string } | null {
+  const at = id.indexOf("~");
+  if (at <= 0) return null;
+  const character = id.slice(at + 1);
+  return /^[A-Za-z]+$/.test(character) ? { runId: id.slice(0, at), character } : null;
+}
+
+/**
+ * A published fan-out character's track, beside its run's own `track.json`
+ * (`runTrackKey`, the key `runs.json` points at): under the run's version, so
+ * it is kept, pruned and withdrawn with the version that lists it, and found by
+ * the snapshot client from the run's row without a pointer of its own.
+ */
+export function fanoutTrackKey(runTrackKey: string, character: string): string {
+  return `${runTrackKey.replace(/track\.json$/, "")}characters/${character}/track.json`;
 }
 
 /**
