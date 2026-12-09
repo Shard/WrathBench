@@ -16,7 +16,8 @@
 import { readConfig } from "./config";
 import { Collector, openOffsets } from "./collector";
 import { applySchema } from "./schema";
-import { clickhouseSink } from "./sink";
+import { clickhouseSink, type Sink } from "./sink";
+import { openStoreForWrite, sqliteSink, storeDbPath } from "./sqlite-store";
 
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
@@ -26,14 +27,19 @@ async function main(): Promise<number> {
   const schemaOnly = has("--apply-schema");
   const noSchema = has("--no-schema");
 
-  const cfg = readConfig();
+  /*
+   * No CLICKHOUSE_URL: the store is one sqlite file (`sqlite-store.ts`), and
+   * the offsets live in it too, so deleting that one file is a full rebuild.
+   */
+  const sqlitePath = (process.env["CLICKHOUSE_URL"] ?? "") === "" ? storeDbPath(readConfig().runsDir) : null;
+  const cfg = sqlitePath === null ? readConfig() : readConfig({ stateDb: sqlitePath });
   /*
    * `schema.sql` names `wrathbench.` on every statement, so a `CLICKHOUSE_DATABASE`
    * pointing anywhere else would create the tables in one database and insert
    * into another — an empty store with no error anywhere. Refuse at startup
    * rather than run in that shape.
    */
-  if (cfg.database !== "wrathbench") {
+  if (sqlitePath === null && cfg.database !== "wrathbench") {
     console.error(
       `collector: CLICKHOUSE_DATABASE is ${cfg.database}, but schema.sql creates every table in wrathbench. ` +
         "Unset it, or set it to wrathbench.",
@@ -53,7 +59,7 @@ async function main(): Promise<number> {
    * cleared once at startup and never again.
    */
   let waiting = false;
-  const sink = clickhouseSink(cfg, {
+  const sink: Sink = sqlitePath !== null ? sqliteSink(openStoreForWrite(sqlitePath)) : clickhouseSink(cfg, {
     signal: controller.signal,
     onRetry: (attempt, err) => {
       if (waiting) return;
@@ -70,7 +76,8 @@ async function main(): Promise<number> {
     },
   });
 
-  if (!noSchema) {
+  if (sqlitePath !== null) console.log(`collector: no CLICKHOUSE_URL, writing the sqlite store at ${sqlitePath}`);
+  else if (!noSchema) {
     const n = await applySchema(sink);
     console.log(`collector: schema applied (${n} statements) at ${cfg.url}/${cfg.database}`);
   }

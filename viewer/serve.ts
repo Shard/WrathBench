@@ -26,6 +26,7 @@ import { writeHoldFromEnv } from "./write-hold";
 import { json } from "./http";
 import { SESSION_STORE_ENV, sessionStoreFromEnv } from "../runner/src/session-store";
 import { clickhouseConfigFromEnv } from "./clickhouse";
+import { storeDbPath } from "../collector/src/sqlite-store";
 import { allowedHostsFromEnv } from "./host-guard";
 import { adminFromEnv, groupsEnvValue, groupsFromEnv, type Groups } from "./groups";
 
@@ -184,7 +185,7 @@ const server = Bun.serve({
 });
 
 console.log(
-  `wrathbench viewer: http://${host}:${server.port}  (runs: ${runsDir}${sessionStore === null ? "" : `, sessions: ${sessionStore}`}, store:${clickhouse === null ? "local (no CLICKHOUSE_URL)" : clickhouse.url})` +
+  `wrathbench viewer: http://${host}:${server.port}  (runs: ${runsDir}${sessionStore === null ? "" : `, sessions: ${sessionStore}`}, store:${clickhouse !== null ? clickhouse.url : existsSync(storeDbPath(runsDir)) ? `sqlite ${storeDbPath(runsDir)}` : "local (no CLICKHOUSE_URL, no sqlite store)"})` +
     `  (hosts: localhost, any IP${allowedHosts.map((h) => `, ${h}`).join("")})` +
     `  (groups: ${groupsEnvValue(groups)}${admin ? `; admin on${writeHold !== null ? `, writes held: viewer ${writeHold.viewer}, fleet ${writeHold.fleet}` : ""}` : ""})` +
     (built ? "" : "  [dashboard not built — run `bun run --cwd dashboard build`]") +

@@ -44,6 +44,9 @@ import { runCredentialOf } from "../runner/src/run-credential";
 import { fanoutLead, parseFanoutSessionId } from "../runner/src/run-reader";
 import { sessionStoreOf } from "../runner/src/session-store";
 import { num } from "../runner/src/values";
+import { existsSync } from "node:fs";
+import { storeDbPath } from "../collector/src/sqlite-store";
+import { sqliteRunStore } from "./sqlite-store";
 
 // ------------------------------------------------------------- the row shapes
 
@@ -946,5 +949,8 @@ export function latestStatesOf(rows: readonly StateTableRow[]): Map<string, Late
  * the publisher cannot disagree about which store they are on.
  */
 export function storeFor(runsDir: string, cfg: ClickhouseConfig | null = clickhouseConfigFromEnv()): RunStore {
-  return cfg === null ? localRunStore(runsDir) : clickhouseStore(cfg);
+  if (cfg !== null) return clickhouseStore(cfg);
+  // No ClickHouse: the collector's sqlite file once it has written one, else the in-memory twin.
+  const db = storeDbPath(runsDir);
+  return existsSync(db) ? sqliteRunStore(db) : localRunStore(runsDir);
 }
