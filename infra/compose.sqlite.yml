@@ -1,0 +1,47 @@
+# The quickstart on the collector's sqlite store instead of ClickHouse
+# (collector/README.md, "The sqlite store"; docs/RUNBOOK.md, "Choosing the
+# derived store"). An override of compose.yml, named after it:
+#
+#   mkdir -p data/store
+#   docker compose -f infra/compose.yml -f infra/compose.sqlite.yml up -d
+#
+# and the same two `-f` on every later command against this stack, `exec` and
+# `run` included, or compose reads compose.yml alone and wants ClickHouse back.
+#
+# What it changes: `clickhouse` moves behind a profile nobody names, so it
+# never starts; the collector, the runner (where the viewer and `bun wb
+# --local inspect` run) and the publisher lose their ClickHouse coordinates
+# (an empty CLICKHOUSE_URL is no ClickHouse) and are told the one sqlite file
+# in WRATHBENCH_STORE_DB, on `data/store`, which the two services with a
+# read-only repository mount get as a writable mount of its own (a reader's
+# read-only handle on a WAL file still maps its -shm beside it). The collector
+# is the file's one writer; its offsets are in the file too, so deleting
+# `data/store/` is a full rebuild. One machine, one kernel: WAL's index is
+# shared memory, so `data/store` must not be on a network filesystem, and
+# nothing on the host may open the file while the stack runs in a VM (Docker
+# Desktop).
+#
+# `!reset` needs Docker Compose 2.24.4 or later.
+services:
+  clickhouse:
+    profiles: [clickhouse]
+
+  collector:
+    environment:
+      CLICKHOUSE_URL: ""
+      WRATHBENCH_STORE_DB: /wrathbench/data/store/store.sqlite
+    volumes:
+      - ../data/store:/wrathbench/data/store
+    depends_on: !reset {}
+
+  runner:
+    environment:
+      CLICKHOUSE_URL: ""
+      WRATHBENCH_STORE_DB: /wrathbench/data/store/store.sqlite
+
+  publisher:
+    environment:
+      CLICKHOUSE_URL: ""
+      WRATHBENCH_STORE_DB: /wrathbench/data/store/store.sqlite
+    volumes:
+      - ../data/store:/wrathbench/data/store
