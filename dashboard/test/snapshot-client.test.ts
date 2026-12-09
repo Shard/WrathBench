@@ -458,6 +458,22 @@ describe("per-run artifacts", () => {
     ]);
   });
 
+  test("a published fan-out run's character's track is found beside its run's, and its windows under its own id", async () => {
+    const t0 = 1_760_000_100_000;
+    const seg = { v: 1, run: "r1~Healer", t0, t1: t0 + 300_000, q: { p: 10, o: 1024 }, k: { p: null, s: {} }, dt: [], x: [], y: [], z: [], o: [], cuts: [], flights: [], ev: [] };
+    const b = bucket({
+      [`${BASE}/v1/manifest.json`]: { gen: "g1", artifacts: { "runs.json": "v1/snap/s/runs.json" } },
+      [`${BASE}/v1/snap/s/runs.json`]: { runs: [{ runId: "r1", snapshot: { detail: "v1/run/r1/7/detail.json", track: "v1/run/r1/7/track.json" } }] },
+      [`${BASE}/v1/run/r1/7/characters/Healer/track.json`]: { ...TRACK, runId: "r1~Healer", characterName: "Healer" },
+      [`${BASE}/v1/run/r1~Healer/trace/${t0}.json`]: seg,
+    });
+    const c = createSnapshotClient(BASE, { fetch: b.fetch });
+    expect((await c.track("r1~Healer")).characterName).toBe("Healer");
+    expect((await c.traceSegment("r1~Healer", t0)).run).toBe("r1~Healer");
+    // A character whose run the listing does not name is the run's 404.
+    expect(((await c.track("r9~Healer").catch((e: unknown) => e)) as ApiError).status).toBe(404);
+  });
+
   test("a run the listing does not name, or one with no published artifact, is a 404 saying which", async () => {
     const c = createSnapshotClient(BASE, { fetch: fullBucket().fetch });
     const err = (await c.run("nope").catch((e: unknown) => e)) as ApiError;

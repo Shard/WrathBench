@@ -822,8 +822,9 @@ A scored level episode starts a freshly created level-1 character of the race an
   takes the lead: the character with the highest level, its xp beside it.
   The public site publishes no fan-out run but an attempt of a one-agent
   eval with a board (`deadmines-solo`, `onyxia-solo`, `naxxramas-solo`),
-  and that one without its characters' sessions (docs/PUBLIC-DASHBOARD.md,
-  "Runs that are never published"). A run has one layout or the other,
+  and of that one's characters only their replays, a track and the closed
+  trace windows each (docs/PUBLIC-DASHBOARD.md, "Runs that are never
+  published"). A run has one layout or the other,
   never both.
 - A run recorded before the session record (a 0.5 run) has no `session/`:
   its run row, 60-second state samples, trace and movement intentions are

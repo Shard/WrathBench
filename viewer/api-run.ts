@@ -190,14 +190,16 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
    * `/trace/<t0>`, read as a run's are, off the character's own record and
    * the store's rows under that id (the collector keys them so). Its run's
    * row answers the rest: the model, the harness, whether the track can still
-   * change. A public handle answers none: a fan-out run it publishes (a
-   * `deadmines-solo` attempt) is published without its characters, so no
-   * character's id is public. No travel marks: those are the
+   * change. A public handle answers these for a fan-out run it publishes (an
+   * attempt of a one-agent eval with a board, `isWithheldFanoutRun`), through
+   * the same projections a run's replay crosses (operator, 2026-12-09: the
+   * characters of a board's runs are published), and none for any other: a probe's
+   * characters stay as private as their run. No travel marks: those are the
    * trajectory's, and the run's one trajectory is no one character's.
    */
   async function fanoutCharacterRoute(id: string, parent: string, character: string, rest: string): Promise<Response> {
     const session = runDir(runsDir, parent) === null ? null : fanoutSession(runsDir, id);
-    if (session === null || publicMode) return notFound(`no such run: ${id}`);
+    if (session === null || (await withheldRun(parent))) return notFound(`no such run: ${id}`);
     if (rest === "/trace") return pub(await traceIndex(session, Date.now()), projectTraceIndex, [parent]);
     const traceMatch = /^\/trace\/(\d+)$/.exec(rest);
     if (traceMatch !== null) {
@@ -205,7 +207,9 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
       if (!Number.isSafeInteger(t0) || t0 % SEG_MS !== 0) return notFound("no such trace window");
       const found = await traceSegment(session, t0, Date.now());
       if (found === null) return notFound("no trace in that window");
-      return new Response(JSON.stringify(found.segment), {
+      // As a run's window is (`/trace/<t0>` below): its chat lines are struck like the run's other text.
+      const body = JSON.stringify(publicMode ? projectTraceSegment(found.segment) : found.segment);
+      return new Response(publicMode ? publicText(body, [parent]) : body, {
         headers: {
           "content-type": "application/json; charset=utf-8",
           "cache-control": found.closed ? "public, max-age=31536000, immutable" : "no-store",
@@ -216,7 +220,8 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
     const run = await runRowOne(parent, Date.now(), false);
     const core = await trackCoreOf(id, isSettled(run));
     const trace = await closedWindows(`${runsDir}\0${id}`, session, Date.now());
-    const fight = await fightTrackOf(`${runsDir}\0${id}`, session, isSettled(run));
+    // Not read for a public body while the field is withheld, as for a run's own track: the read walks the whole trace.
+    const fight = publicMode && !PUBLISH_FIGHT ? null : await fightTrackOf(`${runsDir}\0${id}`, session, isSettled(run));
     // The character's own class, off its sheet: the run's row is the launch's first character's.
     const klass = (await session.session().catch(() => null))?.character?.class;
     const body: TrackResponse = {

@@ -530,7 +530,17 @@ export function createSnapshotClient(base: string, opts: SnapshotClientOptions =
      */
     ladder: (episode: EpisodeIdView): Promise<ResultsResponse> =>
       snap<ResultsResponse>(`ladder-${encodeURIComponent(episode)}.json`),
-    track: async (id: string): Promise<TrackResponse> => await held<TrackResponse>(await pointer(id, "track")),
+    /*
+     * A published fan-out run's character (`<run-id>~<Character>`) has no row
+     * of its own: its track sits beside its run's (`fanoutTrackKey`), so it is
+     * found from the run's row. Only an id the run's track lists is asked for.
+     */
+    track: async (id: string): Promise<TrackResponse> => {
+      const { fanoutTrackKey, publicFanoutId } = await import("@viewer/public-keys");
+      const named = publicFanoutId(id);
+      if (named === null) return await held<TrackResponse>(await pointer(id, "track"));
+      return await held<TrackResponse>(fanoutTrackKey(await pointer(named.runId, "track"), named.character));
+    },
     /*
      * A closed trace window is immutable and keyed by its window rather than
      * by a content version, so its key is built, not looked up — which is

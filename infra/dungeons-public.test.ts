@@ -5,18 +5,24 @@
  * run a public handle publishes (operator delegated, 2026-11-15). The
  * five-agent `deadmines` has no table and is named on neither About nor a
  * model row: it runs only as a probe campaign for now (operator,
- * 2026-11-15). Every other fan-out run stays withheld: the shots fixture's
- * two probe fan-out runs are in no public body and come back as withdrawn.
+ * 2026-11-15). Such a run's characters' replays are published with it, a
+ * track and the closed windows each (operator, 2026-12-09), and nothing else
+ * of theirs. Every other fan-out run stays withheld: the shots fixture's
+ * probe fan-out runs and their characters are in no public body and come
+ * back as withdrawn.
  */
 import { beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { createApi } from "../viewer/api";
-import { renderSnapshot } from "../viewer/snapshot";
+import { createRenderer, renderSnapshot } from "../viewer/snapshot";
 import { verifyPublication } from "./publish-accept";
+import { classifyPath } from "./publish-core";
 import type { DungeonsResponse, EpisodesResponse } from "../viewer/api-types-evals";
 import { DUNGEON_SOLO_CLEARED_RUN, DUNGEON_SOLO_RUN, FANOUT_LIVE_RUN, FANOUT_RUN, NAXXRAMAS_RUN, NAXXRAMAS_SHORT_RUN, ONYXIA_KILLED_RUN, ONYXIA_SHORT_RUN, ONYXIA_UNREAD_RUN, RAID_RUN, writeFixture } from "./shots/fixture";
-import { projectTrack } from "../viewer/public-projection";
-import type { TrackResponse } from "../viewer/api-types";
+import { projectTrack, projectTraceSegment, type PublicRunsResponse } from "../viewer/public-projection";
+import { fanoutTrackKey, traceSegmentKey } from "../viewer/public-keys";
+import { unpackSegs } from "@wrathbench/inspector/codec/trace";
+import type { TraceSegment, TrackResponse } from "../viewer/api-types";
 import { tempDirs } from "./temp-dirs";
 
 const tempDir = tempDirs();
@@ -121,11 +127,33 @@ describe("a publisher pass over the fixture", () => {
       for (const [key, body] of objects) expect({ key, id, named: key.includes(id) || body.includes(id) }).toEqual({ key, id, named: false });
     }
     for (const id of PUBLISHED) expect(res.withdrawn).not.toContain(id);
-    // The one-agent evals' grant (FIXTURE2-10 are in no other run's config) and
-    // the characters' session ids are in the raw files, and in no published body.
+    // The one-agent evals' grant (FIXTURE2-10 are in no other run's config) is
+    // in the raw files and in no published body, and the characters' session
+    // ids are in their run's replay alone: its track and theirs, and their windows.
     for (const [key, body] of objects) {
-      expect({ key, grant: /FIXTURE([2-9]|10)/.test(body), token: body.includes("fixture-token"), session: PUBLISHED.some((id) => body.includes(`${id}~`)) }).toEqual({ key, grant: false, token: false, session: false });
+      const replay = /\/track\.json$/.test(key) || classifyPath(key).kind === "trace";
+      expect({ key, grant: /FIXTURE([2-9]|10)/.test(body), token: body.includes("fixture-token"), session: !replay && PUBLISHED.some((id) => body.includes(`${id}~`)) }).toEqual({ key, grant: false, token: false, session: false });
     }
+    // Every character of every published fan-out run: listed by its run's track, its own track beside it, and every window that lists.
+    const runs = JSON.parse(objects.get(res.snap["runs.json"]!)!) as PublicRunsResponse;
+    for (const id of PUBLISHED) {
+      const row = runs.runs.find((r) => r.runId === id)!;
+      const track = JSON.parse(objects.get(row.snapshot!.track)!) as TrackResponse;
+      const names = (track.fanout ?? []).map((c) => c.character);
+      expect({ id, characters: names.length }).toEqual({ id, characters: id.startsWith("fixture-dm-solo") ? 5 : 10 });
+      for (const c of track.fanout ?? []) {
+        expect(c.id).toBe(`${id}~${c.character}`);
+        const body = objects.get(fanoutTrackKey(row.snapshot!.track, c.character));
+        expect({ id: c.id, track: body !== undefined }).toEqual({ id: c.id, track: true });
+        const own = JSON.parse(body!) as TrackResponse;
+        expect({ id: c.id, runId: own.runId, name: own.characterName, points: own.points.length > 0, fight: "fight" in own }).toEqual({ id: c.id, runId: c.id, name: c.character, points: true, fight: false });
+        const windows = own.trace === undefined ? [] : unpackSegs(own.trace.segs, own.trace.segMs);
+        expect({ id: c.id, windows: windows.length > 0 }).toEqual({ id: c.id, windows: true });
+        for (const t0 of windows) expect({ id: c.id, t0, there: objects.has(traceSegmentKey(c.id, t0)) }).toEqual({ id: c.id, t0, there: true });
+      }
+    }
+    // A probe's characters: no key and no body names one.
+    for (const [key, body] of objects) for (const id of [...PROBES, RAID_RUN]) expect({ key, named: key.includes(`${id}~`) || body.includes(`${id}~`) }).toEqual({ key, named: false });
     const dungeons = JSON.parse(objects.get(res.snap["dungeons.json"]!)!) as DungeonsResponse;
     expect(dungeons.boards.map((b) => b.episode)).toEqual(["deadmines-solo", "onyxia-solo", "naxxramas-solo"]);
     const episodes = JSON.parse(objects.get(res.snap["episodes.json"]!)!) as EpisodesResponse;
@@ -143,12 +171,78 @@ describe("a publisher pass over the fixture", () => {
   }, 120_000);
 });
 
-describe("a fan-out character's class", () => {
-  test("rides its own track on the private handle, and no public body", async () => {
+describe("a fan-out character on a public handle", () => {
+  test("a published run's character is served, its class and windows with it and its fight not; a probe's is not served at all", async () => {
     const id = `${RAID_RUN}~Healraidb`;
     const track = (await (await get(false, `/api/run/${id}/track`)).json()) as TrackResponse;
     expect(track.class).toBe(5);
-    expect((await get(true, `/api/run/${id}/track`)).status).toBe(404);
-    expect("class" in projectTrack(track)).toBe(false);
+    for (const rest of ["/track", "/trace"]) expect({ rest, status: (await get(true, `/api/run/${id}${rest}`)).status }).toEqual({ rest, status: 404 });
+    const window = unpackSegs(track.trace!.segs, track.trace!.segMs)[0]!;
+    expect((await get(true, `/api/run/${id}/trace/${window}`)).status).toBe(404);
+    // A probe's characters through the parent's track: none on a public handle, since the parent is not served.
+    expect((await get(true, `/api/run/${RAID_RUN}/track`)).status).toBe(404);
+
+    const run = (await (await get(true, `/api/run/${ONYXIA_KILLED_RUN}/track`)).json()) as TrackResponse;
+    expect(run.points).toEqual([]);
+    expect(run.fanout?.length).toBe(10);
+    const first = run.fanout![0]!;
+    const pub = (await (await get(true, `/api/run/${first.id}/track`)).json()) as TrackResponse;
+    const priv = (await (await get(false, `/api/run/${first.id}/track`)).json()) as TrackResponse;
+    expect({ runId: pub.runId, class: typeof pub.class, fight: "fight" in pub, privateFight: "fight" in priv }).toEqual({ runId: first.id, class: "number", fight: false, privateFight: true });
+    expect(pub).toEqual(projectTrack(priv));
+    const t0 = unpackSegs(pub.trace!.segs, pub.trace!.segMs)[0]!;
+    const seg = await get(true, `/api/run/${first.id}/trace/${t0}`);
+    expect(seg.status).toBe(200);
+    const body = (await seg.json()) as TraceSegment;
+    const raw = (await (await get(false, `/api/run/${first.id}/trace/${t0}`)).json()) as TraceSegment;
+    // The window crosses the same projection a run's own does: the target withheld, the rest as recorded.
+    expect(body).toEqual(projectTraceSegment(raw));
   }, 60_000);
+});
+
+describe("a published fan-out run's windows, a bounded share a pass", () => {
+  test("each pass renders at most the budget's windows, every track lists only what the bucket holds, until every window is there", async () => {
+    const segs = new Set<string>();
+    const objectsHeld = new Set<string>();
+    const published = { traceSegment: (id: string, t0: number) => segs.has(`${id} ${t0}`), object: (k: string) => objectsHeld.has(k) };
+    // One window a pass: the budget is crossed by the first.
+    const render = createRenderer({ runsDir, fanoutSegmentBytes: 1 });
+    let total = 0;
+    let passes = 0;
+    for (; passes < 200; passes++) {
+      const res = await render(Date.now(), undefined, published);
+      const mine = res.artifacts.filter((a) => {
+        const c = classifyPath(a.path);
+        return c.kind === "trace" && c.runId === ONYXIA_KILLED_RUN;
+      });
+      expect(mine.length).toBeLessThanOrEqual(1);
+      // Every window a character's track lists is in the bucket or in this pass.
+      const runs = JSON.parse(res.artifacts.find((a) => a.path === res.snap["runs.json"])!.body) as PublicRunsResponse;
+      const row = runs.runs.find((r) => r.runId === ONYXIA_KILLED_RUN)!;
+      const track = JSON.parse((res.artifacts.find((a) => a.path === row.snapshot!.track) ?? { body: "null" }).body) as TrackResponse | null;
+      for (const a of mine) {
+        const c = classifyPath(a.path);
+        if (c.kind === "trace") segs.add(`${c.seg} ${c.t0}`);
+      }
+      for (const a of res.artifacts) objectsHeld.add(a.path);
+      if (track !== null) {
+        for (const c of track.fanout ?? []) {
+          const own = JSON.parse(res.artifacts.find((a) => a.path === fanoutTrackKey(row.snapshot!.track, c.character))!.body) as TrackResponse;
+          for (const t0 of own.trace === undefined ? [] : unpackSegs(own.trace.segs, own.trace.segMs)) expect(segs.has(`${c.id} ${t0}`)).toBe(true);
+        }
+      }
+      total += mine.length;
+      if (mine.length === 0) break;
+    }
+    // Every window of every character, one a pass, then a pass with none to add.
+    const ids = ((await (await get(true, `/api/run/${ONYXIA_KILLED_RUN}/track`)).json()) as TrackResponse).fanout!.map((c) => c.id);
+    let windows = 0;
+    for (const id of ids) {
+      const t = (await (await get(true, `/api/run/${id}/track`)).json()) as TrackResponse;
+      windows += t.trace === undefined ? 0 : unpackSegs(t.trace.segs, t.trace.segMs).length;
+    }
+    expect(windows).toBeGreaterThan(10);
+    expect(total).toBe(windows);
+    expect(passes).toBe(windows);
+  }, 300_000);
 });

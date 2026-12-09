@@ -183,7 +183,13 @@ export const PENDING_DELETE_CAP = 1000;
 /** What a bucket key is, which decides both its wave and its prunability. */
 export type PathKind =
   | { kind: "run"; runId: string; version: string }
-  | { kind: "trace"; runId: string; t0: number }
+  /**
+   * A closed trace window. `runId` is the run it belongs to, and `seg` the id
+   * its key files it under: the run's own, or one of a published fan-out run's
+   * characters (`<run-id>~<Character>`, `publicFanoutId`), whose windows are
+   * held back, withdrawn and kept with their run's.
+   */
+  | { kind: "trace"; runId: string; seg: string; t0: number }
   /** A camera clip's video or poster; `slot` is `<name>.<ext>`, `version` the content hash. */
   | { kind: "clip"; runId: string; slot: string; version: string }
   | { kind: "snap"; name: string; version: string }
@@ -194,9 +200,10 @@ export type PathKind =
  * A trace segment: `v1/run/<id>/trace/<t0>.json`, one closed five-minute window
  * (`@wrathbench/inspector/codec/trace`). Under the run's prefix, so the zone's `/v1/run/`
  * rules cover it, but not a content version: the window is the address, since a
- * closed window never changes.
+ * closed window never changes. A published fan-out character's windows are
+ * filed under its id, the run's id and `~<Character>`, letters only.
  */
-const TRACE_SEGMENT = /^v1\/run\/([A-Za-z0-9._-]+)\/trace\/(\d+)\.json$/;
+const TRACE_SEGMENT = /^v1\/run\/(([A-Za-z0-9._-]+)(?:~[A-Za-z]+)?)\/trace\/(\d+)\.json$/;
 
 /** A trace segment's bucket key. */
 export function traceSegmentPath(runId: string, t0: number): string {
@@ -217,8 +224,8 @@ export function classifyPath(path: string): PathKind {
   if (path === MANIFEST_PATH || path === LIVE_PATH || path === NEARBY_PATH) return { kind: "mutable" };
   const trace = TRACE_SEGMENT.exec(path);
   if (trace !== null) {
-    const t0 = Number(trace[2]);
-    return Number.isSafeInteger(t0) ? { kind: "trace", runId: trace[1]!, t0 } : { kind: "other" };
+    const t0 = Number(trace[3]);
+    return Number.isSafeInteger(t0) ? { kind: "trace", runId: trace[2]!, seg: trace[1]!, t0 } : { kind: "other" };
   }
   // Before the run branch, for the trace segment's reason: as a run object it
   // would be at a version called `clip`, which the pruner deletes on sight.
@@ -728,8 +735,12 @@ export function planWithdraw(state: PublishState, runIds: readonly string[]): st
     if ((c.kind === "run" || c.kind === "trace" || c.kind === "clip") && ids.has(c.runId)) targets.push(path);
   }
   for (const id of ids) {
-    for (const t0 of unpackSegs(state.traceSegs[id] ?? [])) targets.push(traceSegmentPath(id, t0));
-    delete state.traceSegs[id];
+    // The run's own windows, and each of its characters' where it is a fan-out run.
+    for (const seg of Object.keys(state.traceSegs)) {
+      if (seg !== id && !seg.startsWith(`${id}~`)) continue;
+      for (const t0 of unpackSegs(state.traceSegs[seg] ?? [])) targets.push(traceSegmentPath(seg, t0));
+      delete state.traceSegs[seg];
+    }
     delete state.runVersions[id];
     if (state.clipVersions !== undefined) {
       for (const k of Object.keys(state.clipVersions)) if (k.startsWith(`${id}/`)) delete state.clipVersions[k];
@@ -849,7 +860,7 @@ function needsPut(path: string, bodyHash: () => string, state: PublishState, gen
   const c = classifyPath(path);
   // A closed window never changes, so a segment is immutable by its key too;
   // its record is the packed window list rather than `uploaded`.
-  if (c.kind === "trace") return !hasTraceSegment(state, c.runId, c.t0);
+  if (c.kind === "trace") return !hasTraceSegment(state, c.seg, c.t0);
   if (c.kind === "run" || c.kind === "snap" || c.kind === "clip") return state.uploaded[path] === undefined;
   if (path === MANIFEST_PATH && gen === state.lastGen && state.uploaded[path] !== undefined) return false;
   return state.uploaded[path] !== bodyHash();
@@ -1057,7 +1068,7 @@ export async function publishPass(render: PassRenderer, store: ObjectStore, stat
         await store.put(a.path, a.body, { contentType: a.contentType, cacheControl: a.cacheControl });
         const c = classifyPath(a.path);
         if (c.kind === "trace") {
-          state.traceSegs[c.runId] = segRunsAdd(state.traceSegs[c.runId] ?? [], c.t0);
+          state.traceSegs[c.seg] = segRunsAdd(state.traceSegs[c.seg] ?? [], c.t0);
           report.put.push(a.path);
           report.bytes += Buffer.byteLength(a.body, "utf8");
           return;

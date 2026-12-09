@@ -9,8 +9,8 @@
  * session" answer empty rather than one character or a crash; and a public
  * pass never publishes it while every other run's artifacts stay the bytes
  * they were, unless it is a `deadmines-solo` attempt, whose own artifacts are
- * published without its characters. The roster's token is in no body
- * anywhere.
+ * published with its characters' replay feeds and nothing else of theirs. The
+ * roster's token is in no body anywhere.
  */
 
 import { describe, expect, setSystemTime, test } from "bun:test";
@@ -233,7 +233,7 @@ describe("a public pass beside a fan-out run", () => {
 describe("a public pass beside a deadmines-solo run", () => {
   const ACCOUNTS = ["FANA", "FANB"];
 
-  test("publishes the run's own artifacts and none of its characters' ids, accounts or token", async () => {
+  test("publishes the run's own artifacts and its characters' replays, and none of their accounts or token", async () => {
     const runs = poisonedRunsDir();
     await writeFanoutRun(runs, { episode: "deadmines-solo", driver: "openai", closed: true });
     const now = Date.now();
@@ -245,9 +245,18 @@ describe("a public pass beside a deadmines-solo run", () => {
       setSystemTime();
     }
     expect(after.withdrawn).not.toContain(FANOUT_RUN);
-    expect(after.artifacts.map((a) => a.path).filter((p) => p.startsWith(`v1/run/${FANOUT_RUN}/`)).map((p) => p.split("/").at(-1)).sort()).toEqual(["detail.json", "entries.json", "track.json"]);
+    // The run's own three, and each character's track beside its track.
+    expect(after.artifacts.map((a) => a.path).filter((p) => p.startsWith(`v1/run/${FANOUT_RUN}/`)).map((p) => p.split("/").slice(4).join("/")).sort()).toEqual([
+      "characters/Alfa/track.json",
+      "characters/Bravo/track.json",
+      "detail.json",
+      "entries.json",
+      "track.json",
+    ]);
     for (const a of after.artifacts) {
-      expect({ path: a.path, session: a.body.includes(`${FANOUT_RUN}~`) }).toEqual({ path: a.path, session: false });
+      // A character's session id is in its run's replay alone: the tracks and its windows.
+      const replay = a.path.endsWith("/track.json") || a.path.startsWith(`v1/run/${FANOUT_RUN}~`);
+      expect({ path: a.path, session: !replay && a.body.includes(`${FANOUT_RUN}~`) }).toEqual({ path: a.path, session: false });
       expect(a.body).not.toContain(FANOUT_ROSTER_TOKEN);
       for (const account of ACCOUNTS) expect({ path: a.path, account, named: a.body.includes(`"${account}"`) }).toEqual({ path: a.path, account, named: false });
     }
@@ -256,10 +265,13 @@ describe("a public pass beside a deadmines-solo run", () => {
     expect("fanoutLead" in detail).toBe(false);
     const track = JSON.parse(after.artifacts.find((a) => a.path.startsWith(`v1/run/${FANOUT_RUN}/`) && a.path.endsWith("/track.json"))!.body) as TrackResponse;
     expect(track.points).toEqual([]);
-    expect("fanout" in track).toBe(false);
+    expect(track.fanout).toEqual([
+      { id: `${FANOUT_RUN}~Alfa`, character: "Alfa" },
+      { id: `${FANOUT_RUN}~Bravo`, character: "Bravo" },
+    ]);
   });
 
-  test("the public handle serves the run and still answers none of its characters", async () => {
+  test("the public handle serves the run and its characters' replay feeds, and nothing else of theirs", async () => {
     const runs = poisonedRunsDir();
     await writeFanoutRun(runs, { episode: "deadmines-solo", driver: "openai" });
     const pub = handleFor(runs, true);
@@ -267,10 +279,14 @@ describe("a public pass beside a deadmines-solo run", () => {
       expect({ route, status: (await get(pub, `/api/run/${FANOUT_RUN}${route}`)).status }).toEqual({ route, status: 200 });
     }
     for (const route of ["/track", "/trace"]) {
-      expect({ route, status: (await get(pub, `/api/run/${FANOUT_RUN}~Alfa${route}`)).status }).toEqual({ route, status: 404 });
-      // The private handle still serves each character's feed.
+      expect({ route, status: (await get(pub, `/api/run/${FANOUT_RUN}~Alfa${route}`)).status }).toEqual({ route, status: 200 });
       expect({ route, status: (await get(handleFor(runs, false), `/api/run/${FANOUT_RUN}~Alfa${route}`)).status }).toEqual({ route, status: 200 });
     }
+    // Its feed and nothing else: no detail, entries or nearby ring under a character's id.
+    for (const route of ["", "/entries?limit=10", "/nearby"]) {
+      expect({ route, status: (await get(pub, `/api/run/${FANOUT_RUN}~Alfa${route}`)).status }).toEqual({ route, status: 404 });
+    }
+    expect(await (await get(pub, `/api/run/${FANOUT_RUN}~Alfa/track`)).text()).not.toContain(FANOUT_ROSTER_TOKEN);
     expect((await (await get(pub, "/api/results?episode=all&includeOverrides=1")).text()).includes(FANOUT_RUN)).toBe(true);
     expect(await (await get(pub, "/api/positions")).text()).not.toContain(`${FANOUT_RUN}~`);
     expect(await pub.unpublishedRuns()).not.toContain(FANOUT_RUN);

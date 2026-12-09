@@ -170,6 +170,8 @@ its own, is `dashboard/README.md`'s.
 /v1/snap/<ver>/runs.json …           immutable max-age=1y   one aggregate, at its own content version
 /v1/run/<id>/<ver>/detail.json …     immutable max-age=1y   per-run detail and track
 /v1/run/<id>/trace/<t0>.json         immutable max-age=1y   one closed five-minute trace window
+/v1/run/<id>/<ver>/characters/<Name>/track.json  a published fan-out run's character's track
+/v1/run/<id>~<Name>/trace/<t0>.json  immutable max-age=1y   that character's closed window
 /v1/run/<id>/clip/<name>-<h>.mp4|jpg immutable max-age=1y   a camera video part or its poster, <h> its own hash
 ```
 
@@ -751,14 +753,32 @@ Deadmines tab (operator delegated, 2026-11-15), and so is one stamped
 `onyxia-solo` or `naxxramas-solo`, the raid evals' tabs (operator,
 2026-12-07: the call another one-agent id needed, made for the raids), by
 those ids and no other (`isWithheldFanoutRun`, which reads
-`BOARD_EPISODE_IDS`). What it publishes is the run's own: its row, its detail, entries, scratchpad and
-a track with no points. Its detail carries neither the `fanout` list nor
-`fanoutLead`, so no character's session id, record or replay feed is
-published (a public handle answers none of those ids), and the run page names
-no character: its level is the lead's, its race and class the launch's first
-character's, and its replay has nothing to draw. The characters' names reach
-the page only as the agent's own entries name them, as any run's do, and the
-accounts and session tokens in `meta.json` and `roster.json` reach nothing.
+`BOARD_EPISODE_IDS`). What it publishes is the run's own: its row, its
+detail, entries, scratchpad and a track with no points, and its characters'
+replays (operator, 2026-12-09), the Deadmines eval's and the raids' alike. The run's
+track lists the characters (`fanout`: each one's session id
+`<run-id>~<Character>` and name); each character's track sits beside it under
+the run's version (`fanoutTrackKey`, `v1/run/<id>/<ver>/characters/<Name>/track.json`),
+and its closed windows under its own id (`v1/run/<id>~<Name>/trace/<t0>.json`).
+A public handle answers a character's `/track`, `/trace` and `/trace/<t0>` for
+such a run only, through the projections a run's own replay crosses, the
+token strike included; for every other fan-out run it answers none. Nothing
+else of a character's is published: not its record, its events or calls, its
+session, its `fight` (withheld from every track, `PUBLISH_FIGHT`), and the
+run's detail carries neither the `fanout` list nor `fanoutLead`, so the run
+page names no character: its level is the lead's and its race and class the
+launch's first character's. The accounts and session tokens in `meta.json`
+and `roster.json` reach nothing; a character's own token never reaches its
+record, whose writer strikes it (`wrath-mcp/docs/SESSION-FORMAT.md`).
+
+A character's windows are many (a ten-character six-hour raid is some 65 MB
+of them), so a pass renders at most `FANOUT_SEGMENT_BYTES` of a run's, oldest
+first across its characters, and each character's published track lists
+only the windows the bucket holds or that pass writes. Such a run fills in
+over a few passes and is not skipped as cold until it is whole. The publisher
+keeps a character's windows as its run's: a secret-scan hit in one holds the
+whole run back, and a withdrawn run takes its characters' windows with it
+(`classifyPath`, `planWithdraw`).
 
 - **At the source.** A public handle (`createApi` with `publicMode`) leaves
   such a run out of every listing (`runRows`, `resultRuns`), keeps a position
@@ -786,9 +806,10 @@ accounts and session tokens in `meta.json` and `roster.json` reach nothing.
 - **Checked.** `infra/publish-accept.ts` raises `unpublished-run` for any
   published row or object whose driver or stamp is not a model's, and for
   every object that names such a run's id. The reference line has neither, so
-  it passes. Nothing published says a run is fan-out, so the fan-out rule has
-  no such check: `infra/dungeons-public.test.ts` holds it, over a publisher
-  pass that site verify also reads clean.
+  it passes. The fan-out rule has no such check, since nothing published says
+  a withheld run was fan-out: `infra/dungeons-public.test.ts` holds it, over a
+  publisher pass that site verify also reads clean, characters' tracks and
+  newest windows included.
 
 ### What is published
 

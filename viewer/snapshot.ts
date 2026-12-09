@@ -79,8 +79,8 @@ import { EPISODE_IDS, isTaskEpisode } from "../runner/src/episodes";
 import type { ClipsResponse, VideoPartView, HighlightResponse, ApiInfoResponse, EntriesResponse, LiveNearby, NearbyWindow, PositionsResponse, ResultsResponse, ResultRun, RunDetailResponse, RunListRow, RunsResponse, TraceSegment, TrackResponse } from "./api-types";
 import type { CampaignsResponse, DungeonsResponse, EpisodesResponse } from "./api-types-evals";
 import type { ToolsResponse, FleetResponse, ModelsResponse } from "./api-types-runner";
-import { unpackSegs } from "@wrathbench/inspector/codec/trace";
-import { clipMediaKey, traceSegmentKey, ENTRIES_WINDOW, PUBLIC_NEARBY_KEY, PUBLIC_NEARBY_SPAN_MS } from "./public-keys";
+import { packSegs, unpackSegs } from "@wrathbench/inspector/codec/trace";
+import { clipMediaKey, fanoutTrackKey, traceSegmentKey, ENTRIES_WINDOW, PUBLIC_NEARBY_KEY, PUBLIC_NEARBY_SPAN_MS } from "./public-keys";
 import {
   PUBLIC_ATTRIBUTION,
   projectCampaigns,
@@ -239,6 +239,8 @@ export interface RendererOptions {
    * which is what a plain function injected by a test is.
    */
   api?: ((req: Request) => Promise<Response>) | ApiHandle;
+  /** A published fan-out run's window bytes a pass renders (`FANOUT_SEGMENT_BYTES` by default); a test's knob. */
+  fanoutSegmentBytes?: number;
   /**
    * The longest a cold run goes without being rendered in full
    * (`FULL_RENDER_MS` by default). The bound on how stale an input the cold
@@ -287,6 +289,16 @@ export const FULL_RENDER_MS = 6 * 60 * 60_000;
  * its scans per run, not globally.
  */
 const RUN_CONCURRENCY = 8;
+
+/**
+ * How many bytes of a published fan-out run's characters' trace windows one
+ * pass renders, per run (`renderFanout`). A raid's windows run to about 100 KB
+ * each, a ten-character six-hour raid to some 65 MB, and a batch is up to
+ * `RUN_CONCURRENCY` runs held until the sink takes them: at this bound a batch
+ * of eight raids publishing for the first time holds under 200 MB of windows,
+ * and such a raid is whole on the site within three passes.
+ */
+export const FANOUT_SEGMENT_BYTES = 24 * 1024 * 1024;
 
 /**
  * Where a streaming pass hands off each batch of per-run artifacts.
@@ -501,6 +513,13 @@ export function createRenderer(
       fingerprint: string;
       snapshot: NonNullable<RunListRow["snapshot"]>;
       trace: number[] | null;
+      /**
+       * A published fan-out run's characters: each one's windows its track
+       * lists, and whether those are every closed window it has. A run whose
+       * characters' windows are still being published (`FANOUT_SEGMENT_BYTES`)
+       * is never skipped: the next pass publishes more of them.
+       */
+      fanout: { complete: boolean; trace: [string, number[]][] } | null;
       renderedAt: number;
       /** The clip keys its `clips.json` names, and that body, for the home page's clip. */
       media: string[];
@@ -694,6 +713,63 @@ export function createRenderer(
     const envelope = (payload: object): string =>
       JSON.stringify({ generatedAt: now, attribution: PUBLIC_ATTRIBUTION, ...payload });
 
+    /**
+     * A published fan-out run's characters (operator, 2026-12-09: a board's runs'
+     * characters are published): each one's track off the public handle, which
+     * answers a character of a run it publishes and of no other, and its
+     * closed windows the bucket does not hold yet, as the run's own are.
+     *
+     * Bounded by `FANOUT_SEGMENT_BYTES` a pass: ten characters' six hours are
+     * hundreds of windows of a raid's fights, far more than one batch should
+     * hold. The windows are taken oldest first across the characters, so the
+     * replay fills in from the start for all of them together, and each
+     * character's published track lists only the windows the bucket holds or
+     * this pass writes, as a track must; `complete` says whether that is every
+     * one, and a run that is not is rendered again next pass. The characters
+     * are read one at a time. One that answers no track is left out of the
+     * run's list; a window that goes missing is the run going away mid-pass
+     * (`"gone"`), and the run is dropped like any other half going missing.
+     */
+    const renderFanout = async (
+      runId: string,
+      list: readonly { id: string; character: string }[],
+      published: PublishedTrace | undefined,
+    ): Promise<{ characters: { id: string; character: string; track: TrackResponse }[]; segments: SnapshotArtifact[]; complete: boolean } | "gone"> => {
+      const characters: { id: string; character: string; track: TrackResponse; listed: number[] }[] = [];
+      for (const c of list) {
+        const t = await getIfPresent<TrackResponse>(`/api/run/${encodeURIComponent(c.id)}/track`);
+        if (t === null) continue;
+        const track = projectTrack(t);
+        characters.push({ id: c.id, character: c.character, track, listed: track.trace === undefined ? [] : unpackSegs(track.trace.segs, track.trace.segMs) });
+      }
+      const has = (sid: string, t0: number): boolean => published?.traceSegment(sid, t0) === true;
+      const todo = characters
+        .flatMap((c) => c.listed.filter((t0) => !has(c.id, t0)).map((t0) => ({ c, t0 })))
+        .sort((a, b) => a.t0 - b.t0 || (a.c.id < b.c.id ? -1 : a.c.id > b.c.id ? 1 : 0));
+      const segments: SnapshotArtifact[] = [];
+      const written = new Set<string>();
+      let bytes = 0;
+      for (const { c, t0 } of todo) {
+        if (bytes >= (opts.fanoutSegmentBytes ?? FANOUT_SEGMENT_BYTES)) break;
+        const seg = await getIfPresent<TraceSegment>(`/api/run/${encodeURIComponent(c.id)}/trace/${t0}`);
+        if (seg === null) return "gone";
+        const body = envelope(projectTraceSegment(seg));
+        bytes += body.length;
+        segments.push({ path: traceSegmentKey(c.id, t0), body, contentType: "application/json", cacheControl: IMMUTABLE_CACHE });
+        written.add(`${c.id} ${t0}`);
+      }
+      let complete = true;
+      const out = characters.map((c) => {
+        const kept = c.listed.filter((t0) => has(c.id, t0) || written.has(`${c.id} ${t0}`));
+        if (kept.length < c.listed.length) complete = false;
+        if (c.track.trace === undefined || kept.length === c.listed.length) return { id: c.id, character: c.character, track: c.track };
+        const { trace: _whole, ...rest } = c.track;
+        const track: TrackResponse = kept.length === 0 ? rest : { ...rest, trace: { segMs: c.track.trace.segMs, segs: packSegs(kept, c.track.trace.segMs) } };
+        return { id: c.id, character: c.character, track: projectTrack(track) };
+      });
+      return { characters: out, segments, complete };
+    };
+
     /*
      * Per-run artifacts first: `runs.json` rows carry the resulting paths, so
      * the run addressing has to settle before the snap bodies are hashed. `ver`
@@ -772,7 +848,9 @@ export function createRenderer(
             wall - cold.renderedAt < fullRenderMs &&
             Object.values(cold.snapshot).every((key) => holds!(key)) &&
             cold.media.every((key) => holds!(key)) &&
-            (cold.trace ?? []).every((t0) => published!.traceSegment(row.runId, t0))
+            (cold.trace ?? []).every((t0) => published!.traceSegment(row.runId, t0)) &&
+            (cold.fanout === null ||
+              (cold.fanout.complete && cold.fanout.trace.every(([sid, t0s]) => t0s.every((t0) => published!.traceSegment(sid, t0)))))
           ) {
             row.snapshot = cold.snapshot;
             reused.push(...Object.values(cold.snapshot), ...cold.media);
@@ -820,6 +898,10 @@ export function createRenderer(
             });
           }
           if (segmentMissing) continue;
+          // A published fan-out run's characters, their tracks and their windows (`renderFanout`).
+          const fan = track.fanout === undefined || track.fanout.length === 0 ? null : await renderFanout(row.runId, track.fanout, published);
+          if (fan === "gone") continue;
+          const runTrack: TrackResponse = fan === null ? track : { ...track, fanout: fan.characters.map((c) => ({ id: c.id, character: c.character })) };
           if (track.trace !== undefined) traceListed.set(row.runId, new Set(unpackSegs(track.trace.segs, track.trace.segMs)));
           // The version covers everything the row points at, so a window that
           // grew, a scratchpad rewritten, or a track that gained a field
@@ -830,8 +912,16 @@ export function createRenderer(
           // a year cannot be corrected in place.
           // The clips join the hash only where there are any, so a run without
           // keeps the key it always had.
+          // A fan-out run's characters' tracks join it only where there are any, so every other run keeps its key.
           const ver = hash12(
-            [addressable(detail), addressable(track), addressable(entries), scratchpad ?? "", ...(camera === null ? [] : [addressable(camera.clips)])].join("\n"),
+            [
+              addressable(detail),
+              addressable(runTrack),
+              addressable(entries),
+              scratchpad ?? "",
+              ...(camera === null ? [] : [addressable(camera.clips)]),
+              ...(fan === null ? [] : fan.characters.map((c) => `${c.character}\n${addressable(c.track)}`)),
+            ].join("\n"),
           );
           // Run ids are `isValidRunId`-safe (`[A-Za-z0-9._-]+`), so they are bucket
           // keys as-is; anything else never got a run directory to be listed from.
@@ -851,12 +941,15 @@ export function createRenderer(
           });
           perRun[i] = [
             immutable(paths.detail, envelope(detail)),
-            immutable(paths.track, envelope(track)),
+            immutable(paths.track, envelope(runTrack)),
             immutable(paths.entries!, envelope(entries)),
             ...(paths.scratchpad === undefined ? [] : [immutable(paths.scratchpad, envelope({ text: scratchpad }))]),
             ...(paths.clips === undefined || camera === null ? [] : [immutable(paths.clips, envelope(camera.clips))]),
+            // Beside the run's own track, under its version: found from the run's row (`fanoutTrackKey`).
+            ...(fan === null ? [] : fan.characters.map((c) => immutable(fanoutTrackKey(paths.track, c.character), envelope(c.track)))),
             // In the same batch, so in the same run wave as the track listing them.
             ...segments,
+            ...(fan === null ? [] : fan.segments),
           ];
           row.snapshot = paths;
           perRunMedia[i] = camera?.media ?? [];
@@ -868,6 +961,13 @@ export function createRenderer(
               fingerprint,
               snapshot: paths,
               trace: track.trace === undefined ? null : unpackSegs(track.trace.segs, track.trace.segMs),
+              fanout:
+                fan === null
+                  ? null
+                  : {
+                      complete: fan.complete,
+                      trace: fan.characters.map((c): [string, number[]] => [c.id, c.track.trace === undefined ? [] : unpackSegs(c.track.trace.segs, c.track.trace.segMs)]),
+                    },
               renderedAt: wall,
               media: (camera?.media ?? []).map((m) => m.path),
               clips: camera?.clips ?? null,

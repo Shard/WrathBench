@@ -1423,15 +1423,16 @@ export interface TrackResponse extends SnapshotEnvelope, SessionTrack<TrackPoint
   /**
    * A fan-out run's characters, on the run's own track, which has no points
    * of its own: each one's track is `/api/run/<id>/track` under its session
-   * id. Absent on every other run. Private, as on the run's detail.
+   * id. Absent on every other run. Published for a fan-out run the public
+   * site publishes (`projectTrack`), whose characters' tracks it publishes
+   * beside its own (`fanoutTrackKey`).
    */
   fanout?: FanoutSessionView[];
   /**
    * A fan-out character's class, off its session record's character sheet:
    * the one fact its run's row cannot give, since the row is the launch's
    * first character. On a fan-out character's own track (`<run-id>~<Character>`)
-   * and absent everywhere else, so private as that track is: a public handle
-   * answers no such id, and `projectTrack` names no such field.
+   * and absent everywhere else; published with that track.
    */
   class?: number;
   /**
