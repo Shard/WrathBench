@@ -267,6 +267,7 @@ describe("the comparison's own pod", () => {
       template: {
         spec: {
           securityContext: { runAsUser: 1000 },
+          priorityClassName: "wrathbench-high",
           volumes: [{ name: "data", persistentVolumeClaim: { claimName: "wrathbench-data" } }],
           containers: [
             {
@@ -296,6 +297,8 @@ describe("the comparison's own pod", () => {
       metadata: { name?: string; generateName: string; labels: Record<string, string> };
       spec: {
         nodeName?: string;
+        priorityClassName?: string;
+        activeDeadlineSeconds: number;
         affinity: { nodeAffinity: { requiredDuringSchedulingIgnoredDuringExecution: { nodeSelectorTerms: { matchFields: { key: string; operator: string; values: string[] }[] }[] } } };
         restartPolicy: string;
         containers: { image: string; command: string[]; env: { name: string }[]; resources: { requests: Record<string, string>; limits: Record<string, string> }; volumeMounts: { subPath: string; readOnly?: boolean }[] }[];
@@ -308,6 +311,10 @@ describe("the comparison's own pod", () => {
     expect(pod.spec.nodeName).toBeUndefined();
     expect(pod.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms).toEqual([{ matchFields: [{ key: "metadata.name", operator: "In", values: ["node-a"] }] }]);
     expect(pod.spec.restartPolicy).toBe("Never");
+    // Never the collector's priority class: it cannot preempt the live pods on that node.
+    expect(pod.spec.priorityClassName).toBeUndefined();
+    // A pod whose CLI was killed outright still ends, and gives its reservation back.
+    expect(pod.spec.activeDeadlineSeconds).toBe(7200);
     const c = pod.spec.containers[0]!;
     expect(c.image).toBe("reg/wrathbench-runner:t");
     expect(c.command).toEqual(["bun", "infra/store-compare.ts", "--sample", "2"]);

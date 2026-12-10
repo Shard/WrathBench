@@ -216,6 +216,11 @@ CREATE TABLE IF NOT EXISTS prior_stores (store_id TEXT PRIMARY KEY);
  * serve short listings as the corpus: a new deployment on the store, or a
  * rebuild, would otherwise have the publisher publish them.
  */
+/** What a store id is (`store.store_id`, made with the file): exactly 16 lowercase hex characters, never a path. */
+export function isStoreId(id: unknown): id is string {
+  return typeof id === "string" && /^[0-9a-f]{16}$/.test(id);
+}
+
 /** Mark the file's first pass finished; true when this call is the one that did (the first pass's marker line). */
 export function markFilled(db: Database, at: number): boolean {
   return db.query("INSERT OR IGNORE INTO filled (id, at) VALUES (1, ?)").run(at).changes > 0;
@@ -671,6 +676,8 @@ export function sqliteSink(db: Database, lease: WriterLease | null = null, objec
   const meta = db.query("SELECT store_id, objects FROM store WHERE id = 1").get() as { store_id: string; objects: string | null } | null;
   if (meta === null) throw new Error("the sqlite store has no store row: a file from before its layout recorded one; rebuild it");
   const storeId = meta.store_id;
+  // It names every key this writer writes: never one that could reach outside its own prefix.
+  if (!isStoreId(storeId)) throw new Error(`the sqlite store's store id ${JSON.stringify(storeId)} is not 16 hex characters; rebuild it`);
   if (objects === null) {
     // No objects store: a sealed series' rows are not in the file, and a write to it would land past them.
     if (db.query("SELECT 1 FROM series WHERE sealed_at IS NOT NULL LIMIT 1").get() !== null) {

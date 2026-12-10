@@ -8,20 +8,21 @@
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Trajectory } from "../../runner/src/trajectory";
 import { recordDrain, recordedMove, writeReadings } from "../../runner/test/fixtures/v1-session";
-import { dirBodyStore, BESIDE_THE_FILE, type BodyStore } from "../src/body-store";
+import { dirBodyStore, BESIDE_THE_FILE, objectsStoreFor, type BodyStore } from "../src/body-store";
 import { Collector, RUN_BACKOFF_MS } from "../src/collector";
 import { readConfig } from "../src/config";
 import { OffsetStore } from "../src/offsets";
-import { pruneObjects } from "../src/prune";
+import { PRUNE_BATCH, PruneRefused, pruneObjects } from "../src/prune";
 import { SEAL_QUIET_MS, sealedKey } from "../src/sealed";
 import type { Sink } from "../src/sink";
 import { runSqliteLane } from "../src/sqlite-lane";
-import { markFilled, openStoreForWrite, sealingOf, SQLITE_STORE_VERSION, sqliteSink, WriterLease } from "../src/sqlite-store";
+import { isStoreId, markFilled, openStoreForWrite, sealingOf, SQLITE_STORE_VERSION, sqliteSink, WriterLease } from "../src/sqlite-store";
+import { sqliteRunStore } from "../../viewer/sqlite-store";
 import { releaseLeaseOf, TEE_BATCH, teeLaneConfig } from "../src/tee";
 
 const roots: string[] = [];
@@ -62,47 +63,88 @@ function store(): { path: string; db: Database; lease: WriterLease; offsets: Off
   return { path, db, lease, offsets, close: () => (offsets.close(), lease.release(), db.close()) };
 }
 
+/** A collector over `runsDir` whose sink fails every `states` batch of run `bad` while `failing.on`. */
+function failingLane(runsDir: string) {
+  const s = store();
+  const real = sqliteSink(s.db, s.lease);
+  const failing = { on: true, tries: 0 };
+  const sink: Sink = {
+    ...real,
+    insert: async (table, rows) => {
+      if (table === "states" && (rows as { run_id: string }[]).some((r) => r.run_id === "bad")) {
+        failing.tries++;
+        if (failing.on) throw new Error("this run will not write");
+      }
+      return real.insert(table, rows);
+    },
+  };
+  const clock = { now: Date.now() };
+  const lines: string[] = [];
+  const collector = new Collector({ cfg: readConfig({ runsDir, stateDb: s.path, sessionStore: null }), sink, offsets: s.offsets, now: () => clock.now, log: (m) => lines.push(m), chunkBytes: 1 << 20 });
+  const states = (): number => (s.db.query("SELECT count(*) AS n FROM states t JOIN series r USING (sid) WHERE r.run_id = 'bad'").get() as { n: number }).n;
+  return { s, failing, clock, lines, collector, states };
+}
+
+/** A heartbeat: the run's `session/live.json` rewritten, as its writer does every tick. */
+function beat(runsDir: string, runId: string, n: number): void {
+  writeFileSync(join(runsDir, runId, "session", "live.json"), JSON.stringify({ beat: n, pad: "x".repeat(n) }));
+}
+
 describe("a run that keeps failing", () => {
-  test("is backed off, doubling, rather than read again every pass; a read that succeeds clears it", async () => {
+  test("a live run is read again on the very next pass once its cause clears: anything of it moving clears the hold", async () => {
     const runsDir = tmp();
     for (const id of ["bad", "good"]) await writeRun(runsDir, id);
-    const s = store();
-    const real = sqliteSink(s.db, s.lease);
-    let failing = true;
-    let tries = 0;
-    const sink: Sink = {
-      ...real,
-      insert: async (table, rows) => {
-        if (table === "states" && (rows as { run_id: string }[]).some((r) => r.run_id === "bad")) {
-          tries++;
-          if (failing) throw new Error("this run will not write");
-        }
-        return real.insert(table, rows);
-      },
-    };
-    const clock = { now: Date.now() };
-    const lines: string[] = [];
-    const collector = new Collector({ cfg: readConfig({ runsDir, stateDb: s.path, sessionStore: null }), sink, offsets: s.offsets, now: () => clock.now, log: (m) => lines.push(m), chunkBytes: 1 << 20 });
+    const { s, failing, lines, collector, states } = failingLane(runsDir);
     await collector.pass();
-    expect(tries).toBe(1);
+    expect(failing.tries).toBe(1);
+    expect(collector.backoffOf("bad")?.failures).toBe(1);
+    // The cause clears, and the run beats; the clock has not moved at all.
+    failing.on = false;
+    beat(runsDir, "bad", 1);
+    await collector.pass();
+    expect(failing.tries).toBe(2);
+    expect(states()).toBeGreaterThan(0);
+    expect(collector.backoffOf("bad")).toBeUndefined();
+    expect(lines.filter((l) => l.includes("failed this pass"))).toHaveLength(1);
+    s.close();
+  });
+
+  test("a live run failing on every pass is held one pass at most: each beat is read", async () => {
+    const runsDir = tmp();
+    for (const id of ["bad", "good"]) await writeRun(runsDir, id);
+    const { s, failing, collector } = failingLane(runsDir);
+    for (let i = 1; i <= 4; i++) {
+      await collector.pass();
+      expect(failing.tries).toBe(i);
+      beat(runsDir, "bad", i);
+    }
+    s.close();
+  });
+
+  test("a cold run failing the same way with nothing changed is backed off, doubling; a read that succeeds clears it", async () => {
+    const runsDir = tmp();
+    for (const id of ["bad", "good"]) await writeRun(runsDir, id);
+    const { s, failing, clock, lines, collector, states } = failingLane(runsDir);
+    await collector.pass();
+    expect(failing.tries).toBe(1);
     expect(lines.join("\n")).toContain(`bad failed this pass (this run will not write); read again in ${RUN_BACKOFF_MS / 1000} s`);
     // Passes inside the wait do not read it.
     for (let i = 0; i < 3; i++) await collector.pass();
-    expect(tries).toBe(1);
+    expect(failing.tries).toBe(1);
     clock.now += RUN_BACKOFF_MS + 1;
     await collector.pass();
-    expect(tries).toBe(2);
+    expect(failing.tries).toBe(2);
     expect(lines.join("\n")).toContain(`read again in ${(2 * RUN_BACKOFF_MS) / 1000} s`);
     clock.now += RUN_BACKOFF_MS + 1;
     await collector.pass();
-    expect(tries).toBe(2);
-    failing = false;
+    expect(failing.tries).toBe(2);
+    failing.on = false;
     clock.now += RUN_BACKOFF_MS + 1;
     await collector.pass();
-    expect(tries).toBe(3);
-    // Cleared: a later failure starts from the first wait again.
-    failing = true;
-    await new Promise((r) => setTimeout(r, 5));
+    expect(failing.tries).toBe(3);
+    // Read, and the hold gone with it.
+    expect(states()).toBeGreaterThan(0);
+    expect(collector.backoffOf("bad")).toBeUndefined();
     s.close();
   });
 });
@@ -117,12 +159,12 @@ describe("the seal switch", () => {
     const runsDir = tmp();
     await writeRun(runsDir, "ended");
     const s = store();
-    const objects = dirBodyStore(join(s.path, "..", "objects"));
+    const objects = dirBodyStore(`${s.path}.objects`);
     const off = sqliteSink(s.db, s.lease, objects, { seal: false });
     const collector = new Collector({ cfg: readConfig({ runsDir, stateDb: s.path, sessionStore: null }), sink: off, offsets: s.offsets, log: () => {} });
     await collector.pass();
     for (let i = 0; i < 3; i++) await off.afterPass!(Date.now() + SEAL_QUIET_MS + 60_000);
-    expect(existsSync(join(s.path, "..", "objects"))).toBe(false);
+    expect(existsSync(`${s.path}.objects`)).toBe(false);
     // Sealed by a writer that does, then written by one that does not: restored, not refused.
     const on = sqliteSink(s.db, s.lease, objects, { seal: true });
     await on.afterPass!(Date.now() + SEAL_QUIET_MS + 60_000);
@@ -132,7 +174,7 @@ describe("the seal switch", () => {
     s.close();
   });
 
-  test("the tee's lane seals nothing by default, and says once when its first pass has filled the file", async () => {
+  test("a lane says once when its first pass has filled the file", async () => {
     const runsDir = tmp();
     await writeRun(runsDir, "ended");
     const path = join(tmp(), "store.sqlite");
@@ -152,9 +194,51 @@ describe("the seal switch", () => {
     await Bun.sleep(200);
     ac.abort();
     await lane;
-    expect(existsSync(join(path, "..", "objects"))).toBe(false);
     expect(lines.filter((l) => l.includes("first pass done"))).toEqual([`collector: first pass done; the sqlite store at ${path} is filled and ready to read`]);
   }, 15_000);
+
+  /** A store file already holding an ended run whose rows were written an hour ago: a seal candidate for any writer that seals. */
+  async function readyToSeal(): Promise<{ runsDir: string; path: string }> {
+    const runsDir = tmp();
+    await writeRun(runsDir, "ended");
+    const s = store();
+    const anHourAgo = Date.now() - 3_600_000;
+    await new Collector({ cfg: readConfig({ runsDir, stateDb: s.path, sessionStore: null }), sink: sqliteSink(s.db, s.lease, null), offsets: s.offsets, now: () => anHourAgo, log: () => {} }).pass();
+    s.close();
+    return { runsDir, path: s.path };
+  }
+  /** A service lane over it until its first pass and the sealing after it have run. */
+  async function laneOver(runsDir: string, path: string, seal: boolean): Promise<void> {
+    const ac = new AbortController();
+    let passes = 0;
+    const lane = runSqliteLane({ path, cfg: { ...readConfig({ runsDir, sessionStore: null }), pollMs: 10 }, once: false, replay: false, signal: ac.signal, log: (m) => void (m.includes("writing the sqlite store") && passes++), seal });
+    const deadline = Date.now() + 5_000;
+    // Two polls past the first: its pass, then the seals after it.
+    while (Date.now() < deadline && !(passes > 0 && existsSync(path))) await Bun.sleep(20);
+    await Bun.sleep(300);
+    ac.abort();
+    await lane;
+  }
+  const sealedIn = (path: string): number => {
+    const db = new Database(path, { readonly: true });
+    try {
+      return (db.query("SELECT count(*) AS n FROM series WHERE sealed_at IS NOT NULL").get() as { n: number }).n;
+    } finally {
+      db.close();
+    }
+  };
+
+  test("the tee's lane seals nothing by default, with a series ready to seal in front of it; a lane that seals seals it", async () => {
+    const tee = await readyToSeal();
+    await laneOver(tee.runsDir, tee.path, sealingOf(true, {}));
+    expect(sealedIn(tee.path)).toBe(0);
+    expect(existsSync(`${tee.path}.objects`)).toBe(false);
+    // The same file and run under a lane that seals: the candidate was real.
+    const store = await readyToSeal();
+    await laneOver(store.runsDir, store.path, sealingOf(false, {}));
+    expect(sealedIn(store.path)).toBe(1);
+    expect(existsSync(`${store.path}.objects`)).toBe(true);
+  }, 20_000);
 });
 
 describe("the prune", () => {
@@ -163,7 +247,7 @@ describe("the prune", () => {
     const runsDir = tmp();
     await writeRun(runsDir, "ended");
     const s = store();
-    const objects: BodyStore = objectsAt === "beside" ? dirBodyStore(join(s.path, "..", "objects"), BESIDE_THE_FILE) : dirBodyStore(join(tmp(), "shared"));
+    const objects: BodyStore = objectsAt === "beside" ? dirBodyStore(`${s.path}.objects`, BESIDE_THE_FILE) : dirBodyStore(join(tmp(), "shared"));
     const sink = sqliteSink(s.db, s.lease, objects);
     await new Collector({ cfg: readConfig({ runsDir, stateDb: s.path, sessionStore: null }), sink, offsets: s.offsets, log: () => {} }).pass();
     await sink.afterPass!(Date.now() + SEAL_QUIET_MS + 60_000);
@@ -181,17 +265,80 @@ describe("the prune", () => {
     return out.sort();
   };
 
-  test("beside the file: every key no seal of this file names goes, its own sealed ones stay", async () => {
+  const holds = (): void => {};
+
+  test("beside the file: its own keys no seal names go, its sealed ones stay, and another store id's are never touched", async () => {
     const { s, objects, own } = await sealedStore("beside");
     const kept = await keys(objects);
     expect(kept.length).toBeGreaterThan(0);
     await put(objects, sealedKey(own, SQLITE_STORE_VERSION, "gone-run", "moves"));
-    await put(objects, sealedKey("0123456789abcdef", SQLITE_STORE_VERSION, "ended", "moves"));
+    const theirs = sealedKey("0123456789abcdef", SQLITE_STORE_VERSION, "ended", "moves");
+    await put(objects, theirs);
     const lines: string[] = [];
-    const r = await pruneObjects(s.db, objects, (m) => lines.push(m));
-    expect(r).toMatchObject({ deleted: 2, more: false });
-    expect(await keys(objects)).toEqual(kept);
-    expect(lines.join("\n")).toContain("pruned 2 sealed objects no seal refers to");
+    const r = await pruneObjects(s.db, objects, (m) => lines.push(m), holds);
+    expect(r).toMatchObject({ deleted: 1, more: false });
+    expect(await keys(objects)).toEqual([...kept, theirs].sort());
+    expect(lines.join("\n")).toContain("pruned 1 sealed object no seal refers to");
+    s.close();
+  });
+
+  test("two store files in one directory: each has objects of its own, and a prune of one leaves the other's whole", async () => {
+    const runsDir = tmp();
+    await writeRun(runsDir, "ended");
+    const dir = tmp();
+    const files = ["store.sqlite", "tee.sqlite"].map((name) => {
+      const path = join(dir, name);
+      const db = openStoreForWrite(path);
+      markFilled(db, 1);
+      const lease = new WriterLease(db);
+      lease.tryAcquire();
+      return { path, db, lease, offsets: new OffsetStore(path), objects: objectsStoreFor(path, {}) };
+    });
+    for (const f of files) {
+      const sink = sqliteSink(f.db, f.lease, f.objects);
+      await new Collector({ cfg: readConfig({ runsDir, stateDb: f.path, sessionStore: null }), sink, offsets: f.offsets, log: () => {} }).pass();
+      await sink.afterPass!(Date.now() + SEAL_QUIET_MS + 60_000);
+    }
+    const [a, b] = files as [(typeof files)[0], (typeof files)[0]];
+    expect(a.objects.label).not.toBe(b.objects.label);
+    const before = await keys(b.objects);
+    expect(before.length).toBeGreaterThan(0);
+    await pruneObjects(a.db, a.objects, () => {}, holds);
+    expect(await keys(b.objects)).toEqual(before);
+    expect((await sqliteRunStore(b.path).moveRows("ended")).length).toBeGreaterThan(0);
+    for (const f of files) (f.offsets.close(), f.lease.release(), f.db.close());
+  });
+
+  test("a store id that is not 16 hex characters is refused loudly, and nothing is deleted: an empty one would have widened the prefix to sealed/", async () => {
+    const { s, objects, own } = await sealedStore("named");
+    const before = await keys(objects);
+    await put(objects, sealedKey("feedfacefeedface", SQLITE_STORE_VERSION, "theirs", "moves"));
+    const all = await keys(objects);
+    for (const bad of ["", "../x", "FEEDFACEFEEDFACE", "0123456789abcde"]) {
+      s.db.query("DELETE FROM prior_stores").run();
+      s.db.query("INSERT INTO prior_stores (store_id) VALUES (?)").run(bad);
+      await expect(pruneObjects(s.db, objects, () => {}, holds)).rejects.toBeInstanceOf(PruneRefused);
+      expect(await keys(objects)).toEqual(all);
+    }
+    expect(before.every((k) => k.startsWith(`sealed/${own}/`))).toBe(true);
+    // And the stores themselves refuse a key or prefix with an empty, `.` or `..` segment.
+    for (const p of ["sealed//", "sealed/./", "sealed/../", "/sealed/"]) expect(() => objects.list(p)[Symbol.asyncIterator]().next()).toThrow(/not a prefix/);
+    for (const k of ["sealed//x", "a/./b", "a/../b", "a/", "/a"]) await expect(objects.delete(k)).rejects.toThrow(/not a key/);
+    expect(isStoreId(own)).toBe(true);
+    expect([isStoreId(""), isStoreId("0123456789abcdef0"), isStoreId(7)]).toEqual([false, false, false]);
+    s.close();
+  });
+
+  test("the lease is checked before every batch of deletions: lost, the prune stops there", async () => {
+    const { s, objects, own } = await sealedStore("beside");
+    for (let i = 0; i < PRUNE_BATCH + 20; i++) await put(objects, sealedKey(own, SQLITE_STORE_VERSION, `gone-${i}`, "moves"));
+    let checks = 0;
+    const lost = (): void => {
+      if (++checks > 1) throw new Error("lease lost");
+    };
+    await expect(pruneObjects(s.db, objects, () => {}, lost)).rejects.toThrow("lease lost");
+    const left = (await keys(objects)).filter((k) => k.includes("gone-"));
+    expect(left).toHaveLength(20);
     s.close();
   });
 
@@ -204,7 +351,7 @@ describe("the prune", () => {
     await put(objects, replaced);
     await put(objects, sealedKey(own, SQLITE_STORE_VERSION, "gone-run", "items"));
     s.db.query("INSERT INTO prior_stores (store_id) VALUES ('0123456789abcdef')").run();
-    const r = await pruneObjects(s.db, objects, () => {});
+    const r = await pruneObjects(s.db, objects, () => {}, holds);
     expect(r).toMatchObject({ deleted: 2, more: false });
     expect(await keys(objects)).toEqual([...kept, other].sort());
     // A replaced file's prefix done whole is forgotten.
@@ -216,10 +363,10 @@ describe("the prune", () => {
     const { s, objects, own } = await sealedStore("beside");
     for (let i = 0; i < 7; i++) await put(objects, sealedKey(own, SQLITE_STORE_VERSION, `gone-${i}`, "moves"));
     const lines: string[] = [];
-    const first = await pruneObjects(s.db, objects, (m) => lines.push(m), { maxDeletes: 3, budgetMs: 60_000 });
+    const first = await pruneObjects(s.db, objects, (m) => lines.push(m), holds, { maxDeletes: 3, budgetMs: 60_000 });
     expect(first).toMatchObject({ deleted: 3, more: true });
     expect(lines.join("\n")).toContain("stopped at its bound");
-    const second = await pruneObjects(s.db, objects, () => {}, { maxDeletes: 100, budgetMs: 60_000 });
+    const second = await pruneObjects(s.db, objects, () => {}, holds, { maxDeletes: 100, budgetMs: 60_000 });
     expect(second).toMatchObject({ deleted: 4, more: false });
     s.close();
   });
@@ -234,7 +381,7 @@ describe("the prune", () => {
     const oldId = (old.query("SELECT store_id FROM store").get() as { store_id: string }).store_id;
     old.exec("PRAGMA user_version = 1");
     old.close();
-    const objects = dirBodyStore(join(dir, "objects"), BESIDE_THE_FILE);
+    const objects = dirBodyStore(`${path}.objects`, BESIDE_THE_FILE);
     await put(objects, sealedKey(oldId, 1, "ended", "moves"));
     const lines: string[] = [];
     const ac = new AbortController();

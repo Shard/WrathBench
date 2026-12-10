@@ -266,7 +266,7 @@ faster than ClickHouse's.
 
 Rebuilding is the same as for ClickHouse, with one file in place of a
 database: stop the collector, delete the file with its `-wal` and `-shm`
-(and its `objects/` directory, below), start it again; its first pass is the
+(and its `<file>.objects/` directory, below), start it again; its first pass is the
 replay. Readers reopen the new file by themselves.
 
 ### Sealed series
@@ -327,22 +327,31 @@ two files given one objects location never write each other's keys.
   holds ingestion for long. A one-shot pass (`--once`) seals nothing; the
   service's passes do.
 - Any other failure reading one run is that run's: logged, its buffered rows
-  dropped, its folds forgotten, and the run backed off, 30 seconds doubling
-  to half an hour, so a run that fails every pass is not refolded from its
-  start every five seconds, nor a restore from a bucket that does not answer
-  retried at its timeout every pass. The runs after it in the pass are read
-  as usual, and a read that succeeds clears the backoff.
+  dropped, its folds forgotten, and held until something of it moves (its
+  files' sizes and times, its heartbeat) or, if nothing does, 30 seconds
+  doubling to half an hour with each failure in a row: a cold run is not refolded from its start every five seconds, nor a
+  restore from a bucket that does not answer retried at its timeout every
+  pass. Any change to the run clears the hold at once, so a live run, whose
+  heartbeat moves every few seconds, is read on the very next pass after its
+  cause clears, as before; a read that succeeds clears it too. This runs on
+  every lane, ClickHouse's included. The runs after it in the pass are read
+  as usual.
 
 **Pruning.** Nothing deletes an object as it goes: a rebuilt file, a series
 read again from its files, a seal that lost its race to a new row each leave
 objects no seal names. At every start of the service (`src/prune.ts`), holding
-the lease and before any seal of its own, the writer deletes them: every key
-of its own store id that no `series.objects` names, and every key of a store
-id it records having replaced (`prior_stores`: a tee file another layout
-wrote, deleted and filled again). In the directory beside the file, which no
-other file shares, any other store id's keys go too; in a named directory or
-a bucket another file's keys are never even listed, and a store file deleted
-by hand leaves its `sealed/<store id>/` prefix for the operator to remove.
+the lease and beating it, and before any seal of its own, the writer deletes
+them: every key of its own store id that no `series.objects` names, and every
+key of a store id it itself recorded having replaced (`prior_stores`: a tee
+file another layout wrote, deleted and filled again). Nothing else, wherever
+the objects are: another store id's keys are never even listed, so two store
+files sharing a directory or a bucket never touch each other's, and a store
+file deleted by hand leaves its `sealed/<store id>/` prefix for the operator
+to remove. A store id is exactly 16 hex characters wherever it is read or
+written (`isStoreId`), and a key or prefix with an empty, `.` or `..` segment
+is refused by both backends, so no id can widen a prefix to `sealed/`; a file
+holding an id that is not one refuses to prune, in one log line. The lease is
+renewed before every 100 deletions, and a lease lost stops the prune there.
 At most 5,000 deletions or a minute a start, the rest left for the next, one
 log line (`collector: pruned N sealed objects no seal refers to …`); a
 failure is logged and costs space, never the lane.
@@ -362,7 +371,7 @@ Where the objects live is one rule, shared by the collector, the viewer and
 
 | `WRATHBENCH_STORE_OBJECTS` | objects in |
 | --- | --- |
-| unset | `objects/` beside the store's file: the same volume and mount every reader already has |
+| unset | `<file>.objects/` beside the store's file (`store.sqlite.objects/`), named after it so no two files in one directory share one: the same volume and mount every reader already has |
 | a path | that directory, which may not lie inside the runs tree |
 | `s3://<bucket>/<prefix>` | that bucket, through Bun's built-in S3 client, at `WRATHBENCH_OBJECTS_S3_ENDPOINT` with `WRATHBENCH_OBJECTS_S3_REGION` (default `us-east-1`) and `WRATHBENCH_OBJECTS_S3_ACCESS_KEY_ID` / `WRATHBENCH_OBJECTS_S3_SECRET_ACCESS_KEY`; path-style unless `WRATHBENCH_OBJECTS_S3_VIRTUAL_HOST=1`, when the endpoint is the bucket's own host |
 

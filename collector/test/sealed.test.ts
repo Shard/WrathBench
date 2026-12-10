@@ -125,7 +125,7 @@ describe("what a pass seals", () => {
     expect(sealedOf(sealing.path)).toEqual({ ended: false, live: false, paused: false });
     await sealing.seal();
     expect(sealedOf(sealing.path)).toEqual({ ended: true, live: false, paused: true });
-    expect(existsSync(join(sealing.path, "..", "objects"))).toBe(true);
+    expect(existsSync(`${sealing.path}.objects`)).toBe(true);
     expect(count(sealing.path, "state_items", "paused")).toBe(0);
     expect(count(sealing.path, "moves", "paused")).toBe(0);
     expect(count(sealing.path, "states", "paused")).toBe(count(plain.path, "states", "paused"));
@@ -192,7 +192,7 @@ describe("what a pass seals", () => {
     const seal = JSON.parse((sealing.db.query("SELECT objects FROM series WHERE run_id = 'long'").get() as { objects: string }).objects) as Record<string, { key: string; rows: number }>;
     expect(seal["moves"]!.rows).toBe(n);
     // Frames: three pages' worth, each behind its length.
-    const bytes = new Uint8Array(await Bun.file(join(sealing.path, "..", "objects", seal["moves"]!.key)).arrayBuffer());
+    const bytes = new Uint8Array(await Bun.file(join(`${sealing.path}.objects`, seal["moves"]!.key)).arrayBuffer());
     let frames = 0;
     for (let at = 0; at < bytes.length; frames++) at += 4 + new DataView(bytes.buffer, at, 4).getUint32(0);
     expect(frames).toBe(3);
@@ -274,7 +274,7 @@ describe("a sealed series whose objects are gone (the reviewer's case)", () => {
     for (const l of [sealing, plain]) await l.collector.pass();
     await sealing.seal();
     expect(sealedOf(sealing.path)).toEqual({ a: false, b: false, c: false, paused: true, x: false, y: false });
-    rmSync(join(sealing.path, "..", "objects"), { recursive: true });
+    rmSync(`${sealing.path}.objects`, { recursive: true });
 
     // The paused run resumes, and every other run gains a reading in the same pass.
     const traj = new Trajectory(join(runsDir, "paused"), { now: () => clock.now });

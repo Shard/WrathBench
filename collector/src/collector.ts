@@ -59,14 +59,16 @@ export class Collector {
   /** Run ids already reported as living in two directories; logged once each. */
   private readonly reportedDuplicates = new Set<string>();
   /**
-   * Runs whose last read failed, and when each may be read again
-   * (`RUN_BACKOFF_MS` doubling to `RUN_BACKOFF_MAX_MS`). A run that fails
-   * every pass would otherwise refold its trace from the start every five
-   * seconds, and one waiting on an objects store that does not answer would
-   * spend that store's timeout every pass. Bounded by the runs listed: a run
-   * no longer listed is dropped from it with the rest of its state.
+   * Runs whose last read failed with nothing of theirs moving since, and
+   * when each may be read again (`RUN_BACKOFF_MS` doubling to
+   * `RUN_BACKOFF_MAX_MS`). Only a cold run is held: the hold remembers the
+   * run's signature, and any change to it (new bytes, a heartbeat) clears it,
+   * so a live run is read again on the very next pass, as before, and a
+   * cold one that fails the same way every pass is not refolded from its
+   * start every five seconds nor its objects store's timeout spent every
+   * pass. Bounded by the runs listed: a run no longer listed is dropped.
    */
-  private readonly backoff = new Map<string, { failures: number; until: number }>();
+  private readonly backoff = new Map<string, { failures: number; until: number; sig: string }>();
 
   constructor(private readonly deps: CollectorDeps) {
     this.now = deps.now ?? Date.now;
@@ -94,6 +96,12 @@ export class Collector {
   /** The totals scanner a run's next re-derivation folds into (`Ingester.totalsScannerOf`), for a test or a probe. */
   totalsScannerOf(runId: string): ReturnType<Ingester["totalsScannerOf"]> {
     return this.ingester.totalsScannerOf(runId);
+  }
+
+  /** A run's hold after failed reads (`backoff`), or undefined: for a test or a probe. */
+  backoffOf(runId: string): { failures: number; until: number } | undefined {
+    const h = this.backoff.get(runId);
+    return h === undefined ? undefined : { failures: h.failures, until: h.until };
   }
 
   /** Forget what was read of one series (a run, or `<run-id>~<Character>`), in the offsets and in this process, so the next pass reads it whole. */
@@ -140,7 +148,12 @@ export class Collector {
     for (const entry of entries) {
       stats.seen++;
       listed.add(entry.runId);
-      const held = this.backoff.get(entry.runId);
+      let held = this.backoff.get(entry.runId);
+      // Anything of the run moved (its bytes, its heartbeat): read again at once, whatever the hold said.
+      if (held !== undefined && held.sig !== entry.sig) {
+        this.backoff.delete(entry.runId);
+        held = undefined;
+      }
       if (held !== undefined && this.now() < held.until) continue;
       const before = this.lastSeen.get(entry.runId);
       if (before !== undefined && before === entry.sig) {
@@ -171,8 +184,8 @@ export class Collector {
           // Backed off, doubling: a run that keeps failing is not refolded from its start every pass.
           const failures = (held?.failures ?? 0) + 1;
           const wait = Math.min(RUN_BACKOFF_MS * 2 ** (failures - 1), RUN_BACKOFF_MAX_MS);
-          this.backoff.set(entry.runId, { failures, until: this.now() + wait });
-          log(`collector: ${entry.runId} failed this pass (${err instanceof Error ? err.message : String(err)}); read again in ${Math.round(wait / 1000)} s`);
+          this.backoff.set(entry.runId, { failures, until: this.now() + wait, sig: entry.sig });
+          log(`collector: ${entry.runId} failed this pass (${err instanceof Error ? err.message : String(err)}); read again in ${Math.round(wait / 1000)} s, or as soon as it moves`);
         }
         this.ingester.forgetRun(entry.runId);
         this.lastSeen.delete(entry.runId);

@@ -61,13 +61,23 @@ export class ObjectStoreUnavailable extends Error {
 }
 
 /** A key must stay inside its root: no absolute paths, no `..` segments. */
+/** A segment no key or prefix may hold: one that leaves its scope (`.`, `..`) or that is empty (`a//b`, which `a/` would not scope). */
+const badSegment = (s: string): boolean => s === "" || s === "." || s === "..";
+
 function checkKey(key: string): void {
-  if (key.length === 0 || key.startsWith("/") || key.split("/").some((s) => s === ".." || s === ".")) throw new Error(`body store: not a key: ${JSON.stringify(key)}`);
+  if (key.split("/").some(badSegment)) throw new Error(`body store: not a key: ${JSON.stringify(key)}`);
 }
 
-/** A list prefix: a key's start, so empty is fine, but never outside the root. */
+/**
+ * A list prefix: a key's start, so empty is fine, and its last segment may be
+ * empty (`sealed/<id>/`); every other segment is a real one, so a prefix can
+ * never widen to its parent (`sealed//` is refused, never `sealed/`).
+ */
 function checkPrefix(prefix: string): void {
-  if (prefix.startsWith("/") || prefix.split("/").some((s) => s === ".." || s === ".")) throw new Error(`body store: not a prefix: ${JSON.stringify(prefix)}`);
+  if (prefix === "") return;
+  const segs = prefix.split("/");
+  const last = segs.pop()!;
+  if (segs.some(badSegment) || last === "." || last === "..") throw new Error(`body store: not a prefix: ${JSON.stringify(prefix)}`);
 }
 
 /** The temporary file a directory write goes through, until it is renamed into place. */
@@ -452,7 +462,12 @@ function runsDirOf(env: Readonly<Record<string, string | undefined>>): string {
 export const AMBIENT_S3_TOKENS = ["S3_SESSION_TOKEN", "AWS_SESSION_TOKEN"] as const;
 
 /** The identity of the default directory: beside the store's file, whatever path the file is mounted at. */
-export const BESIDE_THE_FILE = "dir:objects beside the store file";
+export const BESIDE_THE_FILE = "dir:objects beside the store file, named after it";
+
+/** The default objects directory: `<file>.objects` beside the store file, so no two files in one directory share one. */
+export function besideTheFile(storePath: string): string {
+  return `${storePath}.objects`;
+}
 
 /**
  * The objects store a sqlite store keeps its sealed series in, by the one rule
@@ -504,7 +519,7 @@ export function objectsStoreFor(storePath: string, env: Readonly<Record<string, 
       virtualHostedStyle: env["WRATHBENCH_OBJECTS_S3_VIRTUAL_HOST"] === "1",
     });
   }
-  if (named.length === 0) return dirBodyStore(join(dirname(storePath), "objects"), BESIDE_THE_FILE);
+  if (named.length === 0) return dirBodyStore(besideTheFile(storePath), BESIDE_THE_FILE);
   const runs = resolve(runsDirOf(env));
   const inside = relative(runs, resolve(named));
   if (inside === "" || (!inside.startsWith("..") && !isAbsolute(inside))) {

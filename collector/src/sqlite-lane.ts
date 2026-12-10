@@ -18,7 +18,7 @@ import { OffsetStore } from "./offsets";
 import { Database } from "bun:sqlite";
 import { rmSync } from "node:fs";
 import { pruneObjects } from "./prune";
-import { LEASE_BEAT_MS, markFilled, objectsOf, openStoreForWrite, sqliteSink, StoreLayoutMismatch, WriterLease } from "./sqlite-store";
+import { isStoreId, LEASE_BEAT_MS, markFilled, objectsOf, openStoreForWrite, sqliteSink, StoreLayoutMismatch, WriterLease } from "./sqlite-store";
 
 /** How a lane ended. */
 export type LaneEnd =
@@ -91,6 +91,8 @@ function claimStaleStore(path: string): { ok: true; storeId: string | null } | {
 export async function runSqliteLane(o: LaneOptions): Promise<LaneEnd> {
   const cfg: CollectorConfig = { ...o.cfg, stateDb: o.path };
   let db;
+  /** The store id of a file this lane deleted and replaced, recorded once it holds the new one. */
+  let replaced: string | null = null;
   try {
     db = openStoreForWrite(o.path);
   } catch (e) {
@@ -104,8 +106,9 @@ export async function runSqliteLane(o: LaneOptions): Promise<LaneEnd> {
     } catch (again) {
       return { kind: "refused", why: again instanceof Error ? again.message : String(again) };
     }
-    // The replaced file's objects are this one's to prune.
-    if (claim.storeId !== null) db.query("INSERT OR IGNORE INTO prior_stores (store_id) VALUES (?)").run(claim.storeId);
+    // The replaced file's objects are this one's to prune, if its id is one: never a prefix wider than its own.
+    if (claim.storeId !== null && isStoreId(claim.storeId)) replaced = claim.storeId;
+    else if (claim.storeId !== null) o.log(`collector: the deleted file's store id ${JSON.stringify(claim.storeId)} is not one; its objects are left for the operator`);
   }
   const lease = new WriterLease(db);
   let offsets: OffsetStore | null = null;
@@ -140,21 +143,7 @@ export async function runSqliteLane(o: LaneOptions): Promise<LaneEnd> {
     const filled = (): void => {
       if (markFilled(store, Date.now())) o.log(`collector: first pass done; the sqlite store at ${o.path} is filled and ready to read`);
     };
-    const objects = objectsOf(db);
-    /*
-     * Objects no seal refers to (a rebuilt file's, a series read again from
-     * its files): deleted now, holding the lease, before any seal of this
-     * writer's begins. Bounded and logged; a failure costs space, never the lane.
-     */
-    if (objects !== null && !o.once) {
-      await pruneObjects(db, objects, o.log).catch((e: unknown) => o.log(`collector: pruning ${objects.label} failed (${e instanceof Error ? e.message : String(e)}); tried again at the next start`));
-    }
-    const collector = new Collector({ cfg, sink: sqliteSink(db, lease, objects, { seal: o.seal }), offsets, log: o.log, onPass: filled });
-    if (o.replay) {
-      o.log(`collector: replay — forgetting every offset under ${cfg.runsDir}`);
-      collector.replayFromZero();
-    }
-    // Between batches as well, so a stretch of reading with nothing to write keeps the lease.
+    // From here on, between batches as well, so a stretch of pruning or reading with nothing to write keeps the lease.
     beat = setInterval(() => {
       try {
         lease.renew();
@@ -162,6 +151,29 @@ export async function runSqliteLane(o: LaneOptions): Promise<LaneEnd> {
         own.abort();
       }
     }, LEASE_BEAT_MS);
+    if (replaced !== null) {
+      lease.renew();
+      db.query("INSERT OR IGNORE INTO prior_stores (store_id) VALUES (?)").run(replaced);
+    }
+    const objects = objectsOf(db);
+    /*
+     * Objects no seal refers to (a rebuilt file's, a series read again from
+     * its files): deleted now, the lease held and beating and checked again
+     * before every batch of deletions, before any seal of this writer's
+     * begins. Bounded and logged; a failure costs space, never the lane, and
+     * a lease lost on the way stops the lane as it would at any point.
+     */
+    if (objects !== null && !o.once) {
+      await pruneObjects(db, objects, o.log, () => lease.renew()).catch((e: unknown) => {
+        if (lease.lost) throw e;
+        o.log(`collector: pruning ${objects.label} failed (${e instanceof Error ? e.message : String(e)}); tried again at the next start`);
+      });
+    }
+    const collector = new Collector({ cfg, sink: sqliteSink(db, lease, objects, { seal: o.seal }), offsets, log: o.log, onPass: filled });
+    if (o.replay) {
+      o.log(`collector: replay — forgetting every offset under ${cfg.runsDir}`);
+      collector.replayFromZero();
+    }
     if (o.once) {
       const stats = await collector.pass();
       filled();

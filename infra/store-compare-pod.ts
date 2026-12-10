@@ -7,7 +7,7 @@
  * OOM there takes ingestion down with it. Here it gets its own limit
  * (`--memory`, default 4Gi), and the worst it can do is fail itself.
  *
- *   bun infra/store-compare-pod.ts [--memory 4Gi] [--cpu 1] [compare args…]
+ *   bun infra/store-compare-pod.ts [--memory 4Gi] [--cpu 1] [--deadline 7200] [compare args…]
  *
  * It is not read-only in what it does to the cluster: it creates one pod and
  * deletes it. What that pod touches:
@@ -26,7 +26,14 @@
  *   it opens is read-only (`storeReadiness`, `sqliteRunStore`, the config
  *   reads), and every ClickHouse request carries `readonly=1`;
  * - memory requested at its limit (`--memory`, default 4Gi), so the node
- *   reserves it, and a CPU limit (`--cpu`, default 1);
+ *   reserves it, and a CPU limit (`--cpu`, default 1): 1 CPU and 4Gi held on
+ *   the data volume's node while it runs;
+ * - no priority class, the collector's or any: at the default priority it
+ *   can never preempt the live pods on that node, and a node without room
+ *   leaves it Pending rather than evicting anything;
+ * - `activeDeadlineSeconds` (`--deadline`, default two hours), so a pod
+ *   whose CLI was killed outright, before it could delete it, ends by itself
+ *   and gives its reservation back;
  * - labelled `app.kubernetes.io/component: store-compare` (no ReplicaSet's
  *   selector adopts it; its own network policy: DNS and ClickHouse) and with
  *   a label of this invocation's own, by which it is deleted: on exit, on
@@ -43,6 +50,8 @@ import { randomBytes } from "node:crypto";
 export const STORE_COMPARE_COMPONENT = "store-compare";
 export const DEFAULT_MEMORY = "4Gi";
 export const DEFAULT_CPU = "1";
+/** Seconds the pod may run before Kubernetes ends it, whether or not its CLI is still there. */
+export const DEFAULT_DEADLINE_S = 2 * 3600;
 /** The label that names one invocation's pod: what it is deleted by. */
 export const RUN_LABEL = "wrathbench.io/store-compare-run";
 const CONFIG_DB = "/wrathbench/data/config/config.sqlite";
@@ -75,7 +84,7 @@ export interface CollectorDeployment {
 const KEEP_ENV = /^(CLICKHOUSE_[A-Z_]+|WRATHBENCH_STORE_TEE_DB|WRATHBENCH_RUNS_DIR)$/;
 
 /** The comparison's pod: the collector's image, env and data volume, its own memory and CPU, on `node`'s volume. */
-export function comparePod(o: { deployment: CollectorDeployment; release: string; node: string; nonce: string; memory: string; cpu: string; args: readonly string[] }): unknown {
+export function comparePod(o: { deployment: CollectorDeployment; release: string; node: string; nonce: string; memory: string; cpu: string; deadlineSeconds?: number; args: readonly string[] }): unknown {
   const spec = o.deployment.spec.template.spec;
   const c = spec.containers.find((x) => x.name === "collector") ?? spec.containers[0];
   if (c === undefined) throw new Error("the collector Deployment has no container");
@@ -102,10 +111,10 @@ export function comparePod(o: { deployment: CollectorDeployment; release: string
         },
       },
       restartPolicy: "Never",
+      activeDeadlineSeconds: o.deadlineSeconds ?? DEFAULT_DEADLINE_S,
       automountServiceAccountToken: false,
       ...(spec.securityContext !== undefined ? { securityContext: spec.securityContext } : {}),
       ...(spec.imagePullSecrets !== undefined ? { imagePullSecrets: spec.imagePullSecrets } : {}),
-      ...(spec.priorityClassName !== undefined ? { priorityClassName: spec.priorityClassName } : {}),
       volumes: spec.volumes ?? [],
       containers: [
         {
@@ -139,10 +148,12 @@ async function main(argv: string[]): Promise<number> {
   const release = process.env["WRATHBENCH_K8S_RELEASE"] || "wrathbench";
   let memory = DEFAULT_MEMORY;
   let cpu = DEFAULT_CPU;
+  let deadlineSeconds = DEFAULT_DEADLINE_S;
   const args: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--memory") memory = argv[++i] ?? DEFAULT_MEMORY;
     else if (argv[i] === "--cpu") cpu = argv[++i] ?? DEFAULT_CPU;
+    else if (argv[i] === "--deadline") deadlineSeconds = Number(argv[++i] ?? DEFAULT_DEADLINE_S);
     else args.push(argv[i]!);
   }
   const dep = kubectl(["-n", ns, "get", `deploy/${release}-collector`, "-o", "json"]);
@@ -158,7 +169,8 @@ async function main(argv: string[]): Promise<number> {
   const nonce = randomBytes(6).toString("hex");
   let pod: unknown;
   try {
-    pod = comparePod({ deployment: JSON.parse(dep.out) as CollectorDeployment, release, node, nonce, memory, cpu, args });
+    if (!Number.isInteger(deadlineSeconds) || deadlineSeconds <= 0) throw new Error("--deadline takes a whole number of seconds");
+    pod = comparePod({ deployment: JSON.parse(dep.out) as CollectorDeployment, release, node, nonce, memory, cpu, deadlineSeconds, args });
   } catch (e) {
     console.error(`store-compare: ${e instanceof Error ? e.message : String(e)}`);
     return 2;

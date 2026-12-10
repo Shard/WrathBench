@@ -21,6 +21,8 @@ A run is live when it has neither a termination nor a pause (skill
 ## Safe while runs are live
 
 - `bun wb inspect …`: every view (skill `run-forensics`)
+- `bun wb store status`: one read-only sqlite handle on the store's (or the
+  tee's) file, by `kubectl exec` in the collector's container
 - `bun wb fleet status|dry-run|state`, and `--dry-run` on `fleet graceful`,
   `release run` and `release viewer`, which print the plan and change nothing
 - `bun wb config get [key]`, `config audit [n]`, `config export` with no file
@@ -47,9 +49,10 @@ A run is live when it has neither a termination nor a pause (skill
 - `bun wb run episode`, `bun wb smoke …`, `bun wb accounts …`: they log game
   accounts in, create them, or move characters
 - `bun wb site ship`, `bun wb site tiles --upload`: they change the public site
-- `bun wb store compare`: it creates a pod on the collector's node (memory
-  requested at `--memory`, default 4Gi, reserved there beside the live
-  collector and worldserver), mounts the data volume (the runs tree
+- `bun wb store compare`: it creates a pod on the collector's node (1 CPU and
+  `--memory`, default 4Gi, reserved there beside the live collector and
+  worldserver for up to two hours; no priority class, so it never preempts),
+  mounts the data volume (the runs tree
   read-only, the store and config directories writable, as the viewer's
   are), queries ClickHouse, and deletes the pod when it ends. Operator-approved
   only; what it touches is in `docs/RUNBOOK.md`, "Comparing the two before

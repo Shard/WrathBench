@@ -767,7 +767,7 @@ clickhouse:
 # its files.
 sqliteStore:
   # Where a finished run's sealed series go (collector/README.md, "Sealed
-  # series"): by default the `objects/` directory beside the file, on the same
+  # series"): by default the `<file>.objects/` directory beside the file, on the same
   # mount, with nothing to configure. `s3.enabled` sends them to any
   # S3-compatible bucket instead (docs/RUNBOOK.md, "A bucket for the sealed
   # series"); only the connection settings live here, and no server is

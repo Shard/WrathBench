@@ -296,7 +296,9 @@ describe("an S3 write streams its parts, each part within its own timeout, and a
 describe("which objects store a sqlite store uses", () => {
   test("beside the file by default; a named directory; a bucket by s3://, never a credential in the label or the identity", () => {
     const beside = objectsStoreFor("/data/store/store.sqlite", {});
-    expect(beside.label).toBe("/data/store/objects");
+    // Named after the file: two store files in one directory never share one.
+    expect(beside.label).toBe("/data/store/store.sqlite.objects");
+    expect(objectsStoreFor("/data/store/tee.sqlite", {}).label).toBe("/data/store/tee.sqlite.objects");
     expect(beside.identity).toBe(BESIDE_THE_FILE);
     expect(objectsStoreFor("/data/store/store.sqlite", { WRATHBENCH_STORE_OBJECTS: "/elsewhere" }).identity).toBe("dir:/elsewhere");
     const s3 = objectsStoreFor("/data/store/store.sqlite", {
