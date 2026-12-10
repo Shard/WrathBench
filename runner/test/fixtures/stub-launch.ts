@@ -7,6 +7,7 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { StubTurn } from "../../src/adapter";
 import { readTrajectory } from "../../src/trajectory";
 
 const RUN_TS = join(import.meta.dir, "..", "..", "src", "run.ts");
@@ -22,9 +23,17 @@ export interface StubLaunch {
 /**
  * Launch `run-x` under `runsDir` with the stub driver for one turn; `extra` is
  * appended to the argv. `driver` replaces the stub's own flags, for a launch
- * on another driver that needs no endpoint (the module alone).
+ * on another driver that needs no endpoint (the module alone). `turns` is the
+ * stub's script in place of one plain reply, for a launch whose turn calls a
+ * tool.
  */
-export async function stubLaunch(runsDir: string, extra: string[], env: Record<string, string | undefined> = {}, driver?: string[]): Promise<StubLaunch> {
+export async function stubLaunch(
+  runsDir: string,
+  extra: string[],
+  env: Record<string, string | undefined> = {},
+  driver?: string[],
+  turns: StubTurn[] = [{ content: "hello", toolCalls: [] }],
+): Promise<StubLaunch> {
   mkdirSync(runsDir, { recursive: true });
   const server = Bun.serve({
     port: 0,
@@ -33,7 +42,7 @@ export async function stubLaunch(runsDir: string, extra: string[], env: Record<s
   });
   const url = `http://127.0.0.1:${server.port}`;
   const script = join(runsDir, "stub.json");
-  writeFileSync(script, JSON.stringify([{ content: "hello", toolCalls: [] }]));
+  writeFileSync(script, JSON.stringify(turns));
   try {
     const proc = Bun.spawn({
       cmd: [

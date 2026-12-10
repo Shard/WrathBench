@@ -382,6 +382,13 @@ export const ENTRIES: readonly Entry[] = [
   },
   {
     group: "inspect",
+    command: "campaign",
+    takes: "<id>@<version> [--model M] [--cell C] [--arm A] [--baseline ARM] [--within MIN] [--runs] [--json] [--files]",
+    summary: "one probe campaign version read whole, a row per cell × assignment × arm: runs counted, launched and owed, verdicts; end level (level + xp fraction) per character; pass rate to the definition's end and the median active minutes to it; cost and tokens per run; snippet and tool error rates; on seeded runs, routine starts on the seed, its load failures and saves to its files; each arm against a baseline arm (control by default) with standard errors; live runs listed and left out",
+    ...inRunner("bun", "infra/inspect-campaign.ts"),
+  },
+  {
+    group: "inspect",
     command: "worlds",
     takes: "[--all]",
     summary: "the worlds per eval: state, runs, realm, boots and teardown, the boot hold, and schemas or realm rows no record holds",

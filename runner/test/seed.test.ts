@@ -7,13 +7,15 @@
  * refused; only a probe on the program loop, one character, may carry one,
  * so a scored eval refuses it; a seeded run copies the files before the
  * sandbox's first start, which loads them and starts nothing, stamps `seed`
- * as a key, and says so once on its first turn; and the system prompt, and
- * so the prompt hash, is the unseeded run's.
+ * as a key, and says so once on its first turn; the confined child reads the
+ * copy and never the seed's source; and the system prompt, and so the prompt
+ * hash, is the unseeded run's. Last, the checked-in seeded-workspace probe.
  */
 
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { Workspace } from "@wrathbench/mcp/workspace";
 import { comparabilityOf } from "../src/comparability";
 import { sameComparability } from "../src/comparability-tuple";
 import { loadRunConfig } from "../src/config";
@@ -21,9 +23,11 @@ import { workspaceFilesNote } from "../src/prompt";
 import { configFromArgs } from "../src/run";
 import { loadSeed, SEED_LIMITS, SEED_MODULES_ENV, SeedLaunchError, seedHash, seedRefusal } from "../src/seed";
 import { readMeta, readTrajectory } from "../src/trajectory";
+import { PROGRAM_DIR } from "../src/wake";
 import { ARM_RESERVED_FLAGS, parseRunArgs } from "../src/run-flags";
-import { campaignPairRefusals } from "../src/campaigns";
-import { definition } from "./fixtures/campaigns";
+import { armArg, campaignPairRefusals, campaignSquares, parseCampaignBlocks } from "../src/campaigns";
+import { parseSeedRef } from "../src/config";
+import { checkedIn, defsBlock, definition } from "./fixtures/campaigns";
 import { conditionKey, conditionOf } from "../../viewer/condition";
 import { goldenLaunches } from "./fixtures/seed-golden";
 import { PLAY_MAIN, WAIT_LIB, writeSeed } from "./fixtures/seed-modules";
@@ -222,6 +226,31 @@ describe("a seeded launch, end to end (run.ts, the stub driver)", () => {
     expect(line).toEndWith(". Nothing is running. They are yours to read, change or delete.");
   }, 30_000);
 
+  test("the runner copies, the confined child reads only the copy: its workspace's version is readable, the seed's source is not", async () => {
+    // A release image lays seeds under runner/src/modules/, which the snippet
+    // sandbox grants nothing of (sandbox-fs.test.ts); here the seam's directory
+    // stands in for it, so no test plants files in the checkout.
+    const mods = tempDir("wb-seed-mods-");
+    const s = writeSeed(mods, "starter", FILES);
+    const runsDir = tempDir("wb-seed-run-");
+    const runDir = join(runsDir, "run-x");
+    const version1 = join(runDir, PROGRAM_DIR, "deploys", "1", "main.ts");
+    const source = join(s.root, "files", "main.ts");
+    const read = (p: string): string => `(() => { try { fs.readFileSync(${JSON.stringify(p)}, "utf8"); return "READ"; } catch (e) { return e.code ?? String(e); } })()`;
+    const code = `const fs = await import("node:fs"); return ["workspace " + ${read(version1)}, "source " + ${read(source)}, "sourceDir " + ${read(join(mods, "starter"))}].join(", ");`;
+    const probe = goldenLaunches(tempDir("wb-seed-probe-"))["probe-program"]!;
+    const run = await stubLaunch(runsDir, [...probe, "--seed", s.ref], { [SEED_MODULES_ENV]: mods }, undefined, [
+      { content: null, toolCalls: [{ name: "run_snippet", arguments: { code } }] },
+    ]);
+    expect(run.code).toBe(0);
+    // The layout the snippet was pointed at is the workspace's own version 1.
+    expect(new Workspace(join(runDir, PROGRAM_DIR)).versionDir(1)).toBe(dirname(version1));
+    const records = readTrajectory(runDir);
+    expect(records.filter((r) => r.t === "deploy")).toEqual([expect.objectContaining({ ok: true, by: "carried", deploy: 1, routines: ["play"] })]);
+    const text = String(records.find((r) => r.t === "snippet_result")?.["text"]);
+    expect(text).toContain('=> "workspace READ, source EACCES, sourceDir EACCES"');
+  }, 30_000);
+
   test("a scored episode's launch exits 2 before anything is written; so does --seed on a resume", async () => {
     const mods = tempDir("wb-seed-mods-");
     const s = writeSeed(mods, "starter", FILES);
@@ -259,5 +288,64 @@ describe("the flag, from a campaign arm's args to the launch", () => {
     expect(refused.map((r) => `${r.ref}:${r.arm}`).sort()).toEqual(["ext:seeded", "ext:seeded-fanout", "ext:seeded-snippet", "fixed:seeded-fanout", "fixed:seeded-snippet"]);
     expect(refused.find((r) => r.ref === "fixed" && r.arm === "seeded-snippet")!.reason).toContain("--loop program");
     expect(refused.find((r) => r.ref === "fixed" && r.arm === "seeded-fanout")!.reason).toContain("several characters");
+  });
+});
+
+/**
+ * The checked-in seeded-workspace probe: a control arm, a seeded arm and the
+ * seed played alone, on one pinned build. What the store row assigns is the
+ * operator's; the shape it is meant to take is checked here, so a row that
+ * would launch what the launch refuses, or owe other runs than intended, is
+ * caught before it is written.
+ */
+describe("scenario-climb@1", () => {
+  const def = checkedIn("scenario-climb@1");
+  const roster = { subject: { driver: "openai" }, hosted: { driver: "openai" }, alone: { driver: "module" } };
+  const row = {
+    version: 1,
+    enabled: true,
+    assignments: [
+      { model: "subject", runsPerCell: 5, arms: ["control", "seeded"] },
+      { model: "hosted", runsPerCell: 5, arms: ["control", "seeded"] },
+      { model: "alone", runsPerCell: 3, arms: ["alone"] },
+    ],
+  };
+  const campaignOf = (r: unknown, runPods: "probes" | "off" = "probes") =>
+    parseCampaignBlocks(defsBlock(def), { [def.id]: r }, roster, { runPods, onCluster: true }).campaigns[0]!;
+
+  test("three arms on one build pinned by digest: control empty, seeded and alone the same seed", () => {
+    expect(def.arms.map((a) => [a.id, a.args])).toEqual([
+      ["control", undefined],
+      ["seeded", ["--seed", "starter@c0d9abbe7d3f"]],
+      ["alone", ["--seed", "starter@c0d9abbe7d3f"]],
+    ]);
+    expect(new Set(def.arms.map((a) => a.image)).size).toBe(1);
+    expect(def.arms[0]!.image).toMatch(/:harness-[^@]+@sha256:[0-9a-f]{64}$/);
+    expect(parseSeedRef(armArg(def.arms[1]!, "seed"))).toEqual({ ok: true, id: "starter", hash12: "c0d9abbe7d3f" });
+    expect(def.cells.map((c) => c.id)).toEqual(["human-paladin", "dwarf-hunter", "orc-warlock", "undead-priest"]);
+    expect([def.stopAtLevel, def.budget.episodeMs, def.resume, def.maxAttemptsPerCell]).toEqual([3, 30 * 60_000, false, 8]);
+    expect(def.objective).not.toBeNull();
+  });
+
+  test("two models on control and seeded, the module alone on alone: nothing refused, 92 runs owed", () => {
+    const c = campaignOf(row);
+    expect(c.refusedPairs).toEqual([]);
+    const squares = campaignSquares(c, Object.keys(roster), []);
+    expect(squares).toHaveLength(def.cells.length * 5);
+    expect(squares.reduce((n, s) => n + s.want, 0)).toBe(92);
+    expect([...new Set(squares.filter((s) => s.ref === "alone").map((s) => s.arm.id))]).toEqual(["alone"]);
+  });
+
+  test("an assignment that names no arms sweeps all three: the module alone is refused on control, a model would play alone as a second seeded arm", () => {
+    const c = campaignOf({ ...row, assignments: [{ model: "subject", runsPerCell: 5 }, { model: "alone", runsPerCell: 3 }] });
+    expect(c.refusedPairs.map((p) => `${p.ref}:${p.arm}`)).toEqual(["alone:control"]);
+    expect(c.refusedPairs[0]!.reason).toContain("sets no --seed");
+    expect(campaignSquares(c, Object.keys(roster), []).filter((s) => s.ref === "subject").map((s) => s.arm.id)).toContain("alone");
+  });
+
+  test("every arm is pinned, so with run pods off every pair waits", () => {
+    const c = campaignOf(row, "off");
+    expect(c.refusedPairs).toHaveLength(5);
+    expect(c.refusedPairs.every((p) => p.reason.includes("policy.runPods"))).toBe(true);
   });
 });

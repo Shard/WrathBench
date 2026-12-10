@@ -191,7 +191,7 @@ export function findRunDir(runsDir: string, id: string): string | null {
 }
 
 /** meta.json, or null. Callers pick fields from it; it is never printed whole (it holds the token). */
-function readMeta(dir: string): Record<string, unknown> | null {
+export function readMeta(dir: string): Record<string, unknown> | null {
   try {
     const v = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8")) as unknown;
     return v !== null && typeof v === "object" ? (v as Record<string, unknown>) : null;
@@ -218,7 +218,7 @@ export function strike(text: string, token: string | null): string {
   return token === null ? text : text.replaceAll(token, REDACTED);
 }
 
-function heartbeatAt(dir: string): number | null {
+export function heartbeatAt(dir: string): number | null {
   try {
     return statSync(join(dir, "heartbeat")).mtimeMs;
   } catch {
@@ -227,7 +227,7 @@ function heartbeatAt(dir: string): number | null {
 }
 
 /** A heartbeat fresh enough that the run's process may be writing its run.sqlite now. */
-function ownedAt(heartbeat: number | null, now: number): boolean {
+export function ownedAt(heartbeat: number | null, now: number): boolean {
   return heartbeat !== null && now - heartbeat < HEARTBEAT_DEAD_MS;
 }
 
@@ -261,7 +261,7 @@ export interface StateRow {
  */
 export const RUN_DB_BUSY_TIMEOUT_MS = 5000;
 
-function openDb(dir: string): Database | null {
+export function openDb(dir: string): Database | null {
   const path = join(dir, "run.sqlite");
   if (!existsSync(path)) return null;
   let db: Database;
@@ -635,7 +635,7 @@ function fileRec(buf: Buffer, s: number, e: number): Rec {
   };
 }
 
-function fileForward(path: string, fn: RecFn, from = 0): void {
+export function fileForward(path: string, fn: RecFn, from = 0): void {
   forwardLines(path, (buf, s, e) => fn(fileRec(buf, s, e)), from);
 }
 
@@ -1280,7 +1280,7 @@ export const FIRST_PAGE_LINES = 1_000;
 export const MAX_PAGE_LINES = 20_000;
 
 /** The run's records in [bounds.lo, bounds.hi] that the spec wants, page by page in either direction; `fn` returns true to stop. */
-async function storeRead(
+export async function storeRead(
   store: InspectStore,
   runId: string,
   spec: ReadSpec,
@@ -1321,14 +1321,14 @@ export function freshness(newestTs: number | null, fileNewest: number | null): s
 }
 
 /** How the views of one command reach the runs: the store, or the files and why. */
-interface Ctx extends Options {
+export interface Ctx extends Options {
   store: InspectStore | null;
   /** Why the files are read when there is no store. */
   noStore: string;
 }
 
 /** The run's row and its samples, from a store, whatever the trajectory is read from. */
-interface Facts {
+export interface Facts {
   store: InspectStore;
   run: StoreRun | null;
 }
@@ -1340,7 +1340,7 @@ interface Facts {
  * and the run's row and samples from the store, so a live run's row still
  * comes from somewhere other than its run.sqlite.
  */
-type Via = { store: InspectStore; run: StoreRun | null; ext: Extent; line: string } | { store: null; line: string; facts?: Facts };
+export type Via = { store: InspectStore; run: StoreRun | null; ext: Extent; line: string } | { store: null; line: string; facts?: Facts };
 
 /** The store's name on a `source` line: ClickHouse unless it says otherwise. */
 function storeName(store: InspectStore): string {
@@ -1348,7 +1348,7 @@ function storeName(store: InspectStore): string {
 }
 
 /** Where a view takes the run's row and samples: the store that holds them, or null for the files. */
-function factsOf(via: Via): Facts | null {
+export function factsOf(via: Via): Facts | null {
   return via.store !== null ? { store: via.store, run: via.run } : (via.facts ?? null);
 }
 
@@ -1357,7 +1357,7 @@ function factsOf(via: Via): Facts | null {
  * trajectory views need only its lines, which a directory with no run.sqlite
  * row still has.
  */
-async function viaFor(ctx: Ctx, runId: string, dir: string, w: Window, needRow = false): Promise<Via> {
+export async function viaFor(ctx: Ctx, runId: string, dir: string, w: Window, needRow = false): Promise<Via> {
   if (ctx.store === null) return { store: null, line: `the files: ${ctx.noStore}` };
   const name = storeName(ctx.store);
   if (ctx.store.trajectory === false) {
@@ -1397,7 +1397,7 @@ export interface Out {
   (line: string): void;
 }
 
-interface Options {
+export interface Options {
   runsDir: string;
   now: number;
   width: number;
@@ -1546,7 +1546,7 @@ function traceLine(db: Database, now: number, live: boolean): string {
   return `${total} rows (${byKind}), newest ${at}; dict ${dict}`;
 }
 
-function lastState(db: Database): StateRow | null {
+export function lastState(db: Database): StateRow | null {
   if (!hasTable(db, "state")) return null;
   const have = columns(db, "state");
   const pick = (c: string): string => (have.has(c) ? c : `NULL AS ${c}`);
@@ -1565,7 +1565,7 @@ function lastState(db: Database): StateRow | null {
  * fallback reads them whether or not the run has a live owner: a reader
  * cannot hold a file a writer renames into place or appends to.
  */
-function isV1Dir(dir: string): boolean {
+export function isV1Dir(dir: string): boolean {
   return existsSync(join(dir, "session", "session.json"));
 }
 
@@ -2092,7 +2092,7 @@ function levelLine(st: StateRow | null, now: number): string {
     .join(" · ");
 }
 
-interface Activity {
+export interface Activity {
   records: number;
   kinds: Map<string, number>;
   last: { ts: number; t: string } | null;
@@ -2108,7 +2108,7 @@ interface Activity {
   silences: SilenceTally;
 }
 
-function newActivity(claude = false): Activity {
+export function newActivity(claude = false): Activity {
   return { records: 0, kinds: new Map(), last: null, snippetErrors: new Map(), toolErrors: new Map(), harness: new Map(), cliTurns: 0, cliNumbered: 0, claude: claude ? newClaude() : null, silences: newSilences() };
 }
 
@@ -2148,7 +2148,7 @@ function numTurnsOf(rec: Record<string, unknown> | null): number | null {
 }
 
 /** What one record adds to the errors by class, the harness notices by kind, and the CLI's turns. */
-function noteActivity(a: Activity, r: Rec, token: string | null): void {
+export function noteActivity(a: Activity, r: Rec, token: string | null): void {
   if (a.claude !== null && (r.t === "driver" || r.t === "response")) {
     noteClaude(a.claude, r.t, r.t === "driver" ? null : r.parse());
   } else if (r.t === "claude_result") {
@@ -2396,7 +2396,7 @@ function noteClaude(k: ClaudeTally, t: string, p: Record<string, unknown> | null
   }
 }
 
-function noteCost(c: CostTally, r: Rec): void {
+export function noteCost(c: CostTally, r: Rec): void {
   if (r.t === "driver") noteClaude(c.claude, r.t, null);
   else if (r.t === "response") {
     const p = r.parse();
@@ -2421,7 +2421,7 @@ function fmtUsd(usd: number): string {
 }
 
 /** A run's tokens at one price row: the prompt less its cache at the input rate (viewer/pricing.ts `costOf`). */
-function listUsd(u: Pick<UsageTotals, "input" | "output" | "cacheRead" | "cacheWrite">, p: RequestPrice): number {
+export function listUsd(u: Pick<UsageTotals, "input" | "output" | "cacheRead" | "cacheWrite">, p: RequestPrice): number {
   const read = u.cacheRead ?? 0;
   const write = u.cacheWrite ?? 0;
   const fresh = Math.max(0, u.input - read - write);
@@ -2521,11 +2521,50 @@ export function costLine(
   return `over the run: ${usd} · ${tokens}`;
 }
 
+/** `costLine`'s lead figures as numbers, for a view that averages runs (`inspect campaign`). */
+export interface CostFigures {
+  /** The dollars the line leads with; null where it states none. */
+  usd: number | null;
+  /** Whose dollars: the provider's `usage.cost`, the Claude CLI's `total_cost_usd`, or a subscription endpoint's tokens at list (as-if-metered). */
+  basis: "provider" | "cli" | "list" | null;
+  /** Input (the whole prompt, its cache included) and output tokens as reported; null when nothing reported any. */
+  input: number | null;
+  output: number | null;
+}
+
+/**
+ * The figures `costLine` states, as numbers, read the same way: a claude-code
+ * run's dollars are its CLI's `total_cost_usd` and its tokens every message's
+ * (the covering results', then what no result covers, whose output may be an
+ * opening snapshot); a subscription endpoint's are its tokens at list; any
+ * other run's are the provider's `usage.cost` and its responses' tokens.
+ */
+export function costFigures(c: CostTally, o: { claude?: boolean; subscription?: RequestPrice | { none: string } } = {}): CostFigures {
+  const u = c.usage;
+  const k = c.claude;
+  const none: CostFigures = { usd: null, basis: null, input: null, output: null };
+  if (u.responses === 0 && c.cli.size === 0 && k.results === 0) return none;
+  if (o.claude === true || c.cli.size > 0 || k.results > 0) {
+    const cli = c.cli.size === 0 ? null : [...c.cli.values()].reduce((a, b) => a + b, 0);
+    const any = k.covering > 0 || k.open.messages > 0 || k.pending.messages > 0;
+    return {
+      usd: cli,
+      basis: cli === null ? null : "cli",
+      input: any ? k.done.input + k.open.input + k.pending.input : null,
+      output: any ? k.done.output + k.open.output + k.pending.output : null,
+    };
+  }
+  const tokens = u.reported === 0 ? { input: null, output: null } : { input: u.input, output: u.output };
+  const sub = o.subscription;
+  if (sub !== undefined) return "none" in sub || u.reported === 0 ? { ...none, ...tokens } : { usd: listUsd(u, sub), basis: "list", ...tokens };
+  return { usd: u.usd, basis: u.usd === null ? null : "provider", ...tokens };
+}
+
 /** What a claude-code run's cost reads off the store beside the usage aggregate: its messages, results and processes, in order. */
 const CLAUDE_COST_SPEC: ReadSpec = { kinds: { response: { raw: "all" }, claude_result: { raw: "all" }, driver: { raw: "none" } } };
 
 /** The run's cost off the store: its usage aggregate, and, on a claude-code run, its messages and `claude_result` records. */
-async function storeCost(store: InspectStore, runId: string, claude: boolean): Promise<CostTally> {
+export async function storeCost(store: InspectStore, runId: string, claude: boolean): Promise<CostTally> {
   const c = newCost();
   c.usage = await store.usage(runId);
   const all = await store.extent(runId, { since: null, until: null });
@@ -2544,7 +2583,7 @@ const ACTIVITY_SPEC: ReadSpec = {
   kinds: { snippet_result: { row: { error: true }, raw: "all" }, tool_result: { row: { error: true }, raw: "all" }, harness: { raw: "all" }, claude_result: { raw: "all" }, model_silence: { raw: "all" } },
 };
 
-async function storeActivity(store: InspectStore, runId: string, ext: Extent, w: Window, token: string | null, claude = false): Promise<Activity> {
+export async function storeActivity(store: InspectStore, runId: string, ext: Extent, w: Window, token: string | null, claude = false): Promise<Activity> {
   const a = newActivity(claude);
   for (const [k, n] of ext.kinds) {
     a.kinds.set(k, n);
@@ -4994,7 +5033,7 @@ export interface RequestPrice {
 }
 
 /** Where the model catalogue is looked for: beside this file, else the repository's from the working directory (the runner pod's is /wrathbench). */
-function catalogueAt(path: string | null): { cat: Record<string, unknown> | null; path: string } {
+export function catalogueAt(path: string | null): { cat: Record<string, unknown> | null; path: string } {
   const tries = path !== null ? [path] : [join(import.meta.dir, "model-catalogue.json"), join("infra", "model-catalogue.json")];
   for (const p of tries) {
     try {
@@ -5233,7 +5272,7 @@ interface CharacterTrack {
 }
 
 /** The active milliseconds of [a, b]: its wall clock less the paused spans. */
-function activeMs(a: number, b: number, pauses: readonly { from: number; to: number | null }[]): number {
+export function activeMs(a: number, b: number, pauses: readonly { from: number; to: number | null }[]): number {
   return Math.max(0, b - a - spanTotal(spanAnd([[a, b]], pauses.map((p) => [p.from, p.to ?? Infinity] as Span))));
 }
 
@@ -6032,6 +6071,8 @@ export interface ProgramVersion {
   /** Why it did not load, when a load of it failed. */
   failed: string | null;
   starts: Map<string, number>;
+  /** When the record first shows a routine started on it (`start_routine`'s answer); null when none was. */
+  firstStart: number | null;
   /** Routines a save of it restarted from the top. */
   restarted: Map<string, number>;
   /** `start_routine` calls refused while it was the loaded version. */
@@ -6044,7 +6085,7 @@ export interface ProgramVersion {
 }
 
 function newVersion(n: number): ProgramVersion {
-  return { n, written: null, how: null, loads: new Map(), routines: null, failed: null, starts: new Map(), restarted: new Map(), refused: [], ended: new Map(), lastError: null, errors: 0, refusals: 0 };
+  return { n, written: null, how: null, loads: new Map(), routines: null, failed: null, starts: new Map(), firstStart: null, restarted: new Map(), refused: [], ended: new Map(), lastError: null, errors: 0, refusals: 0 };
 }
 
 /** The program's history off the trajectory: versions as the saves and loads made them, and what ran on each. */
@@ -6076,7 +6117,7 @@ function firstLine(text: string): string {
   return text.split("\n").find((l) => l.trim() !== "") ?? "";
 }
 
-function programReducer(): { fn: RecFn; done: () => ProgramScan } {
+export function programReducer(): { fn: RecFn; done: () => ProgramScan } {
   const s: ProgramScan = { versions: new Map(), made: 0, mismatch: false, carried: null, failedAt: [], sandboxRestarts: 0, blamed: 0, refusedUnloaded: [] };
   const v = (n: number): ProgramVersion => {
     let x = s.versions.get(n);
@@ -6106,7 +6147,9 @@ function programReducer(): { fn: RecFn; done: () => ProgramScan } {
         const asked = pendingStarts.shift() ?? "?";
         const started = STARTED_LINE.exec(lines[0] ?? "");
         if (started !== null) {
-          count(v(Number(started[2])).starts, started[1]!);
+          const ver = v(Number(started[2]));
+          count(ver.starts, started[1]!);
+          ver.firstStart ??= r.ts;
           return;
         }
         if (RESTARTED_BY_LINE.test(lines[0] ?? "")) return;
@@ -6189,7 +6232,7 @@ function programReducer(): { fn: RecFn; done: () => ProgramScan } {
 }
 
 /** What `program` asks of the store: the loads and the routines' records whole, and the program tools' calls and results. */
-const PROGRAM_SPEC: ReadSpec = {
+export const PROGRAM_SPEC: ReadSpec = {
   kinds: {
     deploy: { raw: "all" },
     routine: { raw: "all" },

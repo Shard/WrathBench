@@ -94,6 +94,7 @@ bun wb inspect audit <run-id> --summary --op move_path,WB_MOVE_RESULT   # move v
 bun wb inspect audit '<run-id>~Name' --op WB_MOVE_RESULT --last 20      # one fan-out character (or --character Name); without it, all of them
 bun wb inspect audit --smoke edge-drop --op move_edge_drop --since 1h   # a smoke's sessions (from the smoke-session ledger)
 bun wb inspect encounters <run-id> [--json] [--until T] # boss pulls as the run view derives them: kill, wipe or reset, lowest health, who went down; an encounter of several one row an attempt; party wipes no boss is named for (adds, trash); per dungeon, the route bosses done and the one it stopped on, as the board reads them
+bun wb inspect campaign <id>@<version> [--baseline control] [--within 10] [--runs] [--json]   # one probe campaign version whole: a row per cell × assignment × arm
 bun wb inspect publisher [<run-id>]                  # last flip, versions per run, the secret scan, last passes
 ```
 
@@ -110,6 +111,9 @@ reads `ownerless`.
 `infra/inspect-run.ts` in the runner pod. Before a release ships a change to
 it, the same file runs in the pod from stdin:
 `kubectl -n wrathbench exec -i deploy/wrathbench-runner -- bun run - run <run-id> < infra/inspect-run.ts`.
+`campaign` is `infra/inspect-campaign.ts` in the runner pod, which imports the
+runner's campaign tally and so cannot run from stdin into an older image: copy
+the runs out and run it here with `--runs-dir`.
 
 All but `session` read a run's row, its state samples and its trajectory from
 ClickHouse (the runner pod's `CLICKHOUSE_*`), never by walking a live 0.5
@@ -231,6 +235,34 @@ result), with each result's turns and output spread over the turn's messages
 snapshots); codex's request is a whole CLI turn, a thread's running total
 turned into what each turn added. `--json` prints the same as one
 object for a script.
+
+`campaign` reads a probe campaign version whole, so its result is one command
+and not one `run` per run: a row per cell × assignment × arm, in the
+definition's order, never sorted by a result. Which runs a row holds and
+whether each counts is the scheduler's own reading (each run's fact, its
+square's stamps and `campaignSquares`, a party's members as one attempt), so
+counted, launched and owed agree with `--status` and the campaigns page, and a
+run counts as reached as the page reads it: an end reason, or a level run at
+the stop level. Every figure is over the counted attempts; live, paused and
+uncounted runs are listed by verdict and in none. A row gives the end level
+per character (level plus the fraction of the way to the next; a fan-out
+run's or a party's characters each), the pass rate to the definition's end and
+the median active minutes to it, cost and tokens per attempt (the figures
+`run`'s `cost` line leads with, a party's members summed), snippet and tool
+error rates pooled over its runs, and on seeded runs (`config.seed`) off the
+record `program` reads: a routine started on the seed's own version within
+`--within` active minutes, that version failing to load, and the saves that
+changed a seed file. Each other arm is set against the baseline arm in the
+same cell and assignment, or, where that assignment runs no baseline (an arm
+no model drives), the cell's one baseline row, named (`--baseline`, `control`
+when the definition has it): the difference of means with Welch's standard error and the difference
+of pass rates, with n a side, the error undefined below two; nothing is
+tested or starred. `--model`, `--cell` and `--arm` narrow it, `--runs` lists
+the run ids behind each row and `--json` prints the aggregates as one object.
+The definition and the row are the config store's; with none (a copy), the
+checkout's `runner/campaigns/<id>@<version>.json`, and then nothing is known
+to be owed. Each counted run is read once, from the store where `run` would
+read it, else one pass over its trajectory, and only numbers are kept.
 
 ### Where the config lives
 
@@ -2004,7 +2036,11 @@ A probe is a cell of a published campaign definition, and nothing else
 fixes the cells, the arms and the shape. The store row `campaigns/<id>` says
 which version is active, whether it runs, who sweeps it and how many counted
 runs each owes per square. `/campaigns` lists every published version;
-`/campaigns/<id>/<version>` shows its arms, grid and arm comparison.
+`/campaigns/<id>/<version>` shows its arms, grid and arm comparison, and
+`bun wb inspect campaign <id>@<version>` reads a version's result in one
+command: per cell, assignment and arm, the counts, end levels, pass rate, cost,
+error rates and seeded-workspace figures, each arm against a baseline arm
+("Inspect a run").
 
 **Adding or changing a campaign** needs no release:
 
