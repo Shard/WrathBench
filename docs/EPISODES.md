@@ -713,9 +713,9 @@ stays on the runs pages; it is simply not on the campaigns page. A run whose
 race or class is not its cell's declared start (a party member's own start
 for a party) is flagged, never relabelled. The fixed loop only tells the model
 the pin and the model creates the character itself, so the flag reads the
-character the run's session record shows it played, and the launch config
-only where there is no such record (a 0.5 run, a fan-out run, a character not
-yet in the world). It is an annotation after the fact: the square's marker on
+character the run's session record shows it played as well as the launch
+config, as before; a 0.5 run, a fan-out run and a character not yet in the
+world have no such record. It is an annotation after the fact: the square's marker on
 the campaigns page and the `start` line of `bun wb inspect campaign`, never a
 change to what counts.
 

@@ -431,12 +431,12 @@ export interface RecordedStart {
 
 /**
  * The start a run is flagged for, against the one its cell (or party member)
- * pins: the character its record shows, when it has one (`seen: "record"`,
- * `observedStartOf`), else its launch config (`seen: "launch"`); null when
- * that reading is the pin. The record answers wherever it can because it is
- * what was played: the fixed loop tells the model the pin and the model
- * creates the character itself, so the launch config alone cannot show a
- * character created as another start. An annotation after the fact: it
+ * pins, when either of its readings is off it: the character its record shows
+ * (`seen: "record"`, `observedStartOf`), named first because it is what was
+ * played, else its launch config (`seen: "launch"`), which says the model was
+ * told another start; null when neither is off. The record is what the launch
+ * config alone cannot show: the fixed loop tells the model the pin and the
+ * model creates the character itself. An annotation after the fact: it
  * changes no count, verdict or tally.
  */
 export function offStart(
@@ -444,7 +444,7 @@ export function offStart(
   launched: RecordedStart,
   observed: RecordedStart | null,
 ): { start: RecordedStart; seen: "record" | "launch" } | null {
-  if (observed !== null) return startMismatch(pinned, observed) ? { start: observed, seen: "record" } : null;
+  if (observed !== null && startMismatch(pinned, observed)) return { start: observed, seen: "record" };
   return startMismatch(pinned, launched) ? { start: launched, seen: "launch" } : null;
 }
 

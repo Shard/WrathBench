@@ -2,7 +2,7 @@
  * The start a run's record shows it played (`observedStartOf`), read off a
  * session record the stack's own `SessionWriter` wrote, and the one
  * comparison the campaigns page and `inspect campaign` flag a run by
- * (`offStart`): the record where there is one, else the launch config.
+ * (`offStart`): either reading off the pin, the record named first.
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
@@ -64,11 +64,12 @@ describe("observedStartOf", () => {
 
 describe("offStart", () => {
   const pin = { race: 1, class: 1 };
-  test("the record answers wherever there is one: a match is no flag, another start is flagged as played", () => {
+  test("either reading off the pin flags the run, the record named first: what was played", () => {
     expect(offStart(pin, { race: 1, class: 1 }, { race: 1, class: 1 })).toBeNull();
     expect(offStart(pin, { race: 1, class: 1 }, { race: 1, class: 4 })).toEqual({ start: { race: 1, class: 4 }, seen: "record" });
-    // The record is what was played: a launch config off its pin is not flagged when the character matched.
-    expect(offStart(pin, { race: 1, class: 2 }, { race: 1, class: 1 })).toBeNull();
+    expect(offStart(pin, { race: 1, class: 2 }, { race: 1, class: 4 })).toEqual({ start: { race: 1, class: 4 }, seen: "record" });
+    // A launch off its pin is still flagged when the character matched: the model was told another start.
+    expect(offStart(pin, { race: 1, class: 2 }, { race: 1, class: 1 })).toEqual({ start: { race: 1, class: 2 }, seen: "launch" });
   });
 
   test("with no record, the launch config, as the page read it before", () => {
