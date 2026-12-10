@@ -76,6 +76,7 @@ spec:
             {{- /* The sqlite store's one writer: the file holds its offsets too, and a
                    second collector on it stands by until this one's lease is released. */}}
             {{- with include "wrathbench.sqliteStoreEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
+            {{- with include "wrathbench.sqliteObjectsEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
             {{- with include "wrathbench.sqliteTeeEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
             - name: WRATHBENCH_RUNS_DIR
               value: /wrathbench/data/runs

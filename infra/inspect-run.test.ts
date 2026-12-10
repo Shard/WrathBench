@@ -47,10 +47,12 @@ import {
   RUN_DB_BUSY_TIMEOUT_MS,
   scanByRowid,
   SQLITE_STORE_VERSION as INSPECT_SQLITE_STORE_VERSION,
+  objectsLocationOf,
   sqliteInspectStore,
   storeChoiceOf,
   verdictOf,
 } from "./inspect-run";
+import { objectsStoreFor } from "../collector/src/body-store";
 import { Collector } from "../collector/src/collector";
 import { readConfig as readCollectorConfig } from "../collector/src/config";
 import { OffsetStore } from "../collector/src/offsets";
@@ -300,6 +302,16 @@ describe("on the collector's sqlite store", async () => {
     for (const env of cases) expect(storeChoiceOf(env)).toEqual(derivedStoreOf(env));
     expect(() => storeChoiceOf({ CLICKHOUSE_URL: "http://ch:8123", WRATHBENCH_STORE_DB: "/x" })).toThrow(/both/);
     expect(INSPECT_SQLITE_STORE_VERSION).toBe(COLLECTOR_SQLITE_STORE_VERSION);
+  });
+
+  test("its copy of where the sealed objects are is the collector's (`objectsStoreFor`)", () => {
+    const s3 = { WRATHBENCH_STORE_OBJECTS: "s3://b/p", WRATHBENCH_OBJECTS_S3_ENDPOINT: "https://o.example.com", WRATHBENCH_OBJECTS_S3_ACCESS_KEY_ID: "k", WRATHBENCH_OBJECTS_S3_SECRET_ACCESS_KEY: "s" };
+    for (const env of [{}, { WRATHBENCH_STORE_OBJECTS: "/elsewhere/objects" }, s3] as Record<string, string>[]) {
+      const theirs = objectsStoreFor("/data/store/store.sqlite", env);
+      const ours = objectsLocationOf("/data/store/store.sqlite", env);
+      if (ours.kind === "s3") expect(theirs.identity.startsWith("s3:")).toBe(true);
+      else expect(ours.dir).toBe(theirs.label);
+    }
   });
 });
 

@@ -2751,8 +2751,10 @@ ended or paused and been quiet for ten minutes (`collector/README.md`,
 "Sealed series"); a resumed run's come back into the file at its first
 write. They sit in `data/store/objects/` unless `WRATHBENCH_STORE_OBJECTS`
 names another directory or an `s3://` bucket. An object that goes missing is
-an error on that run's track and character page, never an empty series; a rebuild
-writes them all again.
+an error on that run's track and character page, never an empty series, and
+on the public site that run keeps its last published version (the publisher
+logs `run … failed to render`); if the run resumes, its series is dropped and
+read again from its files, and a rebuild writes them all again.
 
 The collector's offsets record what it has added, not what the store still
 holds: it keeps, per v1 series, how many trace samples it added and skips a
@@ -2792,21 +2794,30 @@ sqliteStore:
       endpoint: https://<your S3 endpoint>
       region: us-east-1                 # what the server signs against (below)
       virtualHostedStyle: false
-      secretName: wrathbench-objects    # an existing Secret
-      accessKeyIdKey: S3_ACCESS_KEY_ID
-      secretAccessKeyKey: S3_SECRET_ACCESS_KEY
-      egress: []                        # with networkPolicy on, a LAN or in-cluster endpoint as {cidr, port}
+      secretName: wrathbench-objects    # an existing Secret of its own (not envSecretName: refused)
+      accessKeyIdKey: OBJECTS_ACCESS_KEY_ID
+      secretAccessKeyKey: OBJECTS_SECRET_ACCESS_KEY
+      egress: []                        # with networkPolicy on: the endpoint as {cidr, port}; empty is a public one
 ```
 
-That renders `WRATHBENCH_STORE_OBJECTS=s3://<bucket>/<prefix>` and the
-`WRATHBENCH_OBJECTS_S3_*` settings, the credentials by `secretKeyRef`, on
-every pod that reads or writes the store (collector, viewer, publisher,
-runner); a compose deployment sets the same variables on those services
-itself. A full release applies it.
+That renders `WRATHBENCH_STORE_OBJECTS=s3://<bucket>/<prefix>` on every pod
+that reads the store, and the `WRATHBENCH_OBJECTS_S3_*` settings, the
+credentials by `secretKeyRef`, on the three that read or write sealed series
+(the collector, the viewer and the publisher; the runner pod, where inspect
+runs, gets no credential and says a bucket's series are the files' to read).
+A compose deployment sets the same variables on those services itself. A full
+release applies it.
+
+**Switching a store that has sealed series to another location** is refused
+at start (`ObjectsElsewhere`): the file records where its objects are. Either
+rebuild the store, or copy the objects to the new place first and start the
+collector once with `WRATHBENCH_STORE_OBJECTS_MOVED=1` to record it.
 
 **What the bucket holds**: each ended or paused run's inventory history and
-moves, two zstd objects per series under `sealed/v<layout>/`, written once
-when the run goes quiet and read by its track and character pages. **What it
+moves, two objects per series under `sealed/<store id>/v<layout>/`, written
+when the run goes quiet and read by its track and character pages. The
+`<store id>` is the store file's own, so a rebuilt file (a new id) never
+overwrites the old one's objects. **What it
 never holds**: the sqlite file (the metadata, the listings' rows, the
 collector's offsets), which stays on the data volume, and anything of a live
 run, whose series stay in the file until it ends or pauses. The run files
@@ -2828,21 +2839,33 @@ themselves stay on the data volume too.
   written, every seal fails: the collector logs one line, keeps the rows in
   the file and tries again five minutes on.
 - **Not the publisher's bucket settings.** The store's bucket has its own
-  variables; `S3_*`, which the publisher uses for the public site, is never
-  read for it.
-- **Egress.** With `networkPolicy` on, the collector is given the internet
-  rule only when a bucket is configured; an endpoint on the LAN or in the
-  cluster needs its `{cidr, port}` in `egress`.
+  variables and its own Secret; `S3_*`, which the publisher uses for the
+  public site, is never read for it. A session token in the environment
+  (`S3_SESSION_TOKEN`, `AWS_SESSION_TOKEN`) is refused, because Bun's client
+  would send it to the store's endpoint.
+- **Egress.** With `networkPolicy` on and `egress` empty, the collector is
+  given the internet rule (a public endpoint); with `egress` listed, that
+  alone, never the whole internet. The viewer and the publisher get the
+  listed entries too.
+- **Timeouts.** Every bucket call gives up after 30 seconds: a bucket that
+  hangs fails the pages of its sealed series, and sealing backs off; nothing
+  else waits on it.
 
 **Lifecycle is the deployment's.** Nothing here expires, versions or
-compresses objects beyond the zstd they are written in; a lifecycle rule or
-storage class is the bucket owner's choice, and an object expired from under
-a sealed series makes that run's track fail rather than show less.
+compresses objects beyond the zstd they are written in, and nothing deletes
+them: a series re-sealed after a resume overwrites its own keys, and the
+prefix of a rebuilt store's old id (`sealed/<old id>/`) is left behind, to
+delete by hand or by a lifecycle rule scoped to it. A write that fails
+mid-way can leave an incomplete multipart upload, which a rule aborting
+incomplete uploads clears. Never expire the current store id's prefix: an
+object expired from under a sealed series makes that run's track and
+character page fail rather than show less, until the run resumes or the
+store is rebuilt.
 
 **Losing the bucket is recoverable** while the run files exist: rebuild the
-store (above), whose first pass reads every run again and seals what has
-finished, writing the objects afresh. The objects are derived, never the
-record.
+store (above), whose passes read every run again and seal what has finished,
+writing the objects afresh under the new file's id. The objects are derived,
+never the record.
 
 ### Archiving runs
 

@@ -789,11 +789,13 @@ sqliteStore:
       virtualHostedStyle: false
       # An existing Secret and its two keys; nothing here creates it.
       secretName: ""
-      accessKeyIdKey: S3_ACCESS_KEY_ID
-      secretAccessKeyKey: S3_SECRET_ACCESS_KEY
-      # With networkPolicy on: the endpoint for a server on the LAN or in
-      # the cluster, as `{cidr, port}`, which the "internet" rule excludes. A
-      # public endpoint needs nothing here.
+      # Not the publisher's names, nor its Secret (`envSecretName`, refused).
+      accessKeyIdKey: OBJECTS_ACCESS_KEY_ID
+      secretAccessKeyKey: OBJECTS_SECRET_ACCESS_KEY
+      # With networkPolicy on: the endpoint as `{cidr, port}` entries, the
+      # only egress the collector then gets for it. Empty means a public
+      # endpoint, reached through the "internet" rule (which excludes the LAN
+      # and the cluster).
       egress: []
   enabled: false
   # The tee (collector/README.md, "The tee"): ClickHouse stays the store and

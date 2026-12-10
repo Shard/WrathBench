@@ -120,6 +120,12 @@ export interface SnapshotResult {
    */
   withdrawn?: readonly string[];
   /**
+   * Runs the renderer could not render this pass (a store read that failed):
+   * each kept the version the bucket shows (`PublishedView.version`), named
+   * in `reused` so the flip keeps it, or was left out. Logged, one line a run.
+   */
+  failedRuns?: readonly { runId: string; why: string; kept: string | null }[];
+  /**
    * Camera clips this pass names that a stream did not already hand over:
    * uploaded in the run wave, before anything that names them. Absent is none.
    */
@@ -954,6 +960,8 @@ export interface PublishedView {
    * the version, puts it back in the render.
    */
   object(path: string): boolean;
+  /** The version of a run the bucket shows (`previousVersion`): what a run that fails to render keeps. */
+  version(runId: string): string | null;
 }
 
 /**
@@ -1292,8 +1300,12 @@ export async function publishPass(render: PassRenderer, store: ObjectStore, stat
   const result = await render(sink, {
     traceSegment: (runId, t0) => hasTraceSegment(state, runId, t0) || heldTrace(state, runId, t0),
     object: (path) => state.uploaded[path] !== undefined,
+    version: (runId) => previousVersion(state, runId),
   });
   report.gen = result.gen;
+  for (const f of result.failedRuns ?? []) {
+    log(`publish: run ${f.runId} failed to render (${f.why}) — ${f.kept === null ? "left out: nothing of it was published before" : `kept at its published version ${f.kept}`}; the rest of the pass goes on`);
+  }
   assertResult(result, seen);
   claimMedia(result.media ?? []);
   streamedFailures.push(...(await uploadMedia(result.media ?? [])));

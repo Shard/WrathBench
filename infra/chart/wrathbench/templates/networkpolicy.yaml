@@ -303,9 +303,8 @@ spec:
     {{- include "wrathbench.np.clickhouse" . | nindent 4 }}
     {{- end }}
     {{- if include "wrathbench.on.objectsBucket" $ }}
-    # The sealed series' bucket (sqliteStore.objects.s3): a public endpoint, or one listed in its egress.
-    {{- include "wrathbench.np.internet" . | nindent 4 }}
-    {{- with include "wrathbench.np.objectsBucket" . | trim }}{{ . | nindent 4 }}{{ end }}
+    # The sealed series' bucket (sqliteStore.objects.s3): its listed egress, or the internet rule for a public endpoint.
+    {{- include "wrathbench.np.objectsBucketEgress" . | trim | nindent 4 }}
     {{- end }}
 {{- end }}
 {{- if include "wrathbench.on.sqliteTee" $ }}

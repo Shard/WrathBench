@@ -72,6 +72,7 @@ spec:
             {{- include "wrathbench.clickhouseEnv" . | nindent 12 }}
             {{- end }}
             {{- with include "wrathbench.sqliteStoreEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
+            {{- with include "wrathbench.sqliteObjectsEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
             # What was uploaded last, so a pass PUTs only what changed. On the
             # PVC so a restart re-uploads nothing.
             - name: WRATHBENCH_PUBLISH_STATE

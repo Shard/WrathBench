@@ -32,6 +32,7 @@ import { PUBLIC_ATTRIBUTION } from "../public-projection";
 import type { PositionsResponse, TraceSegment } from "../api-types";
 import { SEG_MS, unpackSegs, windowOf } from "@wrathbench/inspector/codec/trace";
 import { tempDirs } from "../../runner/test/fixtures/temp-dirs";
+import { SealedSeriesUnreadable } from "../../collector/src/sealed";
 
 const tempDir = tempDirs();
 
@@ -666,6 +667,32 @@ describe("without the history", () => {
 });
 
 describe("createRenderer", () => {
+  test("a run whose track cannot be read keeps its published version, is reported, and the pass goes on", async () => {
+    /*
+     * A store read that fails for one run (a sealed series whose object is
+     * gone, an objects store that does not answer): the handle rejects that
+     * run's track. The pass must not fail; the run keeps the version the
+     * bucket already shows, named so the flip keeps it, or is left out when it
+     * never had one.
+     */
+    const runs = fixture(false);
+    const api = createApi({ runsDir: runs, tilesDir: join(runs, "tiles-unused"), publicMode: true, moduleUrl: "http://127.0.0.1:1" });
+    const broken: (req: Request) => Promise<Response> = async (req) => {
+      if (new URL(req.url).pathname === `/api/run/${DEAD_RUN}/track`) throw new SealedSeriesUnreadable(DEAD_RUN, "moves", "gone");
+      return api(req);
+    };
+    const kept = await createRenderer({ runsDir: runs, api: broken })(111, undefined, { traceSegment: () => false, object: () => true, version: (id) => (id === DEAD_RUN ? "v0prev" : null) });
+    expect(kept.failedRuns).toEqual([{ runId: DEAD_RUN, why: "the sealed moves of snap-run-dead cannot be read (gone)", kept: "v0prev" }]);
+    expect(rowOf(kept, DEAD_RUN).snapshot.detail).toBe(`v1/run/${DEAD_RUN}/v0prev/detail.json`);
+    expect(kept.reused).toContain(`v1/run/${DEAD_RUN}/v0prev/detail.json`);
+    expect(kept.artifacts.some((a) => a.path.startsWith(`v1/run/${DEAD_RUN}/`))).toBe(false);
+    // Never published: left out, said, and the pass still whole.
+    const left = await createRenderer({ runsDir: runs, api: broken })(222);
+    expect(left.failedRuns).toEqual([{ runId: DEAD_RUN, why: "the sealed moves of snap-run-dead cannot be read (gone)", kept: null }]);
+    expect(rowOf(left, DEAD_RUN).snapshot).toBeUndefined();
+    expect(left.snap["runs.json"]).toBeDefined();
+  });
+
   test("a run archived mid-pass costs its own artifacts and nothing else", async () => {
     /*
      * The runner archives a finished run by moving its directory out of the

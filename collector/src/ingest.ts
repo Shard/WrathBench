@@ -212,6 +212,21 @@ export class Ingester {
     if (r !== undefined && this.deps.now() - r.readAt >= SCANNER_QUIET_MS) this.drop(runId);
   }
 
+  /**
+   * Forget the folds and scanners a run's failed read may have moved past what
+   * was committed: its next read starts from what the store holds (the counts
+   * and marks), not from where the failed one got to.
+   */
+  forgetRun(runId: string): void {
+    this.drop(runId);
+  }
+
+  /** Forget what this process holds of one series' samples (its count and fold), so its next read starts from its first sample. */
+  forgetSeries(id: string): void {
+    this.statesAdded.delete(id);
+    this.folds.delete(id);
+  }
+
   /** Drop the scanners of runs a pass no longer lists: deleted, or gone from the tree. */
   retainListed(listed: ReadonlySet<string>): void {
     for (const runId of [...this.runs.keys()]) if (!listed.has(runId)) this.drop(runId);

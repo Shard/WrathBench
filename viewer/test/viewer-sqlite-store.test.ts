@@ -21,6 +21,7 @@ import { OffsetStore } from "../../collector/src/offsets";
 import { dirBodyStore, s3BodyStore } from "../../collector/src/body-store";
 import { fakeS3 } from "../../collector/test/fixtures/fake-s3";
 import { SEAL_QUIET_MS, SealedSeriesUnreadable, sealedKey } from "../../collector/src/sealed";
+import { ObjectsElsewhere, objectsIdentityOf } from "../../collector/src/sqlite-store";
 import { markFilled, openStoreForWrite, sqliteSink, sqliteStoreNotReady, SQLITE_STORE_VERSION, StoreNotReady, WriterLease } from "../../collector/src/sqlite-store";
 import { readRunRow } from "../../runner/src/run-reader";
 import { Trajectory } from "../../runner/src/trajectory";
@@ -163,9 +164,9 @@ function copyStore(from: string, to: string): void {
 
 /**
  * The same file with every finished series sealed (`collector/src/sealed.ts`):
- * its inventory and moves moved out to objects in `objects/` beside it, its
- * states written there too. A pass's `afterPass` at a clock past the quiet
- * window, as the collector's next pass would be.
+ * its inventory and moves moved out to objects in `objects/` beside it. Passes'
+ * `afterPass` at a clock past the quiet window, as the collector's next passes
+ * would be, until nothing is left to seal.
  */
 async function sealedCopy(from: string): Promise<string> {
   const path = join(tmp("viewer-sqlite-sealed-"), "store.sqlite");
@@ -173,10 +174,29 @@ async function sealedCopy(from: string): Promise<string> {
   const db = openStoreForWrite(path);
   const lease = new WriterLease(db);
   lease.tryAcquire();
-  await sqliteSink(db, lease).afterPass!(Date.now() + SEAL_QUIET_MS + 60_000);
+  await sealAll(db, sqliteSink(db, lease));
   lease.release();
   db.close();
   return path;
+}
+
+/** `afterPass` until no series is left to seal (each pass seals at most a few). */
+async function sealAll(db: Database, sink: ReturnType<typeof sqliteSink>): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    const before = (db.query("SELECT count(*) AS n FROM series WHERE sealed_at IS NOT NULL").get() as { n: number }).n;
+    await sink.afterPass!(Date.now() + SEAL_QUIET_MS + 60_000);
+    if ((db.query("SELECT count(*) AS n FROM series WHERE sealed_at IS NOT NULL").get() as { n: number }).n === before) return;
+  }
+}
+
+/** The store file's own id, which its objects' keys are under. */
+function storeIdOf(path: string): string {
+  const db = new Database(path, { readonly: true });
+  try {
+    return objectsIdentityOf(db)!.storeId;
+  } finally {
+    db.close();
+  }
 }
 const SEALED_PATH = await sealedCopy(SQL_PATH);
 const sealed = sqliteRunStore(SEALED_PATH);
@@ -541,15 +561,16 @@ describe("a sealed series", () => {
     const path = await sealedCopy(SQL_PATH);
     const objects = join(path, "..", "objects");
     const store = sqliteRunStore(path);
-    const items = join(objects, sealedKey(SQLITE_STORE_VERSION, "run-a", "items"));
-    const moves = join(objects, sealedKey(SQLITE_STORE_VERSION, "run-a", "moves"));
+    const id = storeIdOf(path);
+    const items = join(objects, sealedKey(id, SQLITE_STORE_VERSION, "run-a", "items"));
+    const moves = join(objects, sealedKey(id, SQLITE_STORE_VERSION, "run-a", "moves"));
     rmSync(items);
-    expect(store.stateItemRows("run-a")).rejects.toBeInstanceOf(SealedSeriesUnreadable);
-    expect(store.stateItemRows("run-a")).rejects.toThrow(/is not in/);
+    await expect(store.stateItemRows("run-a")).rejects.toBeInstanceOf(SealedSeriesUnreadable);
+    await expect(store.stateItemRows("run-a")).rejects.toThrow(/is not in/);
     truncateSync(moves, 10);
-    expect(store.moveRows("run-a")).rejects.toThrow(/10 bytes, sealed as/);
-    writeFileSync(join(objects, sealedKey(SQLITE_STORE_VERSION, "run-b", "moves")), "not the object");
-    expect(store.moveRows("run-b")).rejects.toBeInstanceOf(SealedSeriesUnreadable);
+    await expect(store.moveRows("run-a")).rejects.toThrow(/10 bytes, sealed as/);
+    writeFileSync(join(objects, sealedKey(id, SQLITE_STORE_VERSION, "run-b", "moves")), "not the object");
+    await expect(store.moveRows("run-b")).rejects.toBeInstanceOf(SealedSeriesUnreadable);
     // The track fails as for an unreachable store (serve.ts makes that a 500), and never builds off the files.
     const handle = createApi({ runsDir: RUNS, tilesDir: join(RUNS, "..", "no-tiles"), moduleUrl: "http://127.0.0.1:1", store, configDbPath: join(RUNS, "..", "no-config.sqlite") });
     expect(handle(new Request("http://x/api/run/run-a/track"))).rejects.toBeInstanceOf(SealedSeriesUnreadable);
@@ -598,10 +619,10 @@ describe("a sealed series", () => {
       const db = openStoreForWrite(path);
       const lease = new WriterLease(db);
       lease.tryAcquire();
-      await sqliteSink(db, lease, bucket).afterPass!(Date.now() + SEAL_QUIET_MS + 60_000);
+      await sealAll(db, sqliteSink(db, lease, bucket));
       lease.release();
       db.close();
-      expect([...s3.objects.keys()]).toContain(`store/${sealedKey(SQLITE_STORE_VERSION, "run-v1", "moves")}`);
+      expect([...s3.objects.keys()]).toContain(`store/${sealedKey(storeIdOf(path), SQLITE_STORE_VERSION, "run-v1", "moves")}`);
       const store = sqliteRunStore(path, bucket);
       for (const id of IDS) {
         expect(await store.stateItemRows(id), id).toEqual(await sql.stateItemRows(id));
@@ -615,18 +636,37 @@ describe("a sealed series", () => {
       }
       // Gone from the bucket: an error, as from a directory.
       s3.objects.clear();
-      expect(sqliteRunStore(path, bucket).moveRows("run-v1")).rejects.toBeInstanceOf(SealedSeriesUnreadable);
+      await expect(sqliteRunStore(path, bucket).moveRows("run-v1")).rejects.toBeInstanceOf(SealedSeriesUnreadable);
     } finally {
       s3.stop();
     }
   });
 
-  test("the objects are read through the body store the deployment names, a directory by default", async () => {
+  test("the objects are read through the store the file recorded; another one is refused, never read as gone", async () => {
     const path = await sealedCopy(SQL_PATH);
     const elsewhere = tmp("viewer-sqlite-objects-");
     cpSync(join(path, "..", "objects"), elsewhere, { recursive: true });
+    // Another location than the one the file's objects were sealed into: refused, with what to do.
+    await expect(sqliteRunStore(path, dirBodyStore(elsewhere)).moveRows("run-a")).rejects.toBeInstanceOf(ObjectsElsewhere);
+    await expect(sqliteRunStore(path, dirBodyStore(elsewhere)).moveRows("run-a")).rejects.toThrow(/needs a rebuild of the store/);
+    // The writer too: a collector pointed elsewhere does not start on the file.
+    const db = openStoreForWrite(path);
+    expect(() => sqliteSink(db, null, dirBodyStore(elsewhere))).toThrow(ObjectsElsewhere);
+    // Moved there on purpose and recorded: read from the new place.
+    const prev = process.env["WRATHBENCH_STORE_OBJECTS_MOVED"];
+    process.env["WRATHBENCH_STORE_OBJECTS_MOVED"] = "1";
+    try {
+      sqliteSink(db, null, dirBodyStore(elsewhere));
+    } finally {
+      if (prev === undefined) delete process.env["WRATHBENCH_STORE_OBJECTS_MOVED"];
+      else process.env["WRATHBENCH_STORE_OBJECTS_MOVED"] = prev;
+      db.close();
+    }
     rmSync(join(path, "..", "objects"), { recursive: true });
-    expect(sqliteRunStore(path).moveRows("run-a")).rejects.toBeInstanceOf(SealedSeriesUnreadable);
     expect(await sqliteRunStore(path, dirBodyStore(elsewhere)).moveRows("run-a")).toEqual(await sql.moveRows("run-a"));
+    // A sealed file opened for writing with no objects store at all is refused: its writes would land past the seals.
+    const again = openStoreForWrite(path);
+    expect(() => sqliteSink(again, null, null)).toThrow(/has sealed series and this writer has no objects store/);
+    again.close();
   });
 });

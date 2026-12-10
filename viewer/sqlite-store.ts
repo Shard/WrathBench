@@ -25,7 +25,7 @@ import { Database } from "bun:sqlite";
 import { statSync } from "node:fs";
 import { objectsStoreFor, type BodyStore } from "../collector/src/body-store";
 import { readSealed, type SealedKind, type SealedObjects } from "../collector/src/sealed";
-import { checkStoreVersion, selectSeries, SERIES_READS, STATE_COLUMNS, StoreNotReady, unpackItems } from "../collector/src/sqlite-store";
+import { checkStoreVersion, ObjectsElsewhere, selectSeries, SERIES_READS, STATE_COLUMNS, StoreNotReady, unpackItems } from "../collector/src/sqlite-store";
 import type {
   LatestReading,
   LatestState,
@@ -70,6 +70,7 @@ function prepare(db: Database) {
     items: db.prepare(SERIES_READS.items),
     moves: db.prepare(SERIES_READS.moves),
     seal: db.prepare(`SELECT objects FROM series WHERE run_id = ? AND sealed_at IS NOT NULL`),
+    objectsAt: db.prepare(`SELECT objects FROM store WHERE id = 1`),
     /** `f` in one read transaction: one snapshot of the file however many statements it runs. */
     snapshot: <T>(f: () => T): T => db.transaction(f)(),
     stamp: db.prepare(`SELECT states_n, states_at, moves_n, moves_at FROM series WHERE run_id = ?`),
@@ -119,7 +120,25 @@ function lazyHandle(path: string): () => Queries {
   };
 }
 
-export function sqliteRunStore(path: string, objects: BodyStore | null = objectsStoreFor(path)): RunStore {
+export function sqliteRunStore(path: string, given?: BodyStore | null): RunStore {
+  /*
+   * The objects store, resolved at the first sealed read rather than at
+   * construction: a process that never reads one run's series (the fleet's
+   * scheduler, a listing) does not need its settings, and a bad setting fails
+   * the sealed reads, not every read.
+   */
+  let resolved: { store: BodyStore | null } | { error: unknown } | undefined = given === undefined ? undefined : { store: given };
+  const objectsNow = (): BodyStore | null => {
+    if (resolved === undefined) {
+      try {
+        resolved = { store: objectsStoreFor(path) };
+      } catch (error) {
+        resolved = { error };
+      }
+    }
+    if ("error" in resolved) throw resolved.error;
+    return resolved.store;
+  };
   const handle = lazyHandle(path);
   const map = <T>(rows: LatestRow[], f: (r: LatestRow) => T): Map<string, T> => {
     const out = new Map<string, T>();
@@ -155,7 +174,17 @@ export function sqliteRunStore(path: string, objects: BodyStore | null = objects
     if (got.sealed === null) return Promise.resolve(got.rows);
     const o = got.sealed[kind];
     // Sealed with none of this kind: it had none, and the table has none either.
-    return o === undefined ? Promise.resolve([]) : readSealed<T>(objects, runId, kind, o);
+    if (o === undefined) return Promise.resolve([]);
+    // Objects recorded as elsewhere than this process is told: refused, never read as gone.
+    let objects: BodyStore | null;
+    try {
+      objects = objectsNow();
+    } catch (e) {
+      return Promise.reject(e);
+    }
+    const at = (handle().objectsAt.get() as { objects: string | null } | null)?.objects ?? null;
+    if (objects !== null && at !== null && at !== objects.identity) return Promise.reject(new ObjectsElsewhere(at, objects.identity));
+    return readSealed<T>(objects, runId, kind, o);
   };
   return {
     runRows: () => read((q) => q.runs.all() as RunTableRow[]),

@@ -19,6 +19,7 @@ import type { CollectorConfig } from "./config";
 import { Ingester } from "./ingest";
 import { OffsetStore } from "./offsets";
 import { listBareSessionDirs, listRunDirs, type RunDirEntry } from "./scan";
+import { SeriesRebuilding } from "./sealed";
 import { SinkAborted, type Sink } from "./sink";
 
 export interface PassStats {
@@ -82,6 +83,12 @@ export class Collector {
     return this.ingester.totalsScannerOf(runId);
   }
 
+  /** Forget what was read of one series (a run, or `<run-id>~<Character>`), in the offsets and in this process, so the next pass reads it whole. */
+  forgetSeries(id: string): void {
+    this.deps.offsets.forgetSeries(id);
+    this.ingester.forgetSeries(id);
+  }
+
   /** Forget every offset, so the next pass reads every run from byte zero. */
   replayFromZero(): void {
     this.deps.offsets.reset();
@@ -131,7 +138,25 @@ export class Collector {
         this.ingester.forget(entry.runId);
         continue;
       }
-      const r = await this.ingester.ingestRun(entry.runId, entry.dir, entry.archived);
+      let r: Awaited<ReturnType<Ingester["ingestRun"]>>;
+      try {
+        r = await this.ingester.ingestRun(entry.runId, entry.dir, entry.archived);
+      } catch (err) {
+        if (err instanceof SinkAborted) throw err;
+        this.batcher.discard();
+        /*
+         * One run's failure is that run's alone: the runs after it in this pass
+         * are still read. Its offsets stand where they were committed, and it is
+         * read again next pass. A sealed series that could not be restored has
+         * been dropped from the store (`SeriesRebuilding`): its offsets go too,
+         * so that next read is from its first byte.
+         */
+        if (err instanceof SeriesRebuilding) for (const id of err.series) this.forgetSeries(id);
+        else log(`collector: ${entry.runId} failed this pass (${err instanceof Error ? err.message : String(err)}); read again next pass`);
+        this.ingester.forgetRun(entry.runId);
+        this.lastSeen.delete(entry.runId);
+        continue;
+      }
       this.lastSeen.set(entry.runId, entry.sig);
       const touched =
         r.trajectoryLines + r.episodicLines + r.states + r.moves > 0 || r.run || r.totals;
@@ -145,7 +170,6 @@ export class Collector {
     }
     this.ingester.retainListed(listed);
     await this.batcher.flushAll();
-    await this.deps.sink.afterPass?.(this.now());
     return stats;
   }
 
@@ -157,6 +181,8 @@ export class Collector {
       try {
         const s = await this.pass();
         this.deps.onPass?.(s);
+        // Sealing (the sqlite store's), after the pass's rows are committed and the file marked filled, and time-boxed.
+        await this.deps.sink.afterPass?.(this.now());
         if (s.ingested > 0) {
           log(
             `collector: ${s.ingested}/${s.seen} runs, ${s.trajectoryLines} trajectory lines, ` +

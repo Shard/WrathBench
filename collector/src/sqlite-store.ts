@@ -43,8 +43,22 @@ import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
-import { objectsStoreFor, type BodyStore } from "./body-store";
-import { encodeSealed, hashOf, readSealed, SEAL_RETRY_MS, sealCandidates, SEALED_KINDS, sealedKey, type SealedObjects } from "./sealed";
+import { ObjectStoreUnavailable, objectsStoreFor, type BodyStore } from "./body-store";
+import {
+  digestOf,
+  framesOf,
+  isUnreadable,
+  readSealed,
+  SEAL_BUDGET_MS,
+  SEAL_PAGE_ROWS,
+  SEAL_RETRY_MS,
+  sealBackoff,
+  sealCandidates,
+  SEALED_KINDS,
+  sealedKey,
+  type SealedObjects,
+  SeriesRebuilding,
+} from "./sealed";
 import { SinkAborted, type Sink } from "./sink";
 
 /** Column kinds: `s` a string ('' for absent), `n` a nullable number, `i` a number (0 for absent). */
@@ -174,7 +188,9 @@ CREATE TABLE IF NOT EXISTS series (
   moves_n INTEGER NOT NULL DEFAULT 0,
   moves_at INTEGER NOT NULL DEFAULT 0,
   sealed_at INTEGER,
-  objects TEXT
+  objects TEXT,
+  seal_attempts INTEGER NOT NULL DEFAULT 0,
+  seal_retry_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS states (sid INTEGER, ts INTEGER, seq INTEGER, ${cols(after(STATE_COLUMNS))}, PRIMARY KEY (sid, ts, seq)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS state_items (sid INTEGER, ts INTEGER, seq INTEGER, items, PRIMARY KEY (sid, ts, seq)) WITHOUT ROWID;
@@ -188,6 +204,7 @@ CREATE TABLE IF NOT EXISTS latest (
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS writer (id INTEGER PRIMARY KEY CHECK (id = 1), holder TEXT NOT NULL, since INTEGER NOT NULL, beat INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS filled (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS store (id INTEGER PRIMARY KEY CHECK (id = 1), store_id TEXT NOT NULL, objects TEXT);
 `;
 
 /**
@@ -315,6 +332,8 @@ export function openStoreForWrite(path: string): Database {
     db.transaction(() => {
       db.exec(SQLITE_SCHEMA);
       db.exec(`PRAGMA user_version = ${SQLITE_STORE_VERSION}`);
+      // This file's own id: its sealed objects' keys are under it, so no two files share one.
+      db.query("INSERT INTO store (id, store_id) VALUES (1, ?)").run(crypto.randomUUID().replaceAll("-", "").slice(0, 16));
     })();
   }
   try {
@@ -638,48 +657,85 @@ export function sqliteSink(db: Database, lease: WriterLease | null = null, objec
 
   // ------------------------------------------------------------ sealed series (sealed.ts)
 
-  const reads = { items: db.prepare(SERIES_READS.items), moves: db.prepare(SERIES_READS.moves) };
+  const meta = db.query("SELECT store_id, objects FROM store WHERE id = 1").get() as { store_id: string; objects: string | null } | null;
+  if (meta === null) throw new Error("the sqlite store has no store row: a file from before its layout recorded one; rebuild it");
+  const storeId = meta.store_id;
+  if (objects === null) {
+    // No objects store: a sealed series' rows are not in the file, and a write to it would land past them.
+    if (db.query("SELECT 1 FROM series WHERE sealed_at IS NOT NULL LIMIT 1").get() !== null) {
+      throw new Error("the sqlite store has sealed series and this writer has no objects store to restore them from; open it with its objects store");
+    }
+  } else {
+    checkObjectsIdentity(db, objects);
+  }
+  const page = {
+    items: db.prepare(`SELECT ts, seq, items FROM state_items WHERE sid = ?1 AND (ts > ?2 OR (ts = ?2 AND seq > ?3)) ORDER BY ts, seq LIMIT ?4`),
+    moves: db.prepare(`SELECT ${selectSeries(MOVE_COLUMNS, "?5")} FROM moves t WHERE t.sid = ?1 AND (t.ts > ?2 OR (t.ts = ?2 AND t.seq > ?3)) ORDER BY t.ts, t.seq LIMIT ?4`),
+  };
   const counts = db.prepare(`SELECT states_n, moves_n FROM series WHERE sid = ?`);
   const isSealed = db.prepare(`SELECT objects FROM series WHERE run_id = ? AND sealed_at IS NOT NULL`);
-  const markSealed = db.prepare(`UPDATE series SET sealed_at = ?, objects = ? WHERE sid = ?`);
+  const markSealed = db.prepare(`UPDATE series SET sealed_at = ?, objects = ?, seal_attempts = 0, seal_retry_at = NULL WHERE sid = ?`);
+  const bump = db.prepare(`UPDATE series SET seal_attempts = seal_attempts + 1 WHERE sid = ? RETURNING seal_attempts`);
+  const retryAt = db.prepare(`UPDATE series SET seal_retry_at = ? WHERE sid = ?`);
   const unmark = db.prepare(`UPDATE series SET sealed_at = NULL, objects = NULL WHERE sid = ?`);
   const dropItems = db.prepare(`DELETE FROM state_items WHERE sid = ?`);
   const dropMoves = db.prepare(`DELETE FROM moves WHERE sid = ?`);
   const restoreMove = statement("INSERT OR REPLACE", "moves", `sid, ts, seq, ${cols(after(MOVE_COLUMNS))}`);
-  /** After a pass whose seals failed, none is tried before this: a bucket that is down is not re-read every five seconds. */
+  /** After a pass whose objects store failed, no seal is tried before this: a bucket that is down is not hammered every five seconds. */
   let sealAgainAt = 0;
 
+  /** One kind's rows, a page at a time by its key, oldest first, in the shape the per-run reads return. */
+  function* pagesOf(kind: "items" | "moves", sid: number, runId: string): Generator<unknown[]> {
+    let ts = -Infinity;
+    let seq = -Infinity;
+    for (;;) {
+      const rows =
+        kind === "items"
+          ? (page.items.all(sid, ts, seq, SEAL_PAGE_ROWS) as { ts: number; seq: number; items: Uint8Array }[]).map((r) => ({ ts: r.ts, seq: r.seq, items: unpackItems(r.items) }))
+          : (page.moves.all(sid, ts, seq, SEAL_PAGE_ROWS, runId) as { ts: number; seq: number }[]);
+      if (rows.length === 0) return;
+      yield rows;
+      const last = rows[rows.length - 1]!;
+      ts = last.ts;
+      seq = last.seq;
+      if (rows.length < SEAL_PAGE_ROWS) return;
+    }
+  }
+
   /**
-   * Seal one series: its rows read in one snapshot, each kind written as an
-   * object and read back, then, in one write transaction and only if the
-   * series gained nothing meanwhile, the seal recorded and its `state_items`
-   * and `moves` rows deleted. False when it was not sealed.
+   * Seal one series. The attempt is recorded first, committed, with the time
+   * it may next be tried, so a seal that never finishes (a crash, an OOM) is
+   * backed off and not retried on every start. Each kind is written a page,
+   * a frame, at a time, streamed back and checked; then, in one write
+   * transaction and only if the series gained no row meanwhile, the seal is
+   * recorded and its `state_items` and `moves` rows deleted. False when it
+   * was not sealed.
    */
   const seal = async (sid: number, runId: string, now: number): Promise<boolean> => {
-    const snap = db.transaction(() => ({
-      n: counts.get(sid) as { states_n: number; moves_n: number },
-      rows: {
-        items: (reads.items.all(runId) as { ts: number; seq: number; items: Uint8Array }[]).map((r) => ({ ts: r.ts, seq: r.seq, items: unpackItems(r.items) })),
-        moves: reads.moves.all(runId) as unknown[],
-      },
-    }))();
+    db.transaction(() => {
+      lease?.renew();
+      const n = (bump.get(sid) as { seal_attempts: number }).seal_attempts;
+      retryAt.run(now + sealBackoff(n), sid);
+      // The first seal records where this file's objects are (`checkObjectsIdentity`).
+      db.query("UPDATE store SET objects = ? WHERE id = 1 AND objects IS NULL").run(objects!.identity);
+    }).immediate();
+    const before = counts.get(sid) as { states_n: number; moves_n: number };
     const sealed: SealedObjects = {};
     for (const kind of SEALED_KINDS) {
-      const rows = snap.rows[kind];
-      if (rows.length === 0) continue;
-      const bytes = encodeSealed(rows);
-      const key = sealedKey(SQLITE_STORE_VERSION, runId, kind);
-      await objects!.put(key, bytes);
-      const back = await objects!.read(key);
-      if (back === null || back.length !== bytes.length || hashOf(back) !== hashOf(bytes)) {
-        throw new Error(`collector: sealing ${runId}: ${key} did not read back from ${objects!.label} as written`);
+      const key = sealedKey(storeId, SQLITE_STORE_VERSION, runId, kind);
+      const count = { rows: 0 };
+      const written = await objects!.write(key, framesOf(pagesOf(kind, sid, runId), count));
+      if (count.rows === 0) continue;
+      const back = await digestOf(objects!, key);
+      if (back === null || back.bytes !== written.bytes || back.sha256 !== written.sha256) {
+        throw new Error(`sealing ${runId}: ${key} did not read back from ${objects!.label} as written`);
       }
-      sealed[kind] = { key, bytes: bytes.length, rows: rows.length, hash: hashOf(bytes) };
+      sealed[kind] = { key, bytes: written.bytes, rows: count.rows, sha256: written.sha256 };
     }
     return db.transaction((): boolean => {
       lease?.renew();
       const n = counts.get(sid) as { states_n: number; moves_n: number };
-      if (n.states_n !== snap.n.states_n || n.moves_n !== snap.n.moves_n) return false;
+      if (n.states_n !== before.states_n || n.moves_n !== before.moves_n) return false;
       markSealed.run(now, JSON.stringify(sealed), sid);
       if (sealed.items !== undefined) dropItems.run(sid);
       if (sealed.moves !== undefined) dropMoves.run(sid);
@@ -687,23 +743,44 @@ export function sqliteSink(db: Database, lease: WriterLease | null = null, objec
     }).immediate();
   };
 
+  /** Everything of one series out of the file, its seal and counts with it: what a rebuild from its files starts from. */
+  const wipe = db.transaction((sid: number, runId: string) => {
+    lease?.renew();
+    for (const t of ["states", "state_items", "moves"]) db.query(`DELETE FROM ${t} WHERE sid = ?`).run(sid);
+    db.query("DELETE FROM latest WHERE run_id = ?").run(runId);
+    db.query("UPDATE series SET states_n = 0, states_at = 0, moves_n = 0, moves_at = 0, sealed_at = NULL, objects = NULL, seal_attempts = 0, seal_retry_at = NULL WHERE sid = ?").run(sid);
+  });
+
   /**
    * Before a write to a sealed series: its inventory and moves back into the
    * tables from its objects, and the seal cleared, so the write lands on the
    * series as it was. The series' counts are untouched, as they were by the
-   * seal. An object that cannot be read stops the write (`SealedSeriesUnreadable`).
+   * seal. An objects store that does not answer stops this write
+   * (`ObjectStoreUnavailable`), and the run is tried again next pass. An
+   * object that is gone or not the one sealed cannot be restored from, ever:
+   * the series is dropped from the file (`wipe`) and `SeriesRebuilding` tells
+   * the collector to forget its offsets, so its next pass reads it again from
+   * the run's files, which are the record.
    */
   const restoreSealed = async (rows: readonly Record<string, unknown>[]): Promise<void> => {
-    if (objects === null) return;
     const ids = new Set<string>();
     for (const r of rows) ids.add(String(r["run_id"]));
     for (const runId of ids) {
       const held = isSealed.get(runId) as { objects: string } | null;
       if (held === null) continue;
       const o = JSON.parse(held.objects) as SealedObjects;
-      const itemRows = o.items === undefined ? [] : await readSealed<{ ts: number; seq: number; items: string }>(objects, runId, "items", o.items);
-      const moved = o.moves === undefined ? [] : await readSealed<Record<string, unknown>>(objects, runId, "moves", o.moves);
       const sid = sidOf(runId);
+      let itemRows: { ts: number; seq: number; items: string }[];
+      let moved: Record<string, unknown>[];
+      try {
+        itemRows = o.items === undefined ? [] : await readSealed(objects, runId, "items", o.items);
+        moved = o.moves === undefined ? [] : await readSealed(objects, runId, "moves", o.moves);
+      } catch (e) {
+        if (!isUnreadable(e)) throw e;
+        wipe(sid, runId);
+        console.warn(`collector: ${e.message}; ${runId} is dropped from the store and read again from its files`);
+        throw new SeriesRebuilding([runId], e.message);
+      }
       db.transaction(() => {
         lease?.renew();
         for (const r of itemRows) items.run(sid, r.ts, r.seq, packItems(r.items));
@@ -714,32 +791,32 @@ export function sqliteSink(db: Database, lease: WriterLease | null = null, objec
   };
 
   /*
-   * After every pass: seal what has finished (`sealCandidates`), then give
-   * the freed pages back to the file. Nothing without an objects store.
+   * After a pass, its rows committed and the file marked filled: seal what
+   * has finished (`sealCandidates`), at most `SEALS_PER_PASS` and none begun
+   * past `budgetMs`, then give the freed pages back to the file. A failed
+   * seal leaves the series in the tables, correct as ever, and backs that
+   * series off (`sealBackoff`); an objects store that does not answer ends
+   * the pass's sealing and backs all of it off `SEAL_RETRY_MS`, one line,
+   * never the pass failed. A lost lease still stops it.
    */
-  const afterPass = async (now: number): Promise<void> => {
+  const afterPass = async (now: number, budgetMs = SEAL_BUDGET_MS): Promise<void> => {
     if (objects === null || now < sealAgainAt) return;
+    const t0 = performance.now();
     let sealed = 0;
-    /*
-     * A seal that fails (a bucket down, a bucket that does not exist) leaves
-     * the series in the tables, correct as ever, and is tried again
-     * `SEAL_RETRY_MS` on: one line, never the pass failed. A lost lease
-     * still stops it.
-     */
-    const failed: string[] = [];
-    let first = "";
     for (const c of sealCandidates(db, now)) {
+      if (performance.now() - t0 > budgetMs) break;
       try {
         if (await seal(c.sid, c.runId, now)) sealed++;
       } catch (e) {
-        if (e instanceof LeaseLost) throw e;
-        if (failed.length === 0) first = e instanceof Error ? e.message : String(e);
-        failed.push(c.runId);
+        if (e instanceof SinkAborted) throw e;
+        const why = e instanceof Error ? e.message : String(e);
+        if (e instanceof ObjectStoreUnavailable) {
+          sealAgainAt = now + SEAL_RETRY_MS;
+          console.warn(`collector: sealing stopped: ${why}; every series stays in the file, sealing tried again in ${SEAL_RETRY_MS / 60_000} minutes`);
+          break;
+        }
+        console.warn(`collector: sealing ${c.runId} failed (${why}); its rows stay in the file, and it is tried again later`);
       }
-    }
-    if (failed.length > 0) {
-      sealAgainAt = now + SEAL_RETRY_MS;
-      console.warn(`collector: sealing ${failed.length} series into ${objects.label} failed (${first}); their rows stay in the file, tried again in ${SEAL_RETRY_MS / 60_000} minutes`);
     }
     // Stepped to its end: the pragma frees a page a step, and a bare exec may take only the first.
     if (sealed > 0) db.query("PRAGMA incremental_vacuum").all();
@@ -751,7 +828,7 @@ export function sqliteSink(db: Database, lease: WriterLease | null = null, objec
       const w = writers[table];
       // `turns`, `events`, `milestones`, `episodic`: not this store's.
       if (w === undefined || rows.length === 0) return;
-      if (table === "states" || table === "moves") await restoreSealed(rows as readonly Record<string, unknown>[]);
+      if (objects !== null && (table === "states" || table === "moves")) await restoreSealed(rows as readonly Record<string, unknown>[]);
       // A lost lease throws `LeaseLost` here, before a row is written; a `SinkAborted`, so the service stops.
       write.immediate(w, rows as readonly Record<string, unknown>[]);
     },
@@ -767,4 +844,37 @@ export function sqliteSink(db: Database, lease: WriterLease | null = null, objec
 function objectsOf(db: Database): BodyStore | null {
   const path = db.filename;
   return path === "" || path === ":memory:" ? null : objectsStoreFor(path);
+}
+
+/** A store file whose sealed objects are in another store than the one configured. */
+export class ObjectsElsewhere extends Error {
+  constructor(recorded: string, configured: string) {
+    super(
+      `the sqlite store's sealed series are in ${recorded}, and this process is configured for ${configured}: ` +
+        "moving them needs a rebuild of the store (delete it and its objects), or the objects copied there first and WRATHBENCH_STORE_OBJECTS_MOVED=1 on the collector once to record the new place",
+    );
+    this.name = "ObjectsElsewhere";
+  }
+}
+
+/**
+ * The objects store this file's sealed series are in, checked against the one
+ * configured (`BodyStore.identity`): recorded by the first seal, refused when
+ * it differs, so a changed `WRATHBENCH_STORE_OBJECTS` is
+ * never read as every sealed series gone. `WRATHBENCH_STORE_OBJECTS_MOVED=1`
+ * records the new one, for a deployment that copied its objects there.
+ */
+export function checkObjectsIdentity(db: Database, objects: BodyStore, env: Readonly<Record<string, string | undefined>> = process.env): void {
+  const r = db.query("SELECT objects FROM store WHERE id = 1").get() as { objects: string | null } | null;
+  const recorded = r?.objects ?? null;
+  // Nothing sealed yet: any store will do, and the first seal records it.
+  if (recorded === null || recorded === objects.identity) return;
+  if (env["WRATHBENCH_STORE_OBJECTS_MOVED"] !== "1") throw new ObjectsElsewhere(recorded, objects.identity);
+  db.query("UPDATE store SET objects = ? WHERE id = 1").run(objects.identity);
+}
+
+/** The objects identity a store file recorded, or null: for a reader, which never records one (`viewer/sqlite-store.ts`). */
+export function objectsIdentityOf(db: Database): { storeId: string; objects: string | null } | null {
+  const r = db.query("SELECT store_id, objects FROM store WHERE id = 1").get() as { store_id: string; objects: string | null } | null;
+  return r === null ? null : { storeId: r.store_id, objects: r.objects };
 }
