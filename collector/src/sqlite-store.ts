@@ -610,5 +610,7 @@ export function sqliteSink(db: Database, lease: WriterLease | null = null): Sink
     async exec() {
       /* ClickHouse DDL; this store's schema is applied when it is opened */
     },
+    // No trajectory text: the ingester then never tails a trajectory or an episodic log for this store.
+    keeps: (table) => writers[table] !== undefined,
   };
 }

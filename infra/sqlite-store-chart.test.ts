@@ -5,7 +5,9 @@
  * volume's `store` subPath mounted, writable, with WRATHBENCH_STORE_DB naming
  * the one file, on exactly the collector, the viewer, the publisher and the
  * runner pod. Off (the default), nothing of it renders at all, and the
- * collector still does, now from its own template.
+ * collector still does, now from its own template. `sqliteStore.tee` keeps
+ * ClickHouse and every reader on it, and mounts and names the file on the
+ * collector alone.
  */
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
@@ -97,6 +99,36 @@ describe.skipIf(helm === null)("the chart on the sqlite store", () => {
     expect(text).toContain("# Source: wrathbench/templates/collector.yaml");
     const collector = workloads(docs).get("wrathbench-collector")!.flatMap((c) => c.env ?? []).map((e) => e.name);
     expect(collector).toEqual(["CLICKHOUSE_URL", "CLICKHOUSE_DATABASE", "CLICKHOUSE_USER", "CLICKHOUSE_PASSWORD", "WRATHBENCH_RUNS_DIR", "WRATHBENCH_COLLECTOR_DB"]);
+  }, HELM_TEST_MS);
+
+  test("the tee: ClickHouse stays the store, and the file is mounted and named on the collector alone", () => {
+    const { docs, text } = render("--set", "sqliteStore.tee=true");
+    expect(docs.map((d) => d?.metadata?.name)).toContain("wrathbench-clickhouse");
+    expect(text).not.toContain("WRATHBENCH_STORE_DB");
+    const withStore: string[] = [];
+    for (const [name, containers] of workloads(docs)) {
+      const env = containers.flatMap((c) => c.env ?? []);
+      const mount = containers.flatMap((c) => c.volumeMounts ?? []).find((m) => m.subPath === "store");
+      const tee = env.find((e) => e.name === "WRATHBENCH_STORE_TEE_DB");
+      expect(tee === undefined, name).toBe(mount === undefined);
+      if (tee === undefined || mount === undefined) continue;
+      withStore.push(name);
+      // The file a switch to the store reads, so what the tee filled is kept.
+      expect(tee.value, name).toBe(STORE_DB);
+      expect(mount, name).toEqual({ name: "data", mountPath: "/wrathbench/data/store", subPath: "store" });
+      // Still ClickHouse's collector, its offsets where they were.
+      expect(env.map((e) => e.name), name).toEqual(expect.arrayContaining(["CLICKHOUSE_URL", "WRATHBENCH_COLLECTOR_DB"]));
+    }
+    expect(withStore).toEqual(["wrathbench-collector"]);
+  }, HELM_TEST_MS);
+
+  test("the tee beside the store, or without ClickHouse, is refused", () => {
+    const both = run("--set", "sqliteStore.tee=true", "--set", "sqliteStore.enabled=true");
+    expect(both.code).not.toBe(0);
+    expect(both.err).toContain("sqliteStore.tee fills the sqlite file beside ClickHouse");
+    const alone = run("--set", "sqliteStore.tee=true", "--set", "clickhouse.enabled=false");
+    expect(alone.code).not.toBe(0);
+    expect(alone.err).toContain("clickhouse.enabled is off");
   }, HELM_TEST_MS);
 
   test("the viewer group off renders neither store nor collector", () => {

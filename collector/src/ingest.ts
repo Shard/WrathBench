@@ -52,9 +52,9 @@ import { dirname, join } from "node:path";
 import { Database } from "bun:sqlite";
 import { SessionReader, type CallRow, type EventRow, type StreamCursor } from "@wrathbench/mcp/record";
 import { openRunDb } from "../../runner/src/rundb";
-import { FANOUT_SEP, fanoutCharacters, fanoutSessionDir, fanoutSessionId, isFanoutRunDir, isV1RunDir, milestoneOfEvent, readRunRow, SESSIONS_DIR, sessionDirOfRun, sessionSamplesRead, traceStatOf, turnIndexOf } from "../../runner/src/run-reader";
+import { FANOUT_SEP, fanoutCharacters, fanoutSessionDir, fanoutSessionId, foldSessionSamples, isFanoutRunDir, isV1RunDir, milestoneOfEvent, readRunRow, type SampleFold, SESSIONS_DIR, sessionDirOfRun, tailBySegment, traceStatOf, turnIndexOf } from "../../runner/src/run-reader";
 import { RUN_TOTALS_DERIVATION, RunTotalsScanner } from "../../runner/src/run-totals";
-import { TRACE_SAMPLES_DERIVATION } from "../../runner/src/trace-samples";
+import { type StateSample, TRACE_SAMPLES_DERIVATION } from "../../runner/src/trace-samples";
 import { type CountCache, readRunFact, type RecordCountScanner } from "../../runner/src/run-fact";
 import { isBareSessionDir } from "../../runner/src/session-store";
 import { strikableSessionToken, strikeSessionToken } from "../../runner/src/session-token";
@@ -80,6 +80,12 @@ export interface IngestDeps {
   chunkBytes?: number;
   /** Where a pass says what it chose not to read. */
   log?: (msg: string) => void;
+  /**
+   * Whether the sink keeps a table (`Sink.keeps`); every table when absent. A
+   * source whose every table the sink drops is not read at all: the sqlite
+   * store keeps no trajectory text, so it never tails a trajectory.
+   */
+  keeps?: (table: string) => boolean;
 }
 
 export interface IngestResult {
@@ -129,6 +135,9 @@ interface KeptRun {
  */
 export const SCANNER_QUIET_MS = 10 * 60_000;
 
+/** Rows a 0.5 run.sqlite's `state` or `move` table is copied in at a time. */
+export const COPY_PAGE_ROWS = 5_000;
+
 function str(v: unknown): string {
   return typeof v === "string" ? v : "";
 }
@@ -174,6 +183,13 @@ export class Ingester {
   private readonly counts: CountCache = new Map();
   /** How many of a v1 run's (or a fan-out character's, by session id) trace samples this process has added to the store. */
   private readonly statesAdded = new Map<string, number>();
+  /**
+   * The trace folds of series whose trace is still being written, by series
+   * id (`SampleFold`): a live run's next pass folds only what is new. Dropped
+   * with the run's scanners, and never kept for a trace quiet past
+   * `SCANNER_QUIET_MS`, so a replay holds none for the runs it has passed.
+   */
+  private readonly folds = new Map<string, SampleFold>();
 
   constructor(private readonly deps: IngestDeps) {}
 
@@ -188,6 +204,7 @@ export class Ingester {
     for (const runId of [...this.runs.keys()]) if (!listed.has(runId)) this.drop(runId);
     // A fan-out character's count is under its session id, kept while its run is listed.
     for (const key of [...this.statesAdded.keys()]) if (!listed.has(key.split(FANOUT_SEP)[0]!)) this.statesAdded.delete(key);
+    for (const key of [...this.folds.keys()]) if (!listed.has(key.split(FANOUT_SEP)[0]!)) this.folds.delete(key);
   }
 
   /** The count scanner a run's next re-derivation would fold into, if any: for a test or a probe. */
@@ -202,6 +219,11 @@ export class Ingester {
   }
 
   private drop(runId: string): void {
+    for (const key of [...this.folds.keys()]) if (key.split(FANOUT_SEP)[0] === runId) this.folds.delete(key);
+    this.dropScanners(runId);
+  }
+
+  private dropScanners(runId: string): void {
     const r = this.runs.get(runId);
     if (r === undefined) return;
     this.counts.delete(r.path);
@@ -227,12 +249,14 @@ export class Ingester {
      * module reply that echoed it), so a `--replay` cleans the store.
      */
     const token = strikableSessionToken(dir, runId);
-    out.trajectoryLines = await this.tailTrajectory(runId, dir, token);
-    out.episodicLines = await this.tailEpisodic(runId, dir, token);
+    const keeps = this.deps.keeps ?? (() => true);
+    if (keeps("turns") || keeps("events") || keeps("milestones")) out.trajectoryLines = await this.tailTrajectory(runId, dir, token);
+    if (keeps("episodic")) out.episodicLines = await this.tailEpisodic(runId, dir, token);
+    const milestones = keeps("milestones");
     if (isV1RunDir(dir)) {
       const session = sessionDirOfRun(dir);
       out.states = await this.readTraceStates(runId, session, dir);
-      await this.readEventMilestones(runId, session, dir);
+      if (milestones) await this.readEventMilestones(runId, session, dir);
       out.moves = await this.readCallMoves(runId, session);
     } else if (isFanoutRunDir(dir)) {
       // Each character under its session id (the header); the run row, totals and trajectory are the run's.
@@ -240,7 +264,7 @@ export class Ingester {
         const key = fanoutSessionId(runId, character);
         const session = fanoutSessionDir(dir, character)!;
         out.states += await this.readTraceStates(key, session, dir);
-        await this.readEventMilestones(key, session, dir);
+        if (milestones) await this.readEventMilestones(key, session, dir);
         out.moves += await this.readCallMoves(key, session);
       }
     } else {
@@ -368,51 +392,72 @@ export class Ingester {
         return 0;
       }
     }
-    const { samples, stat, complete } = sessionSamplesRead(session, dir);
-    const mark = (): void => {
-      if (complete && stat !== null) this.deps.offsets.setSignature(runId, "trace", traceMark(samples.length, stat));
-    };
     const from = this.statesAdded.get(runId) ?? kept?.n ?? 0;
-    // Fewer than were added: another trace than the one read (a replaced run), or a short read. Add it whole.
-    const start = samples.length < from ? 0 : from;
-    if (samples.length === start) {
-      this.statesAdded.set(runId, samples.length);
-      mark();
-      return 0;
-    }
+    /*
+     * The fold, one trace segment at a time (`foldSessionSamples`): only one
+     * segment's rows and one batch of samples are ever held, where folding
+     * the whole trace first held all of a long run's rows and samples at once
+     * (gigabytes on a replay of a long character). A fold kept from the last
+     * pass reads on from where it stopped and yields only new samples; without
+     * one the trace is folded from its first segment and the samples already
+     * added are skipped by their ordinal.
+     */
+    const held = this.folds.get(runId);
     const ingestedAt = this.deps.now();
-    for (const r of samples.slice(start)) {
-      await this.deps.batcher.add("states", {
-        run_id: runId,
-        seq: r.seq,
-        ts: r.ts,
-        level: r.level,
-        xp: r.xp,
-        map: r.map,
-        x: r.x,
-        y: r.y,
-        z: r.z,
-        event_count: r.event_count,
-        last_seq: r.last_seq,
-        money: r.money,
-        quests_completed: r.quests_completed,
-        turn: r.turn,
-        zone: r.zone,
-        area: r.area,
-        health: r.health,
-        max_health: r.max_health,
-        power: r.power,
-        max_power: r.max_power,
-        power_type: r.power_type,
-        next_level_xp: r.next_level_xp,
-        items: r.items ?? "",
-        ingested_at: ingestedAt,
-      });
-    }
+    let added = 0;
+    const addFrom = async (fold: SampleFold | undefined, skip: number) => {
+      const read = foldSessionSamples(session, dir, fold);
+      for (;;) {
+        const step = read.next();
+        if (step.done === true) return step.value;
+        for (const r of step.value) {
+          if (r.seq <= skip) continue;
+          await this.addState(runId, r, ingestedAt);
+          added++;
+        }
+      }
+    };
+    let read = await addFrom(held, held === undefined ? from : 0);
+    // Fewer samples than were added: another trace than the one read (a replaced run). Add it whole.
+    if (held === undefined && read.fold.count < from) read = await addFrom(undefined, 0);
     await this.deps.batcher.flushAll();
-    this.statesAdded.set(runId, samples.length);
-    mark();
-    return samples.length - start;
+    this.statesAdded.set(runId, read.fold.count);
+    // Kept while the trace may still grow; a trace quiet past the scanners' window is folded again if it ever does.
+    const touched = new SessionReader(session).touched("trace");
+    if (touched !== null && this.deps.now() - touched < SCANNER_QUIET_MS) this.folds.set(runId, read.fold);
+    else this.folds.delete(runId);
+    if (read.complete && read.stat !== null) this.deps.offsets.setSignature(runId, "trace", traceMark(read.fold.count, read.stat));
+    return added;
+  }
+
+  /** One trace sample into the `states` batch. */
+  private async addState(runId: string, r: StateSample, ingestedAt: number): Promise<void> {
+    await this.deps.batcher.add("states", {
+      run_id: runId,
+      seq: r.seq,
+      ts: r.ts,
+      level: r.level,
+      xp: r.xp,
+      map: r.map,
+      x: r.x,
+      y: r.y,
+      z: r.z,
+      event_count: r.event_count,
+      last_seq: r.last_seq,
+      money: r.money,
+      quests_completed: r.quests_completed,
+      turn: r.turn,
+      zone: r.zone,
+      area: r.area,
+      health: r.health,
+      max_health: r.max_health,
+      power: r.power,
+      max_power: r.max_power,
+      power_type: r.power_type,
+      next_level_xp: r.next_level_xp,
+      items: r.items ?? "",
+      ingested_at: ingestedAt,
+    });
   }
 
   /**
@@ -424,28 +469,55 @@ export class Ingester {
    */
   private async readEventMilestones(runId: string, session: string, dir: string): Promise<number> {
     const kept = parseEventsCursor(this.deps.offsets.signature(runId, "events"));
-    let batch: { rows: EventRow[]; cursor: StreamCursor | undefined };
-    try {
-      batch = new SessionReader(session).tail("events", kept.cursor);
-    } catch {
-      return 0;
-    }
-    if (batch.rows.length === 0) return 0;
-    const turns = turnIndexOf(dir);
     const ingestedAt = this.deps.now();
     let n = kept.n;
     let count = 0;
-    for (const row of batch.rows) {
-      n++;
-      const rec = milestoneOfEvent(row, turns.at(row.ts));
-      if (rec === null) continue;
-      const text = JSON.stringify(rec);
-      await this.deps.batcher.add("milestones", milestoneRow({ runId, lineNo: -n, ingestedAt }, rec, text));
-      count++;
-    }
+    let turns: ReturnType<typeof turnIndexOf> | null = null;
+    // A segment at a time (`tailBySegment`): a long record's events are never all held at once.
+    const end = await this.eachSegment(session, "events", kept.cursor, async (rows) => {
+      turns ??= turnIndexOf(dir);
+      for (const row of rows) {
+        n++;
+        const rec = milestoneOfEvent(row, turns.at(row.ts));
+        if (rec === null) continue;
+        const text = JSON.stringify(rec);
+        await this.deps.batcher.add("milestones", milestoneRow({ runId, lineNo: -n, ingestedAt }, rec, text));
+        count++;
+      }
+    });
+    if (n === kept.n) return 0;
     await this.deps.batcher.flushAll();
-    if (batch.cursor !== undefined) this.deps.offsets.setSignature(runId, "events", `${batch.cursor.segment}:${batch.cursor.offset}:${n}`);
+    if (end !== undefined) this.deps.offsets.setSignature(runId, "events", `${end.segment}:${end.offset}:${n}`);
     return count;
+  }
+
+  /**
+   * `each` over a stream's rows past `cursor`, a segment at a time; the cursor
+   * after the last segment read, or undefined when the record could not be
+   * listed or holds none of the stream.
+   */
+  private async eachSegment<S extends "events" | "calls">(
+    session: string,
+    stream: S,
+    cursor: StreamCursor | undefined,
+    each: (rows: (S extends "events" ? EventRow : CallRow)[]) => Promise<void>,
+  ): Promise<StreamCursor | undefined> {
+    let read;
+    try {
+      read = tailBySegment(new SessionReader(session), stream, cursor);
+    } catch {
+      return undefined;
+    }
+    for (;;) {
+      let step;
+      try {
+        step = read.next();
+      } catch {
+        return undefined;
+      }
+      if (step.done === true) return step.value.cursor;
+      await each(step.value.rows as (S extends "events" ? EventRow : CallRow)[]);
+    }
   }
 
   /**
@@ -457,36 +529,35 @@ export class Ingester {
    */
   private async readCallMoves(runId: string, session: string): Promise<number> {
     const kept = parseEventsCursor(this.deps.offsets.signature(runId, "calls"));
-    let batch: { rows: CallRow[]; cursor: StreamCursor | undefined };
-    try {
-      batch = new SessionReader(session).tail("calls", kept.cursor);
-    } catch {
-      return 0;
-    }
-    if (batch.rows.length === 0) return 0;
     const ingestedAt = this.deps.now();
     let n = kept.n;
     let count = 0;
-    for (const row of batch.rows) {
-      if (row.kind !== "move") continue;
-      n++;
-      await this.deps.batcher.add("moves", {
-        run_id: runId,
-        seq: n,
-        ts: row.ts,
-        move_id: int(row.moveId),
-        map: int(row.map),
-        x: real(row.x),
-        y: real(row.y),
-        z: real(row.z),
-        target: str(row.name),
-        status: str(row.status),
-        ingested_at: ingestedAt,
-      });
-      count++;
-    }
+    let seen = 0;
+    // A segment at a time: the calls stream also holds every tool call, result and served batch, the bulk of a long record.
+    const end = await this.eachSegment(session, "calls", kept.cursor, async (rows) => {
+      seen += rows.length;
+      for (const row of rows) {
+        if (row.kind !== "move") continue;
+        n++;
+        await this.deps.batcher.add("moves", {
+          run_id: runId,
+          seq: n,
+          ts: row.ts,
+          move_id: int(row.moveId),
+          map: int(row.map),
+          x: real(row.x),
+          y: real(row.y),
+          z: real(row.z),
+          target: str(row.name),
+          status: str(row.status),
+          ingested_at: ingestedAt,
+        });
+        count++;
+      }
+    });
+    if (seen === 0) return 0;
     await this.deps.batcher.flushAll();
-    if (batch.cursor !== undefined) this.deps.offsets.setSignature(runId, "calls", `${batch.cursor.segment}:${batch.cursor.offset}:${n}`);
+    if (end !== undefined) this.deps.offsets.setSignature(runId, "calls", `${end.segment}:${end.offset}:${n}`);
     return count;
   }
 
@@ -568,25 +639,30 @@ export class Ingester {
     row: (r: Record<string, unknown>, seq: number) => Record<string, unknown>,
   ): Promise<number> {
     const cursor = this.deps.offsets.cursor(runId, table);
-    let rows: Record<string, unknown>[];
+    let page: ReturnType<Database["query"]>;
     try {
-      rows = db
-        .query(`SELECT rowid AS __rowid, * FROM ${table} WHERE run_id = ? AND rowid > ? ORDER BY rowid`)
-        .all(runId, cursor) as Record<string, unknown>[];
+      page = db.query(`SELECT rowid AS __rowid, * FROM ${table} WHERE run_id = ? AND rowid > ? ORDER BY rowid LIMIT ${COPY_PAGE_ROWS}`);
     } catch {
       // A run.sqlite written before this table existed simply has none.
       return 0;
     }
-    if (rows.length === 0) return 0;
+    // A page at a time: a long 0.5 run's states carry an inventory each, and all of them at once were hundreds of MB.
     let max = cursor;
-    for (const r of rows) {
-      const seq = int(r["__rowid"]) ?? 0;
-      max = Math.max(max, seq);
-      await this.deps.batcher.add(target, row(r, seq));
+    let copied = 0;
+    for (;;) {
+      const rows = page.all(runId, max) as Record<string, unknown>[];
+      for (const r of rows) {
+        const seq = int(r["__rowid"]) ?? 0;
+        max = Math.max(max, seq);
+        await this.deps.batcher.add(target, row(r, seq));
+      }
+      copied += rows.length;
+      if (rows.length < COPY_PAGE_ROWS) break;
     }
+    if (copied === 0) return 0;
     await this.deps.batcher.flushAll();
     this.deps.offsets.setCursor(runId, table, max);
-    return rows.length;
+    return copied;
   }
 
   // --------------------------------------------------------------- run row
@@ -739,6 +815,14 @@ export class Ingester {
     });
     await this.deps.batcher.flushAll();
     this.deps.offsets.setSignature(runId, "totals", sig);
+    /*
+     * A trajectory nobody has written to for the scanners' window is not about
+     * to grow: its scanners go now rather than ten minutes on, so a replay
+     * holds one finished run's at a time instead of every run's it read in
+     * the last ten minutes. If it does grow, it is read whole once, as after
+     * any quiet stretch.
+     */
+    if (this.deps.now() - st.mtime >= SCANNER_QUIET_MS) this.dropScanners(runId);
     return true;
   }
 }

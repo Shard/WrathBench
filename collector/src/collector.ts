@@ -63,6 +63,7 @@ export class Collector {
       now: this.now,
       ...(deps.chunkBytes === undefined ? {} : { chunkBytes: deps.chunkBytes }),
       log: deps.log ?? ((m: string) => console.log(m)),
+      ...(deps.sink.keeps !== undefined ? { keeps: (t: string) => deps.sink.keeps!(t) } : {}),
     });
   }
 

@@ -2687,6 +2687,41 @@ store … has not finished its first pass`), and inspect reads the files and
 says why. A replay's memory is the collector's peak (`collector.resources`),
 well above its steady state. The chart change ships only in a full release.
 
+**Comparing the two before switching (the tee).** `sqliteStore.tee: true`
+keeps ClickHouse as the store and every reader on it, and has the collector
+fill the sqlite file as well, in a lane of its own (`collector/README.md`,
+"The tee"): the `store` subPath is mounted on the collector alone, and the
+file is named there in `WRATHBENCH_STORE_TEE_DB`, the same
+`data/store/store.sqlite` that `sqliteStore.enabled` reads, so a later switch
+keeps what the tee filled. Its first pass reads every run from the start; the
+lane's failures are its own log lines (`collector (sqlite tee): stopped (…);
+ClickHouse carries on; starting it again in Ns`) and never stop ClickHouse's
+ingestion. Once that pass is done,
+
+```
+bun wb store compare                       # every listing, and a sample of runs
+bun wb store compare --runs <id>,<id>      # and these runs' pages and tracks
+```
+
+builds each route off both stores in the collector pod and prints `same`,
+`DIFFERENT … first at <path>: clickhouse … · sqlite …`, or `moving` for a
+body that changed between two builds (a live run a pass ahead in one store),
+with the memory it holds after each route; exit 1 on any difference. It is
+read-only and one request at a time, but its peak is the viewer building the
+largest track it compares: 2.1 GB for a synthetic 64 MB track against a local
+ClickHouse, about twice the longest real one's. It shares the collector pod's
+memory limit, so compare the longest run while the collector is quiet, or
+leave it out of `--runs` and use a smaller `--sample`. A full release turns
+the tee on or off.
+
+Two differences it finds are ClickHouse's own, not the sqlite store's: a
+float a few units in the last place off (`(last digit: …)`; ClickHouse's
+default float parser is not correctly rounded, so `83.9116` in the files is
+stored as `83.91159999999999`), and the listing's xp for a run whose newest
+sample with a level has no xp, where ClickHouse's `argMaxIf` skips the null and
+shows an older xp, and the in-memory store and the sqlite file show none.
+Both are listed rather than hidden: switching the readers changes those bytes.
+
 **Rebuilding the sqlite store** (a layout change refused at startup, or any
 doubt about what it holds): stop the collector, delete the file with its
 `-wal` and `-shm`, and start the collector again; its first pass is the

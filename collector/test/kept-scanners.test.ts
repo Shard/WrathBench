@@ -16,7 +16,7 @@
  * ones mean the file was read whole.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readRunFact } from "../../runner/src/run-fact";
@@ -206,6 +206,18 @@ describe("the collector's kept scanners are incremental, and the full reads' ans
     expectKept(keptOf(collector, runId), kept);
   });
 
+  test("a trajectory already cold when it is read keeps no scanner: a replay holds one finished run's at a time", async () => {
+    const runsDir = tmpRoot();
+    const runId = "cold";
+    const path = join(writeLiveRun(runsDir, runId), "trajectory.jsonl");
+    const { collector, sink, clock } = clocked(runsDir);
+    const old = (clock.now - SCANNER_QUIET_MS) / 1000;
+    utimesSync(path, old, old);
+    await collector.pass();
+    await expectFullRead(sink, runsDir, runId, clock.now);
+    expectGone(keptOf(collector, runId));
+  });
+
   test("quiet past the keep window: both scanners are dropped, and the next write is read whole, once", async () => {
     const runsDir = tmpRoot();
     const runId = "quiet";
@@ -222,12 +234,15 @@ describe("the collector's kept scanners are incremental, and the full reads' ans
     expectGone(keptOf(collector, runId));
     appendFileSync(path, `${RECORDS[1]!}\n`);
     clock.now += 5_000;
+    // Written on the collector's clock, as a live run's file is: a trajectory written past the window is cold, and its scanners go at once.
+    utimesSync(path, clock.now / 1000, clock.now / 1000);
     await collector.pass();
     await expectFullRead(sink, runsDir, runId, clock.now);
     const fresh = keptOf(collector, runId);
     expectRestarted(fresh, first);
     appendFileSync(path, `${RECORDS[1]!}\n`);
     clock.now += 5_000;
+    utimesSync(path, clock.now / 1000, clock.now / 1000);
     await collector.pass();
     expectKept(keptOf(collector, runId), fresh);
     await expectFullRead(sink, runsDir, runId, clock.now);
