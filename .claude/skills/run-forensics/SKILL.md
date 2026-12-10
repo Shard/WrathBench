@@ -1,6 +1,6 @@
 ---
 name: run-forensics
-description: Answer any question about a WrathBench run, live or past, with `bun wb inspect` — is it live, paused or ownerless, its level and xp (per character on a fan-out run), what it cost, what each request cost and how often it woke (a probe readout), snippets and errors, tool calls by name, a v1 run's events and calls, the scratchpad over time or at a moment, its program's versions, loads and routine starts and the diff from its seed, whether it is stuck, the module audit log, what the publisher last did, the worlds per eval. Use whenever a task needs run data, and always before writing a script that reads a run's session record, trajectory.jsonl, meta.json, a 0.5 run.sqlite, audit files or the publisher's state.
+description: Answer any question about a WrathBench run, live or past, with `bun wb inspect` — is it live, paused or ownerless, its level and xp (per character on a fan-out run), what it cost, what each request cost and how often it woke (a probe readout), snippets and errors, tool calls by name, a v1 run's events and calls, the scratchpad over time or at a moment, its program's versions, loads and routine starts and the diff from its seed, whether it is stuck, a probe campaign version's result read whole (per cell, assignment and arm, each arm against a baseline), the module audit log, what the publisher last did, the worlds per eval. Use whenever a task needs run data, and always before writing a script that reads a run's session record, trajectory.jsonl, meta.json, a 0.5 run.sqlite, audit files or the publisher's state.
 ---
 
 # Run forensics
@@ -44,6 +44,9 @@ bun wb inspect audit --smoke edge-drop --op move_edge_drop --since 1h   # a smok
 bun wb inspect publisher [<run-id>]                   # last flip, versions per run, the secret scan, last passes
 bun wb inspect encounters <run-id> [--json] [--until T] # boss pulls as the run view derives them: kill, wipe or reset, the boss's lowest health, who went down; an encounter of several one row an attempt; party wipes no boss is named for (adds, trash); per dungeon, the route bosses done and the one it stopped on, as the board reads them
 bun wb inspect worlds [--all]                         # the worlds per eval: state, runs, realm, boots, teardown, the boot hold, orphan schemas
+bun wb inspect campaign <id>@<version>                # a probe campaign version whole: a row per cell × assignment × arm, each arm against control
+bun wb inspect campaign <id>@<version> --baseline auto --within 15 --arm 100k --runs   # another baseline, another seed window, one arm, the run ids
+bun wb inspect campaign <id>@<version> --json         # the aggregates as one object for a script
 ```
 
 `--since`, `--until` and `--at` take `90s`, `30m`, `2h`, `1d`, epoch ms or an
@@ -221,6 +224,28 @@ version holds the edit too, so it reads the build's copy
 (`runner/src/modules/`, the runner pod's) or says it has none. A seed that
 carries `memory.json` cannot be checked from a version and reads `UNVERIFIED`.
 
+## What `campaign` can say
+
+It answers "what did this campaign version show" in one command, never by
+looping `run` over its runs. Which runs a row holds, counted, launched and
+owed are the scheduler's tally (`campaignSquares`), so they match `--status`
+and the campaigns page; `owed –` means nothing is known to be owed (no store
+row of this version, a row that moved on, a concluded version, or no config
+store at all). Every figure is over the row's counted attempts, a party's
+members together: live, paused, ownerless and uncounted runs are in the
+`runs` line's verdicts and the `in flight` line, never in a mean, so a row in
+flight says less than it will. Read `n` beside every figure: the level is per
+character (a fan-out run or a party gives several), cost and tokens per
+attempt and only over the runs that reported one (`provider`, `cli` or
+`list` names whose figure it is, as on `run`'s cost line), the error rates
+pooled over runs. The minutes to the end are active minutes (pauses out), to
+the level mark on a level end, else to the run's end; a definition with no
+end has no pass rate worth reading. The `seed` line is on seeded runs alone:
+a start counts only on the seed's own version (one started after an edit does
+not), and a load is `unknown` when the record shows none. The `vs` line is a
+difference with Welch's standard error, `SE undefined` below two attempts a
+side: it states the numbers, never a verdict, and rows are never ranked.
+
 ## When the checkout is ahead of the deployed image
 
 `live`, `run`, `trajectory`, `tools`, `pad`, `stuck`, `session`, `requests`,
@@ -228,7 +253,8 @@ carries `memory.json` cannot be checked from a version and reads `UNVERIFIED`.
 its copy of `infra/inspect-worlds.ts` and `encounters` its copy of
 `infra/inspect-encounters.ts` (which imports the viewer's derivation, so it
 cannot be run from stdin into an older image: copy the ended run out and use
-`--runs-dir`); `audit` and `publisher` run this
+`--runs-dir`), and `campaign` its copy of `infra/inspect-campaign.ts` (which
+imports the runner's campaign tally, the same way); `audit` and `publisher` run this
 checkout's code. If `bun wb` says the file is not in the
 runner pod, or the pod's copy answers `unknown command` or refuses a flag, run
 this checkout's copy in the pod from stdin, the command and its flags after
@@ -246,6 +272,7 @@ bun infra/inspect-run.ts session <run-id> --stream calls --runs-dir <dir>
 bun infra/inspect-run.ts requests <run-id> --at-level 5 --runs-dir <dir>
 bun infra/inspect-audit.ts <run-id> --audit-dir <dir> --runs-dir <dir>
 bun infra/inspect-publisher.ts --state <file>
+bun infra/inspect-campaign.ts <id>@<version> --runs-dir <dir>   # the checkout's definition when no config store is there: owed unknown
 ```
 
 With no `CLICKHOUSE_URL` in the shell these read the copy's files, and the
