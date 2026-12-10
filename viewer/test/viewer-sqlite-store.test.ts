@@ -25,6 +25,7 @@ import { writeLegacy05Moves, writeLegacy05Run } from "../../runner/test/fixtures
 import { recordDrain, recordedMove, writeReadings } from "../../runner/test/fixtures/v1-session";
 import { writeFanoutRun, FANOUT_RUN } from "../../runner/test/fixtures/fanout";
 import { createApi } from "../api";
+import { normalizeBody } from "../body-compare";
 import { clickhouseStore, latestStatesOf, localRunStore, storeFor, type RunStore, type StateTableRow } from "../clickhouse";
 import { sqliteRunStore } from "../sqlite-store";
 import { Database } from "bun:sqlite";
@@ -369,12 +370,8 @@ describe("every route serves the same bytes off each store, whatever order it re
   /** A body with the clock it was served at set aside, which is each request's own. */
   const body = async (handle: ReturnType<typeof createApi>, route: string): Promise<string> => {
     const res = await handle(new Request(`http://x${route}`));
-    // And the game server's state as `/api/fleet` reads it when nothing has written one: stamped at the request.
-    // And a live run's playtime, which runs to the request's clock.
-    const text = (await res.text())
-      .replace(/"now":\d+/g, '"now":0')
-      .replace(/"playtimeMs":\d+/g, '"playtimeMs":0')
-      .replace(/"server":\{[^}]*\}/g, (s) => s.replace(/"(since|updatedAt)":\d+/g, '"$1":0'));
+    // What each request stamps for itself, set aside as `bun wb store compare` sets it aside.
+    const text = normalizeBody(await res.text());
     return `${res.status} ${text}`;
   };
 

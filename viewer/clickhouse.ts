@@ -341,10 +341,16 @@ export function clickhouseStore(cfg: ClickhouseConfig): RunStore {
     return Array.isArray(body.data) ? (body.data as T[]) : [];
   }
 
+  /*
+   * `level` and `xp` are read as a pair, off the newest sample with a level
+   * (`latestStatesOf`): xp in a one-element tuple, because an aggregate skips
+   * a NULL argument, and `argMaxIf(xp, …)` alone handed an older sample's xp
+   * to a newest one that carried none.
+   */
   const latestSql = (where: string, items = true): string => `
     SELECT run_id,
            argMaxIf(level, (ts, seq), level > 0)                                AS v_level,
-           argMaxIf(xp, (ts, seq), level > 0)                                   AS v_xp,
+           tupleElement(argMaxIf(tuple(xp), (ts, seq), level > 0), 1)           AS v_xp,
            argMaxIf(money, (ts, seq), money IS NOT NULL)                        AS v_money,
            argMaxIf(quests_completed, (ts, seq), quests_completed IS NOT NULL)  AS v_quests${
              items ? `,\n           argMaxIf(items, (ts, seq), items != '')                              AS v_items` : ""

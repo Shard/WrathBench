@@ -43,7 +43,7 @@
 
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { SessionReader, type EventRow, type StreamCursor } from "@wrathbench/mcp/record";
+import { parseLines, readSegmentBytes, SessionReader, type CallRow, type EventRow, type StreamCursor, type TraceRow } from "@wrathbench/mcp/record";
 import { platformOf } from "./platform";
 import { openRunDb, RUN_DB_FILE } from "./rundb";
 import { isBareSessionDir } from "./session-store";
@@ -514,6 +514,97 @@ export function sessionSamplesRead(sessionDir: string, dir: string): { samples: 
     /* a segment mid-rename: the next read picks it up */
   }
   return { samples: kept.samples, stat: shape.stat, complete };
+}
+
+/**
+ * A stream's rows past `cursor`, one segment's at a time: `SessionReader.tail`
+ * read on the same rule (a cursor's segment from its offset, every later one
+ * whole, a segment gone from the ring skipped to the next), but yielding each
+ * segment's rows and the cursor after them instead of gathering the whole
+ * stream. What the collector reads a long record with: a trace of thousands
+ * of segments parsed at once is a gigabyte of rows, one segment a few hundred
+ * kilobytes. The return value says whether the read reached the stream's
+ * newest segment; a segment it could not read ends it short, as `tail` does.
+ */
+export function* tailBySegment<S extends "trace" | "events" | "calls">(
+  reader: SessionReader,
+  stream: S,
+  cursor: StreamCursor | undefined,
+): Generator<{ rows: StreamRowOf<S>[]; cursor: StreamCursor }, { cursor: StreamCursor | undefined; complete: boolean }> {
+  const segs = reader.segments(stream);
+  if (segs.length === 0) return { cursor, complete: true };
+  let i = cursor === undefined ? 0 : segs.findIndex((s) => s.stem === cursor.segment);
+  let offset = cursor?.offset ?? 0;
+  if (i < 0) {
+    i = segs.findIndex((s) => s.stem > cursor!.segment);
+    offset = 0;
+    if (i < 0) return { cursor, complete: true };
+  }
+  let at: StreamCursor = { segment: segs[i]!.stem, offset };
+  for (; i < segs.length; i++) {
+    const seg = segs[i]!;
+    let bytes: Uint8Array;
+    try {
+      bytes = readSegmentBytes(seg.path);
+    } catch {
+      return { cursor: at, complete: false };
+    }
+    const parsed = parseLines<StreamRowOf<S>>(bytes, seg.stem === at.segment ? at.offset : 0);
+    at = { segment: seg.stem, offset: parsed.consumed };
+    yield { rows: parsed.rows, cursor: at };
+  }
+  return { cursor: at, complete: true };
+}
+type StreamRowOf<S extends "trace" | "events" | "calls"> = S extends "trace" ? TraceRow : S extends "events" ? EventRow : CallRow;
+
+/**
+ * A trace's fold carried between reads without its samples: the sampler (its
+ * running state), where it read to, and how many samples it has yielded.
+ * What the collector keeps per series, where `sessionSamplesRead`'s memo
+ * keeps every sample too, for a viewer that serves them.
+ */
+export interface SampleFold {
+  sampler: TraceSampler;
+  cursor: StreamCursor | undefined;
+  /** Samples yielded so far; the next one's `seq` is this plus one. */
+  count: number;
+}
+
+/**
+ * A session record's samples past `fold` (from the first, without one), one
+ * trace segment's at a time, the same samples in the same order with the same
+ * `seq` as `sessionSamplesRead` makes. The return value is the fold to carry
+ * on from, the trace's shape when the read began (`traceStatOf`) and whether
+ * the read reached the newest segment that shape names: a short read's mark
+ * must not be kept (`sessionSamplesRead`).
+ */
+export function* foldSessionSamples(
+  sessionDir: string,
+  dir: string,
+  fold?: SampleFold,
+): Generator<StateSample[], { fold: SampleFold; stat: string | null; complete: boolean }> {
+  const reader = new SessionReader(sessionDir);
+  const turns = turnIndexOf(dir);
+  const kept: SampleFold = fold ?? { sampler: new TraceSampler((ts) => turns.at(ts)), cursor: undefined, count: 0 };
+  let shape: { stat: string; newest: string | null };
+  try {
+    shape = streamShape(reader);
+  } catch {
+    return { fold: kept, stat: null, complete: false };
+  }
+  const read = tailBySegment(reader, "trace", kept.cursor);
+  for (;;) {
+    const step = read.next();
+    if (step.done === true) {
+      const cursor = step.value.cursor;
+      const complete = step.value.complete && (shape.newest === null || (cursor !== undefined && cursor.segment >= shape.newest));
+      return { fold: kept, stat: shape.stat, complete };
+    }
+    const samples = kept.sampler.push(step.value.rows);
+    kept.cursor = step.value.cursor;
+    kept.count += samples.length;
+    if (samples.length > 0) yield samples;
+  }
 }
 
 /** A 0.5 run's `state` rows, oldest first, as stored; empty when it has none. */

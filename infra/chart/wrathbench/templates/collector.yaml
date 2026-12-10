@@ -1,3 +1,9 @@
+{{- if and .Values.sqliteStore.tee .Values.sqliteStore.enabled }}
+{{- fail "sqliteStore.tee fills the sqlite file beside ClickHouse; with sqliteStore.enabled the file is the store already. Turn one of them off." }}
+{{- end }}
+{{- if and .Values.sqliteStore.tee .Values.groups.viewer.enabled .Values.collector.enabled (not .Values.clickhouse.enabled) }}
+{{- fail "sqliteStore.tee feeds the sqlite file beside ClickHouse, and clickhouse.enabled is off. Turn ClickHouse on, or use sqliteStore.enabled for the file alone." }}
+{{- end }}
 {{- if include "wrathbench.on.collector" $ }}
 ---
 {{/*
@@ -70,6 +76,7 @@ spec:
             {{- /* The sqlite store's one writer: the file holds its offsets too, and a
                    second collector on it stands by until this one's lease is released. */}}
             {{- with include "wrathbench.sqliteStoreEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
+            {{- with include "wrathbench.sqliteTeeEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
             - name: WRATHBENCH_RUNS_DIR
               value: /wrathbench/data/runs
             {{- if include "wrathbench.on.clickhouse" $ }}
@@ -89,6 +96,7 @@ spec:
               subPath: collector
             {{- end }}
             {{- with include "wrathbench.sqliteStoreMount" . | trim }}{{ . | nindent 12 }}{{ end }}
+            {{- with include "wrathbench.sqliteTeeMount" . | trim }}{{ . | nindent 12 }}{{ end }}
       volumes:
         - name: data
           persistentVolumeClaim:

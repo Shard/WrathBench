@@ -967,6 +967,14 @@ fall back to memory. The listing and per-run routes serve the same bytes off
 it as off the in-memory store and ClickHouse's store, which the tests hold
 them to (`collector/README.md`, "The sqlite store").
 
+A deployment on ClickHouse can fill the file beside it before moving any
+reader (the chart's `sqliteStore.tee`, `WRATHBENCH_STORE_TEE_DB` on the
+collector alone): the collector runs the sqlite store's writer as a second
+lane in a worker thread, with its own offsets, so neither store's correctness
+or progress depends on the other's, and `bun wb store compare` builds the
+same routes off both through the viewer's API (`collector/README.md`, "The
+tee").
+
 With neither configured the viewer builds the same rows in memory by running
 the collector's own ingestion over the runs directory — which is what a bare
 clone, `bun run viewer` on a laptop and every test get. It is the same code

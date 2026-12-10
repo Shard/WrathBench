@@ -21,6 +21,11 @@ export interface Sink {
   insert(table: string, rows: readonly unknown[]): Promise<void>;
   /** Run a statement that returns nothing worth parsing (DDL). */
   exec(sql: string): Promise<void>;
+  /**
+   * Whether rows for `table` are kept; every table when absent. The ingester
+   * does not read a source whose every table the sink would drop.
+   */
+  keeps?(table: string): boolean;
 }
 
 export interface SinkOptions {

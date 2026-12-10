@@ -45,6 +45,7 @@ Configuration is environment only:
 | `CLICKHOUSE_USER` / `CLICKHOUSE_PASSWORD` | `default` / empty | credentials |
 | `CLICKHOUSE_DATABASE` | `wrathbench` | must match `schema.sql` |
 | `WRATHBENCH_STORE_DB` | unset | the sqlite store's file instead of ClickHouse; refused beside a `CLICKHOUSE_URL` |
+| `WRATHBENCH_STORE_TEE_DB` | unset | a sqlite store file filled beside ClickHouse ("The tee"); refused beside `WRATHBENCH_STORE_DB` |
 | `WRATHBENCH_DATA` | `data` | the data directory |
 | `WRATHBENCH_RUNS_DIR` | `<data>/runs` | the tree to watch |
 | `WRATHBENCH_SESSION_STORE` | unset | a standalone wrath-mcp's session store, read beside the runs |
@@ -257,6 +258,12 @@ The constraints, plainly:
   holds only what the pass has reached, and none of them may present that as
   the corpus.
 
+It keeps no trajectory text, so the collector does not tail trajectories or
+episodic logs for it at all (`Sink.keeps`): its pass reads each run's
+`meta.json`, its session record or `run.sqlite`, and the trajectory only
+through the totals scanner. That is most of why its replay is several times
+faster than ClickHouse's.
+
 Rebuilding is the same as for ClickHouse, with one file in place of a
 database: stop the collector, delete the file with its `-wal` and `-shm`,
 start it again; its first pass is the replay. Readers reopen the new file by
@@ -268,6 +275,81 @@ shape and the fold's revision), and a read that stopped at a segment it could
 not open leaves no mark, so the next pass reads it again. Rows a store lost
 while its offsets survived are not refilled by a restart: on ClickHouse a
 purge needs `--replay`, or the offsets file deleted.
+
+## The tee
+
+`WRATHBENCH_STORE_TEE_DB` beside ClickHouse (the chart's
+`sqliteStore.tee`) has one collector process feed both: ClickHouse as
+always, and the sqlite file at that path as the sqlite store would have it,
+so the two can be compared route by route (`bun wb store compare`,
+`infra/store-compare.ts`) before any reader moves. Readers never see the
+variable: `derivedStoreOf` reads `WRATHBENCH_STORE_DB` alone, so the viewer,
+the publisher and inspect stay on ClickHouse.
+
+It is two lanes in one process, not one sink with two ends:
+
+- **Each store keeps its own offsets.** ClickHouse's stay in
+  `WRATHBENCH_COLLECTOR_DB`; the file's are in the file. One shared offset
+  could not be right for both: a file added beside a ClickHouse long caught
+  up must be filled from the first byte of every run, and a store that missed
+  a write could never be refilled without replaying the other. So each lane
+  is exactly as correct as it would be alone, and the cost is that a run's
+  new bytes are read once per lane (on the sqlite lane, without the
+  trajectory text).
+- **The sqlite lane runs in a worker thread** (`tee.ts`, `tee-worker.ts`,
+  the lane itself `sqlite-lane.ts`, the same code a deployment on the store
+  runs). Its synchronous work, a long trace's fold or a write transaction,
+  holds that thread and never the ClickHouse lane's event loop.
+- **Its failures are its own.** Anything that ends it (a throw, its thread
+  dying, its file refusing to open or carrying another layout, its lease
+  taken by another collector) is one line, `collector (sqlite tee): stopped
+  (…); ClickHouse carries on; starting it again in Ns`, and a restart after a
+  backoff (15 s doubling to five minutes; a lost lease goes back to standing
+  by). It resumes from the offsets in its file. The only things the lanes
+  share are the process's memory and CPU.
+- **ClickHouse's failures are visible as before** (`clickhouse unavailable,
+  retrying`) and park only ClickHouse's lane; the tee carries on.
+- **The lease is the file's**, as for any writer: a tee standing by while
+  another collector holds the file says so, and a `--once` tee beside one is
+  refused, which fails the run (exit 1) after ClickHouse's pass is done.
+
+`--once` and `--replay` apply to both lanes; a lane restarted after a failure
+never replays again. `--apply-schema` is ClickHouse's alone, and the tee
+starts before it, so a ClickHouse that is not there at boot parks only its own
+lane. A tee file another build laid out is deleted and filled again rather
+than refused (`rebuildOtherLayout`): nothing reads it but the comparison, and a
+release that changes the layout would otherwise leave the tee refused on every
+start. Only a file that carries the store's own tables, and whose writer lease
+is free (taken first), is deleted; any other file is refused, and a tee path
+that is the offsets file or the config store is refused at startup. The
+store's own file is never deleted that way. If the tee's thread has to be
+ended because it did not stop in its grace, its lease is given up from the
+main thread rather than left for two minutes. The chart names
+the same file `sqliteStore.enabled` reads, so turning the store on after the
+comparison keeps what the tee filled: same layout, same offsets.
+
+## Replay memory
+
+A pass holds one run's work at a time, and within a run never a whole stream:
+
+- a v1 trace is folded a segment at a time (`foldSessionSamples`), its
+  samples batched as they come, and the fold kept between passes only while
+  the trace is still being written;
+- the `calls` and `events` streams are tailed a segment at a time
+  (`tailBySegment`);
+- a 0.5 `run.sqlite`'s `state` and `move` rows are copied in pages of
+  `COPY_PAGE_ROWS`;
+- a run whose trajectory is already quiet past `SCANNER_QUIET_MS` keeps no
+  totals scanner after its derivation, so a replay does not hold every run's
+  for ten minutes.
+
+Folding a long character's whole trace at once had held all of its rows and
+samples: about 2.6 GB of peak RSS for a 240,000-sample synthetic character,
+against about 0.2 GB a segment at a time. The peak now follows the largest
+single run, not the size of the tree: replaying one 669 MB trajectory alone
+peaks at about 0.56 GB on ClickHouse's lane and 0.25 GB on the sqlite lane,
+and a replay of 605 runs that include it, 0.67 GB and 0.39 GB. The two lanes
+of a tee replay together peaked at 0.85-0.9 GB, inside the chart's 2 Gi.
 
 ## The memory budget
 

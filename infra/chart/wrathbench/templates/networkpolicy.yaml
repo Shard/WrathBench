@@ -291,6 +291,23 @@ spec:
     {{- include "wrathbench.np.clickhouse" . | nindent 4 }}
     {{- end }}
 {{- end }}
+{{- if include "wrathbench.on.sqliteTee" $ }}
+---
+{{- /* `bun wb store compare`'s short-lived pod (infra/store-compare-pod.ts): ClickHouse and nothing else. */}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "wrathbench.fullname" . }}-store-compare
+  labels:
+    {{- include "wrathbench.labels" . | nindent 4 }}
+    app.kubernetes.io/component: store-compare
+spec:
+  podSelector: {{- include "wrathbench.np.matchLabels" (dict "ctx" . "component" "store-compare") | nindent 4 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "wrathbench.np.dns" . | nindent 4 }}
+    {{- include "wrathbench.np.clickhouse" . | nindent 4 }}
+{{- end }}
 {{- /* On whenever templates/log-retention.yaml renders the CronJob. */}}
 {{- $r := .Values.worldserver.logRetention | default dict }}
 {{- if and (include "wrathbench.on.game" $) (gt (int ($r.days | default 0)) 0) }}

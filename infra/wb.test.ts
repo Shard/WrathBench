@@ -98,6 +98,12 @@ describe("arguments pass through untouched", () => {
 describe("where a command runs", () => {
   const entry = (g: string, c: string): Entry => ENTRIES.find((e) => e.group === g && e.command === c)!;
 
+  test("the store comparison starts a pod of its own from here, never a process in the collector's container, and has no --local form", () => {
+    const e = entry("store", "compare");
+    expect(planned(e, CLUSTER, ["--sample", "2"]).argv).toEqual(["bun", "infra/store-compare-pod.ts", "--sample", "2"]);
+    expect(plan(e, LOCAL, [])).toHaveProperty("refused");
+  });
+
   test("a command that drives the cluster has no --local form", () => {
     for (const [g, c] of [["release", "run"], ["release", "deploy"], ["release", "viewer"], ["fleet", "drain"], ["fleet", "resume"], ["fleet", "state"], ["server", "health"], ["server", "log-retention"]] as const) {
       expect(plan(entry(g, c), LOCAL, [])).toHaveProperty("refused");

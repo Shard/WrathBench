@@ -436,6 +436,26 @@ does. Both render nothing with `sqliteStore` off, and are included through
   value: /wrathbench/data/store/store.sqlite
 {{- end }}
 {{- end -}}
+{{/*
+The tee's file (values.yaml `sqliteStore.tee`): the collector's alone, under
+its own name so no reader takes it for the store. The same path the store's
+own is, so turning `enabled` on later keeps what the tee filled.
+*/}}
+{{- define "wrathbench.sqliteTeeEnv" -}}
+{{- if include "wrathbench.on.sqliteTee" . }}
+# The tee: the sqlite store filled beside ClickHouse, for `bun wb store compare`.
+- name: WRATHBENCH_STORE_TEE_DB
+  value: /wrathbench/data/store/store.sqlite
+{{- end }}
+{{- end -}}
+{{- define "wrathbench.sqliteTeeMount" -}}
+{{- if include "wrathbench.on.sqliteTee" . }}
+# The tee's directory (WRATHBENCH_STORE_TEE_DB), on the collector alone.
+- name: data
+  mountPath: /wrathbench/data/store
+  subPath: store
+{{- end }}
+{{- end -}}
 {{- define "wrathbench.sqliteStoreMount" -}}
 {{- if include "wrathbench.on.sqliteStore" . }}
 # The sqlite derived store's directory (WRATHBENCH_STORE_DB). Writable: the
@@ -615,6 +635,8 @@ reads it.
 {{- /* The sqlite derived store (values.yaml `sqliteStore`) turns ClickHouse off, whatever `clickhouse.enabled` says. */}}
 {{- define "wrathbench.on.sqliteStore" -}}{{ if and .Values.groups.viewer.enabled .Values.sqliteStore.enabled }}true{{ end }}{{- end -}}
 {{- define "wrathbench.on.clickhouse" -}}{{ if and .Values.groups.viewer.enabled .Values.clickhouse.enabled (not .Values.sqliteStore.enabled) }}true{{ end }}{{- end -}}
+{{- /* The tee (values.yaml `sqliteStore.tee`): the collector fills the sqlite file beside ClickHouse, which stays the store. */}}
+{{- define "wrathbench.on.sqliteTee" -}}{{ if and (include "wrathbench.on.clickhouse" .) .Values.sqliteStore.tee }}true{{ end }}{{- end -}}
 {{- /* A world per eval (values.yaml `worlds`): the fleet creates them, and only for scored and probing attempts. */}}
 {{- define "wrathbench.on.worlds" -}}{{ if and .Values.worlds.enabled (include "wrathbench.on.fleet" .) .Values.groups.evals.enabled }}true{{ end }}{{- end -}}
 {{- /* The in-chart game (values.yaml `game`): MySQL, the authserver, the long-lived worldserver and their Jobs. */}}
