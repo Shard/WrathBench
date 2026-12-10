@@ -796,6 +796,15 @@ sqliteStore:
       # public endpoint needs nothing here.
       egress: []
   enabled: false
+  # The tee (collector/README.md, "The tee"): ClickHouse stays the store and
+  # every reader stays on it, and the collector also fills the sqlite file, in
+  # a lane of its own, so the two can be compared (`bun wb store compare`)
+  # before the readers move. On mounts the `store` subPath on the collector
+  # alone and names the file in WRATHBENCH_STORE_TEE_DB, the same file
+  # `enabled` reads, so switching over later keeps what the tee filled. Its
+  # first pass reads every run from the start; the collector's memory limit
+  # covers both lanes. Needs ClickHouse on, and refused beside `enabled`.
+  tee: false
 
 # Tails data/runs into the derived store, ClickHouse or the sqlite file.
 # Nothing else writes to the store, and the runner does not know it exists.

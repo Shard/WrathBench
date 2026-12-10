@@ -2687,6 +2687,57 @@ store … has not finished its first pass`), and inspect reads the files and
 says why. A replay's memory is the collector's peak (`collector.resources`),
 well above its steady state. The chart change ships only in a full release.
 
+**Comparing the two before switching (the tee).** `sqliteStore.tee: true`
+keeps ClickHouse as the store and every reader on it, and has the collector
+fill the sqlite file as well, in a lane of its own (`collector/README.md`,
+"The tee"): the `store` subPath is mounted on the collector alone, and the
+file is named there in `WRATHBENCH_STORE_TEE_DB`, the same
+`data/store/store.sqlite` that `sqliteStore.enabled` reads, so a later switch
+keeps what the tee filled. Its first pass reads every run from the start; the
+lane's failures are its own log lines (`collector (sqlite tee): stopped (…);
+ClickHouse carries on; starting it again in Ns`) and never stop ClickHouse's
+ingestion. Once that pass is done,
+
+```
+bun wb store compare                       # every listing, and a sample of runs
+bun wb store compare --runs <id>,<id>      # and these runs' pages and tracks
+```
+
+starts a short-lived pod of its own (`infra/store-compare-pod.ts`): the
+collector's image and ClickHouse coordinates, on the collector's node, with
+the runs tree, the store and the config store mounted read-only and its own
+memory limit (`--memory`, default 4Gi), deleted when it ends. Never the
+collector's container: the comparison's peak is the viewer building the
+largest track it compares (2.1 GB for a 64 MB synthetic track of 240,000
+samples against a local ClickHouse), and an OOM there would take ingestion
+down with it. It builds each route off both stores and prints, per route:
+
+- `same`: the same bytes, with something in them;
+- `empty`: the same bytes with every list empty, nothing to compare;
+- `files`: the same bytes, but a run page built partly from the run's files,
+  because a store holds none of one of its series (the viewer falls back to
+  the files then), so the agreement proves nothing about that store;
+- `moving`: a body that changed between two builds (a live run a pass ahead
+  in one store);
+- `DIFFERENT … first at <path>: clickhouse … · sqlite …`.
+
+Before a run's pages it prints a `counts` line per series (states, inventory
+samples, moves in each store), `DIFFERENT` when they are not equal. A picked
+run whose track would not fit in what the pod has left (the larger store's
+rows at about 6 KB each, against `memory.max` less `memory.current`, read per
+run) is `skipped`; a run named in `--runs` is built regardless, so name the
+long freeplay character there (the sample's "longest" is by trajectory size,
+which need not be it). Exit 1 on any difference. A full release turns the tee
+on or off. A tee file another build laid out (a release that changes the
+layout) is deleted and filled again, but only a file carrying the store's own
+tables whose writer lease is free; a tee path that is the collector's offsets
+file or the config store is refused at startup.
+
+One difference it finds is ClickHouse's own and stays: a float a few units in
+the last place off (`(last digit: …)`; ClickHouse's default float parser is
+not correctly rounded, so `83.9116` in the files is stored as
+`83.91159999999999`). Switching the readers changes those bytes.
+
 **Rebuilding the sqlite store** (a layout change refused at startup, or any
 doubt about what it holds): stop the collector, delete the file with its
 `-wal` and `-shm` and the `objects/` directory beside it, and start the

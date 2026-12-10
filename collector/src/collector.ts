@@ -63,12 +63,18 @@ export class Collector {
       now: this.now,
       ...(deps.chunkBytes === undefined ? {} : { chunkBytes: deps.chunkBytes }),
       log: deps.log ?? ((m: string) => console.log(m)),
+      ...(deps.sink.keeps !== undefined ? { keeps: (t: string) => deps.sink.keeps!(t) } : {}),
     });
   }
 
   /** The count scanner a run's next re-derivation folds into (`Ingester.countScannerOf`), for a test or a probe. */
   countScannerOf(runId: string): ReturnType<Ingester["countScannerOf"]> {
     return this.ingester.countScannerOf(runId);
+  }
+
+  /** How many trace reads the ingester has made (`Ingester.traceReads`), for a test or a probe. */
+  get traceReads(): number {
+    return this.ingester.traceReads;
   }
 
   /** The totals scanner a run's next re-derivation folds into (`Ingester.totalsScannerOf`), for a test or a probe. */

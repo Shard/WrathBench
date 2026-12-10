@@ -90,6 +90,7 @@ export const GROUPS: Readonly<Record<string, string>> = {
   data: "prices and logos this checkout carries",
   chart: "checks on the Helm chart",
   inspect: "read-only views of runs, the audit log and the publisher; bounded, never a token",
+  store: "the derived stores side by side while the tee feeds the sqlite file; read-only",
   export: "results in outside formats (the ladders as Every Eval Ever records, runs as JSONL rows), written here and sent nowhere",
   dashboard: "the dashboard rendered here over fixture runs: both builds, headless screenshots",
 };
@@ -393,6 +394,15 @@ export const ENTRIES: readonly Entry[] = [
     summary: "the publisher's state: last flip, versions per run, the secret scan, the last passes",
     cluster: { place: "host", argv: ["bun", "infra/inspect-publisher.ts", "--k8s"] },
     local: { place: "host", argv: ["bun", "infra/inspect-publisher.ts"] },
+  },
+
+  {
+    group: "store",
+    command: "compare",
+    takes: "[--memory 4Gi] [--runs ID[,ID…]] [--sample N] [--no-listings] [--no-runs] [--retries N]",
+    summary: "every listing route and a sample of runs' pages, tracks and characters built off ClickHouse and off the tee's sqlite file through the viewer's API, and each run's series counts: same, or where they first part; in a pod of its own with its own memory limit, read-only, one request at a time",
+    // A pod of its own beside the collector's data, never the collector's container (values.yaml `sqliteStore.tee`); compose has no tee.
+    ...clusterOnly("bun", "infra/store-compare-pod.ts"),
   },
 
   {
