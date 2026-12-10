@@ -23,6 +23,7 @@ import {
   main,
   meanDiff,
   medianOf,
+  otherStartOf,
   rateDiff,
   seedFigures,
   spreadOf,
@@ -395,6 +396,30 @@ describe("a row", () => {
     formatAggregate(pdef, agg, { runs: false, withinMinutes: 10 }, (l) => lines.push(l));
     expect(lines.find((l) => l.startsWith("  pass"))).toMatch(/^  pass      1\/1 attempt\(s\) reached the end/);
   });
+
+  test("another start: a counted run's, named by what it ran as; an uncounted run's on the --runs line alone", () => {
+    const found = (cell: string, launched: { race: number | null; class: number | null }, observed: { race: number | null; class: number | null } | null, member: string | null = null) => ({
+      entry: { cell },
+      start: { launched, observed, member },
+    }) as Parameters<typeof otherStartOf>[1];
+    // The record answers: a match is nothing, another start is what it played; with no record, the launch.
+    expect(otherStartOf(DEF, found("a", { race: 1, class: 1 }, { race: 1, class: 1 }))).toBeUndefined();
+    expect(otherStartOf(DEF, found("a", { race: 1, class: 1 }, { race: 1, class: 4 }))).toEqual({ start: { race: 1, class: 4 }, seen: "record", pinned: { race: 1, class: 1 } });
+    expect(otherStartOf(DEF, found("a", { race: 2, class: 1 }, null))).toEqual({ start: { race: 2, class: 1 }, seen: "launch", pinned: { race: 1, class: 1 } });
+    // A party member is held to its own start, not the cell's (the leader's).
+    const pdef = partyDefinition({ id: "probe", version: 1 });
+    expect(otherStartOf(pdef, found("party", { race: 3, class: 2 }, { race: 3, class: 2 }, "paladin"))).toBeUndefined();
+    expect(otherStartOf(pdef, found("party", { race: 3, class: 2 }, { race: 3, class: 1 }, "paladin"))).toMatchObject({ pinned: { race: 3, class: 2 } });
+
+    const off = { start: { race: 1, class: 4 }, seen: "record" as const, pinned: { race: 1, class: 1 } };
+    const runs = [run({}), { ...run({}), otherStart: off }, { ...run({ verdict: "launch-failed", counted: false }), otherStart: { ...off, start: { race: 2, class: 1 }, seen: "launch" as const } }];
+    const agg = aggregate(PUB, ROW, runs, { baseline: null });
+    expect(rowFor(agg.rows, "a", "control").otherStart).toEqual({ runs: 1, of: 2, ran: [{ runId: runs[1]!.runId, ...off }] });
+    const lines: string[] = [];
+    formatAggregate(DEF, agg, { runs: true, withinMinutes: 10, otherStarts: runs.filter((r) => r.otherStart !== undefined).map((r) => ({ runId: r.runId, ...r.otherStart! })) }, (l) => lines.push(l));
+    expect(lines.find((l) => l.startsWith("  start"))).toBe(`  start     1/2 counted run(s) not the pinned start: ${runs[1]!.runId} played race 1 class 4 (pinned race 1 class 1)`);
+    expect(lines.find((l) => l.startsWith("  run ids"))).toBe(`  run ids   ${runs[0]!.runId} ${runs[1]!.runId} (played race 1 class 4) ${runs[2]!.runId} (launched as race 2 class 1)`);
+  });
 });
 
 // ------------------------------------------------------------------ the command over real records
@@ -416,6 +441,8 @@ interface Shape {
   usd: number;
   seed?: boolean;
   live?: boolean;
+  /** The character its record shows, as the server reported it: the cell's start unless said; null is none in the world. */
+  character?: { race: number; class: number } | null;
 }
 
 /** One v1 probe run, written as the runner and the stack write one. */
@@ -425,12 +452,13 @@ async function makeRun(runsDir: string, runId: string, s: Shape): Promise<void> 
   let clock = t0;
   const traj = new Trajectory(dir, { now: () => clock });
   const seed = s.seed === true ? { id: "starter", hash: "c0ffee".repeat(10) + "abcd", files: ["main.ts"] } : undefined;
-  const config = { ...loadRunConfig({ driver: "stub" }), runId, token: TOKEN, runsDir, character: "Testwick", model: "test/model", account: "TESTACCT", driver: "openai", campaign: "probe", campaignVersion: 1, cell: "a", ref: "m-a", arm: s.arm, ...(seed !== undefined ? { seed } : {}) } as RunConfig;
+  const config = { ...loadRunConfig({ driver: "stub" }), runId, token: TOKEN, runsDir, character: "Testwick", model: "test/model", account: "TESTACCT", driver: "openai", campaign: "probe", campaignVersion: 1, cell: "a", race: 1, class: 1, ref: "m-a", arm: s.arm, ...(seed !== undefined ? { seed } : {}) } as RunConfig;
   await traj.writeMeta({ runId, harnessVersion: "harness-test", startedAt: t0, config, comparability: { episode: "probing" } as never });
   traj.setCharacter(runId, "Testwick");
   const writer = new SessionWriter({ dir: join(dir, "session"), id: "5e5510aa0c0ffee2", stack: { version: "test" }, now: () => clock, log: () => {} });
   writer.open();
-  const character = { guid: "7", name: "Testwick", race: 1, class: 1 };
+  // What the model created: the fixed loop only tells it the pin, so the record may show another start.
+  const character = s.character === null ? null : { guid: "7", name: "Testwick", ...(s.character ?? { race: 1, class: 1 }) };
   const drain = (rows: TraceRow[], events: EventRow[] = []) => ({ trace: { rows, dropped: 0 }, events: { rows: events, dropped: 0 }, nearby: { rows: [], dropped: 0, through: 0 }, moves: [], character, stream: { connected: true, events: 1, seq: 1 } });
   writer.ingest(drain([key(t0, 4, 100, 1000)]));
   if (seed !== undefined) {
@@ -486,7 +514,7 @@ async function makeFanoutRun(runsDir: string, runId: string): Promise<void> {
   const t0 = NOW - 60 * MIN;
   let clock = t0;
   const traj = new Trajectory(dir, { now: () => clock });
-  const config = { ...loadRunConfig({ driver: "stub" }), runId, token: TOKEN, runsDir, character: "Alfa", model: "test/model", account: "FANA", driver: "openai", campaign: "probe", campaignVersion: 1, cell: "b", ref: "m-a", arm: "control", fanout: { characters: 2, accounts: ["FANA", "FANB"] } } as RunConfig;
+  const config = { ...loadRunConfig({ driver: "stub" }), runId, token: TOKEN, runsDir, character: "Alfa", model: "test/model", account: "FANA", driver: "openai", campaign: "probe", campaignVersion: 1, cell: "b", race: 3, class: 2, ref: "m-a", arm: "control", fanout: { characters: 2, accounts: ["FANA", "FANB"] } } as RunConfig;
   await traj.writeMeta({ runId, harnessVersion: "harness-test", startedAt: t0, config, comparability: { episode: "probing" } as never });
   const writers = ["Alfa", "Bravo"].map((name, i) => {
     const w = new SessionWriter({ dir: join(dir, "sessions", name), id: `fa0f0f0f0f0f0f0${i}`, stack: { version: "test" }, now: () => clock, log: () => {} });
@@ -512,8 +540,10 @@ async function makeFanoutRun(runsDir: string, runId: string): Promise<void> {
 
 const RUNS = tmp("inspect-campaign-");
 await makeRun(RUNS, "probe-c1", { arm: "control", end: { level: 5, xp: 0 }, dingAt: 30, termination: "level-target", snippetErrors: 2, usd: 0.03 });
-await makeRun(RUNS, "probe-c2", { arm: "control", end: { level: 4, xp: 500 }, termination: "episode-limit", snippetErrors: 0, usd: 0.01 });
-await makeRun(RUNS, "probe-t1", { arm: "treat", end: { level: 5, xp: 0 }, dingAt: 25, pause: [5, 10], termination: "level-target", snippetErrors: 1, usd: 0.04, seed: true });
+// Launched as the cell's Warrior and created a Rogue: its launch config is the pin, its record is not.
+await makeRun(RUNS, "probe-c2", { arm: "control", end: { level: 4, xp: 500 }, termination: "episode-limit", snippetErrors: 0, usd: 0.01, character: { race: 1, class: 4 } });
+// No character in its record: no observation, and its launch is the pin.
+await makeRun(RUNS, "probe-t1", { arm: "treat", end: { level: 5, xp: 0 }, dingAt: 25, pause: [5, 10], termination: "level-target", snippetErrors: 1, usd: 0.04, seed: true, character: null });
 await makeRun(RUNS, "probe-t2", { arm: "treat", end: { level: 4, xp: 900 }, termination: null, snippetErrors: 0, usd: 0.05, live: true });
 await makeFanoutRun(RUNS, "probe-f1");
 const STORE = await memoryStore(RUNS);
@@ -552,6 +582,9 @@ describe("bun wb inspect campaign", () => {
     // Twenty-five minutes to the ding, five of them paused.
     expect(line(r.out, t, "pass")).toBe("  pass      1/1 run(s) reached the end (100%) · median 20m active to it (n 1)");
     expect(line(r.out, t, "seed")).toBe("  seed      1 seeded run(s): 1/1 started a routine on the seed within 10m · the seed's load failed on 0/1 · 1/1 saved a seed file, 1 save(s) in all");
+    // A matching run is not named, and only the square with another start has the line.
+    expect(line(r.out, c, "start")).toBe("  start     1/2 counted run(s) not the pinned start: probe-c2 played race 1 class 4 (pinned race 1 class 1)");
+    expect(r.out.slice(t).some((l) => l.startsWith("  start"))).toBe(false);
     expect(line(r.out, t, "vs control")).toBe("  vs control level +0.25, SE undefined (n 1 vs 2) · pass +50.0 pts, SE undefined (n 1 vs 2) · cost +$0.0200, SE undefined (n 1 vs 2)");
   });
 
@@ -571,6 +604,14 @@ describe("bun wb inspect campaign", () => {
     expect(f.minutesToEnd).toEqual({ median: 20, n: 1 });
     expect(f.usd.mean).toBeCloseTo(0.02, 10);
     expect(f.runIds).toEqual(["probe-f1"]);
+    // Another start off the record, by ids; a run with no character and a fan-out run have no observation and match their launch.
+    expect(a.rows.find((x: { cell: string; arm: string }) => x.cell === "a" && x.arm === "control").otherStart).toEqual({
+      runs: 1,
+      of: 2,
+      ran: [{ runId: "probe-c2", start: { race: 1, class: 4 }, seen: "record", pinned: { race: 1, class: 1 } }],
+    });
+    expect(a.rows.find((x: { cell: string; arm: string }) => x.cell === "a" && x.arm === "treat").otherStart).toEqual({ runs: 0, of: 1, ran: [] });
+    expect(f.otherStart).toEqual({ runs: 0, of: 1, ran: [] });
     const out: string[] = [];
     await inspectRunMain(["run", "probe-c1", "--runs-dir", RUNS, "--files"], {}, (l) => out.push(l), () => {}, NOW);
     expect(out.find((l) => l.startsWith("cost"))).toContain("$0.0300 reported by the provider on 10 of 10 responses");
@@ -581,6 +622,8 @@ describe("bun wb inspect campaign", () => {
     const r = await inspect(["probe@1", "--arm", "treat", "--cell", "a", "--runs"]);
     expect(r.out.filter((l) => l.startsWith("a · "))).toEqual(["a · m-a (test/model) · arm treat"]);
     expect(r.out).toContain("  run ids   probe-t1 probe-t2");
+    const c = await inspect(["probe@1", "--arm", "control", "--cell", "a", "--runs"]);
+    expect(c.out).toContain("  run ids   probe-c1 probe-c2 (played race 1 class 4)");
     expect(r.out).toContain("filters   --cell a --arm treat");
     expect((await inspect(["probe@1", "--model", "nobody"])).out).toContain("no row: no assignment names this version and no run of it is on disk (or the filters leave none)");
     expect((await inspect(["probe@1", "--arm", "nope"])).code).toBe(2);

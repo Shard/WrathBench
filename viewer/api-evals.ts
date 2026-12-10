@@ -6,10 +6,14 @@
  * shares with the ladder, is `api-results.ts`.
  */
 
+import { join } from "node:path";
 import { harnessSeries } from "../runner/src/comparability-tuple";
 import { EPISODE_LIST, hasBoard, type TaskEpisodeId } from "../runner/src/episodes";
 import { isNotAModelRun, squareNotAModel } from "../runner/src/drivers";
 import { badEvidenceReason, countedRun } from "../runner/src/lapse";
+import type { RecordedStart } from "../runner/src/campaign-def";
+import { isValidRunId } from "../runner/src/run-list";
+import { observedStartOf } from "../runner/src/run-reader";
 import type { ResultRun } from "./api-types";
 import type { CampaignsResponse, DungeonsResponse, EpisodesResponse } from "./api-types-evals";
 import { campaignsView } from "./campaigns";
@@ -141,6 +145,29 @@ export function createEvalsApi(ctx: ApiContext) {
     return pub(body, projectDungeons);
   }
 
+  /**
+   * An ended probe run's observed start, kept: its record's character is
+   * settled once the run ends, so a run's `session.json` is read once after
+   * that. A live run's is read on each request, since its character may be
+   * created or changed between them.
+   */
+  const endedStarts = new Map<string, RecordedStart | null>();
+  function observedStartsOf(all: readonly ResultRun[]): (runId: string) => RecordedStart | null {
+    const now = new Map<string, RecordedStart | null>();
+    for (const r of all) {
+      if (r.campaign === null || !isValidRunId(r.runId)) continue;
+      const kept = endedStarts.get(r.runId);
+      if (kept !== undefined) {
+        now.set(r.runId, kept);
+        continue;
+      }
+      const seen = observedStartOf(join(runsDir, r.runId));
+      now.set(r.runId, seen);
+      if (r.terminationReason !== null) endedStarts.set(r.runId, seen);
+    }
+    return (runId) => now.get(runId) ?? null;
+  }
+
   async function campaignsResponse(): Promise<Response> {
     const all = await resultRuns();
     const roster = fullRosterOf(fleetRoster());
@@ -155,6 +182,7 @@ export function createEvalsApi(ctx: ApiContext) {
         modelResponses: r.modelResponses,
         terminationReason: r.terminationReason,
       }),
+      observedStartsOf(all),
     );
     const body: CampaignsResponse = { now: Date.now(), campaigns: view.campaigns, refused: view.refused };
     return pub(body, projectCampaigns);

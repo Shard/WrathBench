@@ -19,7 +19,7 @@
  * Pure over its inputs, so the page's numbers are testable without a server.
  */
 
-import { cellOf, startMismatch, type CampaignArm } from "../runner/src/campaign-def";
+import { cellOf, offStart, type CampaignArm, type RecordedStart } from "../runner/src/campaign-def";
 import {
   armArg,
   campaignProgress,
@@ -114,6 +114,12 @@ export function campaignsView(
   roster: CampaignsRoster,
   /** Whether an ended run counts toward its square — the scheduler's own `isCounted`, over a result row. */
   counted: (r: ResultRun) => boolean,
+  /**
+   * The start a probe run's record shows it played (`observedStartOf`), or
+   * null with none (a fan-out run, no character yet). Absent: no run has one,
+   * and a square's start marker reads the launch config alone.
+   */
+  observedStart: (runId: string) => RecordedStart | null = () => null,
 ): CampaignsView {
   const catalog = roster.models.map((m) => m.name);
   const entryOf = (ref: string): CampaignsRoster["models"][number] | undefined => roster.models.find((m) => m.name === ref);
@@ -231,7 +237,8 @@ export function campaignsView(
         bestLevel: levels.length > 0 ? Math.max(...levels) : null,
         costUsd: sumOrNull(runs.map(billedUsd)),
         estimatedUsd: sumOrNull(runs.map(estimatedUsd)),
-        mismatchedStart: runs.filter((r) => startMismatch(startOf(r, cellId), { race: r.race, class: r.class })).length,
+        // The launch config or the character the record shows, whichever is not the pinned start (`offStart`).
+        mismatchedStart: runs.filter((r) => offStart(startOf(r, cellId), { race: r.race, class: r.class }, observedStart(r.runId)) !== null).length,
         builds: buildsOf(runs),
         runIds: byStart.map((r) => r.runId),
         // One entry per attempt of a party definition: the stamp's id, never the run id's stem.

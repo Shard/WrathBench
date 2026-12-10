@@ -172,7 +172,12 @@ export interface Square {
    * no such run is priced; absent from a snapshot published before it.
    */
   estimatedUsd?: number | null;
-  /** Runs whose recorded race/class is not the cell's declared start. */
+  /**
+   * Runs whose race/class is not the cell's (or party member's) declared
+   * start: in the launch config, or on the character the run's session record
+   * shows it played (`offStart`). A fan-out run has no one character, so only
+   * its launch config is compared.
+   */
   mismatchedStart: number;
   /** Distinct builds the square's runs ran on: their harness versions. */
   builds: string[];

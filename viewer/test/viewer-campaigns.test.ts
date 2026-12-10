@@ -21,6 +21,7 @@ import { ConfigStore, splitFleet } from "../../runner/src/config-store";
 import type { ResultsResponse, RunDetailResponse, RunsResponse } from "../api-types";
 import type { CampaignsResponse } from "../api-types-evals";
 import { checkedIn, defsBlock, seedPublished } from "../../runner/test/fixtures/campaigns";
+import { SESSION_FORMAT } from "@wrathbench/mcp/record";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -39,6 +40,8 @@ interface Probe {
   class?: number;
   level?: number;
   ended?: boolean;
+  /** The character its session record shows: written as `session/session.json` when given, null for none in the world yet. */
+  character?: { race: number; class: number } | null;
 }
 
 /** Seed a store with a document AS WRITTEN, past the validator, for the shapes the validator would refuse. */
@@ -113,6 +116,11 @@ function fixture(probes: Probe[], fleet?: unknown, raw = false): { runs: string;
        x REAL, y REAL, z REAL, event_count INTEGER, last_seq INTEGER, money INTEGER, quests_completed INTEGER)`);
     db.run(`INSERT INTO state VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, [p.runId, 1500, p.level ?? 2, 100, 0, 0, 0, 0, 1, 1, 0, 0]);
     db.close();
+    if (p.character !== undefined) {
+      mkdirSync(join(dir, "session"));
+      const character = p.character === null ? null : { guid: "7", name: "Testwick", ...p.character };
+      writeFileSync(join(dir, "session", "session.json"), JSON.stringify({ format: SESSION_FORMAT, id: "5e5510aa0c0ffee2", character, stack: { version: "test" } }));
+    }
   }
   let fleetPath: string | undefined;
   if (fleet !== undefined) {
@@ -183,6 +191,17 @@ describe("/api/campaigns", () => {
     expect(c.grid.find((g) => g.cell === "orc-warrior")!.squares[0]).toMatchObject({ column: "m/base", runs: 1, counted: 1 });
     expect(c.state).toBe("running");
     expect(c.newestRunId).not.toBeNull();
+  });
+
+  test("a square's start marker reads the character the run's record shows, not only its launch", async () => {
+    // All launched as the orc-warrior pin: one played it, one created a Rogue, one has no character yet.
+    const body = await campaigns(
+      [stamped("played-pin", { character: { race: 2, class: 1 } }), stamped("played-rogue", { character: { race: 2, class: 4 } }), stamped("no-character", { character: null })],
+      CONFIG,
+    );
+    const sq = body.campaigns[0]!.grid.find((g) => g.cell === "orc-warrior")!.squares[0]!;
+    expect(sq.runIds.sort()).toEqual(["no-character", "played-pin", "played-rogue"]);
+    expect(sq.mismatchedStart).toBe(1);
   });
 
   test("a row naming an unpublished version reaches refused[] by its key", async () => {

@@ -413,6 +413,7 @@ export function armOf(def: Pick<CampaignDefinition, "arms">, armId: string | nul
  * the check that would have caught class-probe's `nightelf-hunter` cell, whose
  * first runs were Night Elf Rogues under a hunter's id. Only a reading both
  * sides recorded can disagree; a run with no race or class on record does not.
+ * `offStart` applies it to both of a run's readings, its launch and its record.
  */
 export function startMismatch(
   cell: { race: number; class: number } | undefined,
@@ -420,6 +421,31 @@ export function startMismatch(
 ): boolean {
   if (cell === undefined) return false;
   return (run.race !== null && run.race !== cell.race) || (run.class !== null && run.class !== cell.class);
+}
+
+/** A start as a run's launch config or its record states it; either id may be unrecorded. */
+export interface RecordedStart {
+  race: number | null;
+  class: number | null;
+}
+
+/**
+ * The start a run is flagged for, against the one its cell (or party member)
+ * pins: the character its record shows, when it has one (`seen: "record"`,
+ * `observedStartOf`), else its launch config (`seen: "launch"`); null when
+ * that reading is the pin. The record answers wherever it can because it is
+ * what was played: the fixed loop tells the model the pin and the model
+ * creates the character itself, so the launch config alone cannot show a
+ * character created as another start. An annotation after the fact: it
+ * changes no count, verdict or tally.
+ */
+export function offStart(
+  pinned: { race: number; class: number } | undefined,
+  launched: RecordedStart,
+  observed: RecordedStart | null,
+): { start: RecordedStart; seen: "record" | "launch" } | null {
+  if (observed !== null) return startMismatch(pinned, observed) ? { start: observed, seen: "record" } : null;
+  return startMismatch(pinned, launched) ? { start: launched, seen: "launch" } : null;
 }
 
 /**
