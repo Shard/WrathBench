@@ -560,7 +560,7 @@ describe("a sealed series", () => {
 
   test("a missing object, a short one or a foreign one is an error, never an empty series", async () => {
     const path = await sealedCopy(SQL_PATH);
-    const objects = join(path, "..", "objects");
+    const objects = `${path}.objects`;
     const store = sqliteRunStore(path);
     const id = storeIdOf(path);
     const items = join(objects, sealedKey(id, SQLITE_STORE_VERSION, "run-a", "items"));
@@ -587,7 +587,7 @@ describe("a sealed series", () => {
      */
     const path = await sealedCopy(SQL_PATH);
     const id = storeIdOf(path);
-    rmSync(join(path, "..", "objects", sealedKey(id, SQLITE_STORE_VERSION, "run-a", "moves")));
+    rmSync(join(`${path}.objects`, sealedKey(id, SQLITE_STORE_VERSION, "run-a", "moves")));
     const store = sqliteRunStore(path);
     const api = createApi({ runsDir: RUNS, tilesDir: join(RUNS, "..", "no-tiles"), moduleUrl: "http://127.0.0.1:1", store, publicMode: true, configDbPath: join(RUNS, "..", "no-config.sqlite") });
     const out = await createRenderer({ runsDir: RUNS, api })(111, undefined, { traceSegment: () => false, object: () => true, version: (r) => (r === "run-a" ? "v0prev" : null) });
@@ -666,7 +666,7 @@ describe("a sealed series", () => {
   test("the objects are read through the store the file recorded; another one is refused, never read as gone", async () => {
     const path = await sealedCopy(SQL_PATH);
     const elsewhere = tmp("viewer-sqlite-objects-");
-    cpSync(join(path, "..", "objects"), elsewhere, { recursive: true });
+    cpSync(`${path}.objects`, elsewhere, { recursive: true });
     // Another location than the one the file's objects were sealed into: refused, with what to do.
     await expect(sqliteRunStore(path, dirBodyStore(elsewhere)).moveRows("run-a")).rejects.toBeInstanceOf(ObjectsElsewhere);
     await expect(sqliteRunStore(path, dirBodyStore(elsewhere)).moveRows("run-a")).rejects.toThrow(/needs a rebuild of the store/);
@@ -683,7 +683,7 @@ describe("a sealed series", () => {
       else process.env["WRATHBENCH_STORE_OBJECTS_MOVED"] = prev;
       db.close();
     }
-    rmSync(join(path, "..", "objects"), { recursive: true });
+    rmSync(`${path}.objects`, { recursive: true });
     expect(await sqliteRunStore(path, dirBodyStore(elsewhere)).moveRows("run-a")).toEqual(await sql.moveRows("run-a"));
     // A sealed file opened for writing with no objects store at all is refused: its writes would land past the seals.
     const again = openStoreForWrite(path);

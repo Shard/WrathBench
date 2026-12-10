@@ -46,6 +46,10 @@ export interface CollectorDeps {
   onPass?: (stats: PassStats) => void;
 }
 
+/** A failing run's first wait before it is read again, doubling with each failure in a row. */
+export const RUN_BACKOFF_MS = 30_000;
+export const RUN_BACKOFF_MAX_MS = 30 * 60_000;
+
 export class Collector {
   private readonly batcher: Batcher;
   private readonly ingester: Ingester;
@@ -54,6 +58,17 @@ export class Collector {
   private readonly lastSeen = new Map<string, string>();
   /** Run ids already reported as living in two directories; logged once each. */
   private readonly reportedDuplicates = new Set<string>();
+  /**
+   * Runs whose last read failed with nothing of theirs moving since, and
+   * when each may be read again (`RUN_BACKOFF_MS` doubling to
+   * `RUN_BACKOFF_MAX_MS`). Only a cold run is held: the hold remembers the
+   * run's signature, and any change to it (new bytes, a heartbeat) clears it,
+   * so a live run is read again on the very next pass, as before, and a
+   * cold one that fails the same way every pass is not refolded from its
+   * start every five seconds nor its objects store's timeout spent every
+   * pass. Bounded by the runs listed: a run no longer listed is dropped.
+   */
+  private readonly backoff = new Map<string, { failures: number; until: number; sig: string }>();
 
   constructor(private readonly deps: CollectorDeps) {
     this.now = deps.now ?? Date.now;
@@ -81,6 +96,12 @@ export class Collector {
   /** The totals scanner a run's next re-derivation folds into (`Ingester.totalsScannerOf`), for a test or a probe. */
   totalsScannerOf(runId: string): ReturnType<Ingester["totalsScannerOf"]> {
     return this.ingester.totalsScannerOf(runId);
+  }
+
+  /** A run's hold after failed reads (`backoff`), or undefined: for a test or a probe. */
+  backoffOf(runId: string): { failures: number; until: number } | undefined {
+    const h = this.backoff.get(runId);
+    return h === undefined ? undefined : { failures: h.failures, until: h.until };
   }
 
   /** Forget what was read of one series (a run, or `<run-id>~<Character>`), in the offsets and in this process, so the next pass reads it whole. */
@@ -127,6 +148,13 @@ export class Collector {
     for (const entry of entries) {
       stats.seen++;
       listed.add(entry.runId);
+      let held = this.backoff.get(entry.runId);
+      // Anything of the run moved (its bytes, its heartbeat): read again at once, whatever the hold said.
+      if (held !== undefined && held.sig !== entry.sig) {
+        this.backoff.delete(entry.runId);
+        held = undefined;
+      }
+      if (held !== undefined && this.now() < held.until) continue;
       const before = this.lastSeen.get(entry.runId);
       if (before !== undefined && before === entry.sig) {
         /*
@@ -152,11 +180,18 @@ export class Collector {
          * so that next read is from its first byte.
          */
         if (err instanceof SeriesRebuilding) for (const id of err.series) this.forgetSeries(id);
-        else log(`collector: ${entry.runId} failed this pass (${err instanceof Error ? err.message : String(err)}); read again next pass`);
+        else {
+          // Backed off, doubling: a run that keeps failing is not refolded from its start every pass.
+          const failures = (held?.failures ?? 0) + 1;
+          const wait = Math.min(RUN_BACKOFF_MS * 2 ** (failures - 1), RUN_BACKOFF_MAX_MS);
+          this.backoff.set(entry.runId, { failures, until: this.now() + wait, sig: entry.sig });
+          log(`collector: ${entry.runId} failed this pass (${err instanceof Error ? err.message : String(err)}); read again in ${Math.round(wait / 1000)} s, or as soon as it moves`);
+        }
         this.ingester.forgetRun(entry.runId);
         this.lastSeen.delete(entry.runId);
         continue;
       }
+      this.backoff.delete(entry.runId);
       this.lastSeen.set(entry.runId, entry.sig);
       const touched =
         r.trajectoryLines + r.episodicLines + r.states + r.moves > 0 || r.run || r.totals;
@@ -169,6 +204,7 @@ export class Collector {
       if (r.totals) stats.totals++;
     }
     this.ingester.retainListed(listed);
+    for (const id of this.backoff.keys()) if (!listed.has(id)) this.backoff.delete(id);
     await this.batcher.flushAll();
     return stats;
   }

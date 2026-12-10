@@ -31,7 +31,7 @@ import { Collector, openOffsets } from "./collector";
 import { applySchema } from "./schema";
 import { clickhouseSink, SinkAborted } from "./sink";
 import { runSqliteLane } from "./sqlite-lane";
-import { derivedStoreOf, openStoreForWrite, WriterLease } from "./sqlite-store";
+import { derivedStoreOf, openStoreForWrite, sealingOf, WriterLease } from "./sqlite-store";
 import { runTee } from "./tee";
 
 /** The tee's file: the sqlite store fed beside ClickHouse, read by nothing but `bun wb store compare`. */
@@ -104,7 +104,7 @@ async function main(): Promise<number> {
       }
       return 0;
     }
-    const end = await runSqliteLane({ path: chosen.path, cfg, once, replay, signal: controller.signal, log });
+    const end = await runSqliteLane({ path: chosen.path, cfg, once, replay, signal: controller.signal, log, seal: sealingOf(false) });
     if (end.kind === "done") {
       const stats = end.stats;
       console.log(

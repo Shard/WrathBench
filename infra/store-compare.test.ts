@@ -7,20 +7,22 @@
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Collector } from "../collector/src/collector";
 import { readConfig } from "../collector/src/config";
 import { OffsetStore } from "../collector/src/offsets";
-import { markFilled, openStoreForWrite, sqliteSink, WriterLease } from "../collector/src/sqlite-store";
+import { markFilled, openStoreForWrite, sqliteSink, storeReadiness, WriterLease } from "../collector/src/sqlite-store";
+import { ConfigStore } from "../runner/src/config-store";
 import { Trajectory } from "../runner/src/trajectory";
 import { FANOUT_RUN, writeFanoutRun } from "../runner/test/fixtures/fanout";
 import { recordDrain, recordedMove, writeReadings } from "../runner/test/fixtures/v1-session";
 import { firstDifference, firstTextDifference, normalizeBody } from "../viewer/body-compare";
-import { localRunStore, type RunStore, type RunTableRow } from "../viewer/clickhouse";
+import { clickhouseStore, localRunStore, type RunStore, type RunTableRow } from "../viewer/clickhouse";
 import { sqliteRunStore } from "../viewer/sqlite-store";
-import { comparePod, type CollectorDeployment } from "./store-compare-pod";
+import { comparePod, RUN_LABEL, type CollectorDeployment } from "./store-compare-pod";
 import { BUILD_BYTES_PER_ROW, buildCostOf, cgroupHeadroom, compareRoutes, fromFilesWhy, isEmptyBody, LISTING_ROUTES, pickRuns, runRoutes, seriesCountsOf, type RouteOutcome } from "./store-compare";
 
 const roots: string[] = [];
@@ -98,6 +100,18 @@ describe("the comparison", () => {
     expect(r?.kind).toBe("moving");
   });
 
+  test("a store that does not answer 200 is `failed` with both statuses, never `same`, even when both fail alike", async () => {
+    const real = sqliteRunStore(SQL);
+    // Both sides answer the same 404 with the same body: the old check called that `same`.
+    const [both] = await compare(localRunStore(RUNS), real, ["/api/run/no-such-run/track"]);
+    expect(both).toMatchObject({ kind: "failed", status: [404, 404] });
+    // A store whose read throws is a failure of that side (status 0, its error), and the comparison goes on.
+    const broken: RunStore = { ...real, moveRows: async () => Promise.reject(new Error("store down")) };
+    const out = await compare(localRunStore(RUNS), broken, ["/api/run/cmp-long/track", "/api/runs"]);
+    expect(out[0]).toMatchObject({ kind: "failed", status: [200, 0], b: "store down" });
+    expect(out[1]?.kind).toBe("same");
+  });
+
   test("the runs picked: those named, the longest single run, the newest fan-out run, then the newest others", () => {
     const row = (run_id: string, o: Partial<RunTableRow>): RunTableRow => ({ run_id, archived: 0, started_at: 0, trajectory_bytes: 0, ...o }) as RunTableRow;
     const rows = [
@@ -109,6 +123,110 @@ describe("the comparison", () => {
     ];
     expect(pickRuns(rows, RUNS, ["named"], 1)).toEqual(["named", "long", FANOUT_RUN, "newest"]);
   });
+});
+
+describe("the comparison writes nothing", () => {
+  test("a ClickHouse store asked for read-only sends readonly=1 on every request; the collector's does not", async () => {
+    const seen: URLSearchParams[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch: (req) => {
+        seen.push(new URL(req.url).searchParams);
+        return Response.json({ data: [] });
+      },
+    });
+    try {
+      const cfg = { url: `http://127.0.0.1:${server.port}`, user: "default", password: "", database: "wrathbench" };
+      await clickhouseStore({ ...cfg, readonly: true }).runRows();
+      await clickhouseStore({ ...cfg, readonly: true }).seriesStamp("cmp-long");
+      expect(seen.length).toBeGreaterThan(1);
+      expect(seen.every((q) => q.get("readonly") === "1")).toBe(true);
+      seen.length = 0;
+      await clickhouseStore(cfg).runRows();
+      expect(seen.every((q) => q.get("readonly") === null)).toBe(true);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  const hashes = (dir: string): Record<string, string> =>
+    Object.fromEntries(
+      readdirSync(dir)
+        .filter((f) => !f.endsWith("-shm"))
+        .map((f) => [f, statSync(join(dir, f)).size === 0 ? "" : new Bun.CryptoHasher("sha256").update(readFileSync(join(dir, f))).digest("hex")]),
+    );
+
+  test("a WAL store and a WAL config store nobody holds open: every handle is read-only, and neither file changes", async () => {
+    // The bad case: WAL files with no writer open and no sidecars, as the tee's file is while its lane backs off.
+    const storeDir = tmp();
+    const configDir = tmp();
+    const store = join(storeDir, "store.sqlite");
+    {
+      // The fixture's whole content (its WAL included), as a WAL file with no connection left on it.
+      const src = new Database(SQL, { readonly: true });
+      src.run(`VACUUM INTO '${store}'`);
+      src.close();
+      const w = new Database(store);
+      w.exec("PRAGMA journal_mode = WAL");
+      w.close();
+    }
+    const config = join(configDir, "config.sqlite");
+    const cs = new ConfigStore(config);
+    cs.db.run("INSERT INTO config (key, ord, json, updated_at) VALUES (?, ?, ?, ?)", ["models", 0, JSON.stringify({ m: { driver: "openai" } }), 1]);
+    cs.close();
+    for (const d of [storeDir, configDir]) expect(readdirSync(d).filter((f) => f.endsWith("-wal") || f.endsWith("-shm"))).toEqual([]);
+    const isWal = (p: string): boolean => {
+      const db = new Database(p, { readonly: true });
+      try {
+        return (db.query("PRAGMA journal_mode").get() as { journal_mode: string }).journal_mode === "wal";
+      } finally {
+        db.close();
+      }
+    };
+    expect([isWal(store), isWal(config)]).toEqual([true, true]);
+    const before = [hashes(storeDir), hashes(configDir)];
+
+    expect(storeReadiness(store).ready).toBe(true);
+    const out: RouteOutcome[] = [];
+    const runs = pickRuns(await localRunStore(RUNS).runRows(), RUNS, [], 4);
+    await compareRoutes({
+      runsDir: RUNS,
+      a: localRunStore(RUNS),
+      b: sqliteRunStore(store),
+      names: ["twin", "sqlite"],
+      routes: [...LISTING_ROUTES, ...runs.flatMap((id) => runRoutes(RUNS, id))],
+      retries: 0,
+      waitMs: 1,
+      configDbPath: config,
+      report: (r) => out.push(r),
+    });
+    expect(out.filter((r) => r.kind === "same").length).toBeGreaterThan(0);
+    for (const id of runs) await seriesCountsOf(localRunStore(RUNS), sqliteRunStore(store), RUNS, id);
+    expect([hashes(storeDir), hashes(configDir)]).toEqual(before);
+  });
+});
+
+test.skipIf(process.getuid?.() === 0)("why the comparison's pod mounts the store and the config store writable: a read-only handle cannot open a WAL file whose -wal has no -shm in a read-only directory", () => {
+  const dir = tmp();
+  const src = join(tmp(), "w.sqlite");
+  const w = new Database(src);
+  w.exec("PRAGMA journal_mode = WAL");
+  w.exec("CREATE TABLE t (x)");
+  w.run("INSERT INTO t VALUES (1)");
+  // What a writer that stopped mid-run leaves for a reader that maps no -shm of its own: the file and its -wal.
+  writeFileSync(join(dir, "s.sqlite"), readFileSync(src));
+  writeFileSync(join(dir, "s.sqlite-wal"), readFileSync(`${src}-wal`));
+  w.close();
+  chmodSync(dir, 0o555);
+  try {
+    expect(() => new Database(join(dir, "s.sqlite"), { readonly: true }).query("SELECT count(*) FROM t").get()).toThrow(/unable to open database file/);
+  } finally {
+    chmodSync(dir, 0o755);
+  }
+  // Writable, the same read-only handle reads it, and writes nothing but the -shm it maps.
+  const db = new Database(join(dir, "s.sqlite"), { readonly: true });
+  expect(db.query("SELECT count(*) AS n FROM t").get()).toEqual({ n: 1 });
+  db.close();
 });
 
 describe("what a same body does not prove", () => {
@@ -149,6 +267,7 @@ describe("the comparison's own pod", () => {
       template: {
         spec: {
           securityContext: { runAsUser: 1000 },
+          priorityClassName: "wrathbench-high",
           volumes: [{ name: "data", persistentVolumeClaim: { claimName: "wrathbench-data" } }],
           containers: [
             {
@@ -173,30 +292,109 @@ describe("the comparison's own pod", () => {
     },
   };
 
-  test("the collector's image and data, read-only, on its node, with its own memory, and no selector a ReplicaSet would adopt it by", () => {
-    const pod = comparePod({ deployment, release: "wrathbench", node: "node-a", name: "wrathbench-store-compare-x", memory: "4Gi", args: ["--sample", "2"] }) as {
-      metadata: { labels: Record<string, string> };
-      spec: { nodeName: string; restartPolicy: string; containers: { image: string; command: string[]; env: { name: string }[]; resources: { limits: { memory: string } }; volumeMounts: { subPath: string; readOnly: boolean }[] }[] };
+  test("the collector's image and data, on its volume's node by affinity, memory requested at its limit, a CPU limit, and no selector a ReplicaSet would adopt it by", () => {
+    const pod = comparePod({ deployment, release: "wrathbench", node: "node-a", nonce: "n0nce", memory: "4Gi", cpu: "1", args: ["--sample", "2"] }) as {
+      metadata: { name?: string; generateName: string; labels: Record<string, string> };
+      spec: {
+        nodeName?: string;
+        priorityClassName?: string;
+        activeDeadlineSeconds: number;
+        affinity: { nodeAffinity: { requiredDuringSchedulingIgnoredDuringExecution: { nodeSelectorTerms: { matchFields: { key: string; operator: string; values: string[] }[] }[] } } };
+        restartPolicy: string;
+        containers: { image: string; command: string[]; env: { name: string }[]; resources: { requests: Record<string, string>; limits: Record<string, string> }; volumeMounts: { subPath: string; readOnly?: boolean }[] }[];
+      };
     };
     expect(pod.metadata.labels["app.kubernetes.io/component"]).toBe("store-compare");
-    expect(pod.spec.nodeName).toBe("node-a");
+    expect(pod.metadata.labels[RUN_LABEL]).toBe("n0nce");
+    expect(pod.metadata.name).toBeUndefined();
+    expect(pod.metadata.generateName).toBe("wrathbench-store-compare-");
+    expect(pod.spec.nodeName).toBeUndefined();
+    expect(pod.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms).toEqual([{ matchFields: [{ key: "metadata.name", operator: "In", values: ["node-a"] }] }]);
     expect(pod.spec.restartPolicy).toBe("Never");
+    // Never the collector's priority class: it cannot preempt the live pods on that node.
+    expect(pod.spec.priorityClassName).toBeUndefined();
+    // A pod whose CLI was killed outright still ends, and gives its reservation back.
+    expect(pod.spec.activeDeadlineSeconds).toBe(7200);
     const c = pod.spec.containers[0]!;
     expect(c.image).toBe("reg/wrathbench-runner:t");
     expect(c.command).toEqual(["bun", "infra/store-compare.ts", "--sample", "2"]);
-    expect(c.resources.limits.memory).toBe("4Gi");
+    expect(c.resources).toEqual({ requests: { cpu: "1", memory: "4Gi" }, limits: { cpu: "1", memory: "4Gi" } });
     expect(c.env.map((e) => e.name)).toEqual(["CLICKHOUSE_URL", "CLICKHOUSE_PASSWORD", "WRATHBENCH_STORE_TEE_DB", "WRATHBENCH_RUNS_DIR", "WRATHBENCH_CONFIG_DB"]);
-    expect(c.volumeMounts.map((m) => [m.subPath, m.readOnly])).toEqual([
+    // The runs tree read-only; the two sqlite directories writable, as the viewer's are.
+    expect(c.volumeMounts.map((m) => [m.subPath, m.readOnly === true])).toEqual([
       ["runs", true],
-      ["store", true],
-      ["config", true],
+      ["store", false],
+      ["config", false],
     ]);
   });
 
   test("refused on a collector that is not teeing", () => {
     const off = structuredClone(deployment);
     off.spec.template.spec.containers[0]!.env = off.spec.template.spec.containers[0]!.env!.filter((e) => e.name !== "WRATHBENCH_STORE_TEE_DB");
-    expect(() => comparePod({ deployment: off, release: "wrathbench", node: "n", name: "x", memory: "4Gi", args: [] })).toThrow(/not teeing/);
+    expect(() => comparePod({ deployment: off, release: "wrathbench", node: "n", nonce: "x", memory: "4Gi", cpu: "1", args: [] })).toThrow(/not teeing/);
+  });
+
+  /** `infra/store-compare-pod.ts` run against a stand-in kubectl that logs every call and takes `createMs` to create. */
+  async function withStandIn(createMs: number, act: (p: Bun.Subprocess, calls: () => string[]) => Promise<void>): Promise<string[]> {
+    const dir = tmp();
+    const log = join(dir, "calls.log");
+    writeFileSync(join(dir, "deploy.json"), JSON.stringify(deployment));
+    writeFileSync(
+      join(dir, "kubectl"),
+      `#!/bin/bash
+echo "$*" >> ${log}
+case "$*" in
+  *"get deploy/"*) cat ${join(dir, "deploy.json")} ;;
+  *"component=collector"*) printf node-a ;;
+  *" create "*) cat > ${join(dir, "created.json")}; sleep ${createMs / 1000}; printf wrathbench-store-compare-abcde ;;
+  *"status.phase"*) printf Running ;;
+  *" logs "*) sleep 30 ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    const p = Bun.spawn(["bun", join(import.meta.dir, "store-compare-pod.ts")], { env: { ...process.env, PATH: `${dir}:${process.env["PATH"]}` }, stdout: "pipe", stderr: "pipe" });
+    const calls = (): string[] => {
+      try {
+        return readFileSync(log, "utf8").trim().split("\n");
+      } catch {
+        return [];
+      }
+    };
+    await act(p, calls);
+    await p.exited;
+    const nonce = (JSON.parse(readFileSync(join(dir, "created.json"), "utf8")) as { metadata: { labels: Record<string, string> } }).metadata.labels[RUN_LABEL];
+    expect(nonce).toMatch(/^[0-9a-f]{12}$/);
+    return calls().map((c) => c.replace(nonce!, "<nonce>"));
+  }
+  const until = async (f: () => boolean): Promise<void> => {
+    for (let i = 0; i < 200 && !f(); i++) await Bun.sleep(25);
+  };
+
+  for (const [sig, code] of [
+    ["SIGTERM", 143],
+    ["SIGHUP", 129],
+    ["SIGINT", 130],
+  ] as const) {
+    test(`${sig} while the pod is being created deletes it by this invocation's label, and nothing else`, async () => {
+      let exit = -1;
+      const calls = await withStandIn(1_500, async (p, calls) => {
+        await until(() => calls().some((c) => c.includes(" create ")));
+        p.kill(sig);
+        exit = await p.exited;
+      });
+      expect(exit).toBe(code);
+      const deletes = calls.filter((c) => c.includes(" delete "));
+      expect(deletes).toEqual([`-n wrathbench delete pod -l ${RUN_LABEL}=<nonce> --wait=false --ignore-not-found`]);
+    });
+  }
+
+  test("a signal while its log is followed deletes it the same way", async () => {
+    const calls = await withStandIn(0, async (p, calls) => {
+      await until(() => calls().some((c) => c.includes(" logs ")));
+      p.kill("SIGTERM");
+    });
+    expect(calls.filter((c) => c.includes(" delete "))).toEqual([`-n wrathbench delete pod -l ${RUN_LABEL}=<nonce> --wait=false --ignore-not-found`]);
   });
 });
 

@@ -1084,7 +1084,7 @@ export const SQLITE_STORE_VERSION = 2;
 export function objectsLocationOf(storePath: string, env: Readonly<Record<string, string | undefined>>): { kind: "dir"; dir: string } | { kind: "s3" } {
   const named = env["WRATHBENCH_STORE_OBJECTS"] ?? "";
   if (named.startsWith("s3://")) return { kind: "s3" };
-  return { kind: "dir", dir: named.length > 0 ? named : join(dirname(storePath), "objects") };
+  return { kind: "dir", dir: named.length > 0 ? named : `${storePath}.objects` };
 }
 
 /** What the `source` lines call the sqlite store. */

@@ -767,7 +767,7 @@ clickhouse:
 # its files.
 sqliteStore:
   # Where a finished run's sealed series go (collector/README.md, "Sealed
-  # series"): by default the `objects/` directory beside the file, on the same
+  # series"): by default the `<file>.objects/` directory beside the file, on the same
   # mount, with nothing to configure. `s3.enabled` sends them to any
   # S3-compatible bucket instead (docs/RUNBOOK.md, "A bucket for the sealed
   # series"); only the connection settings live here, and no server is
@@ -807,6 +807,17 @@ sqliteStore:
   # first pass reads every run from the start; the collector's memory limit
   # covers both lanes. Needs ClickHouse on, and refused beside `enabled`.
   tee: false
+  # The collector's memory limit while the tee is on (empty: `collector.resources`
+  # as it is). Both lanes share the container, and the tee's first pass is a
+  # replay of every run beside ClickHouse's steady state: raise it for the
+  # trial (docs/RUNBOOK.md, "A side-by-side trial on a real deployment").
+  teeMemoryLimit: ""
+  # Whether the collector seals finished series into objects (collector/README.md,
+  # "Sealed series"). Unset: the store seals, the tee does not, so turning the
+  # tee on writes no objects onto the volume the live runs write. true or
+  # false says so for either. A file already sealed is read and restored
+  # whatever this says.
+  seal: null
 
 # Tails data/runs into the derived store, ClickHouse or the sqlite file.
 # Nothing else writes to the store, and the runner does not know it exists.

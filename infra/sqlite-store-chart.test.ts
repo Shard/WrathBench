@@ -132,6 +132,23 @@ describe.skipIf(helm === null)("the chart on the sqlite store", () => {
     expect(render(...np).docs.some((d) => d?.metadata?.name === "wrathbench-store-compare")).toBe(false);
   }, HELM_TEST_MS);
 
+  test("the tee's memory limit and the seal switch: on the collector alone, and nothing of either renders unset", () => {
+    type Res = { limits?: Record<string, string>; requests?: Record<string, string> };
+    const collectorOf = (docs: Doc[]): Container & { resources?: Res } => workloads(docs).get("wrathbench-collector")![0]! as Container & { resources?: Res };
+    const plain = collectorOf(render("--set", "sqliteStore.tee=true").docs);
+    expect(plain.resources?.limits?.["memory"]).toBe("2Gi");
+    expect((plain.env ?? []).map((e) => e.name)).not.toContain("WRATHBENCH_STORE_SEAL");
+    const raised = collectorOf(render("--set", "sqliteStore.tee=true", "--set", "sqliteStore.teeMemoryLimit=4Gi").docs);
+    expect(raised.resources?.limits?.["memory"]).toBe("4Gi");
+    expect(raised.resources?.requests).toEqual(plain.resources?.requests);
+    // The tee off: the limit is the collector's own, whatever teeMemoryLimit says.
+    expect(collectorOf(render("--set", "sqliteStore.teeMemoryLimit=4Gi").docs).resources?.limits?.["memory"]).toBe("2Gi");
+    const sealed = render("--set", "sqliteStore.tee=true", "--set", "sqliteStore.seal=true").docs;
+    expect(collectorOf(sealed).env?.find((e) => e.name === "WRATHBENCH_STORE_SEAL")?.value).toBe("1");
+    expect(collectorOf(render("--set", "sqliteStore.enabled=true", "--set", "sqliteStore.seal=false").docs).env?.find((e) => e.name === "WRATHBENCH_STORE_SEAL")?.value).toBe("0");
+    for (const [name, c] of workloads(sealed)) if (name !== "wrathbench-collector") expect(c.flatMap((x) => x.env ?? []).map((e) => e.name), name).not.toContain("WRATHBENCH_STORE_SEAL");
+  }, HELM_TEST_MS);
+
   test("the tee beside the store, or without ClickHouse, is refused", () => {
     const both = run("--set", "sqliteStore.tee=true", "--set", "sqliteStore.enabled=true");
     expect(both.code).not.toBe(0);

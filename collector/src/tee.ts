@@ -47,6 +47,19 @@ export interface TeeOptions {
 
 /** 15 s, doubling to five minutes: a lane that fails at once on every start logs a line every five minutes, not a stream. */
 export const TEE_BACKOFF = { first: 15_000, max: 5 * 60_000 };
+/**
+ * The tee lane's own batch bounds, under the ClickHouse lane's: it shares the
+ * process's memory with a lane that must not run out, so it holds less in
+ * flight. It reads one run at a time, as every lane does, so its peak follows
+ * the largest single run plus one batch, never the size of the tree.
+ */
+export const TEE_BATCH = { rows: 500, bytes: 2 * 1024 * 1024 };
+
+/** The tee lane's config: the collector's, its batches held to `TEE_BATCH`. */
+export function teeLaneConfig(cfg: CollectorConfig): CollectorConfig {
+  return { ...cfg, batchRows: Math.min(cfg.batchRows, TEE_BATCH.rows), batchBytes: Math.min(cfg.batchBytes, TEE_BATCH.bytes) };
+}
+
 /** A lane that ran this long before it ended starts its backoff afresh. */
 const HEALTHY_MS = 10 * 60_000;
 
@@ -63,7 +76,8 @@ function describe(o: Outcome): string {
 
 /** One lane in one worker, until it ends or `signal` stops it. */
 async function laneOnce(o: TeeOptions, replay: boolean): Promise<Outcome> {
-  const worker = new Worker(o.workerUrl ?? new URL("./tee-worker.ts", import.meta.url));
+  // `smol`: a heap that collects sooner, for a thread whose memory is the ClickHouse lane's too.
+  const worker = new Worker(o.workerUrl ?? new URL("./tee-worker.ts", import.meta.url), { smol: true });
   const ended = new Promise<Outcome>((resolve) => {
     worker.onmessage = (e: MessageEvent<TeeReply>) => resolve({ kind: "reply", reply: e.data });
     worker.onerror = (e: ErrorEvent) => resolve({ kind: "crashed", why: `its thread failed: ${e.message}` });
@@ -77,7 +91,7 @@ async function laneOnce(o: TeeOptions, replay: boolean): Promise<Outcome> {
   });
   const stop = (): void => worker.postMessage({ type: "stop" } satisfies TeeRequest);
   o.signal.addEventListener("abort", stop, { once: true });
-  worker.postMessage({ type: "start", path: o.path, cfg: o.cfg, once: o.once, replay } satisfies TeeRequest);
+  worker.postMessage({ type: "start", path: o.path, cfg: teeLaneConfig(o.cfg), once: o.once, replay } satisfies TeeRequest);
   if (o.signal.aborted) stop();
   let outcome: Outcome | undefined;
   try {
@@ -92,26 +106,41 @@ async function laneOnce(o: TeeOptions, replay: boolean): Promise<Outcome> {
      * process (`WriterLease`'s holder is host and pid), so only a lease this
      * process holds is released.
      */
-    if (outcome === undefined || outcome.kind === "crashed") releaseLeaseOf(o.path);
+    if ((outcome === undefined || outcome.kind === "crashed") && !releaseLeaseOf(o.path)) {
+      o.log(`collector (sqlite tee): its writer lease on ${o.path} could not be given up at once; it lapses by itself`);
+    }
   }
 }
 
-/** Give up this process's writer lease on a store file, if it holds one; nothing else is touched. */
-export function releaseLeaseOf(path: string, holder = `${hostname()}:${process.pid}`): void {
+/**
+ * Give up this process's writer lease on a store file, if it holds one;
+ * nothing else is touched. Runs on the ClickHouse lane's thread, so it never
+ * waits: a worker that died mid-transaction can leave the file locked by a
+ * connection of this same process for as long as it lives, and a busy wait
+ * here would stall ClickHouse's ingestion behind it. One try with a 50 ms
+ * busy timeout; false when the file was locked, and the lease then lapses by
+ * itself (`LEASE_MS`), as a killed collector's does.
+ */
+export function releaseLeaseOf(path: string, holder = `${hostname()}:${process.pid}`): boolean {
   try {
-    if (!existsSync(path)) return;
+    if (!existsSync(path)) return true;
     const db = new Database(path);
     try {
-      db.exec("PRAGMA busy_timeout = 5000");
-      if (db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'writer'").get() === null) return;
+      db.exec(`PRAGMA busy_timeout = ${RELEASE_BUSY_MS}`);
+      if (db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'writer'").get() === null) return true;
       db.query("DELETE FROM writer WHERE id = 1 AND holder = ?").run(holder);
+      return true;
     } finally {
       db.close();
     }
-  } catch {
-    /* nothing to give up, or the file is gone */
+  } catch (e) {
+    // Locked (SQLITE_BUSY): left to lapse. Anything else: nothing to give up, or the file is gone.
+    return !/locked|busy/i.test(e instanceof Error ? e.message : String(e));
   }
 }
+
+/** How long `releaseLeaseOf` waits on a locked file: a moment, never the lane's loop. */
+const RELEASE_BUSY_MS = 50;
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {

@@ -406,10 +406,19 @@ export const ENTRIES: readonly Entry[] = [
   {
     group: "store",
     command: "compare",
-    takes: "[--memory 4Gi] [--runs ID[,ID…]] [--sample N] [--no-listings] [--no-runs] [--retries N]",
-    summary: "every listing route and a sample of runs' pages, tracks and characters built off ClickHouse and off the tee's sqlite file through the viewer's API, and each run's series counts: same, or where they first part; in a pod of its own with its own memory limit, read-only, one request at a time",
+    takes: "[--memory 4Gi] [--cpu 1] [--deadline 7200] [--runs ID[,ID…]] [--sample N] [--no-listings] [--no-runs] [--retries N]",
+    summary: "creates a short-lived pod on the collector's node (deleted when it ends) that builds every listing route and a sample of runs' pages, tracks and characters off ClickHouse and off the tee's sqlite file through the viewer's API, and each run's series counts: same, or where they first part; its own memory and CPU, read-only handles on both stores, one request at a time",
     // A pod of its own beside the collector's data, never the collector's container (values.yaml `sqliteStore.tee`); compose has no tee.
     ...clusterOnly("bun", "infra/store-compare-pod.ts"),
+  },
+  {
+    group: "store",
+    command: "status",
+    takes: "[--store FILE]",
+    summary: "the sqlite store file's own account, read-only: whether its first pass is done and when, its layout, store id, size, writer and its last beat, runs, series and sealed series (the tee's file when the collector tees)",
+    // In the collector's own container on a cluster (the only one that mounts the tee's directory), by `kubectl exec`.
+    cluster: { place: "host", argv: ["bun", "infra/store-status.ts", "--k8s"] },
+    local: { place: "host", argv: ["bun", "infra/store-status.ts"] },
   },
 
   {

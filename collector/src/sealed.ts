@@ -14,8 +14,9 @@
  * An object is a sequence of frames, each a page of `SEAL_PAGE_ROWS` rows as
  * newline-separated JSON, zstd-compressed, behind its 4-byte big-endian
  * length. Sealing reads a page, writes a frame, and moves on; reading decodes
- * a frame at a time. Neither side ever holds a whole series as text or bytes,
- * only its rows as the table read would have them.
+ * a frame at a time, a line at a time, and assumes nothing of rows per frame.
+ * Neither side ever holds a whole series as text or bytes, only its rows as
+ * the table read would have them.
  *
  * Each object is written, then streamed back and checked (size and sha256)
  * before the series' row records it (`series.objects`) and, in the same
@@ -55,8 +56,8 @@ export const SEALS_PER_PASS = 8;
 export const SEAL_BUDGET_MS = 2_000;
 /** Rows a frame holds: what sealing and reading hold of a series beyond its rows. */
 export const SEAL_PAGE_ROWS = 2_000;
-/** How much decoded text a read leaves behind between collections (`readSealed`). */
-const GC_EVERY_BYTES = 32 * 1024 * 1024;
+/** Decoded bytes a read takes between turns of the event loop (`readSealed`). */
+const YIELD_EVERY_BYTES = 2 * 1024 * 1024;
 
 /** The kinds a series is sealed as; its `states` rows stay in the file. */
 export const SEALED_KINDS = ["items", "moves"] as const;
@@ -134,60 +135,82 @@ export async function readSealed<T>(objects: BodyStore | null, runId: string, ki
   if (objects === null) throw new SealedSeriesUnreadable(runId, kind, "no objects store is configured");
   const stream = await objects.open(o.key);
   if (stream === null) throw new SealedSeriesUnreadable(runId, kind, `${o.key} is not in ${objects.label}`);
+  /*
+   * What a read holds beyond its rows is bounded by the decode, never by a
+   * forced collection (one stalls the viewer's one event loop for most of a
+   * second on a large heap). A frame's decompressed bytes are parsed a line
+   * at a time, each line's string dead as soon as its row is built; no
+   * frame-sized or object-sized string is ever made. And every
+   * `YIELD_EVERY_BYTES` of decoded text the read waits a timer's turn, which
+   * lets the engine's own collections run: a read that never yields leaves
+   * its garbage behind far longer. Measured, not derived: on a 200,000-sample
+   * inventory and on a light series the two together keep the peak at or
+   * under the table read's (median of five); the line decode alone left the
+   * heavy one 20% over, and smaller frames bought nothing more and compress
+   * worse. The turn also lets the viewer answer other requests during a long
+   * read.
+   */
   const rows: T[] = [];
   const hash = new Bun.CryptoHasher("sha256");
+  const unreadable = (): SealedSeriesUnreadable => new SealedSeriesUnreadable(runId, kind, `${o.key} does not decode`);
   let bytes = 0;
-  let buf = new Uint8Array(0);
-  let decoded = 0;
-  const take = (): void => {
-    let at = 0;
-    while (buf.length - at >= 4) {
-      const n = new DataView(buf.buffer, buf.byteOffset + at, 4).getUint32(0);
-      if (buf.length - at - 4 < n) break;
-      let text: string;
-      try {
-        text = Bun.zstdDecompressSync(buf.subarray(at + 4, at + 4 + n)).toString();
-      } catch {
-        throw new SealedSeriesUnreadable(runId, kind, `${o.key} does not decode`);
-      }
-      for (const line of text.split("\n")) {
-        if (line.length === 0) continue;
+  /** Chunks read and not yet decoded, as they came: a frame is joined once, when it is whole. */
+  let held: Uint8Array[] = [];
+  let heldBytes = 0;
+  /** The next frame's length, its header included, once its header is held. */
+  const ahead = (): number => {
+    if (heldBytes < 4) return Infinity;
+    let n = 0;
+    let k = 0;
+    for (const c of held) {
+      for (let i = 0; i < c.length && k < 4; i++, k++) n = n * 256 + c[i]!;
+      if (k === 4) break;
+    }
+    return 4 + n;
+  };
+  /** One frame's rows onto `rows`; its decoded size. */
+  const decode = (z: Uint8Array): number => {
+    let text: Buffer;
+    try {
+      text = Bun.zstdDecompressSync(z);
+    } catch {
+      throw unreadable();
+    }
+    for (let at = 0; at < text.length; ) {
+      let end = text.indexOf(10, at);
+      if (end < 0) end = text.length;
+      if (end > at) {
         try {
-          rows.push(JSON.parse(line) as T);
+          rows.push(JSON.parse(text.toString("utf8", at, end)) as T);
         } catch {
-          throw new SealedSeriesUnreadable(runId, kind, `${o.key} does not decode`);
+          throw unreadable();
         }
       }
-      at += 4 + n;
-      /*
-       * Each frame leaves its decompressed text and its lines behind, and the
-       * engine collects them late: on a 200,000-sample inventory that garbage
-       * was most of the peak, half again the rows themselves. A collection
-       * every `GC_EVERY_BYTES` of decoded text keeps the peak at the table
-       * read's or under, light series and heavy alike (96 MB left a light
-       * one 30% over; 8 MB bought little more for four times the collections).
-       */
-      decoded += text.length;
-      if (decoded >= GC_EVERY_BYTES) {
-        decoded = 0;
-        Bun.gc(true);
-      }
+      at = end + 1;
     }
-    buf = buf.slice(at);
+    return text.length;
   };
+  let sinceTurn = 0;
   for await (const chunk of stream) {
     hash.update(chunk);
     bytes += chunk.length;
     if (bytes > o.bytes) throw new SealedSeriesUnreadable(runId, kind, `${o.key} is longer than the ${o.bytes} bytes sealed`);
-    const next = new Uint8Array(buf.length + chunk.length);
-    next.set(buf);
-    next.set(chunk, buf.length);
-    buf = next;
-    take();
+    held.push(chunk);
+    heldBytes += chunk.length;
+    for (let n = ahead(); heldBytes >= n; n = ahead()) {
+      const all = held.length === 1 ? held[0]! : Buffer.concat(held, heldBytes);
+      sinceTurn += decode(all.subarray(4, n));
+      held = heldBytes > n ? [all.subarray(n)] : [];
+      heldBytes -= n;
+      if (sinceTurn >= YIELD_EVERY_BYTES) {
+        sinceTurn = 0;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    }
   }
   if (bytes !== o.bytes) throw new SealedSeriesUnreadable(runId, kind, `${o.key} is ${bytes} bytes, sealed as ${o.bytes}`);
   if (hash.digest("hex") !== o.sha256) throw new SealedSeriesUnreadable(runId, kind, `${o.key} is not the object sealed`);
-  if (buf.length > 0 || rows.length !== o.rows) throw new SealedSeriesUnreadable(runId, kind, `${o.key} holds other than ${o.rows} rows`);
+  if (heldBytes > 0 || rows.length !== o.rows) throw new SealedSeriesUnreadable(runId, kind, `${o.key} holds other than ${o.rows} rows`);
   return rows;
 }
 

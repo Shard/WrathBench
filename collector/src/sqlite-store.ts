@@ -205,6 +205,7 @@ CREATE TABLE IF NOT EXISTS latest (
 CREATE TABLE IF NOT EXISTS writer (id INTEGER PRIMARY KEY CHECK (id = 1), holder TEXT NOT NULL, since INTEGER NOT NULL, beat INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS filled (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS store (id INTEGER PRIMARY KEY CHECK (id = 1), store_id TEXT NOT NULL, objects TEXT);
+CREATE TABLE IF NOT EXISTS prior_stores (store_id TEXT PRIMARY KEY);
 `;
 
 /**
@@ -215,8 +216,14 @@ CREATE TABLE IF NOT EXISTS store (id INTEGER PRIMARY KEY CHECK (id = 1), store_i
  * serve short listings as the corpus: a new deployment on the store, or a
  * rebuild, would otherwise have the publisher publish them.
  */
-export function markFilled(db: Database, at: number): void {
-  db.query("INSERT OR IGNORE INTO filled (id, at) VALUES (1, ?)").run(at);
+/** What a store id is (`store.store_id`, made with the file): exactly 16 lowercase hex characters, never a path. */
+export function isStoreId(id: unknown): id is string {
+  return typeof id === "string" && /^[0-9a-f]{16}$/.test(id);
+}
+
+/** Mark the file's first pass finished; true when this call is the one that did (the first pass's marker line). */
+export function markFilled(db: Database, at: number): boolean {
+  return db.query("INSERT OR IGNORE INTO filled (id, at) VALUES (1, ?)").run(at).changes > 0;
 }
 
 /** A reader of a store whose file is missing or whose first pass has not finished. */
@@ -342,6 +349,8 @@ export function openStoreForWrite(path: string): Database {
     db.close();
     throw e;
   }
+  // The store ids of files this one replaced, whose objects the prune may delete (`prune.ts`); a file laid out before it had none.
+  db.exec("CREATE TABLE IF NOT EXISTS prior_stores (store_id TEXT PRIMARY KEY)");
   return db;
 }
 
@@ -476,7 +485,14 @@ const later = (a: Pick, b: Pick | null): boolean => b === null || a.ts > b.ts ||
  * (a rewrite over its own key is counted once, as `count()` over `FINAL`
  * counts it) at the cost of a second statement on a rewrite alone.
  */
-export function sqliteSink(db: Database, lease: WriterLease | null = null, objects: BodyStore | null = objectsOf(db)): Sink {
+export function sqliteSink(db: Database, lease: WriterLease | null = null, objects: BodyStore | null = objectsOf(db), opts: { seal?: boolean } = {}): Sink {
+  /*
+   * Whether this writer seals finished series (`afterPass`). Its own switch,
+   * apart from the objects store: a writer that does not seal still restores
+   * a series an earlier one sealed before it writes to it, so it needs the
+   * objects store either way (`sealingOf`: on for the store, off for the tee).
+   */
+  const sealing = opts.seal ?? true;
   const statement = (verb: string, table: string, names: string) =>
     db.prepare(`${verb} INTO ${table} (${names}) VALUES (${names.split(", ").map(() => "?").join(", ")})`);
   const runs = statement("INSERT OR REPLACE", "runs", cols(RUN_COLUMNS));
@@ -660,6 +676,8 @@ export function sqliteSink(db: Database, lease: WriterLease | null = null, objec
   const meta = db.query("SELECT store_id, objects FROM store WHERE id = 1").get() as { store_id: string; objects: string | null } | null;
   if (meta === null) throw new Error("the sqlite store has no store row: a file from before its layout recorded one; rebuild it");
   const storeId = meta.store_id;
+  // It names every key this writer writes: never one that could reach outside its own prefix.
+  if (!isStoreId(storeId)) throw new Error(`the sqlite store's store id ${JSON.stringify(storeId)} is not 16 hex characters; rebuild it`);
   if (objects === null) {
     // No objects store: a sealed series' rows are not in the file, and a write to it would land past them.
     if (db.query("SELECT 1 FROM series WHERE sealed_at IS NOT NULL LIMIT 1").get() !== null) {
@@ -800,7 +818,7 @@ export function sqliteSink(db: Database, lease: WriterLease | null = null, objec
    * never the pass failed. A lost lease still stops it.
    */
   const afterPass = async (now: number, budgetMs = SEAL_BUDGET_MS): Promise<void> => {
-    if (objects === null || now < sealAgainAt) return;
+    if (!sealing || objects === null || now < sealAgainAt) return;
     const t0 = performance.now();
     let sealed = 0;
     for (const c of sealCandidates(db, now)) {
@@ -840,8 +858,21 @@ export function sqliteSink(db: Database, lease: WriterLease | null = null, objec
   };
 }
 
+/**
+ * Whether a writer seals (`sqliteSink`'s `seal`), by `WRATHBENCH_STORE_SEAL`
+ * (`1` or `0`), else by what it writes: the store seals, as its readers expect
+ * a small file; the tee does not, unless asked, since its objects would land
+ * on the volume the live runs write for a file only the comparison reads.
+ */
+export function sealingOf(tee: boolean, env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  const v = env["WRATHBENCH_STORE_SEAL"];
+  if (v === "1") return true;
+  if (v === "0") return false;
+  return !tee;
+}
+
 /** The objects store beside a store file (`objectsStoreFor`); none for an in-memory database, which seals nothing. */
-function objectsOf(db: Database): BodyStore | null {
+export function objectsOf(db: Database): BodyStore | null {
   const path = db.filename;
   return path === "" || path === ":memory:" ? null : objectsStoreFor(path);
 }
