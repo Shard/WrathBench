@@ -6,10 +6,11 @@
  * committed and the file filled; that a series whose objects are gone is
  * dropped and read again from its files, never wedging a pass; and that a
  * failing seal or an objects store that does not answer is backed off and
- * never holds ingestion.
+ * never holds ingestion. And that a read takes an object of any frame size
+ * in chunks of any size, and never forces a collection.
  */
 
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { existsSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,7 +21,7 @@ import { Collector } from "../src/collector";
 import { readConfig } from "../src/config";
 import { OffsetStore } from "../src/offsets";
 import { dirBodyStore, s3BodyStore, type BodyStore } from "../src/body-store";
-import { SEAL_PAGE_ROWS, SEAL_QUIET_MS, SEALS_PER_PASS } from "../src/sealed";
+import { readSealed, SEAL_PAGE_ROWS, SEAL_QUIET_MS, SEALS_PER_PASS, SealedSeriesUnreadable, type SealedObject } from "../src/sealed";
 import { fakeS3 } from "./fixtures/fake-s3";
 import { markFilled, openStoreForWrite, sqliteSink, WriterLease } from "../src/sqlite-store";
 import { sqliteRunStore } from "../../viewer/sqlite-store";
@@ -197,6 +198,64 @@ describe("what a pass seals", () => {
     expect(frames).toBe(3);
     expect(await rowsOf(sealing.path, "long")).toEqual(await rowsOf(plain.path, "long", null));
     for (const l of [sealing, plain]) l.close();
+  });
+});
+
+describe("reading an object (`readSealed`)", () => {
+  /** An object built by hand, not by `framesOf`, with frames of any size: each frame its rows' NDJSON, zstd, behind a 4-byte big-endian length. */
+  const objectOf = (frames: readonly (readonly unknown[])[]): Uint8Array =>
+    Buffer.concat(
+      frames.map((rows) => {
+        const z = Bun.zstdCompressSync(Buffer.from(rows.map((r) => `${JSON.stringify(r)}\n`).join("")));
+        const head = new Uint8Array(4);
+        new DataView(head.buffer).setUint32(0, z.length);
+        return Buffer.concat([head, z]);
+      }),
+    );
+  const recordOf = (bytes: Uint8Array, rows: number): SealedObject => ({ key: "k", bytes: bytes.length, rows, sha256: new Bun.CryptoHasher("sha256").update(bytes).digest("hex") });
+  /** A store holding one object, streamed back in chunks of `chunk` bytes (a header or a frame split across them). */
+  const storeOf = (bytes: Uint8Array, chunk: number): BodyStore => ({
+    label: "memory",
+    identity: "memory",
+    write: () => Promise.reject(new Error("read only")),
+    open: async () =>
+      (async function* () {
+        for (let at = 0; at < bytes.length; at += chunk) yield bytes.slice(at, at + chunk);
+      })(),
+  });
+  const rowsOf = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ ts: T0 + from + i, seq: from + i, items: `[[0,${from + i},1,"Invented Spoon",1]]` }));
+
+  test("an object of 2,000-row frames reads whole however its bytes arrive, a header or a frame split across chunks", async () => {
+    const all = rowsOf(2 * 2_000 + 17);
+    const bytes = objectOf([all.slice(0, 2_000), all.slice(2_000, 4_000), all.slice(4_000)]);
+    for (const chunk of [1, 3, 4, 5, 4_096, bytes.length]) {
+      expect(await readSealed(storeOf(bytes, chunk), "old", "items", recordOf(bytes, all.length)), `chunk ${chunk}`).toEqual(all);
+    }
+    // Frames of any size, mixed, read the same: a reader assumes nothing of rows per frame.
+    const mixed = objectOf([all.slice(0, 1), all.slice(1, 2_500), all.slice(2_500, 2_501), all.slice(2_501)]);
+    expect(await readSealed(storeOf(mixed, 7), "mixed", "items", recordOf(mixed, all.length))).toEqual(all);
+  });
+
+  test("an object that is cut short, or holds other than its rows, is unreadable, never a shorter series", async () => {
+    const all = rowsOf(30);
+    const bytes = objectOf([all.slice(0, 20), all.slice(20)]);
+    const short = bytes.subarray(0, bytes.length - 3);
+    await expect(readSealed(storeOf(short, 5), "short", "items", recordOf(short, all.length))).rejects.toThrow(SealedSeriesUnreadable);
+    await expect(readSealed(storeOf(bytes, 5), "more", "items", recordOf(bytes, all.length + 1))).rejects.toThrow(/holds other than 31 rows/);
+  });
+
+  test("a read never forces a collection, however much it decodes", async () => {
+    // One 2,000-row frame of about 1 KB rows, repeated: some 40 MB decoded, more than the 32 MB a read once collected after.
+    const frame = objectOf([rowsOf(2_000).map((r) => ({ ...r, items: r.items + " ".repeat(1_000) }))]);
+    const bytes = Buffer.concat(Array.from({ length: 20 }, () => frame));
+    const gc = spyOn(Bun, "gc");
+    try {
+      const rows = await readSealed(storeOf(bytes, 64 * 1024), "big", "items", recordOf(bytes, 20 * 2_000));
+      expect(rows).toHaveLength(40_000);
+      expect(gc).not.toHaveBeenCalled();
+    } finally {
+      gc.mockRestore();
+    }
   });
 });
 
