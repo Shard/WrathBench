@@ -141,14 +141,14 @@ export async function readSealed<T>(objects: BodyStore | null, runId: string, ki
    * second on a large heap). A frame's decompressed bytes are parsed a line
    * at a time, each line's string dead as soon as its row is built; no
    * frame-sized or object-sized string is ever made. And every
-   * `YIELD_EVERY_BYTES` of decoded text the read waits a timer's turn: the
-   * engine schedules its own collections and sweeping on the event loop's
-   * timers, and a read that never gives them one leaves all its garbage
-   * behind until the heap has grown by as much again as the rows it holds.
-   * Measured on a 200,000-sample inventory and on a light series, the two
-   * together keep the peak under the table read's; either alone does not
-   * (smaller frames bought nothing more and compress worse). The turn also
-   * lets the viewer answer other requests during a long read.
+   * `YIELD_EVERY_BYTES` of decoded text the read waits a timer's turn, which
+   * lets the engine's own collections run: a read that never yields leaves
+   * its garbage behind far longer. Measured, not derived: on a 200,000-sample
+   * inventory and on a light series the two together keep the peak at or
+   * under the table read's (median of five); the line decode alone left the
+   * heavy one 20% over, and smaller frames bought nothing more and compress
+   * worse. The turn also lets the viewer answer other requests during a long
+   * read.
    */
   const rows: T[] = [];
   const hash = new Bun.CryptoHasher("sha256");
