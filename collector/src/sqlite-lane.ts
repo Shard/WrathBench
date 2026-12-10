@@ -15,6 +15,7 @@
 import { Collector, type PassStats } from "./collector";
 import type { CollectorConfig } from "./config";
 import { OffsetStore } from "./offsets";
+import { Database } from "bun:sqlite";
 import { rmSync } from "node:fs";
 import { LEASE_BEAT_MS, markFilled, openStoreForWrite, sqliteSink, StoreLayoutMismatch, WriterLease } from "./sqlite-store";
 
@@ -48,6 +49,41 @@ export interface LaneOptions {
   rebuildOtherLayout?: boolean;
 }
 
+/** The tables every layout of the store has had: what marks a file as one, whatever its version. */
+const STORE_MARKER_TABLES = ["runs", "series", "latest", "writer", "filled"] as const;
+
+/**
+ * Before a stale tee file is deleted: is it a store file at all, by its own
+ * tables (a `collector.sqlite` or the config store reads version 0 too, and
+ * must never be taken for one), and is its writer lease free? The lease is
+ * taken and given straight back, so a collector of another build still
+ * writing it is never deleted from under. Null when it may go; otherwise why
+ * not.
+ */
+function claimStaleStore(path: string): string | null {
+  let db: Database;
+  try {
+    db = new Database(path);
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    const have = new Set((db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name));
+    const missing = STORE_MARKER_TABLES.filter((t) => !have.has(t));
+    if (missing.length > 0) return `the file at ${path} is not a sqlite store (it has no ${missing.join(", ")} table); refusing to delete it`;
+    const lease = new WriterLease(db);
+    const got = lease.tryAcquire();
+    if (!got.ok) return `the sqlite store at ${path} is another layout and has a writer (${got.by.holder}); not deleting it from under that writer`;
+    lease.release();
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  } finally {
+    db.close();
+  }
+}
+
 export async function runSqliteLane(o: LaneOptions): Promise<LaneEnd> {
   const cfg: CollectorConfig = { ...o.cfg, stateDb: o.path };
   let db;
@@ -55,6 +91,8 @@ export async function runSqliteLane(o: LaneOptions): Promise<LaneEnd> {
     db = openStoreForWrite(o.path);
   } catch (e) {
     if (!(e instanceof StoreLayoutMismatch && o.rebuildOtherLayout === true)) return { kind: "refused", why: e instanceof Error ? e.message : String(e) };
+    const why = claimStaleStore(o.path);
+    if (why !== null) return { kind: "refused", why };
     o.log(`collector: ${e.message.split(":")[0]}; deleting it to fill it again from the runs`);
     for (const f of ["", "-wal", "-shm"]) rmSync(`${o.path}${f}`, { force: true });
     try {

@@ -98,9 +98,9 @@ describe("arguments pass through untouched", () => {
 describe("where a command runs", () => {
   const entry = (g: string, c: string): Entry => ENTRIES.find((e) => e.group === g && e.command === c)!;
 
-  test("the store comparison runs in the collector pod, where the tee's file is, and has no --local form", () => {
+  test("the store comparison starts a pod of its own from here, never a process in the collector's container, and has no --local form", () => {
     const e = entry("store", "compare");
-    expect(planned(e, CLUSTER, ["--sample", "2"]).argv).toEqual(["kubectl", "-n", "wrathbench", "exec", "-i", "deploy/wrathbench-collector", "--", "bun", "infra/store-compare.ts", "--sample", "2"]);
+    expect(planned(e, CLUSTER, ["--sample", "2"]).argv).toEqual(["bun", "infra/store-compare-pod.ts", "--sample", "2"]);
     expect(plan(e, LOCAL, [])).toHaveProperty("refused");
   });
 

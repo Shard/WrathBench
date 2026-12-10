@@ -190,6 +190,19 @@ export class Ingester {
    * `SCANNER_QUIET_MS`, so a replay holds none for the runs it has passed.
    */
   private readonly folds = new Map<string, SampleFold>();
+  /** How many trace reads (folds, from a held fold or from the first segment) this process has made: for a test or a probe. */
+  traceReads = 0;
+
+  /** Whether any of `paths` (or the time `also`) was written within `SCANNER_QUIET_MS` of now. */
+  private recentlyWritten(paths: readonly string[], also: number | null = null): boolean {
+    const now = this.deps.now();
+    if (also !== null && now - also < SCANNER_QUIET_MS) return true;
+    for (const p of paths) {
+      const m = sigOf(p)?.mtime;
+      if (m !== undefined && now - m < SCANNER_QUIET_MS) return true;
+    }
+    return false;
+  }
 
   constructor(private readonly deps: IngestDeps) {}
 
@@ -385,13 +398,21 @@ export class Ingester {
      * count for the whole.
      */
     const kept = parseTraceMark(this.deps.offsets.signature(runId, "trace"));
-    if (!this.statesAdded.has(runId) && kept !== null) {
+    /*
+     * On every pass, fold held or not: a trace whose shape is the one the
+     * mark was written at has nothing new, and is not read at all. A live
+     * run's directory moves on every heartbeat (`live.json`, every two
+     * seconds) while its trace moves only when something happens, so this is
+     * what keeps an idle character's pass a stat rather than a refold.
+     */
+    if (kept !== null && (this.statesAdded.get(runId) ?? kept.n) === kept.n) {
       const now = traceStatOf(session);
       if (now !== null && kept.stat === now) {
         this.statesAdded.set(runId, kept.n);
         return 0;
       }
     }
+    this.traceReads++;
     const from = this.statesAdded.get(runId) ?? kept?.n ?? 0;
     /*
      * The fold, one trace segment at a time (`foldSessionSamples`): only one
@@ -422,9 +443,8 @@ export class Ingester {
     if (held === undefined && read.fold.count < from) read = await addFrom(undefined, 0);
     await this.deps.batcher.flushAll();
     this.statesAdded.set(runId, read.fold.count);
-    // Kept while the trace may still grow; a trace quiet past the scanners' window is folded again if it ever does.
-    const touched = new SessionReader(session).touched("trace");
-    if (touched !== null && this.deps.now() - touched < SCANNER_QUIET_MS) this.folds.set(runId, read.fold);
+    // Kept while the session is alive (its trace or its heartbeat moved within the window); a closed one is folded again only if it ever moves.
+    if (this.recentlyWritten([join(session, "live.json")], new SessionReader(session).touched("trace"))) this.folds.set(runId, read.fold);
     else this.folds.delete(runId);
     if (read.complete && read.stat !== null) this.deps.offsets.setSignature(runId, "trace", traceMark(read.fold.count, read.stat));
     return added;
@@ -816,13 +836,15 @@ export class Ingester {
     await this.deps.batcher.flushAll();
     this.deps.offsets.setSignature(runId, "totals", sig);
     /*
-     * A trajectory nobody has written to for the scanners' window is not about
-     * to grow: its scanners go now rather than ten minutes on, so a replay
-     * holds one finished run's at a time instead of every run's it read in
-     * the last ten minutes. If it does grow, it is read whole once, as after
-     * any quiet stretch.
+     * A run nobody has written to for the scanners' window (its trajectory
+     * and every session's heartbeat) is not about to grow: its scanners go now
+     * rather than ten minutes on, so a replay holds one finished run's at a
+     * time instead of every run's it read in the last ten minutes. A live
+     * run's heartbeat moves its totals signature every pass, so its scanners
+     * stay while it beats, and a heartbeat-only pass folds nothing new. If a
+     * quiet run does grow, it is read whole once, as after any quiet stretch.
      */
-    if (this.deps.now() - st.mtime >= SCANNER_QUIET_MS) this.dropScanners(runId);
+    if (!this.recentlyWritten([path, ...lives])) this.dropScanners(runId);
     return true;
   }
 }

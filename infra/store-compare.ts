@@ -10,21 +10,33 @@
  *   bun infra/store-compare.ts [--store FILE] [--runs ID[,ID…]] [--sample N]
  *                              [--no-listings] [--no-runs] [--retries N]
  *
- * Where it runs: the collector pod, the one place with both stores while the
- * tee feeds the sqlite file (values.yaml `sqliteStore.tee`), which is where
- * `bun wb store compare` sends it. ClickHouse from CLICKHOUSE_*, the file from
- * --store, else WRATHBENCH_STORE_TEE_DB, else WRATHBENCH_STORE_DB.
+ * Where it runs: a pod of its own beside the collector's data
+ * (`infra/store-compare-pod.ts`, what `bun wb store compare` starts), with its
+ * own memory limit, never the collector's container. ClickHouse from
+ * CLICKHOUSE_*, the file from --store, else WRATHBENCH_STORE_TEE_DB, else
+ * WRATHBENCH_STORE_DB.
  *
  * What it compares: every listing route, and for a sample of runs (the longest
  * single-character run by trajectory, the newest fan-out run, the newest few
- * others, and any named with --runs) the run page, its replay track (each
- * character's on a fan-out run) and its character page.
+ * others, and any named with --runs) each series' row counts in both stores,
+ * then the run page, its replay track (each character's on a fan-out run) and
+ * its character page.
  *
- * Read-only against both stores and the runs tree, and safe beside live runs:
- * one request at a time, one pair of bodies held at once, a fresh pair of
- * handles per run so no per-run memo outlives it. Its peak is the largest
- * body the viewer builds, which is the longest run's track; the closing line
- * says what it reached.
+ * What a line says:
+ *
+ * - `same`: the same bytes, and something to compare.
+ * - `empty`: the same bytes with nothing in them (every list empty: a route
+ *   whose roster or fleet state this pod cannot read, say). Not evidence.
+ * - `files`: the same bytes, but a run page built at least partly from the
+ *   run's files rather than a store, because a store holds none of one of its
+ *   series (the viewer falls back to the files then). Not evidence either.
+ * - `counts`: a run's series row counts (states, inventory samples, moves)
+ *   in each store; `DIFFERENT` when they are not equal.
+ * - `moving`: the body changed between two builds of the same store.
+ * - `DIFFERENT`: the first path where the bodies part.
+ * - `skipped`: a picked run whose track would not fit in what the pod has
+ *   left (its larger store's rows at `BUILD_BYTES_PER_ROW`); name it in --runs
+ *   to build it anyway.
  *
  * The two stores are fed by two lanes at their own offsets (collector/README.md,
  * "The tee"), so a live run can be a pass ahead in one of them. A difference
@@ -70,14 +82,21 @@ export interface CompareOptions {
   routes: string[];
   retries: number;
   waitMs: number;
+  /** Why these routes are built at least partly from the run's files rather than a store; a `same` is then a `files`. */
+  fromFiles?: string | null;
   /** Told each route's outcome as it is decided. */
   report: (r: RouteOutcome) => void;
 }
 
 export type RouteOutcome =
   | { route: string; kind: "same"; bytes: number; ms: [number, number] }
+  | { route: string; kind: "empty"; bytes: number }
+  | { route: string; kind: "files"; bytes: number; why: string }
   | { route: string; kind: "moving"; detail: string }
   | { route: string; kind: "different"; status: [number, number]; path: string; a: string; b: string; lastDigit?: true };
+
+export type Tally = Record<RouteOutcome["kind"], number>;
+const emptyTally = (): Tally => ({ same: 0, empty: 0, files: 0, moving: 0, different: 0 });
 
 /** The routes a run's pages are built from: its page, its track (each character's on a fan-out run), its character page. */
 export function runRoutes(runsDir: string, runId: string): string[] {
@@ -89,9 +108,9 @@ export function runRoutes(runsDir: string, runId: string): string[] {
 
 /**
  * The runs to compare: those named, the longest single-character run (by
- * trajectory bytes, the long freeplay character on a real corpus), the newest
- * fan-out run, and the newest `sample` others. Archived runs are never served,
- * so never picked.
+ * trajectory bytes, which need not be the long freeplay character: name that
+ * one), the newest fan-out run, and the newest `sample` others. Archived runs
+ * are never served, so never picked.
  */
 export function pickRuns(rows: readonly RunTableRow[], runsDir: string, named: readonly string[], sample: number): string[] {
   const live = rows.filter((r) => r.archived !== 1);
@@ -109,12 +128,33 @@ export function pickRuns(rows: readonly RunTableRow[], runsDir: string, named: r
   return [...new Set(out)];
 }
 
+/** Whether a body has nothing in it to compare: JSON whose every list is empty (and that has one). */
+export function isEmptyBody(text: string): boolean {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  let lists = 0;
+  let filled = 0;
+  const walk = (x: unknown): void => {
+    if (Array.isArray(x)) {
+      lists++;
+      if (x.length > 0) filled++;
+      for (const y of x) walk(y);
+    } else if (x !== null && typeof x === "object") for (const y of Object.values(x)) walk(y);
+  };
+  walk(v);
+  return lists > 0 && filled === 0;
+}
+
 /**
  * Build every route off both stores and say how each compares. Sequential,
  * one route's pair of bodies at a time; each attempt gets fresh handles, so a
  * memo from one attempt (the listing's, a held track) never answers the next.
  */
-export async function compareRoutes(o: CompareOptions): Promise<{ different: number; moving: number; same: number }> {
+export async function compareRoutes(o: CompareOptions): Promise<Tally> {
   const tiles = mkdtempSync(join(tmpdir(), "store-compare-"));
   const handleOf = (store: RunStore) => createApi({ runsDir: o.runsDir, tilesDir: join(tiles, "none"), moduleUrl: "http://127.0.0.1:1", store, publicMode: false });
   const body = async (h: ReturnType<typeof createApi>, route: string): Promise<{ status: number; text: string; ms: number }> => {
@@ -123,7 +163,13 @@ export async function compareRoutes(o: CompareOptions): Promise<{ different: num
     const text = normalizeBody(await res.text());
     return { status: res.status, text, ms: performance.now() - t0 };
   };
-  const tally = { different: 0, moving: 0, same: 0 };
+  const same = (route: string, text: string, ms: [number, number]): RouteOutcome =>
+    isEmptyBody(text)
+      ? { route, kind: "empty", bytes: text.length }
+      : o.fromFiles != null
+        ? { route, kind: "files", bytes: text.length, why: o.fromFiles }
+        : { route, kind: "same", bytes: text.length, ms };
+  const tally = emptyTally();
   try {
     for (const route of o.routes) {
       let outcome: RouteOutcome | null = null;
@@ -132,13 +178,13 @@ export async function compareRoutes(o: CompareOptions): Promise<{ different: num
         const a = await body(ha, route);
         const b = await body(hb, route);
         if (a.status === b.status && a.text === b.text) {
-          outcome = { route, kind: "same", bytes: a.text.length, ms: [a.ms, b.ms] };
+          outcome = same(route, a.text, [a.ms, b.ms]);
           break;
         }
         // Built again off the first store: if that moved, the stores were compared at two different moments.
         const again = await body(handleOf(o.a), route);
         if (again.status === b.status && again.text === b.text) {
-          outcome = { route, kind: "same", bytes: b.text.length, ms: [again.ms, b.ms] };
+          outcome = same(route, b.text, [again.ms, b.ms]);
           break;
         }
         if (attempt >= o.retries) {
@@ -151,9 +197,7 @@ export async function compareRoutes(o: CompareOptions): Promise<{ different: num
         }
         await new Promise((r) => setTimeout(r, o.waitMs));
       }
-      if (outcome.kind === "same") tally.same++;
-      else if (outcome.kind === "moving") tally.moving++;
-      else tally.different++;
+      tally[outcome.kind]++;
       o.report(outcome);
       Bun.gc(true);
     }
@@ -163,31 +207,72 @@ export async function compareRoutes(o: CompareOptions): Promise<{ different: num
   return tally;
 }
 
+/** One series' rows in one store: what its run's pages are built from. */
+export interface SeriesCounts {
+  states: number;
+  items: number;
+  moves: number;
+}
+
+/** Each of a run's series (the run, or each fan-out character) as both stores hold it. */
+export async function seriesCountsOf(a: RunStore, b: RunStore, runsDir: string, runId: string): Promise<{ series: string; a: SeriesCounts; b: SeriesCounts }[]> {
+  const characters = fanoutSessions(runsDir, runId);
+  const out: { series: string; a: SeriesCounts; b: SeriesCounts }[] = [];
+  const countsOf = async (s: RunStore, id: string): Promise<SeriesCounts> => {
+    const stamp = await s.seriesStamp(id);
+    return { states: stamp.states, items: (await s.stateItemRows(id)).length, moves: stamp.moves };
+  };
+  for (const id of characters.length === 0 ? [runId] : characters.map((c) => c.id)) out.push({ series: id, a: await countsOf(a, id), b: await countsOf(b, id) });
+  return out;
+}
+
+/**
+ * Why a run's pages are built at least partly from its files on either side,
+ * or null: a store with none of a series' states, inventory samples or moves
+ * sends the viewer to the files for it (`viewer/api-run.ts`, `trackCoreOf`),
+ * so the bodies agreeing says nothing about that store.
+ */
+export function fromFilesWhy(counts: readonly { series: string; a: SeriesCounts; b: SeriesCounts }[], names: [string, string]): string | null {
+  const why: string[] = [];
+  for (const c of counts) {
+    for (const [side, n] of [
+      [names[0], c.a],
+      [names[1], c.b],
+    ] as const) {
+      const none = (["states", "items", "moves"] as const).filter((k) => n[k] === 0);
+      if (none.length > 0) why.push(`${side} holds no ${none.join(", ")} of ${c.series}`);
+    }
+  }
+  return why.length === 0 ? null : why.join("; ");
+}
+
 /**
  * What building one series' track costs at the peak, per state and move row:
  * a 240,000-sample synthetic character with 120,000 moves peaked about 1.8 GB
  * above the process's floor, off ClickHouse, whose answer is parsed whole.
+ * Calibrated on that one shape; a second line, behind the pod's own limit.
  */
 export const BUILD_BYTES_PER_ROW = 6 * 1024;
 /** The share of the pod's free memory one run's build may take. */
 const HEADROOM_SHARE = 0.8;
 const mib = (n: number): string => (n / 1048576).toFixed(0);
 
-/** A run's expected build peak: its largest series' rows (a fan-out run's largest character's) at `BUILD_BYTES_PER_ROW`. */
-export async function buildCostOf(store: RunStore, runsDir: string, runId: string): Promise<number> {
+/** A run's expected build peak: its largest series' rows (a fan-out run's largest character's), in whichever store holds more, at `BUILD_BYTES_PER_ROW`. */
+export async function buildCostOf(stores: readonly RunStore[], runsDir: string, runId: string): Promise<number> {
   const characters = fanoutSessions(runsDir, runId);
   let rows = 0;
   for (const id of characters.length === 0 ? [runId] : characters.map((c) => c.id)) {
-    const s = await store.seriesStamp(id);
-    rows = Math.max(rows, s.states + s.moves);
+    for (const store of stores) {
+      const s = await store.seriesStamp(id);
+      rows = Math.max(rows, s.states + s.moves);
+    }
   }
   return rows * BUILD_BYTES_PER_ROW;
 }
 
 /**
- * The memory this process's cgroup may still take before its limit (the pod
- * it shares with the collector), or null where there is none to read: a
- * workstation, or no limit set.
+ * The memory this process's cgroup may still take before its limit, or null
+ * where there is none to read: a workstation, or no limit set.
  */
 export function cgroupHeadroom(root = "/sys/fs/cgroup"): number | null {
   try {
@@ -214,7 +299,7 @@ async function main(argv: string[]): Promise<number> {
   const env = process.env;
   const ch = clickhouseConfigFromEnv(env);
   if (ch === null) {
-    console.error("store-compare: no CLICKHOUSE_URL here; run it where both stores are (bun wb store compare: the collector pod)");
+    console.error("store-compare: no CLICKHOUSE_URL here; run it where both stores are (bun wb store compare starts a pod for it)");
     return 2;
   }
   const path = flag(argv, "--store") ?? env["WRATHBENCH_STORE_TEE_DB"] ?? env["WRATHBENCH_STORE_DB"] ?? "";
@@ -230,47 +315,55 @@ async function main(argv: string[]): Promise<number> {
   const runsDir = env["WRATHBENCH_RUNS_DIR"] ?? join(env["WRATHBENCH_DATA"] ?? "data", "runs");
   const a = clickhouseStore(ch);
   const b = sqliteRunStore(path);
+  const names: [string, string] = ["clickhouse", "sqlite"];
   const sample = Number(flag(argv, "--sample") ?? 4);
   const retries = Number(flag(argv, "--retries") ?? 2);
   const named = (flag(argv, "--runs") ?? "").split(",").filter((s) => s.length > 0);
-  const routes: string[] = argv.includes("--no-listings") ? [] : [...LISTING_ROUTES];
+  let peak = 0;
+  const t0 = performance.now();
+  const tally = emptyTally();
+  let countsDifferent = 0;
+  const report = (r: RouteOutcome): void => {
+    const rss = process.memoryUsage().rss;
+    peak = Math.max(peak, rss);
+    const kib = (n: number): string => `${(n / 1024).toFixed(0)} KiB`;
+    if (r.kind === "same") console.log(`same       ${r.route}  ${kib(r.bytes)}, ${r.ms.map((m) => Math.round(m)).join(" / ")} ms, RSS ${mib(rss)} MiB`);
+    else if (r.kind === "empty") console.log(`empty      ${r.route}  nothing to compare in either body (${kib(r.bytes)})`);
+    else if (r.kind === "files") console.log(`files      ${r.route}  the same bytes, built partly from the run's files: ${r.why}`);
+    else if (r.kind === "moving") console.log(`moving     ${r.route}  ${r.detail}`);
+    else console.log(`DIFFERENT  ${r.route}  status ${r.status.join(" / ")}, first at ${r.path}: clickhouse ${r.a} · sqlite ${r.b}${r.lastDigit === true ? " (last digit: ClickHouse parses floats approximately)" : ""}`);
+  };
+  const add = (t: Tally): void => {
+    for (const k of Object.keys(t) as (keyof Tally)[]) tally[k] += t[k];
+  };
+  const common = { runsDir, a, b, names, retries: Number.isFinite(retries) ? retries : 2, waitMs: RETRY_WAIT_MS, report };
+  if (!argv.includes("--no-listings")) add(await compareRoutes({ ...common, routes: [...LISTING_ROUTES] }));
   if (!argv.includes("--no-runs")) {
     const runs = pickRuns(await a.runRows(), runsDir, named, Number.isFinite(sample) ? sample : 4);
     console.log(`runs: ${runs.join(" ")}`);
-    const headroom = cgroupHeadroom();
     for (const id of runs) {
-      // A picked run whose track would not fit beside the collector under the pod's limit is left out, and said; a named one is built.
-      const cost = await buildCostOf(b, runsDir, id);
+      // Read per run: what the pod has left now, against the larger of the two stores' rows.
+      const headroom = cgroupHeadroom();
+      const cost = await buildCostOf([a, b], runsDir, id);
       if (headroom !== null && !named.includes(id) && cost > headroom * HEADROOM_SHARE) {
         console.log(`skipped    ${id}  about ${mib(cost)} MiB to build its track, ${mib(headroom)} MiB left under this pod's limit; name it in --runs to build it anyway`);
         continue;
       }
-      routes.push(...runRoutes(runsDir, id));
+      const counts = await seriesCountsOf(a, b, runsDir, id);
+      for (const c of counts) {
+        const same = c.a.states === c.b.states && c.a.items === c.b.items && c.a.moves === c.b.moves;
+        if (!same) countsDifferent++;
+        const show = (n: SeriesCounts): string => `${n.states} states, ${n.items} inventory samples, ${n.moves} moves`;
+        console.log(same ? `counts     ${c.series}  ${show(c.a)} in each` : `DIFFERENT  counts of ${c.series}: clickhouse ${show(c.a)} · sqlite ${show(c.b)}`);
+      }
+      add(await compareRoutes({ ...common, routes: runRoutes(runsDir, id), fromFiles: fromFilesWhy(counts, names) }));
     }
   }
-  console.log(`comparing ${routes.length} routes: clickhouse ${ch.url} against sqlite ${path}`);
-  let peak = 0;
-  const t0 = performance.now();
-  const tally = await compareRoutes({
-    runsDir,
-    a,
-    b,
-    names: ["clickhouse", "sqlite"],
-    routes,
-    retries: Number.isFinite(retries) ? retries : 2,
-    waitMs: RETRY_WAIT_MS,
-    report: (r) => {
-      const rss = process.memoryUsage().rss;
-      peak = Math.max(peak, rss);
-      if (r.kind === "same") console.log(`same       ${r.route}  ${(r.bytes / 1024).toFixed(0)} KiB, ${r.ms.map((m) => Math.round(m)).join(" / ")} ms, RSS ${(rss / 1048576).toFixed(0)} MiB`);
-      else if (r.kind === "moving") console.log(`moving     ${r.route}  ${r.detail}`);
-      else console.log(`DIFFERENT  ${r.route}  status ${r.status.join(" / ")}, first at ${r.path}: clickhouse ${r.a} · sqlite ${r.b}${r.lastDigit === true ? " (last digit: ClickHouse parses floats approximately)" : ""}`);
-    },
-  });
   console.log(
-    `${tally.same} same, ${tally.different} different, ${tally.moving} moving; ${((performance.now() - t0) / 1000).toFixed(1)} s, peak RSS ${(peak / 1048576).toFixed(0)} MiB`,
+    `${tally.same} same, ${tally.empty} empty, ${tally.files} from the files, ${tally.different} different, ${countsDifferent} series counts different, ${tally.moving} moving; ` +
+      `${((performance.now() - t0) / 1000).toFixed(1)} s, peak RSS ${mib(peak)} MiB`,
   );
-  return tally.different > 0 ? 1 : 0;
+  return tally.different > 0 || countsDifferent > 0 ? 1 : 0;
 }
 
 if (import.meta.main) process.exit(await main(process.argv.slice(2)));

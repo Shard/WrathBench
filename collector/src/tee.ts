@@ -22,6 +22,9 @@
  * the two lanes share.
  */
 
+import { Database } from "bun:sqlite";
+import { existsSync } from "node:fs";
+import { hostname } from "node:os";
 import type { CollectorConfig } from "./config";
 import type { LaneEnd } from "./sqlite-lane";
 import { LEASE_BEAT_MS } from "./sqlite-store";
@@ -76,11 +79,37 @@ async function laneOnce(o: TeeOptions, replay: boolean): Promise<Outcome> {
   o.signal.addEventListener("abort", stop, { once: true });
   worker.postMessage({ type: "start", path: o.path, cfg: o.cfg, once: o.once, replay } satisfies TeeRequest);
   if (o.signal.aborted) stop();
+  let outcome: Outcome | undefined;
   try {
-    return await Promise.race([ended, overdue]);
+    outcome = await Promise.race([ended, overdue]);
+    return outcome;
   } finally {
     o.signal.removeEventListener("abort", stop);
     worker.terminate();
+    /*
+     * A thread ended from here never ran its `finally`, so its lease would
+     * stand for `LEASE_MS`: give it up for it. The worker writes as this
+     * process (`WriterLease`'s holder is host and pid), so only a lease this
+     * process holds is released.
+     */
+    if (outcome === undefined || outcome.kind === "crashed") releaseLeaseOf(o.path);
+  }
+}
+
+/** Give up this process's writer lease on a store file, if it holds one; nothing else is touched. */
+export function releaseLeaseOf(path: string, holder = `${hostname()}:${process.pid}`): void {
+  try {
+    if (!existsSync(path)) return;
+    const db = new Database(path);
+    try {
+      db.exec("PRAGMA busy_timeout = 5000");
+      if (db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'writer'").get() === null) return;
+      db.query("DELETE FROM writer WHERE id = 1 AND holder = ?").run(holder);
+    } finally {
+      db.close();
+    }
+  } catch {
+    /* nothing to give up, or the file is gone */
   }
 }
 

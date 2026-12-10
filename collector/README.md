@@ -319,7 +319,12 @@ starts before it, so a ClickHouse that is not there at boot parks only its own
 lane. A tee file another build laid out is deleted and filled again rather
 than refused (`rebuildOtherLayout`): nothing reads it but the comparison, and a
 release that changes the layout would otherwise leave the tee refused on every
-start. The store's own file is never deleted that way. The chart names
+start. Only a file that carries the store's own tables, and whose writer lease
+is free (taken first), is deleted; any other file is refused, and a tee path
+that is the offsets file or the config store is refused at startup. The
+store's own file is never deleted that way. If the tee's thread has to be
+ended because it did not stop in its grace, its lease is given up from the
+main thread rather than left for two minutes. The chart names
 the same file `sqliteStore.enabled` reads, so turning the store on after the
 comparison keeps what the tee filled: same layout, same offsets.
 

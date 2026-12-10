@@ -122,6 +122,16 @@ describe.skipIf(helm === null)("the chart on the sqlite store", () => {
     expect(withStore).toEqual(["wrathbench-collector"]);
   }, HELM_TEST_MS);
 
+  test("the comparison's own pod gets a network policy of its own with the tee, reaching ClickHouse alone; none without it", () => {
+    const np = ["--set", "networkPolicy.enabled=true", ...KUBE_API];
+    const on = render("--set", "sqliteStore.tee=true", ...np).docs.find((d) => d?.kind === "NetworkPolicy" && d.metadata?.name === "wrathbench-store-compare");
+    expect(on).toBeDefined();
+    const egress = JSON.stringify(on!.spec!.egress);
+    expect(egress).toContain('"app.kubernetes.io/component":"clickhouse"');
+    expect(egress).not.toContain("0.0.0.0/0");
+    expect(render(...np).docs.some((d) => d?.metadata?.name === "wrathbench-store-compare")).toBe(false);
+  }, HELM_TEST_MS);
+
   test("the tee beside the store, or without ClickHouse, is refused", () => {
     const both = run("--set", "sqliteStore.tee=true", "--set", "sqliteStore.enabled=true");
     expect(both.code).not.toBe(0);

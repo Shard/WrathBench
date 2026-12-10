@@ -144,6 +144,38 @@ describe("the tee", () => {
     if (how === "lost") expect(text).toContain("another collector took its writer lease");
   }, 30_000);
 
+  test("a lane that does not stop in its grace is ended, and its lease given up for it rather than left for two minutes", async () => {
+    const path = join(tmp(), "hang.sqlite");
+    const ac = new AbortController();
+    const done = runTee({
+      path,
+      cfg: readConfig({ runsDir: tmp(), sessionStore: null }),
+      once: false,
+      replay: false,
+      signal: ac.signal,
+      log: () => {},
+      workerUrl: new URL("./fixtures/tee-failing-worker.ts", import.meta.url),
+      stopGraceMs: 200,
+    });
+    const holder = (): string | null => {
+      if (!existsSync(path)) return null;
+      const db = new Database(path, { readonly: true });
+      try {
+        return (db.query("SELECT holder FROM writer WHERE id = 1").get() as { holder: string } | null)?.holder ?? null;
+      } catch {
+        return null;
+      } finally {
+        db.close();
+      }
+    };
+    const deadline = Date.now() + 10_000;
+    while (holder() === null && Date.now() < deadline) await Bun.sleep(20);
+    expect(holder()).not.toBeNull();
+    ac.abort();
+    expect(await done).toBe(true);
+    expect(holder()).toBeNull();
+  }, 20_000);
+
   test("a one-shot tee whose lane fails says so and reports failure", async () => {
     const lines: string[] = [];
     const ok = await runTee({
@@ -211,8 +243,9 @@ describe("the process: ClickHouse's lane whatever the sqlite lane does", () => {
     const runsDir = tmp();
     await writeRuns(runsDir);
     const path = join(tmp(), "store.sqlite");
-    const db = new Database(path);
-    db.exec("CREATE TABLE x (a); PRAGMA user_version = 999");
+    // A store file, as another build would have laid it out.
+    const db = openStoreForWrite(path);
+    db.exec("PRAGMA user_version = 999");
     db.close();
     const ch = stubClickhouse();
     try {
@@ -225,6 +258,46 @@ describe("the process: ClickHouse's lane whatever the sqlite lane does", () => {
       ch.stop();
     }
   }, 30_000);
+
+  test("never deleted: a file that is not a store, a store another collector is writing, the offsets file, the config store", async () => {
+    const runsDir = tmp();
+    await writeRuns(runsDir);
+    const ch = stubClickhouse();
+    try {
+      // A sqlite file of another kind at version 0: the collector's offsets, the config store.
+      const other = join(tmp(), "other.sqlite");
+      const o = new Database(other);
+      o.exec("CREATE TABLE file_offset (run_id TEXT, file TEXT, offset INTEGER, next_line INTEGER)");
+      o.close();
+      const r1 = await collect({ CLICKHOUSE_URL: ch.url, WRATHBENCH_RUNS_DIR: runsDir, WRATHBENCH_COLLECTOR_DB: join(tmp(), "offsets.sqlite"), WRATHBENCH_STORE_TEE_DB: other });
+      expect(r1.code).toBe(1);
+      expect(r1.out).toContain("is not a sqlite store");
+      expect(new Database(other, { readonly: true }).query("SELECT name FROM sqlite_master").all()).toEqual([{ name: "file_offset" }]);
+      // A store of another layout whose writer is alive.
+      const held = join(tmp(), "store.sqlite");
+      const h = openStoreForWrite(held);
+      const lease = new WriterLease(h, Date.now, "elsewhere:7");
+      expect(lease.tryAcquire().ok).toBe(true);
+      h.exec("PRAGMA user_version = 999");
+      const r2 = await collect({ CLICKHOUSE_URL: ch.url, WRATHBENCH_RUNS_DIR: runsDir, WRATHBENCH_COLLECTOR_DB: join(tmp(), "offsets.sqlite"), WRATHBENCH_STORE_TEE_DB: held });
+      expect(r2.code).toBe(1);
+      expect(r2.out).toContain("has a writer (elsewhere:7)");
+      expect(existsSync(held)).toBe(true);
+      lease.release();
+      h.close();
+      // The offsets file or the config store named as the tee's: refused before anything runs.
+      const offsets = join(tmp(), "offsets.sqlite");
+      const r3 = await collect({ CLICKHOUSE_URL: ch.url, WRATHBENCH_RUNS_DIR: runsDir, WRATHBENCH_COLLECTOR_DB: offsets, WRATHBENCH_STORE_TEE_DB: offsets });
+      expect(r3.code).toBe(1);
+      expect(r3.out).toContain("is the collector's offsets file");
+      const config = join(tmp(), "config.sqlite");
+      const r4 = await collect({ CLICKHOUSE_URL: ch.url, WRATHBENCH_RUNS_DIR: runsDir, WRATHBENCH_COLLECTOR_DB: join(tmp(), "o.sqlite"), WRATHBENCH_CONFIG_DB: config, WRATHBENCH_STORE_TEE_DB: config });
+      expect(r4.code).toBe(1);
+      expect(r4.out).toContain("is the config store");
+    } finally {
+      ch.stop();
+    }
+  }, 60_000);
 
   test("a ClickHouse that is not there at boot parks its own lane and not the tee's; a stop ends both", async () => {
     const runsDir = tmp();

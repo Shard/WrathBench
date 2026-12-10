@@ -72,6 +72,11 @@ export class Collector {
     return this.ingester.countScannerOf(runId);
   }
 
+  /** How many trace reads the ingester has made (`Ingester.traceReads`), for a test or a probe. */
+  get traceReads(): number {
+    return this.ingester.traceReads;
+  }
+
   /** The totals scanner a run's next re-derivation folds into (`Ingester.totalsScannerOf`), for a test or a probe. */
   totalsScannerOf(runId: string): ReturnType<Ingester["totalsScannerOf"]> {
     return this.ingester.totalsScannerOf(runId);

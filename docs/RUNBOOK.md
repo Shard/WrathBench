@@ -2703,28 +2703,40 @@ bun wb store compare                       # every listing, and a sample of runs
 bun wb store compare --runs <id>,<id>      # and these runs' pages and tracks
 ```
 
-builds each route off both stores in the collector pod and prints `same`,
-`DIFFERENT … first at <path>: clickhouse … · sqlite …`, or `moving` for a
-body that changed between two builds (a live run a pass ahead in one store),
-with the memory it holds after each route; exit 1 on any difference. It is
-read-only and one request at a time, but its peak is the viewer building the
-largest track it compares: 2.1 GB for a 64 MB synthetic track (240,000
-samples) against a local ClickHouse. It shares the collector pod's memory
-limit, so a picked run whose track would not fit in what the pod has left
-(its rows at about 6 KB each, against `memory.max` less `memory.current`) is
-`skipped`, and said; a run named in `--runs` is built regardless, so name the
-long freeplay character there (the sample's "longest" is by trajectory size,
-which need not be it) when the collector is quiet or its limit raised. A full
-release turns the tee on or off. A tee file another build laid out (a release
-that changes the layout) is deleted and filled again rather than refused.
+starts a short-lived pod of its own (`infra/store-compare-pod.ts`): the
+collector's image and ClickHouse coordinates, on the collector's node, with
+the runs tree, the store and the config store mounted read-only and its own
+memory limit (`--memory`, default 4Gi), deleted when it ends. Never the
+collector's container: the comparison's peak is the viewer building the
+largest track it compares (2.1 GB for a 64 MB synthetic track of 240,000
+samples against a local ClickHouse), and an OOM there would take ingestion
+down with it. It builds each route off both stores and prints, per route:
 
-Two differences it finds are ClickHouse's own, not the sqlite store's: a
-float a few units in the last place off (`(last digit: …)`; ClickHouse's
-default float parser is not correctly rounded, so `83.9116` in the files is
-stored as `83.91159999999999`), and the listing's xp for a run whose newest
-sample with a level has no xp, where ClickHouse's `argMaxIf` skips the null and
-shows an older xp, and the in-memory store and the sqlite file show none.
-Both are listed rather than hidden: switching the readers changes those bytes.
+- `same`: the same bytes, with something in them;
+- `empty`: the same bytes with every list empty, nothing to compare;
+- `files`: the same bytes, but a run page built partly from the run's files,
+  because a store holds none of one of its series (the viewer falls back to
+  the files then), so the agreement proves nothing about that store;
+- `moving`: a body that changed between two builds (a live run a pass ahead
+  in one store);
+- `DIFFERENT … first at <path>: clickhouse … · sqlite …`.
+
+Before a run's pages it prints a `counts` line per series (states, inventory
+samples, moves in each store), `DIFFERENT` when they are not equal. A picked
+run whose track would not fit in what the pod has left (the larger store's
+rows at about 6 KB each, against `memory.max` less `memory.current`, read per
+run) is `skipped`; a run named in `--runs` is built regardless, so name the
+long freeplay character there (the sample's "longest" is by trajectory size,
+which need not be it). Exit 1 on any difference. A full release turns the tee
+on or off. A tee file another build laid out (a release that changes the
+layout) is deleted and filled again, but only a file carrying the store's own
+tables whose writer lease is free; a tee path that is the collector's offsets
+file or the config store is refused at startup.
+
+One difference it finds is ClickHouse's own and stays: a float a few units in
+the last place off (`(last digit: …)`; ClickHouse's default float parser is
+not correctly rounded, so `83.9116` in the files is stored as
+`83.91159999999999`). Switching the readers changes those bytes.
 
 **Rebuilding the sqlite store** (a layout change refused at startup, or any
 doubt about what it holds): stop the collector, delete the file with its

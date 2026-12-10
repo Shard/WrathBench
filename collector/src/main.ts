@@ -24,6 +24,8 @@
  * alone.
  */
 
+import { resolve } from "node:path";
+import { configDbPath } from "../../runner/src/config-read";
 import { readConfig } from "./config";
 import { Collector, openOffsets } from "./collector";
 import { applySchema } from "./schema";
@@ -36,6 +38,18 @@ import { runTee } from "./tee";
 export function teeStoreOf(env: Readonly<Record<string, string | undefined>> = process.env): string | null {
   const path = env["WRATHBENCH_STORE_TEE_DB"] ?? "";
   return path.length > 0 ? path : null;
+}
+
+/**
+ * Why the tee's file may not be `tee`, or null: it must be a file of its own,
+ * never ClickHouse's offsets file or the config store, which the tee would
+ * otherwise write into (and, at another layout, could be asked to delete).
+ */
+export function teePathClash(tee: string, offsetsDb: string, configDb: string): string | null {
+  const t = resolve(tee);
+  if (t === resolve(offsetsDb)) return `WRATHBENCH_STORE_TEE_DB is the collector's offsets file (${offsetsDb}); give the tee a file of its own`;
+  if (t === resolve(configDb)) return `WRATHBENCH_STORE_TEE_DB is the config store (${configDb}); give the tee a file of its own`;
+  return null;
 }
 
 async function main(): Promise<number> {
@@ -123,6 +137,11 @@ async function main(): Promise<number> {
       `collector: CLICKHOUSE_DATABASE is ${cfg.database}, but schema.sql creates every table in wrathbench. ` +
         "Unset it, or set it to wrathbench.",
     );
+    return 1;
+  }
+  const clash = tee === null ? null : teePathClash(tee, cfg.stateDb, configDbPath());
+  if (clash !== null) {
+    console.error(`collector: ${clash}`);
     return 1;
   }
   /*

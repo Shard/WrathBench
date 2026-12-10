@@ -47,8 +47,9 @@ const ended = new Map<string, CharacterMarks[]>();
 
 /** A run's characters' marks in the instance on `map`: one for a single-character run, one per character for a fan-out run. */
 export async function dungeonMarksOf(runsDir: string, runId: string, o: { ended: boolean; character: string | null; map: number }): Promise<CharacterMarks[]> {
-  const key = join(runsDir, runId);
-  const kept = ended.get(key);
+  // Keyed by everything the marks are made from, and served only to a caller that also takes the run as ended: two handles that read the run's row off different stores (`bun wb store compare`) never share an answer one of them would not have built.
+  const key = [join(runsDir, runId), o.character ?? "", o.map].join("\0");
+  const kept = o.ended ? ended.get(key) : undefined;
   if (kept !== undefined) return kept;
   let marks: CharacterMarks[];
   if (isFanoutRun(runsDir, runId)) {

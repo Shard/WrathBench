@@ -20,7 +20,8 @@ import { recordDrain, recordedMove, writeReadings } from "../runner/test/fixture
 import { firstDifference, firstTextDifference, normalizeBody } from "../viewer/body-compare";
 import { localRunStore, type RunStore, type RunTableRow } from "../viewer/clickhouse";
 import { sqliteRunStore } from "../viewer/sqlite-store";
-import { BUILD_BYTES_PER_ROW, buildCostOf, cgroupHeadroom, compareRoutes, LISTING_ROUTES, pickRuns, runRoutes, type RouteOutcome } from "./store-compare";
+import { comparePod, type CollectorDeployment } from "./store-compare-pod";
+import { BUILD_BYTES_PER_ROW, buildCostOf, cgroupHeadroom, compareRoutes, fromFilesWhy, isEmptyBody, LISTING_ROUTES, pickRuns, runRoutes, seriesCountsOf, type RouteOutcome } from "./store-compare";
 
 const roots: string[] = [];
 const tmp = (): string => {
@@ -76,7 +77,8 @@ describe("the comparison", () => {
     const routes = [...LISTING_ROUTES, ...runs.flatMap((id) => runRoutes(RUNS, id))];
     expect(routes).toContain(`/api/run/${encodeURIComponent(`${FANOUT_RUN}~Alfa`)}/track`);
     const out = await compare(localRunStore(RUNS), sqliteRunStore(SQL), routes);
-    expect(out.filter((r) => r.kind !== "same")).toEqual([]);
+    expect(out.filter((r) => r.kind === "different" || r.kind === "moving")).toEqual([]);
+    expect(out.filter((r) => r.kind === "same").length).toBeGreaterThan(0);
     expect(out).toHaveLength(routes.length);
   });
 
@@ -109,6 +111,95 @@ describe("the comparison", () => {
   });
 });
 
+describe("what a same body does not prove", () => {
+  test("a store holding none of a run's series: its counts differ, and its pages, built from the files, are never `same`", async () => {
+    const real = sqliteRunStore(SQL);
+    const missing: RunStore = {
+      ...real,
+      stateRows: async (id) => (id === "cmp-long" ? [] : real.stateRows(id)),
+      stateItemRows: async (id) => (id === "cmp-long" ? [] : real.stateItemRows(id)),
+      moveRows: async (id) => (id === "cmp-long" ? [] : real.moveRows(id)),
+      seriesStamp: async (id) => (id === "cmp-long" ? { states: 0, statesAt: 0, moves: 0, movesAt: 0 } : real.seriesStamp(id)),
+    };
+    const counts = await seriesCountsOf(localRunStore(RUNS), missing, RUNS, "cmp-long");
+    expect(counts).toHaveLength(1);
+    expect(counts[0]!.a.states).toBeGreaterThan(0);
+    expect(counts[0]!.b).toEqual({ states: 0, items: 0, moves: 0 });
+    const why = fromFilesWhy(counts, ["twin", "sqlite"]);
+    expect(why).toContain("sqlite holds no states, items, moves of cmp-long");
+    const out: RouteOutcome[] = [];
+    await compareRoutes({ runsDir: RUNS, a: localRunStore(RUNS), b: missing, names: ["twin", "sqlite"], routes: runRoutes(RUNS, "cmp-long"), retries: 0, waitMs: 1, fromFiles: why, report: (r) => out.push(r) });
+    expect(out.some((r) => r.kind === "same")).toBe(false);
+    expect(out.some((r) => r.kind === "files")).toBe(true);
+    // Both stores whole: no files, and the counts agree.
+    const whole = await seriesCountsOf(localRunStore(RUNS), real, RUNS, "cmp-long");
+    expect(whole[0]!.a).toEqual(whole[0]!.b);
+  });
+
+  test("a body with every list empty is `empty`, not `same`", () => {
+    expect(isEmptyBody('{"models":[],"now":0}')).toBe(true);
+    expect(isEmptyBody('{"runs":[{"id":1}],"x":[]}')).toBe(false);
+    expect(isEmptyBody('{"ok":true}')).toBe(false);
+  });
+});
+
+describe("the comparison's own pod", () => {
+  const deployment: CollectorDeployment = {
+    spec: {
+      template: {
+        spec: {
+          securityContext: { runAsUser: 1000 },
+          volumes: [{ name: "data", persistentVolumeClaim: { claimName: "wrathbench-data" } }],
+          containers: [
+            {
+              name: "collector",
+              image: "reg/wrathbench-runner:t",
+              env: [
+                { name: "CLICKHOUSE_URL", value: "http://wrathbench-clickhouse:8123" },
+                { name: "CLICKHOUSE_PASSWORD", valueFrom: { secretKeyRef: { name: "wrathbench-env", key: "CLICKHOUSE_PASSWORD" } } },
+                { name: "WRATHBENCH_STORE_TEE_DB", value: "/wrathbench/data/store/store.sqlite" },
+                { name: "WRATHBENCH_RUNS_DIR", value: "/wrathbench/data/runs" },
+                { name: "WRATHBENCH_COLLECTOR_DB", value: "/wrathbench/data/collector/collector.sqlite" },
+              ],
+              volumeMounts: [
+                { name: "data", mountPath: "/wrathbench/data/runs", subPath: "runs" },
+                { name: "data", mountPath: "/wrathbench/data/collector", subPath: "collector" },
+                { name: "data", mountPath: "/wrathbench/data/store", subPath: "store" },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  };
+
+  test("the collector's image and data, read-only, on its node, with its own memory, and no selector a ReplicaSet would adopt it by", () => {
+    const pod = comparePod({ deployment, release: "wrathbench", node: "node-a", name: "wrathbench-store-compare-x", memory: "4Gi", args: ["--sample", "2"] }) as {
+      metadata: { labels: Record<string, string> };
+      spec: { nodeName: string; restartPolicy: string; containers: { image: string; command: string[]; env: { name: string }[]; resources: { limits: { memory: string } }; volumeMounts: { subPath: string; readOnly: boolean }[] }[] };
+    };
+    expect(pod.metadata.labels["app.kubernetes.io/component"]).toBe("store-compare");
+    expect(pod.spec.nodeName).toBe("node-a");
+    expect(pod.spec.restartPolicy).toBe("Never");
+    const c = pod.spec.containers[0]!;
+    expect(c.image).toBe("reg/wrathbench-runner:t");
+    expect(c.command).toEqual(["bun", "infra/store-compare.ts", "--sample", "2"]);
+    expect(c.resources.limits.memory).toBe("4Gi");
+    expect(c.env.map((e) => e.name)).toEqual(["CLICKHOUSE_URL", "CLICKHOUSE_PASSWORD", "WRATHBENCH_STORE_TEE_DB", "WRATHBENCH_RUNS_DIR", "WRATHBENCH_CONFIG_DB"]);
+    expect(c.volumeMounts.map((m) => [m.subPath, m.readOnly])).toEqual([
+      ["runs", true],
+      ["store", true],
+      ["config", true],
+    ]);
+  });
+
+  test("refused on a collector that is not teeing", () => {
+    const off = structuredClone(deployment);
+    off.spec.template.spec.containers[0]!.env = off.spec.template.spec.containers[0]!.env!.filter((e) => e.name !== "WRATHBENCH_STORE_TEE_DB");
+    expect(() => comparePod({ deployment: off, release: "wrathbench", node: "n", name: "x", memory: "4Gi", args: [] })).toThrow(/not teeing/);
+  });
+});
+
 describe("the memory guard", () => {
   test("the pod's headroom from its cgroup; none where there is no limit or nothing to read", () => {
     const dir = tmp();
@@ -123,9 +214,12 @@ describe("the memory guard", () => {
   test("a run's build cost is its largest series' rows; a fan-out run's, its largest character's", async () => {
     const store = sqliteRunStore(SQL);
     const long = await store.seriesStamp("cmp-long");
-    expect(await buildCostOf(store, RUNS, "cmp-long")).toBe((long.states + long.moves) * BUILD_BYTES_PER_ROW);
+    expect(await buildCostOf([store], RUNS, "cmp-long")).toBe((long.states + long.moves) * BUILD_BYTES_PER_ROW);
+    // The larger of the two stores' counts: the expensive build may be either's.
+    const none: RunStore = { ...store, seriesStamp: async () => ({ states: 0, statesAt: 0, moves: 0, movesAt: 0 }) };
+    expect(await buildCostOf([none, store], RUNS, "cmp-long")).toBe((long.states + long.moves) * BUILD_BYTES_PER_ROW);
     const chars = await Promise.all([`${FANOUT_RUN}~Alfa`, `${FANOUT_RUN}~Bravo`].map((id) => store.seriesStamp(id)));
-    expect(await buildCostOf(store, RUNS, FANOUT_RUN)).toBe(Math.max(...chars.map((s) => s.states + s.moves)) * BUILD_BYTES_PER_ROW);
+    expect(await buildCostOf([store], RUNS, FANOUT_RUN)).toBe(Math.max(...chars.map((s) => s.states + s.moves)) * BUILD_BYTES_PER_ROW);
   });
 });
 

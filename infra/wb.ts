@@ -48,12 +48,8 @@ import { join, resolve } from "node:path";
 export const REPO_ROOT = resolve(import.meta.dir, "..");
 const COMPOSE_FILE = "infra/compose.yml";
 
-/**
- * Where a command's argv is executed. `collector` is the collector pod on a
- * cluster, the one pod that holds both derived stores while the tee feeds the
- * sqlite file (`bun wb store compare`); it has no compose form.
- */
-export type Place = "runner" | "collector" | "host";
+/** Where a command's argv is executed. */
+export type Place = "runner" | "host";
 
 /** One way to run a command: a fixed argv, then the operator's arguments. */
 export interface Form {
@@ -403,11 +399,10 @@ export const ENTRIES: readonly Entry[] = [
   {
     group: "store",
     command: "compare",
-    takes: "[--runs ID[,ID…]] [--sample N] [--no-listings] [--no-runs] [--retries N]",
-    summary: "every listing route and a sample of runs' pages, tracks and characters built off ClickHouse and off the tee's sqlite file through the viewer's API: same bytes, or where they first part; sequential, read-only, safe beside live runs",
-    // In the collector pod, where the tee's file is mounted (values.yaml `sqliteStore.tee`); compose has no tee.
-    cluster: { place: "collector", argv: ["bun", "infra/store-compare.ts"] },
-    local: null,
+    takes: "[--memory 4Gi] [--runs ID[,ID…]] [--sample N] [--no-listings] [--no-runs] [--retries N]",
+    summary: "every listing route and a sample of runs' pages, tracks and characters built off ClickHouse and off the tee's sqlite file through the viewer's API, and each run's series counts: same, or where they first part; in a pod of its own with its own memory limit, read-only, one request at a time",
+    // A pod of its own beside the collector's data, never the collector's container (values.yaml `sqliteStore.tee`); compose has no tee.
+    ...clusterOnly("bun", "infra/store-compare-pod.ts"),
   },
 
   {
@@ -538,11 +533,6 @@ export function runnerPod(opts: Options): string {
   return `deploy/${opts.release}-runner`;
 }
 
-/** The collector pod, as kubectl names it. */
-export function collectorPod(opts: Options): string {
-  return `deploy/${opts.release}-collector`;
-}
-
 /** The argv a form runs on a target, with the operator's arguments appended untouched. */
 export function argvFor(form: Form, opts: Options, args: readonly string[]): string[] {
   if (form.place === "host") return [...form.argv, ...args];
@@ -550,8 +540,7 @@ export function argvFor(form: Form, opts: Options, args: readonly string[]): str
   if (opts.target === "cluster") {
     // kubectl exec has no flag for the command's environment: `env` sets it in the pod.
     const prefix = env.length ? ["env", ...env.map(([k, v]) => `${k}=${v}`)] : [];
-    const pod = form.place === "collector" ? collectorPod(opts) : runnerPod(opts);
-    return ["kubectl", "-n", opts.namespace, "exec", "-i", pod, "--", ...prefix, ...form.argv, ...args];
+    return ["kubectl", "-n", opts.namespace, "exec", "-i", runnerPod(opts), "--", ...prefix, ...form.argv, ...args];
   }
   return ["docker", "compose", "-f", COMPOSE_FILE, "exec", "-T", ...env.flatMap(([k, v]) => ["-e", `${k}=${v}`]), "runner", ...form.argv, ...args];
 }
