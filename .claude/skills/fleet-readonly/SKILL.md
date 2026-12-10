@@ -47,6 +47,13 @@ A run is live when it has neither a termination nor a pause (skill
 - `bun wb run episode`, `bun wb smoke …`, `bun wb accounts …`: they log game
   accounts in, create them, or move characters
 - `bun wb site ship`, `bun wb site tiles --upload`: they change the public site
+- `bun wb store compare`: it creates a pod on the collector's node (memory
+  requested at `--memory`, default 4Gi, reserved there beside the live
+  collector and worldserver), mounts the data volume (the runs tree
+  read-only, the store and config directories writable, as the viewer's
+  are), queries ClickHouse, and deletes the pod when it ends. Operator-approved
+  only; what it touches is in `docs/RUNBOOK.md`, "Comparing the two before
+  switching".
 - `kubectl rollout restart|scale|delete|apply|cp`, `docker compose up|restart|down|stop`
 - Writing anything under a run directory, and `runner/src/classify.ts`, which
   writes a run's verdict

@@ -33,6 +33,9 @@
  * - `counts`: a run's series row counts (states, inventory samples, moves)
  *   in each store; `DIFFERENT` when they are not equal.
  * - `moving`: the body changed between two builds of the same store.
+ * - `failed`: a store did not answer 200 (the statuses, each side's): never
+ *   `same`, even when both sides failed alike, since two errors agreeing
+ *   compares nothing.
  * - `DIFFERENT`: the first path where the bodies part.
  * - `skipped`: a picked run whose track would not fit in what the pod has
  *   left (its larger store's rows at `BUILD_BYTES_PER_ROW`); name it in --runs
@@ -42,7 +45,7 @@
  * "The tee"), so a live run can be a pass ahead in one of them. A difference
  * is therefore built again, ClickHouse first, after one collector poll, up to
  * --retries times (default 2), and a route whose ClickHouse body moved in
- * between is reported `moving`, not as a difference. Exit 1 on any difference.
+ * between is reported `moving`, not as a difference. Exit 1 on any difference or failure.
  */
 
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -84,6 +87,8 @@ export interface CompareOptions {
   waitMs: number;
   /** Why these routes are built at least partly from the run's files rather than a store; a `same` is then a `files`. */
   fromFiles?: string | null;
+  /** The config store the listings read (a test names its own); else the handle's default, WRATHBENCH_CONFIG_DB. */
+  configDbPath?: string;
   /** Told each route's outcome as it is decided. */
   report: (r: RouteOutcome) => void;
 }
@@ -93,10 +98,11 @@ export type RouteOutcome =
   | { route: string; kind: "empty"; bytes: number }
   | { route: string; kind: "files"; bytes: number; why: string }
   | { route: string; kind: "moving"; detail: string }
+  | { route: string; kind: "failed"; status: [number, number]; a: string; b: string }
   | { route: string; kind: "different"; status: [number, number]; path: string; a: string; b: string; lastDigit?: true };
 
 export type Tally = Record<RouteOutcome["kind"], number>;
-const emptyTally = (): Tally => ({ same: 0, empty: 0, files: 0, moving: 0, different: 0 });
+const emptyTally = (): Tally => ({ same: 0, empty: 0, files: 0, moving: 0, different: 0, failed: 0 });
 
 /** The routes a run's pages are built from: its page, its track (each character's on a fan-out run), its character page. */
 export function runRoutes(runsDir: string, runId: string): string[] {
@@ -156,12 +162,18 @@ export function isEmptyBody(text: string): boolean {
  */
 export async function compareRoutes(o: CompareOptions): Promise<Tally> {
   const tiles = mkdtempSync(join(tmpdir(), "store-compare-"));
-  const handleOf = (store: RunStore) => createApi({ runsDir: o.runsDir, tilesDir: join(tiles, "none"), moduleUrl: "http://127.0.0.1:1", store, publicMode: false });
+  const handleOf = (store: RunStore) =>
+    createApi({ runsDir: o.runsDir, tilesDir: join(tiles, "none"), moduleUrl: "http://127.0.0.1:1", store, publicMode: false, ...(o.configDbPath !== undefined ? { configDbPath: o.configDbPath } : {}) });
   const body = async (h: ReturnType<typeof createApi>, route: string): Promise<{ status: number; text: string; ms: number }> => {
     const t0 = performance.now();
-    const res = await h(new Request(`http://compare${route}`));
-    const text = normalizeBody(await res.text());
-    return { status: res.status, text, ms: performance.now() - t0 };
+    try {
+      const res = await h(new Request(`http://compare${route}`));
+      const text = normalizeBody(await res.text());
+      return { status: res.status, text, ms: performance.now() - t0 };
+    } catch (e) {
+      // The handle lets a store's error through as thrown (a server would answer 500): status 0, and its message.
+      return { status: 0, text: e instanceof Error ? e.message : String(e), ms: performance.now() - t0 };
+    }
   };
   const same = (route: string, text: string, ms: [number, number]): RouteOutcome =>
     isEmptyBody(text)
@@ -177,13 +189,19 @@ export async function compareRoutes(o: CompareOptions): Promise<Tally> {
         const [ha, hb] = [handleOf(o.a), handleOf(o.b)];
         const a = await body(ha, route);
         const b = await body(hb, route);
-        if (a.status === b.status && a.text === b.text) {
+        const ok = (x: { status: number }): boolean => x.status >= 200 && x.status < 300;
+        if (!ok(a) || !ok(b)) {
+          // Not retried: a store that errors is not a pass behind.
+          outcome = { route, kind: "failed", status: [a.status, b.status], a: ok(a) ? "" : a.text.slice(0, 200), b: ok(b) ? "" : b.text.slice(0, 200) };
+          break;
+        }
+        if (a.text === b.text) {
           outcome = same(route, a.text, [a.ms, b.ms]);
           break;
         }
         // Built again off the first store: if that moved, the stores were compared at two different moments.
         const again = await body(handleOf(o.a), route);
-        if (again.status === b.status && again.text === b.text) {
+        if (ok(again) && again.text === b.text) {
           outcome = same(route, b.text, [again.ms, b.ms]);
           break;
         }
@@ -313,7 +331,8 @@ async function main(argv: string[]): Promise<number> {
     return 2;
   }
   const runsDir = env["WRATHBENCH_RUNS_DIR"] ?? join(env["WRATHBENCH_DATA"] ?? "data", "runs");
-  const a = clickhouseStore(ch);
+  // readonly=1 on every request: ClickHouse itself refuses anything this process sends but a read.
+  const a = clickhouseStore({ ...ch, readonly: true });
   const b = sqliteRunStore(path);
   const names: [string, string] = ["clickhouse", "sqlite"];
   const sample = Number(flag(argv, "--sample") ?? 4);
@@ -331,6 +350,7 @@ async function main(argv: string[]): Promise<number> {
     else if (r.kind === "empty") console.log(`empty      ${r.route}  nothing to compare in either body (${kib(r.bytes)})`);
     else if (r.kind === "files") console.log(`files      ${r.route}  the same bytes, built partly from the run's files: ${r.why}`);
     else if (r.kind === "moving") console.log(`moving     ${r.route}  ${r.detail}`);
+    else if (r.kind === "failed") console.log(`FAILED     ${r.route}  status clickhouse ${r.status[0]} · sqlite ${r.status[1]}${r.a !== "" ? `; clickhouse: ${r.a}` : ""}${r.b !== "" ? `; sqlite: ${r.b}` : ""}`);
     else console.log(`DIFFERENT  ${r.route}  status ${r.status.join(" / ")}, first at ${r.path}: clickhouse ${r.a} · sqlite ${r.b}${r.lastDigit === true ? " (last digit: ClickHouse parses floats approximately)" : ""}`);
   };
   const add = (t: Tally): void => {
@@ -360,10 +380,10 @@ async function main(argv: string[]): Promise<number> {
     }
   }
   console.log(
-    `${tally.same} same, ${tally.empty} empty, ${tally.files} from the files, ${tally.different} different, ${countsDifferent} series counts different, ${tally.moving} moving; ` +
+    `${tally.same} same, ${tally.empty} empty, ${tally.files} from the files, ${tally.different} different, ${tally.failed} failed, ${countsDifferent} series counts different, ${tally.moving} moving; ` +
       `${((performance.now() - t0) / 1000).toFixed(1)} s, peak RSS ${mib(peak)} MiB`,
   );
-  return tally.different > 0 || countsDifferent > 0 ? 1 : 0;
+  return tally.different > 0 || tally.failed > 0 || countsDifferent > 0 ? 1 : 0;
 }
 
 if (import.meta.main) process.exit(await main(process.argv.slice(2)));

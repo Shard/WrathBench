@@ -290,6 +290,8 @@ export interface ClickhouseConfig {
   user: string;
   password: string;
   database: string;
+  /** Send `readonly=1` on every request: ClickHouse then refuses anything but a read (`bun wb store compare`). */
+  readonly?: boolean;
 }
 
 /**
@@ -334,6 +336,7 @@ export function clickhouseStore(cfg: ClickhouseConfig): RunStore {
     // Without this, ClickHouse quotes every Int64 as a string and every
     // timestamp in this store would arrive as `"1788581524274"`.
     url.searchParams.set("output_format_json_quote_64bit_integers", "0");
+    if (cfg.readonly === true) url.searchParams.set("readonly", "1");
     const res = await fetch(url, { method: "POST", headers, body: sql });
     const text = await res.text();
     if (!res.ok) throw new Error(clickhouseErrorMessage(res.status, text));

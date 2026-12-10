@@ -2739,12 +2739,32 @@ bun wb store compare                       # every listing, and a sample of runs
 bun wb store compare --runs <id>,<id>      # and these runs' pages and tracks
 ```
 
-starts a short-lived pod of its own (`infra/store-compare-pod.ts`): the
-collector's image and ClickHouse coordinates, on the collector's node, with
-the runs tree, the store and the config store mounted read-only and its own
-memory limit (`--memory`, default 4Gi), deleted when it ends. Never the
-collector's container: the comparison's peak is the viewer building the
-largest track it compares (2.1 GB for a 64 MB synthetic track of 240,000
+creates a short-lived pod of its own (`infra/store-compare-pod.ts`). It is
+an operator-approved action, not a read-only one (skill `fleet-readonly`).
+Exactly what it touches:
+
+- **The cluster:** one Pod, `<release>-store-compare-<random>`, created from
+  the collector's Deployment (its image, its ClickHouse coordinates with the
+  password by the same Secret reference, the tee's file name), and deleted
+  when the command ends, by a label of that invocation's own: on exit, Ctrl-C,
+  SIGTERM or SIGHUP, including a signal that lands while it is being created.
+  With network policies on, the chart's `store-compare` policy lets it reach
+  DNS and ClickHouse and nothing else.
+- **The node:** required node affinity to the collector's node (the data
+  volume is ReadWriteOnce, attached there), so the scheduler still checks it
+  fits; memory requested at its limit (`--memory`, default 4Gi) and a CPU
+  limit (`--cpu`, default 1), reserved on that node beside the collector and
+  whatever else runs there. Check the node has that free first.
+- **The data volume:** the runs tree mounted read-only; the store's and the
+  config store's directories mounted writable, as the viewer's are, because a
+  read-only sqlite handle on a WAL file maps the `-shm` beside it and cannot
+  open one whose `-wal` has no `-shm` on a read-only mount. Every sqlite
+  handle it opens is read-only; the most it leaves is a `-shm`.
+- **ClickHouse:** reads only, every request with `readonly=1`, so ClickHouse
+  itself refuses anything else.
+
+Never the collector's container: the comparison's peak is the viewer building
+the largest track it compares (2.1 GB for a 64 MB synthetic track of 240,000
 samples against a local ClickHouse), and an OOM there would take ingestion
 down with it. It builds each route off both stores and prints, per route:
 
@@ -2755,6 +2775,9 @@ down with it. It builds each route off both stores and prints, per route:
   the files then), so the agreement proves nothing about that store;
 - `moving`: a body that changed between two builds (a live run a pass ahead
   in one store);
+- `FAILED … status clickhouse N · sqlite N`: a store did not answer 200
+  (status 0 is a store read that threw, with its message). Never `same`, even
+  when both sides fail alike;
 - `DIFFERENT … first at <path>: clickhouse … · sqlite …`.
 
 Before a run's pages it prints a `counts` line per series (states, inventory
@@ -2763,7 +2786,7 @@ run whose track would not fit in what the pod has left (the larger store's
 rows at about 6 KB each, against `memory.max` less `memory.current`, read per
 run) is `skipped`; a run named in `--runs` is built regardless, so name the
 long freeplay character there (the sample's "longest" is by trajectory size,
-which need not be it). Exit 1 on any difference. A full release turns the tee
+which need not be it). Exit 1 on any difference or failure. A full release turns the tee
 on or off. A tee file another build laid out (a release that changes the
 layout) is deleted and filled again, but only a file carrying the store's own
 tables whose writer lease is free; a tee path that is the collector's offsets

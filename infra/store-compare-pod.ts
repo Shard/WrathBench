@@ -7,19 +7,32 @@
  * OOM there takes ingestion down with it. Here it gets its own limit
  * (`--memory`, default 4Gi), and the worst it can do is fail itself.
  *
- *   bun infra/store-compare-pod.ts [--memory 4Gi] [compare args…]
+ *   bun infra/store-compare-pod.ts [--memory 4Gi] [--cpu 1] [compare args…]
  *
- * The pod is built from the collector's own Deployment, so it runs the
- * collector's image (the viewer group's tag) with its ClickHouse coordinates
- * (the password by the same Secret reference) and the tee's file:
+ * It is not read-only in what it does to the cluster: it creates one pod and
+ * deletes it. What that pod touches:
  *
- * - on the collector's node, the data volume being RWO;
- * - the runs tree, the store and the config store mounted read-only (the
- *   listings that name a roster or the fleet read the config store; without
- *   it they have nothing to compare);
- * - labelled `app.kubernetes.io/component: store-compare`, so no
- *   ReplicaSet's selector adopts it and its own network policy applies;
- * - `restartPolicy: Never`, deleted when it ends, however it ends.
+ * - the collector's image (the viewer group's tag), its ClickHouse
+ *   coordinates (the password by the same Secret reference) and the tee's
+ *   file, taken from the collector's own Deployment;
+ * - required node affinity to the collector's node (`matchFields` on
+ *   `metadata.name`), because the data volume is ReadWriteOnce and attached
+ *   there; affinity rather than `nodeName`, so the scheduler still checks
+ *   the pod fits that node's memory and CPU;
+ * - the runs tree mounted read-only; the store's and the config store's
+ *   directories writable, as the viewer mounts them, because a read-only
+ *   sqlite handle on a WAL file maps the -shm beside it and cannot open one
+ *   whose -wal has no -shm on a read-only mount. In code every sqlite handle
+ *   it opens is read-only (`storeReadiness`, `sqliteRunStore`, the config
+ *   reads), and every ClickHouse request carries `readonly=1`;
+ * - memory requested at its limit (`--memory`, default 4Gi), so the node
+ *   reserves it, and a CPU limit (`--cpu`, default 1);
+ * - labelled `app.kubernetes.io/component: store-compare` (no ReplicaSet's
+ *   selector adopts it; its own network policy: DNS and ClickHouse) and with
+ *   a label of this invocation's own, by which it is deleted: on exit, on
+ *   Ctrl-C, SIGTERM or SIGHUP, and on a signal that lands during its
+ *   creation. Its name is the API server's (`generateName`), so a clash can
+ *   never make it delete a pod it did not create.
  *
  * Namespace and release from WRATHBENCH_K8S_NAMESPACE / WRATHBENCH_K8S_RELEASE,
  * as every wb host command takes them.
@@ -29,6 +42,9 @@ import { randomBytes } from "node:crypto";
 
 export const STORE_COMPARE_COMPONENT = "store-compare";
 export const DEFAULT_MEMORY = "4Gi";
+export const DEFAULT_CPU = "1";
+/** The label that names one invocation's pod: what it is deleted by. */
+export const RUN_LABEL = "wrathbench.io/store-compare-run";
 const CONFIG_DB = "/wrathbench/data/config/config.sqlite";
 
 type Env = { name: string; value?: string; valueFrom?: unknown };
@@ -58,8 +74,8 @@ export interface CollectorDeployment {
 /** The variables the comparison reads, off the collector's container: ClickHouse's coordinates, the tee's file, the runs tree. */
 const KEEP_ENV = /^(CLICKHOUSE_[A-Z_]+|WRATHBENCH_STORE_TEE_DB|WRATHBENCH_RUNS_DIR)$/;
 
-/** The comparison's pod: the collector's image, env and data volume, read-only, its own memory, on `node`. */
-export function comparePod(o: { deployment: CollectorDeployment; release: string; node: string; name: string; memory: string; args: readonly string[] }): unknown {
+/** The comparison's pod: the collector's image, env and data volume, its own memory and CPU, on `node`'s volume. */
+export function comparePod(o: { deployment: CollectorDeployment; release: string; node: string; nonce: string; memory: string; cpu: string; args: readonly string[] }): unknown {
   const spec = o.deployment.spec.template.spec;
   const c = spec.containers.find((x) => x.name === "collector") ?? spec.containers[0];
   if (c === undefined) throw new Error("the collector Deployment has no container");
@@ -75,11 +91,16 @@ export function comparePod(o: { deployment: CollectorDeployment; release: string
     apiVersion: "v1",
     kind: "Pod",
     metadata: {
-      name: o.name,
-      labels: { "app.kubernetes.io/instance": o.release, "app.kubernetes.io/component": STORE_COMPARE_COMPONENT },
+      generateName: `${o.release}-store-compare-`,
+      labels: { "app.kubernetes.io/instance": o.release, "app.kubernetes.io/component": STORE_COMPARE_COMPONENT, [RUN_LABEL]: o.nonce },
     },
     spec: {
-      nodeName: o.node,
+      // The data volume is ReadWriteOnce and attached to the collector's node: the pod has to run there.
+      affinity: {
+        nodeAffinity: {
+          requiredDuringSchedulingIgnoredDuringExecution: { nodeSelectorTerms: [{ matchFields: [{ key: "metadata.name", operator: "In", values: [o.node] }] }] },
+        },
+      },
       restartPolicy: "Never",
       automountServiceAccountToken: false,
       ...(spec.securityContext !== undefined ? { securityContext: spec.securityContext } : {}),
@@ -95,11 +116,12 @@ export function comparePod(o: { deployment: CollectorDeployment; release: string
           workingDir: "/wrathbench",
           command: ["bun", "infra/store-compare.ts", ...o.args],
           env: [...env, { name: "WRATHBENCH_CONFIG_DB", value: CONFIG_DB }],
-          resources: { requests: { cpu: "100m", memory: "512Mi" }, limits: { memory: o.memory } },
+          resources: { requests: { cpu: o.cpu, memory: o.memory }, limits: { cpu: o.cpu, memory: o.memory } },
           volumeMounts: [
             { ...runs, readOnly: true },
-            { ...store, readOnly: true },
-            { name: runs.name, mountPath: "/wrathbench/data/config", subPath: "config", readOnly: true },
+            // Writable, as the viewer's are: a read-only handle on a WAL file maps its -shm (see above).
+            { name: store.name, mountPath: store.mountPath, subPath: "store" },
+            { name: runs.name, mountPath: "/wrathbench/data/config", subPath: "config" },
           ],
         },
       ],
@@ -116,9 +138,11 @@ async function main(argv: string[]): Promise<number> {
   const ns = process.env["WRATHBENCH_K8S_NAMESPACE"] || "wrathbench";
   const release = process.env["WRATHBENCH_K8S_RELEASE"] || "wrathbench";
   let memory = DEFAULT_MEMORY;
+  let cpu = DEFAULT_CPU;
   const args: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--memory") memory = argv[++i] ?? DEFAULT_MEMORY;
+    else if (argv[i] === "--cpu") cpu = argv[++i] ?? DEFAULT_CPU;
     else args.push(argv[i]!);
   }
   const dep = kubectl(["-n", ns, "get", `deploy/${release}-collector`, "-o", "json"]);
@@ -131,27 +155,33 @@ async function main(argv: string[]): Promise<number> {
     console.error("store-compare: the collector pod is not scheduled; its node is where the data volume is");
     return 2;
   }
-  const name = `${release}-store-compare-${randomBytes(3).toString("hex")}`;
+  const nonce = randomBytes(6).toString("hex");
   let pod: unknown;
   try {
-    pod = comparePod({ deployment: JSON.parse(dep.out) as CollectorDeployment, release, node, name, memory, args });
+    pod = comparePod({ deployment: JSON.parse(dep.out) as CollectorDeployment, release, node, nonce, memory, cpu, args });
   } catch (e) {
     console.error(`store-compare: ${e instanceof Error ? e.message : String(e)}`);
     return 2;
   }
-  const created = kubectl(["-n", ns, "create", "-f", "-"], JSON.stringify(pod));
-  if (created.code !== 0) {
-    console.error(`store-compare: could not create the pod: ${created.err.trim()}`);
-    return 2;
-  }
-  const remove = (): void => void kubectl(["-n", ns, "delete", "pod", name, "--wait=false", "--ignore-not-found"]);
-  for (const sig of ["SIGINT", "SIGTERM"] as const)
+  // Everything this invocation made, by its own label: never a pod it did not create, and one whose create was cut short too.
+  const remove = (): void => void kubectl(["-n", ns, "delete", "pod", "-l", `${RUN_LABEL}=${nonce}`, "--wait=false", "--ignore-not-found"]);
+  for (const [sig, code] of [
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+    ["SIGHUP", 129],
+  ] as const)
     process.on(sig, () => {
       remove();
-      process.exit(130);
+      process.exit(code);
     });
   try {
-    console.error(`store-compare: pod ${name} on ${node}, memory limit ${memory}`);
+    const created = kubectl(["-n", ns, "create", "-f", "-", "-o", "jsonpath={.metadata.name}"], JSON.stringify(pod));
+    const name = created.out.trim();
+    if (created.code !== 0 || name === "") {
+      console.error(`store-compare: could not create the pod: ${created.err.trim()}`);
+      return 2;
+    }
+    console.error(`store-compare: pod ${name} on ${node}, memory ${memory}, cpu ${cpu}`);
     // Running or already done, then its log followed to the end.
     for (let i = 0; i < 300; i++) {
       const phase = kubectl(["-n", ns, "get", "pod", name, "-o", "jsonpath={.status.phase}"]).out.trim();
