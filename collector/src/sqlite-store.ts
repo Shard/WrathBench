@@ -216,8 +216,9 @@ CREATE TABLE IF NOT EXISTS prior_stores (store_id TEXT PRIMARY KEY);
  * serve short listings as the corpus: a new deployment on the store, or a
  * rebuild, would otherwise have the publisher publish them.
  */
-export function markFilled(db: Database, at: number): void {
-  db.query("INSERT OR IGNORE INTO filled (id, at) VALUES (1, ?)").run(at);
+/** Mark the file's first pass finished; true when this call is the one that did (the first pass's marker line). */
+export function markFilled(db: Database, at: number): boolean {
+  return db.query("INSERT OR IGNORE INTO filled (id, at) VALUES (1, ?)").run(at).changes > 0;
 }
 
 /** A reader of a store whose file is missing or whose first pass has not finished. */

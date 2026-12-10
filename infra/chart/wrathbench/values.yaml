@@ -810,7 +810,7 @@ sqliteStore:
   # The collector's memory limit while the tee is on (empty: `collector.resources`
   # as it is). Both lanes share the container, and the tee's first pass is a
   # replay of every run beside ClickHouse's steady state: raise it for the
-  # trial (docs/RUNBOOK.md, "A side-by-side trial").
+  # trial (docs/RUNBOOK.md, "A side-by-side trial on a real deployment").
   teeMemoryLimit: ""
   # Whether the collector seals finished series into objects (collector/README.md,
   # "Sealed series"). Unset: the store seals, the tee does not, so turning the

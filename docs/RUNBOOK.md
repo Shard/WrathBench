@@ -2797,6 +2797,104 @@ the last place off (`(last digit: …)`; ClickHouse's default float parser is
 not correctly rounded, so `83.9116` in the files is stored as
 `83.91159999999999`). Switching the readers changes those bytes.
 
+**A side-by-side trial on a real deployment.** The steps, in order, for
+filling the tee beside a live ClickHouse and comparing the two. Every step
+that changes the cluster is the operator's (skill `fleet-readonly`); `<ns>`
+and `<release>` are the deployment's namespace and release.
+
+1. **Release the build** that carries the tee, with the tee still off. The
+   chart changed, so it is a full release (skill `release`), timed around
+   live runs as any is. Nothing of the tee renders yet.
+2. **Check the data volume has room.** The tee's file lives on the same
+   volume the live runs write (`data/store/`). It grows to about 1–2% of the
+   runs tree (110 MB beside an 8.7 GB tree here), and its WAL can add tens
+   of MB during the first pass; with sealing off (the tee's default) it
+   writes no objects.
+
+   ```
+   kubectl -n <ns> exec deploy/<release>-collector -- df -h /wrathbench/data/runs
+   kubectl -n <ns> exec deploy/<release>-collector -- du -sh /wrathbench/data/runs
+   ```
+
+   Go on only with several times that free.
+3. **Raise the collector's memory limit** for the trial:
+   `sqliteStore.teeMemoryLimit` (empty keeps `collector.resources`). Both
+   lanes share the container, and the tee's first pass replays every run beside
+   ClickHouse's steady state. Measured against a local ClickHouse, both lanes'
+   first pass over 605 runs (an 8.7 GB tree whose largest run's trajectory
+   is 669 MB) peaked at 0.49 GB for the whole process: the peak follows the
+   largest single run, not the size of the tree, and the tee lane holds its
+   batches to a quarter of ClickHouse's (`TEE_BATCH`). The default 2Gi covers
+   that; set the limit to 3Gi or 4Gi when the deployment's largest run is
+   well past that one or its collector has run near its limit before, and
+   check the collector's node has that free (`kubectl describe node`).
+4. **Turn the tee on**: `sqliteStore.tee: true`, leaving `sqliteStore.seal`
+   unset so the tee writes no objects, in a full release. ClickHouse stays
+   the store and every reader stays on it.
+5. **Wait for the first pass.** It reads every run from the start, minutes to
+   an hour on a large tree. Its marker is one line:
+
+   ```
+   kubectl -n <ns> logs deploy/<release>-collector | grep 'sqlite tee): first pass done'
+   ```
+
+   Until then the file is not ready and the comparison refuses it. A
+   `collector (sqlite tee): stopped (…)` line is the tee's alone: ClickHouse
+   carries on, and the tee starts again after its backoff. An OOM restarts the
+   whole container, so watch the collector's restarts too
+   (`kubectl -n <ns> get pod -l app.kubernetes.io/component=collector`); one
+   means the limit in step 3 was too low.
+6. **Run the comparison**, at a quiet moment, naming the long freeplay
+   character:
+
+   ```
+   bun wb store compare --runs <long-character-run-id>
+   ```
+
+   It creates its own pod on the collector's node (what it touches is above),
+   so check the node has its `--memory` (default 4Gi) free first.
+7. **Read the output.** Per route, a line:
+   - `same`: the evidence the trial is for;
+   - `empty` and `files`: nothing compared, never evidence;
+   - `moving`: a live run a pass ahead in one store; run again at a quieter
+     moment;
+   - `DIFFERENT … (last digit: …)`: ClickHouse's float parsing, known and
+     staying;
+   - any other `DIFFERENT` or a `counts` line marked `DIFFERENT`: a real
+     difference; keep the output and stop the trial there;
+   - `FAILED`: a store did not answer; the status and message say which;
+   - `skipped`: a run that would not fit the pod; name it in `--runs` with
+     a larger `--memory`.
+
+   The last line is the tally, and the exit code is 1 on any `DIFFERENT` or
+   `FAILED`.
+8. **Switch it off and remove the file.** Set `sqliteStore.tee: false` and
+   `sqliteStore.teeMemoryLimit` back to empty, in a full release: the
+   collector stops writing the file and no longer mounts its directory. The
+   file stays on the volume until removed. Its lease is the collector's,
+   which is gone, so remove it with a one-off pod on the collector's node
+   that mounts only that directory:
+
+   ```
+   NODE=$(kubectl -n <ns> get pod -l app.kubernetes.io/component=collector -o jsonpath='{.items[0].spec.nodeName}')
+   IMAGE=$(kubectl -n <ns> get deploy/<release>-collector -o jsonpath='{.spec.template.spec.containers[0].image}')
+   kubectl -n <ns> run tee-cleanup --rm -i --restart=Never --image="$IMAGE" --overrides="$(cat <<EOF
+   {"spec": {"affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchFields": [{"key": "metadata.name", "operator": "In", "values": ["$NODE"]}]}]}}},
+     "securityContext": $(kubectl -n <ns> get deploy/<release>-collector -o jsonpath='{.spec.template.spec.securityContext}'),
+     "volumes": [{"name": "data", "persistentVolumeClaim": {"claimName": "<release>-data"}}],
+     "containers": [{"name": "tee-cleanup", "image": "$IMAGE",
+       "command": ["sh", "-c", "rm -f /store/store.sqlite /store/store.sqlite-wal /store/store.sqlite-shm && rm -rf /store/objects && ls -la /store"],
+       "volumeMounts": [{"name": "data", "mountPath": "/store", "subPath": "store"}]}]}}
+   EOF
+   )"
+   ```
+
+   Only `data/store/` is mounted, so nothing else on the volume can be
+   touched. With network policies on, the pod needs no network. If the trial
+   sealed into a bucket (`sqliteStore.seal: true` with `objects.s3`), remove
+   its `sealed/<store id>/` prefix there too; the store id is in the file's
+   `store` table, so read it before the file goes.
+
 **Rebuilding the sqlite store** (a layout change refused at startup, or any
 doubt about what it holds): stop the collector, delete the file with its
 `-wal` and `-shm` and the `objects/` directory beside it, and start the
@@ -2906,17 +3004,23 @@ themselves stay on the data volume too.
   given the internet rule (a public endpoint); with `egress` listed, that
   alone, never the whole internet. The viewer and the publisher get the
   listed entries too.
-- **Timeouts.** Every bucket call gives up after 30 seconds: a bucket that
-  hangs fails the pages of its sealed series, and sealing backs off; nothing
-  else waits on it.
+- **Timeouts.** Every bucket request gives up after 30 seconds, each part of
+  an upload on its own: a bucket that hangs fails the pages of its sealed
+  series, sealing backs off, and a run whose restore waits on it is backed
+  off too (30 seconds doubling to half an hour); nothing else waits on it.
+  An upload streams a part (8 MiB) at a time and is aborted on any failure
+  or timeout, so a failed seal leaves no incomplete upload behind when the
+  bucket still answers.
 
-**Lifecycle is the deployment's.** Nothing here expires, versions or
-compresses objects beyond the zstd they are written in, and nothing deletes
-them: a series re-sealed after a resume overwrites its own keys, and the
-prefix of a rebuilt store's old id (`sealed/<old id>/`) is left behind, to
-delete by hand or by a lifecycle rule scoped to it. A write that fails
-mid-way can leave an incomplete multipart upload, which a rule aborting
-incomplete uploads clears. Never expire the current store id's prefix: an
+**Lifecycle is mostly the deployment's.** Nothing here expires, versions or
+compresses objects beyond the zstd they are written in. The collector's
+prune, at every start (collector/README.md, "Sealed series"), deletes keys
+under its own store id that no seal names and the prefix of a tee file it
+replaced; it never lists another store id's prefix in a bucket, so a store
+file deleted by hand leaves `sealed/<old id>/` behind, to delete by hand or
+by a lifecycle rule scoped to it. An upload the bucket stopped answering in
+the middle of can still be left incomplete (its abort never arrived), which
+a rule aborting incomplete multipart uploads clears. Never expire the current store id's prefix: an
 object expired from under a sealed series makes that run's track and
 character page fail rather than show less, until the run resumes or the
 store is rebuilt.

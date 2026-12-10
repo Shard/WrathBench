@@ -313,7 +313,10 @@ two files given one objects location never write each other's keys.
   forgotten, and the next pass reads it again from its run's files
   (`SeriesRebuilding`, one log line).
 - An objects store that does not answer (`ObjectStoreUnavailable`: every
-  bucket call has a 30-second timeout) fails the same pages. A write to such a
+  bucket request has a 30-second timeout of its own, each part of an upload
+  included; an upload streams one 8 MiB part at a time, signed here rather
+  than through Bun's writer, which neither streams nor aborts, and is aborted
+  on any failure) fails the same pages. A write to such a
   series waits for the next pass; sealing stops for the pass at the first
   such failure and is tried again five minutes on.
 - A seal that fails for its own reasons backs that series off, 15 minutes
@@ -465,6 +468,14 @@ single run, not the size of the tree: replaying one 669 MB trajectory alone
 peaks at about 0.56 GB on ClickHouse's lane and 0.25 GB on the sqlite lane,
 and a replay of 605 runs that include it, 0.67 GB and 0.39 GB. The two lanes
 of a tee replay together peaked at 0.85-0.9 GB, inside the chart's 2 Gi.
+
+The tee lane is bounded on its own as well, because its memory is the
+ClickHouse lane's: its batches are held to `TEE_BATCH` (500 rows, 2 MB,
+against 2,000 rows and 8 MB), and its worker thread runs with a heap that
+collects sooner (`smol`). Over the same 605 runs from an empty ClickHouse and
+no tee file, the whole process's peak went from 538 MB to 488 MB with these;
+`sqliteStore.teeMemoryLimit` raises the collector's limit for a trial
+(docs/RUNBOOK.md, "A side-by-side trial on a real deployment").
 
 ## The memory budget
 

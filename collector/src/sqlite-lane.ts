@@ -136,7 +136,10 @@ export async function runSqliteLane(o: LaneOptions): Promise<LaneEnd> {
     offsets = new OffsetStore(cfg.stateDb);
     const store = db;
     // Readers wait for this before they serve the file (`StoreNotReady`); a filled file stays filled.
-    const filled = (): void => markFilled(store, Date.now());
+    // The first pass's marker, the line an operator waits for before `bun wb store compare`.
+    const filled = (): void => {
+      if (markFilled(store, Date.now())) o.log(`collector: first pass done; the sqlite store at ${o.path} is filled and ready to read`);
+    };
     const objects = objectsOf(db);
     /*
      * Objects no seal refers to (a rebuilt file's, a series read again from

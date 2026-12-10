@@ -22,7 +22,7 @@ import { SEAL_QUIET_MS, sealedKey } from "../src/sealed";
 import type { Sink } from "../src/sink";
 import { runSqliteLane } from "../src/sqlite-lane";
 import { markFilled, openStoreForWrite, sealingOf, SQLITE_STORE_VERSION, sqliteSink, WriterLease } from "../src/sqlite-store";
-import { releaseLeaseOf } from "../src/tee";
+import { releaseLeaseOf, TEE_BATCH, teeLaneConfig } from "../src/tee";
 
 const roots: string[] = [];
 const tmp = (): string => {
@@ -132,12 +132,13 @@ describe("the seal switch", () => {
     s.close();
   });
 
-  test("the tee's lane seals nothing by default", async () => {
+  test("the tee's lane seals nothing by default, and says once when its first pass has filled the file", async () => {
     const runsDir = tmp();
     await writeRun(runsDir, "ended");
     const path = join(tmp(), "store.sqlite");
     const ac = new AbortController();
-    const lane = runSqliteLane({ path, cfg: { ...readConfig({ runsDir, sessionStore: null }), pollMs: 10 }, once: false, replay: false, signal: ac.signal, log: () => {}, seal: sealingOf(true, {}) });
+    const lines: string[] = [];
+    const lane = runSqliteLane({ path, cfg: { ...readConfig({ runsDir, sessionStore: null }), pollMs: 10 }, once: false, replay: false, signal: ac.signal, log: (m) => lines.push(m), seal: sealingOf(true, {}) });
     const deadline = Date.now() + 5_000;
     while (Date.now() < deadline) {
       await Bun.sleep(50);
@@ -152,6 +153,7 @@ describe("the seal switch", () => {
     ac.abort();
     await lane;
     expect(existsSync(join(path, "..", "objects"))).toBe(false);
+    expect(lines.filter((l) => l.includes("first pass done"))).toEqual([`collector: first pass done; the sqlite store at ${path} is filled and ready to read`]);
   }, 15_000);
 });
 
@@ -245,6 +247,15 @@ describe("the prune", () => {
     expect(lines.join("\n")).toContain("pruned 1 sealed object");
     expect(await keys(objects)).toEqual([]);
   }, 15_000);
+});
+
+describe("the tee lane's memory", () => {
+  test("its batches are held under the ClickHouse lane's: fewer rows and bytes in flight, never more than configured", () => {
+    const cfg = readConfig({ runsDir: tmp(), sessionStore: null });
+    expect(teeLaneConfig(cfg)).toMatchObject({ batchRows: Math.min(cfg.batchRows, TEE_BATCH.rows), batchBytes: Math.min(cfg.batchBytes, TEE_BATCH.bytes) });
+    expect(teeLaneConfig({ ...cfg, batchRows: 10, batchBytes: 100 })).toMatchObject({ batchRows: 10, batchBytes: 100 });
+    expect(TEE_BATCH.rows).toBeLessThan(cfg.batchRows);
+  });
 });
 
 describe("a dead lane's lease", () => {

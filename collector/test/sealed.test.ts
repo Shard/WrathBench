@@ -218,6 +218,8 @@ describe("reading an object (`readSealed`)", () => {
     label: "memory",
     identity: "memory",
     write: () => Promise.reject(new Error("read only")),
+    list: async function* () {},
+    delete: () => Promise.reject(new Error("read only")),
     open: async () =>
       (async function* () {
         for (let at = 0; at < bytes.length; at += chunk) yield bytes.slice(at, at + chunk);
