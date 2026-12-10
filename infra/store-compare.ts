@@ -33,7 +33,7 @@
  * between is reported `moving`, not as a difference. Exit 1 on any difference.
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { storeReadiness } from "../collector/src/sqlite-store";
@@ -163,6 +163,44 @@ export async function compareRoutes(o: CompareOptions): Promise<{ different: num
   return tally;
 }
 
+/**
+ * What building one series' track costs at the peak, per state and move row:
+ * a 240,000-sample synthetic character with 120,000 moves peaked about 1.8 GB
+ * above the process's floor, off ClickHouse, whose answer is parsed whole.
+ */
+export const BUILD_BYTES_PER_ROW = 6 * 1024;
+/** The share of the pod's free memory one run's build may take. */
+const HEADROOM_SHARE = 0.8;
+const mib = (n: number): string => (n / 1048576).toFixed(0);
+
+/** A run's expected build peak: its largest series' rows (a fan-out run's largest character's) at `BUILD_BYTES_PER_ROW`. */
+export async function buildCostOf(store: RunStore, runsDir: string, runId: string): Promise<number> {
+  const characters = fanoutSessions(runsDir, runId);
+  let rows = 0;
+  for (const id of characters.length === 0 ? [runId] : characters.map((c) => c.id)) {
+    const s = await store.seriesStamp(id);
+    rows = Math.max(rows, s.states + s.moves);
+  }
+  return rows * BUILD_BYTES_PER_ROW;
+}
+
+/**
+ * The memory this process's cgroup may still take before its limit (the pod
+ * it shares with the collector), or null where there is none to read: a
+ * workstation, or no limit set.
+ */
+export function cgroupHeadroom(root = "/sys/fs/cgroup"): number | null {
+  try {
+    const max = readFileSync(join(root, "memory.max"), "utf8").trim();
+    if (max === "max") return null;
+    const current = Number(readFileSync(join(root, "memory.current"), "utf8").trim());
+    const limit = Number(max);
+    return Number.isFinite(limit) && Number.isFinite(current) ? Math.max(0, limit - current) : null;
+  } catch {
+    return null;
+  }
+}
+
 function flag(argv: string[], name: string): string | undefined {
   const i = argv.indexOf(name);
   return i < 0 ? undefined : argv[i + 1];
@@ -199,7 +237,16 @@ async function main(argv: string[]): Promise<number> {
   if (!argv.includes("--no-runs")) {
     const runs = pickRuns(await a.runRows(), runsDir, named, Number.isFinite(sample) ? sample : 4);
     console.log(`runs: ${runs.join(" ")}`);
-    for (const id of runs) routes.push(...runRoutes(runsDir, id));
+    const headroom = cgroupHeadroom();
+    for (const id of runs) {
+      // A picked run whose track would not fit beside the collector under the pod's limit is left out, and said; a named one is built.
+      const cost = await buildCostOf(b, runsDir, id);
+      if (headroom !== null && !named.includes(id) && cost > headroom * HEADROOM_SHARE) {
+        console.log(`skipped    ${id}  about ${mib(cost)} MiB to build its track, ${mib(headroom)} MiB left under this pod's limit; name it in --runs to build it anyway`);
+        continue;
+      }
+      routes.push(...runRoutes(runsDir, id));
+    }
   }
   console.log(`comparing ${routes.length} routes: clickhouse ${ch.url} against sqlite ${path}`);
   let peak = 0;

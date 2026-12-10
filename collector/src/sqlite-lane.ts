@@ -15,7 +15,8 @@
 import { Collector, type PassStats } from "./collector";
 import type { CollectorConfig } from "./config";
 import { OffsetStore } from "./offsets";
-import { LEASE_BEAT_MS, markFilled, openStoreForWrite, sqliteSink, WriterLease } from "./sqlite-store";
+import { rmSync } from "node:fs";
+import { LEASE_BEAT_MS, markFilled, openStoreForWrite, sqliteSink, StoreLayoutMismatch, WriterLease } from "./sqlite-store";
 
 /** How a lane ended. */
 export type LaneEnd =
@@ -38,6 +39,13 @@ export interface LaneOptions {
   replay: boolean;
   signal: AbortSignal;
   log: (msg: string) => void;
+  /**
+   * A file another build laid out is deleted and filled again rather than
+   * refused: the tee's, which nothing reads but the comparison, so a release
+   * that changes the layout rebuilds it instead of leaving it refused on
+   * every start. Never the store's own file, which its readers read.
+   */
+  rebuildOtherLayout?: boolean;
 }
 
 export async function runSqliteLane(o: LaneOptions): Promise<LaneEnd> {
@@ -46,7 +54,14 @@ export async function runSqliteLane(o: LaneOptions): Promise<LaneEnd> {
   try {
     db = openStoreForWrite(o.path);
   } catch (e) {
-    return { kind: "refused", why: e instanceof Error ? e.message : String(e) };
+    if (!(e instanceof StoreLayoutMismatch && o.rebuildOtherLayout === true)) return { kind: "refused", why: e instanceof Error ? e.message : String(e) };
+    o.log(`collector: ${e.message.split(":")[0]}; deleting it to fill it again from the runs`);
+    for (const f of ["", "-wal", "-shm"]) rmSync(`${o.path}${f}`, { force: true });
+    try {
+      db = openStoreForWrite(o.path);
+    } catch (again) {
+      return { kind: "refused", why: again instanceof Error ? again.message : String(again) };
+    }
   }
   const lease = new WriterLease(db);
   let offsets: OffsetStore | null = null;

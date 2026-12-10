@@ -13,7 +13,7 @@
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Trajectory } from "../../runner/src/trajectory";
@@ -190,23 +190,65 @@ describe("the process: ClickHouse's lane whatever the sqlite lane does", () => {
   test("an unopenable tee file: ClickHouse gets every row, the failure is said, and the exit says it", async () => {
     const runsDir = tmp();
     await writeRuns(runsDir);
-    const bad = join(tmp(), "store.sqlite");
-    const db = new Database(bad);
-    db.exec("CREATE TABLE x (a); PRAGMA user_version = 999");
-    db.close();
+    // A file where its directory should be: nothing can open the store under it.
+    const blocker = join(tmp(), "not-a-directory");
+    writeFileSync(blocker, "");
+    const bad = join(blocker, "store.sqlite");
     const ch = stubClickhouse();
     try {
       const r = await collect({ CLICKHOUSE_URL: ch.url, WRATHBENCH_RUNS_DIR: runsDir, WRATHBENCH_COLLECTOR_DB: join(tmp(), "offsets.sqlite"), WRATHBENCH_STORE_TEE_DB: bad });
       expect(r.code).toBe(1);
       expect(r.out).toContain("collector: pass over 3 runs");
       expect(r.out).toContain("collector (sqlite tee): the pass did not finish");
-      expect(r.out).toContain("layout 999");
       expect(ch.rows.get("states") ?? 0).toBeGreaterThan(0);
       expect(ch.rows.get("runs")).toBe(3);
     } finally {
       ch.stop();
     }
   }, 30_000);
+
+  test("a tee file another build laid out is deleted and filled again, not refused", async () => {
+    const runsDir = tmp();
+    await writeRuns(runsDir);
+    const path = join(tmp(), "store.sqlite");
+    const db = new Database(path);
+    db.exec("CREATE TABLE x (a); PRAGMA user_version = 999");
+    db.close();
+    const ch = stubClickhouse();
+    try {
+      const r = await collect({ CLICKHOUSE_URL: ch.url, WRATHBENCH_RUNS_DIR: runsDir, WRATHBENCH_COLLECTOR_DB: join(tmp(), "offsets.sqlite"), WRATHBENCH_STORE_TEE_DB: path });
+      expect(r.out).toContain("is layout 999");
+      expect(r.out).toContain("deleting it to fill it again from the runs");
+      expect(r.code).toBe(0);
+      expect(storeReadiness(path).ready).toBe(true);
+    } finally {
+      ch.stop();
+    }
+  }, 30_000);
+
+  test("a ClickHouse that is not there at boot parks its own lane and not the tee's; a stop ends both", async () => {
+    const runsDir = tmp();
+    await writeRuns(runsDir);
+    const path = join(tmp(), "store.sqlite");
+    // A port nothing listens on: the schema step waits on it for as long as the process runs.
+    const closed = Bun.serve({ port: 0, fetch: () => new Response("") });
+    const url = `http://127.0.0.1:${closed.port}`;
+    closed.stop(true);
+    const p = Bun.spawn(["bun", join(import.meta.dir, "..", "src", "main.ts")], {
+      env: { PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "", CLICKHOUSE_URL: url, WRATHBENCH_RUNS_DIR: runsDir, WRATHBENCH_COLLECTOR_DB: join(tmp(), "offsets.sqlite"), WRATHBENCH_STORE_TEE_DB: path },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const out = Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+    const deadline = Date.now() + 20_000;
+    while (!(existsSync(path) && storeReadiness(path).ready) && Date.now() < deadline) await Bun.sleep(100);
+    expect(storeReadiness(path).ready).toBe(true);
+    p.kill("SIGTERM");
+    expect(await p.exited).toBe(0);
+    const text = (await out).join("");
+    expect(text).toContain("clickhouse unavailable, retrying");
+    expect(text).not.toContain("schema applied");
+  }, 40_000);
 
   test("a good tee file: both stores filled in the one run, exit 0", async () => {
     const runsDir = tmp();

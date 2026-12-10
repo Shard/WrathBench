@@ -23,7 +23,8 @@ self.onmessage = (e: MessageEvent<TeeRequest>) => {
     controller.abort();
     return;
   }
-  runSqliteLane({ path: msg.path, cfg: msg.cfg, once: msg.once, replay: msg.replay, signal: controller.signal, log }).then(
+  // The tee's file is the comparison's alone: one another build laid out is filled again, not refused.
+  runSqliteLane({ path: msg.path, cfg: msg.cfg, once: msg.once, replay: msg.replay, signal: controller.signal, log, rebuildOtherLayout: true }).then(
     (end) => self.postMessage({ type: "end", end } satisfies TeeReply),
     (err: unknown) => self.postMessage({ type: "failed", why: err instanceof Error ? (err.stack ?? err.message) : String(err) } satisfies TeeReply),
   );

@@ -7,7 +7,7 @@
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Collector } from "../collector/src/collector";
@@ -20,7 +20,7 @@ import { recordDrain, recordedMove, writeReadings } from "../runner/test/fixture
 import { firstDifference, firstTextDifference, normalizeBody } from "../viewer/body-compare";
 import { localRunStore, type RunStore, type RunTableRow } from "../viewer/clickhouse";
 import { sqliteRunStore } from "../viewer/sqlite-store";
-import { compareRoutes, LISTING_ROUTES, pickRuns, runRoutes, type RouteOutcome } from "./store-compare";
+import { BUILD_BYTES_PER_ROW, buildCostOf, cgroupHeadroom, compareRoutes, LISTING_ROUTES, pickRuns, runRoutes, type RouteOutcome } from "./store-compare";
 
 const roots: string[] = [];
 const tmp = (): string => {
@@ -106,6 +106,26 @@ describe("the comparison", () => {
       row("archived-huge", { archived: 1, started_at: 10, trajectory_bytes: 1e9 }),
     ];
     expect(pickRuns(rows, RUNS, ["named"], 1)).toEqual(["named", "long", FANOUT_RUN, "newest"]);
+  });
+});
+
+describe("the memory guard", () => {
+  test("the pod's headroom from its cgroup; none where there is no limit or nothing to read", () => {
+    const dir = tmp();
+    writeFileSync(join(dir, "memory.max"), "2147483648\n");
+    writeFileSync(join(dir, "memory.current"), "536870912\n");
+    expect(cgroupHeadroom(dir)).toBe(1610612736);
+    writeFileSync(join(dir, "memory.max"), "max\n");
+    expect(cgroupHeadroom(dir)).toBeNull();
+    expect(cgroupHeadroom(join(dir, "nowhere"))).toBeNull();
+  });
+
+  test("a run's build cost is its largest series' rows; a fan-out run's, its largest character's", async () => {
+    const store = sqliteRunStore(SQL);
+    const long = await store.seriesStamp("cmp-long");
+    expect(await buildCostOf(store, RUNS, "cmp-long")).toBe((long.states + long.moves) * BUILD_BYTES_PER_ROW);
+    const chars = await Promise.all([`${FANOUT_RUN}~Alfa`, `${FANOUT_RUN}~Bravo`].map((id) => store.seriesStamp(id)));
+    expect(await buildCostOf(store, RUNS, FANOUT_RUN)).toBe(Math.max(...chars.map((s) => s.states + s.moves)) * BUILD_BYTES_PER_ROW);
   });
 });
 

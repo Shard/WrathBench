@@ -27,7 +27,7 @@
 import { readConfig } from "./config";
 import { Collector, openOffsets } from "./collector";
 import { applySchema } from "./schema";
-import { clickhouseSink } from "./sink";
+import { clickhouseSink, SinkAborted } from "./sink";
 import { runSqliteLane } from "./sqlite-lane";
 import { derivedStoreOf, openStoreForWrite, WriterLease } from "./sqlite-store";
 import { runTee } from "./tee";
@@ -147,19 +147,28 @@ async function main(): Promise<number> {
       console.log("collector: clickhouse is back");
     },
   });
+  /*
+   * The tee's lane, started before anything of ClickHouse's and on its own:
+   * it reads and writes its file at its own pace in its own thread, and
+   * whatever becomes of it is its own log line and restart (`tee.ts`). A
+   * ClickHouse that is not there at boot parks the schema step below, and
+   * with it this lane, but never the tee.
+   */
+  const teeLane = tee === null || schemaOnly ? null : runTee({ path: tee, cfg, once, replay, signal: controller.signal, log });
+  if (teeLane !== null) console.log(`collector: teeing into the sqlite store at ${tee} beside ClickHouse`);
   if (!noSchema) {
-    const n = await applySchema(sink);
-    console.log(`collector: schema applied (${n} statements) at ${cfg.url}/${cfg.database}`);
+    try {
+      const n = await applySchema(sink);
+      console.log(`collector: schema applied (${n} statements) at ${cfg.url}/${cfg.database}`);
+    } catch (e) {
+      // Stopped while ClickHouse was still away: the tee is told to stop too, and gets to release its lease.
+      if (!(e instanceof SinkAborted)) throw e;
+      controller.abort();
+      if (teeLane !== null) await teeLane;
+      return 0;
+    }
   }
   if (schemaOnly) return 0;
-
-  /*
-   * The tee's lane, started first and on its own: it reads and writes its
-   * file at its own pace in its own thread, and whatever becomes of it is
-   * its own log line and restart (`tee.ts`), never this lane's.
-   */
-  const teeLane = tee === null ? null : runTee({ path: tee, cfg, once, replay, signal: controller.signal, log });
-  if (tee !== null) console.log(`collector: teeing into the sqlite store at ${tee} beside ClickHouse`);
 
   const offsets = openOffsets(cfg);
   const collector = new Collector({ cfg, sink, offsets, log });

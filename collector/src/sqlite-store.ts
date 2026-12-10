@@ -257,11 +257,16 @@ export function derivedStoreOf(env: Readonly<Record<string, string | undefined>>
   return { kind: "memory" };
 }
 
+/** A store file another build laid out (`checkStoreVersion`). */
+export class StoreLayoutMismatch extends Error {
+  override name = "StoreLayoutMismatch";
+}
+
 /** Refuse a file another build laid out (`SQLITE_STORE_VERSION`). */
 export function checkStoreVersion(db: Database, path: string): void {
   const v = (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
   if (v !== SQLITE_STORE_VERSION) {
-    throw new Error(
+    throw new StoreLayoutMismatch(
       `the sqlite store at ${path} is layout ${v}, this build reads layout ${SQLITE_STORE_VERSION}: ` +
         "stop the collector, delete the file (and its -wal and -shm) and start it again to rebuild",
     );
@@ -285,7 +290,12 @@ export function openStoreForWrite(path: string): Database {
       db.exec(`PRAGMA user_version = ${SQLITE_STORE_VERSION}`);
     })();
   }
-  checkStoreVersion(db, path);
+  try {
+    checkStoreVersion(db, path);
+  } catch (e) {
+    db.close();
+    throw e;
+  }
   return db;
 }
 

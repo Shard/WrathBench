@@ -2708,11 +2708,15 @@ builds each route off both stores in the collector pod and prints `same`,
 body that changed between two builds (a live run a pass ahead in one store),
 with the memory it holds after each route; exit 1 on any difference. It is
 read-only and one request at a time, but its peak is the viewer building the
-largest track it compares: 2.1 GB for a synthetic 64 MB track against a local
-ClickHouse, about twice the longest real one's. It shares the collector pod's
-memory limit, so compare the longest run while the collector is quiet, or
-leave it out of `--runs` and use a smaller `--sample`. A full release turns
-the tee on or off.
+largest track it compares: 2.1 GB for a 64 MB synthetic track (240,000
+samples) against a local ClickHouse. It shares the collector pod's memory
+limit, so a picked run whose track would not fit in what the pod has left
+(its rows at about 6 KB each, against `memory.max` less `memory.current`) is
+`skipped`, and said; a run named in `--runs` is built regardless, so name the
+long freeplay character there (the sample's "longest" is by trajectory size,
+which need not be it) when the collector is quiet or its limit raised. A full
+release turns the tee on or off. A tee file another build laid out (a release
+that changes the layout) is deleted and filled again rather than refused.
 
 Two differences it finds are ClickHouse's own, not the sqlite store's: a
 float a few units in the last place off (`(last digit: …)`; ClickHouse's

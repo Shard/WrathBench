@@ -314,7 +314,12 @@ It is two lanes in one process, not one sink with two ends:
   refused, which fails the run (exit 1) after ClickHouse's pass is done.
 
 `--once` and `--replay` apply to both lanes; a lane restarted after a failure
-never replays again. `--apply-schema` is ClickHouse's alone. The chart names
+never replays again. `--apply-schema` is ClickHouse's alone, and the tee
+starts before it, so a ClickHouse that is not there at boot parks only its own
+lane. A tee file another build laid out is deleted and filled again rather
+than refused (`rebuildOtherLayout`): nothing reads it but the comparison, and a
+release that changes the layout would otherwise leave the tee refused on every
+start. The store's own file is never deleted that way. The chart names
 the same file `sqliteStore.enabled` reads, so turning the store on after the
 comparison keeps what the tee filled: same layout, same offsets.
 
