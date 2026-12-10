@@ -43,7 +43,7 @@
 
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { parseLines, readSegmentBytes, SessionReader, type CallRow, type EventRow, type StreamCursor, type TraceRow } from "@wrathbench/mcp/record";
+import { parseLines, readSegmentBytes, readSessionFile, SessionReader, type CallRow, type EventRow, type StreamCursor, type TraceRow } from "@wrathbench/mcp/record";
 import { platformOf } from "./platform";
 import { openRunDb, RUN_DB_FILE } from "./rundb";
 import { isBareSessionDir } from "./session-store";
@@ -132,6 +132,24 @@ export function fanoutCharacters(dir: string): string[] {
 /** One fan-out character's session directory, or null for a name that is not one. Never a path outside `sessions/`. */
 export function fanoutSessionDir(dir: string, character: string): string | null {
   return isFanoutCharacterName(character) ? join(dir, SESSIONS_DIR, character) : null;
+}
+
+/**
+ * The race and class of the character a single-character run's record says
+ * it played (`session/session.json`'s `character`), as the server reported
+ * them: the observation beside the launch config's pin, which says only what
+ * the model was told to create. The record holds the session's last
+ * character, so a run that recreated its character reads as the one it ended
+ * on. Null where there is no observation: no record (a 0.5 run, a launch that
+ * never opened one), no character in the world yet, neither id reported, and
+ * a fan-out run, whose records are per character and none of them the run's.
+ */
+export function observedStartOf(dir: string): { race: number | null; class: number | null } | null {
+  const c = readSessionFile(join(dir, SESSION_DIR))?.character ?? null;
+  if (c === null) return null;
+  const race = typeof c.race === "number" ? c.race : null;
+  const klass = typeof c.class === "number" ? c.class : null;
+  return race === null && klass === null ? null : { race, class: klass };
 }
 
 /** A run's session directory: a bare session's is its own. */

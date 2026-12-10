@@ -26,6 +26,12 @@
  * - cost and tokens per attempt, the figures `inspect run`'s `cost` line
  *   leads with (`costFigures`), a party's members summed;
  * - snippet and tool error rates, errors over results pooled over the runs;
+ * - the counted runs whose start is not the one their cell (or party member)
+ *   pins, each named with what it ran as: the character its session record
+ *   shows, else its launch config (`offStart`). The fixed loop only tells the
+ *   model the pin, so the record is what shows a character created as
+ *   another start; a fan-out run has no one character and is compared on its
+ *   launch alone. An annotation: it changes no count;
  * - on a seeded run (`config.seed`), off the same program record `inspect
  *   program` reads (`programReducer`): whether a routine was started on the
  *   seed's own version within `--within` active minutes of the start, whether
@@ -50,11 +56,12 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { campaignDefinitionSchema, campaignHash, campaignRef, issuesOf, parseCampaignRef, type CampaignDefinition } from "../runner/src/campaign-def";
+import { campaignDefinitionSchema, campaignHash, campaignRef, cellOf, issuesOf, offStart, parseCampaignRef, type CampaignDefinition, type RecordedStart } from "../runner/src/campaign-def";
 import { campaignProgress, campaignSquares, isConcluded, parseCampaignBlocks, partyAttempt, type Campaign, type CampaignAssignment, type CampaignProgress, type CampaignSquare, type ProbeRun, type PublishedCampaign } from "../runner/src/campaigns";
 import { configDbPath, readFleetConfig } from "../runner/src/config-read";
 import { endConditionsOf, isEndReason, levelTargetOf } from "../runner/src/end-conditions";
 import { readRunFact, type RunFact } from "../runner/src/run-fact";
+import { observedStartOf } from "../runner/src/run-reader";
 import { probeRunsOf } from "./run-fleet-config";
 import {
   activeMs,
@@ -203,6 +210,15 @@ export interface RunEntry {
   /** `live`, `paused`, `ownerless`, `unread` (a 0.5 run with a fresh heartbeat), or its termination reason. */
   verdict: string;
   figures: RunFigures | null;
+  /** Set only when the run's start is not the pinned one (`offStart`): what it ran as, which reading says so, and the pin. */
+  otherStart?: OtherStart;
+}
+
+/** A run's start that is not its pin: the record's character, else its launch config, with the start it was pinned to. */
+export interface OtherStart {
+  start: RecordedStart;
+  seen: "record" | "launch";
+  pinned: { race: number; class: number };
 }
 
 export interface RateFigure {
@@ -238,6 +254,8 @@ export interface CampaignRow {
   tokensOut: Spread;
   snippets: RateFigure;
   tools: RateFigure;
+  /** Its counted runs (a party's members each) whose start is not the pinned one, each with what it ran as, of all its counted runs. */
+  otherStart: { runs: number; of: number; ran: ({ runId: string } & OtherStart)[] };
   /** Over its counted runs that started seeded; null when none did. */
   seed: { runs: number; startedWithin: number; loadFailed: number; loadUnknown: number; edited: number; edits: number } | null;
   /** Against the baseline arm in the same cell: the same assignment's row, else the cell's one baseline row, whose `ref` it names. */
@@ -409,6 +427,8 @@ function rowOf(s: CampaignSquare, runs: readonly RunEntry[], models: string[], a
   };
   const seeded = read.filter((m) => m.figures.seed !== null).map((m) => m.figures.seed!);
   const live = runs.filter((r) => r.probe.live);
+  const countedRuns = counted.flatMap((x) => x.members).sort((a, b) => a.startedAt - b.startedAt);
+  const other = countedRuns.filter((m) => m.otherStart !== undefined).map((m) => ({ runId: m.runId, ...m.otherStart! }));
   return {
     cell: s.cell.id,
     ref: s.ref,
@@ -430,6 +450,7 @@ function rowOf(s: CampaignSquare, runs: readonly RunEntry[], models: string[], a
     tokensOut: spreadOf(perAttempt((c) => c.output)),
     snippets: rate((f) => f.snippets),
     tools: rate((f) => f.tools),
+    otherStart: { runs: other.length, of: countedRuns.length, ran: other },
     seed:
       seeded.length === 0
         ? null
@@ -614,13 +635,28 @@ export function verdictOfFact(f: Pick<RunFact, "live" | "pause" | "terminationRe
   return f.live ? "live" : "ownerless";
 }
 
+/** One run of the version as found on disk: its entry, its fact, where it is, and its start as launched and as recorded. */
+export interface FoundRun {
+  entry: Omit<RunEntry, "figures">;
+  fact: RunFact | null;
+  dir: string;
+  start: {
+    launched: RecordedStart;
+    /** The record's character (`observedStartOf`); null on a live run, which is never read past its fact, and wherever there is none. */
+    observed: RecordedStart | null;
+    /** The party member it was launched as; null on a run that is none. */
+    member: string | null;
+  };
+}
+
 /**
  * Every run of one version on disk, archive included as the scheduler reads
  * it: the run directories listed, each one's meta.json read for its stamps,
- * and the fact read only for those that match.
+ * and the fact read only for those that match. An ended run's session record
+ * is read for its character's start (`observedStartOf`); a live one's is not.
  */
-export function campaignRuns(runsDir: string, id: string, version: number, now: number): { entry: Omit<RunEntry, "figures">; fact: RunFact | null; dir: string }[] {
-  const out: { entry: Omit<RunEntry, "figures">; fact: RunFact | null; dir: string }[] = [];
+export function campaignRuns(runsDir: string, id: string, version: number, now: number): FoundRun[] {
+  const out: FoundRun[] = [];
   for (const [base, archived] of [[runsDir, false], [join(runsDir, ARCHIVE_DIR), true]] as const) {
     let names: string[];
     try {
@@ -657,10 +693,24 @@ export function campaignRuns(runsDir: string, id: string, version: number, now: 
         },
         fact,
         dir,
+        start: {
+          launched: { race: typeof config["race"] === "number" ? config["race"] : null, class: typeof config["class"] === "number" ? config["class"] : null },
+          observed: fact === null || probe.live ? null : observedStartOf(dir),
+          member: str(party["member"]),
+        },
       });
     }
   }
   return out;
+}
+
+/** A found run's start against its pin, the party member's or the cell's: set only when they differ (`offStart`). */
+export function otherStartOf(def: CampaignDefinition, f: Pick<FoundRun, "entry" | "start">): OtherStart | undefined {
+  const member = f.start.member === null ? undefined : def.party?.members.find((m) => m.id === f.start.member);
+  const pin = member ?? cellOf(def, f.entry.cell);
+  if (pin === undefined) return undefined;
+  const off = offStart(pin, f.start.launched, f.start.observed);
+  return off === null ? undefined : { ...off, pinned: { race: pin.race, class: pin.class } };
 }
 
 /** The campaigns page's reading of reached: an end reason, or a level run at the stop level. */
@@ -776,7 +826,23 @@ function endText(def: CampaignDefinition): string {
   return ends.map((e) => ("level" in e ? `level ${e.level}` : `a kill of entry ${e.kill.entry}`)).join(" or ");
 }
 
-export function formatAggregate(def: CampaignDefinition, agg: Aggregate, o: { runs: boolean; withinMinutes: number }, out: Out): void {
+/** A start by its ids, never a name: `race 1 class 4`, an unrecorded id as `?`. */
+function startText(s: RecordedStart): string {
+  return `race ${s.race ?? "?"} class ${s.class ?? "?"}`;
+}
+
+/** What a run ran as, and which reading says so: `played` off its record, `launched as` off its launch config. */
+function ranAs(x: OtherStart): string {
+  return `${x.seen === "record" ? "played" : "launched as"} ${startText(x.start)}`;
+}
+
+export function formatAggregate(
+  def: CampaignDefinition,
+  agg: Aggregate,
+  /** `otherStarts`: every run whose start is not its pin, counted or not, for the `--runs` line. */
+  o: { runs: boolean; withinMinutes: number; otherStarts?: readonly ({ runId: string } & OtherStart)[] },
+  out: Out,
+): void {
   const party = def.party !== undefined;
   const unit = party ? "attempt" : "run";
   if (agg.rows.length === 0) out("no row: no assignment names this version and no run of it is on disk (or the filters leave none)");
@@ -790,6 +856,10 @@ export function formatAggregate(def: CampaignDefinition, agg: Aggregate, o: { ru
       .join(", ");
     out(`  ${"runs".padEnd(9)} counted ${r.counted}${r.want !== null ? ` of ${r.want} wanted` : ""}, launched ${r.launched}, ${owed}, live ${r.live}${verdicts === "" ? " · no run yet" : ` · ${verdicts}`}`);
     if (r.liveRunIds.length > 0) out(`  ${"in flight".padEnd(9)} ${r.liveRunIds.join(" ")} (left out of every figure)`);
+    if (r.otherStart.runs > 0) {
+      const ran = r.otherStart.ran.map((x) => `${x.runId} ${ranAs(x)} (pinned ${startText(x.pinned)})`).join(", ");
+      out(`  ${"start".padEnd(9)} ${r.otherStart.runs}/${r.otherStart.of} counted run(s) not the pinned start: ${ran}`);
+    }
     if (r.pass.of === 0) {
       out(`  ${"figures".padEnd(9)} none: no counted ${unit} yet`);
     } else {
@@ -811,7 +881,14 @@ export function formatAggregate(def: CampaignDefinition, agg: Aggregate, o: { ru
       const v = r.vsBaseline;
       out(`  ${`vs ${v.arm}`.padEnd(9)}${v.ref === r.ref ? "" : ` (${v.ref}'s)`} ${diffText(v.level, (x) => fmt(x), "level")} · ${diffText(v.pass, (x) => `${(x * 100).toFixed(1)} pts`, "pass")} · ${diffText(v.usd, usd, "cost")}`);
     }
-    if (o.runs) out(`  ${"run ids".padEnd(9)} ${r.runIds.length === 0 ? "none" : r.runIds.join(" ")}`);
+    if (o.runs) {
+      const other = new Map((o.otherStarts ?? []).map((x) => [x.runId, x]));
+      const ids = r.runIds.map((id) => {
+        const x = other.get(id);
+        return x === undefined ? id : `${id} (${ranAs(x)})`;
+      });
+      out(`  ${"run ids".padEnd(9)} ${ids.length === 0 ? "none" : ids.join(" ")}`);
+    }
   }
 }
 
@@ -821,6 +898,7 @@ const USAGE = `usage: bun wb inspect campaign <id>@<version> [--model M] [--cell
   one row per cell × assignment × arm: runs counted, launched and owed, verdicts; end level (level + xp fraction) per character;
   pass rate to the definition's end and median active minutes to it; cost and tokens per run (a party's per attempt); snippet and
   tool error rates; on seeded runs, routine starts on the seed within --within (default ${DEFAULT_WITHIN_MINUTES}) minutes, its load failures and saves to its files;
+  counted runs whose character (its session record, else its launch) is not the pinned race and class, each named by ids;
   each arm against --baseline (default ${DEFAULT_BASELINE}, when the definition has it). Live runs are listed and left out of every figure.`;
 
 const VALUED = new Set(["--model", "--cell", "--arm", "--baseline", "--within", "--runs-dir"]);
@@ -950,7 +1028,8 @@ export async function main(argv: readonly string[], env: Readonly<Record<string,
         const kind = figures.source.startsWith("the files") ? "the files" : figures.source.split(" ")[0]!;
         sources.set(kind, (sources.get(kind) ?? 0) + 1);
       }
-      runs.push({ ...f.entry, figures });
+      const otherStart = otherStartOf(d, f);
+      runs.push({ ...f.entry, figures, ...(otherStart !== undefined ? { otherStart } : {}) });
     }
     const agg = aggregate(def.pub, def.row, runs, { baseline, filters, ...(def.catalog !== undefined ? { catalog: def.catalog } : {}) });
 
@@ -984,7 +1063,8 @@ export async function main(argv: readonly string[], env: Readonly<Record<string,
     const shown = Object.entries(filters).map(([k, v]) => `--${k} ${v}`);
     if (shown.length > 0) out(`filters   ${shown.join(" ")}`);
     if (agg.unplaced.length > 0) out(`unplaced  ${agg.unplaced.length} run(s) of this version carry no cell, assignment or arm stamp and are in no row: ${agg.unplaced.slice(0, 8).join(" ")}${agg.unplaced.length > 8 ? " …" : ""}`);
-    formatAggregate(d, agg, { runs: flags.has("--runs"), withinMinutes: within }, out);
+    const otherStarts = runs.filter((r) => r.otherStart !== undefined).map((r) => ({ runId: r.runId, ...r.otherStart! }));
+    formatAggregate(d, agg, { runs: flags.has("--runs"), withinMinutes: within, otherStarts }, out);
     return 0;
   } catch (e) {
     if (e instanceof StoreError) {

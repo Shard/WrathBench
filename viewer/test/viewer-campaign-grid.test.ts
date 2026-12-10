@@ -136,6 +136,38 @@ describe("the squares", () => {
     expect(onlyLive).toMatchObject({ runs: 0, live: 1, runIds: ["l"] });
   });
 
+  test("another start: the launch config off its cell, or the character its record shows; a run with no record reads its launch", () => {
+    // The orc-warrior cell (2/1): a match, a launch off the pin, a launch on the pin with a record of another class, and one whose record has no character.
+    const runs = [
+      run({ runId: "match" }),
+      run({ runId: "launched-off", race: 1, class: 1 }),
+      run({ runId: "played-off" }),
+      run({ runId: "no-character" }),
+    ];
+    const observed: Record<string, { race: number | null; class: number | null } | null> = {
+      match: { race: 2, class: 1 },
+      "played-off": { race: 2, class: 4 },
+      "no-character": null,
+    };
+    expect(view(runs).grid[0]!.squares[0]!.mismatchedStart).toBe(1);
+    const v = campaignsView(runs, roster(ROW), counted, (id) => observed[id] ?? null).campaigns[0]!;
+    expect(v.grid[0]!.squares[0]!.mismatchedStart).toBe(2);
+    // A party member is held to its own start, which is not the cell's.
+    const def = partyDefinition({ id: "deadmines", version: 4, end: [{ kill: { entry: 639 } }] });
+    const rows = { deadmines: { version: 4, accounts: ["P1", "P2", "P3", "P4", "P5"], assignments: [{ model: "sonnet" }] } };
+    const members = def.party!.members.map((m, i) =>
+      run({ runId: `dm-${m.id}`, campaign: "deadmines", campaignVersion: 4, cell: "party", arm: "base", race: m.race, class: m.class, terminationReason: "kill-target", party: { id: "dm", member: m.id, size: 5, role: m.role, index: i } }),
+    );
+    const own = (id: string) => {
+      const m = def.party!.members.find((x) => `dm-${x.id}` === id)!;
+      return { race: m.race, class: m.class };
+    };
+    expect(campaignsView(members, roster(rows, [def]), counted, own).campaigns[0]!.grid[0]!.squares[0]!.mismatchedStart).toBe(0);
+    const last = members[members.length - 1]!.runId;
+    const swapped = (id: string) => (id === last ? { race: 1, class: 1 } : own(id));
+    expect(campaignsView(members, roster(rows, [def]), counted, swapped).campaigns[0]!.grid[0]!.squares[0]!.mismatchedStart).toBe(1);
+  });
+
   test("a run belongs to a square by its stamps: a run with no arm is in no square", () => {
     const v = view([run({ runId: "old", arm: null }), run({ runId: "wrong-arm", arm: "nope" }), run({ runId: "ok", arm: "wake", cell: "human-warrior", race: 1 })]);
     const all = v.grid.flatMap((g) => g.squares.flatMap((s) => s.runIds));

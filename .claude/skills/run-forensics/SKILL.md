@@ -44,7 +44,7 @@ bun wb inspect audit --smoke edge-drop --op move_edge_drop --since 1h   # a smok
 bun wb inspect publisher [<run-id>]                   # last flip, versions per run, the secret scan, last passes
 bun wb inspect encounters <run-id> [--json] [--until T] # boss pulls as the run view derives them: kill, wipe or reset, the boss's lowest health, who went down; an encounter of several one row an attempt; party wipes no boss is named for (adds, trash); per dungeon, the route bosses done and the one it stopped on, as the board reads them
 bun wb inspect worlds [--all]                         # the worlds per eval: state, runs, realm, boots, teardown, the boot hold, orphan schemas
-bun wb inspect campaign <id>@<version>                # a probe campaign version whole: a row per cell × assignment × arm, each arm against control
+bun wb inspect campaign <id>@<version>                # a probe campaign version whole: a row per cell × assignment × arm, each arm against control; `start` names counted runs whose character (its session record) is not the pinned race/class
 bun wb inspect campaign <id>@<version> --baseline auto --within 15 --arm 100k --runs   # another baseline, another seed window, one arm, the run ids
 bun wb inspect campaign <id>@<version> --json         # the aggregates as one object for a script
 ```

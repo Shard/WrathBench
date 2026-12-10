@@ -2040,7 +2040,11 @@ runs each owes per square. `/campaigns` lists every published version;
 `bun wb inspect campaign <id>@<version>` reads a version's result in one
 command: per cell, assignment and arm, the counts, end levels, pass rate, cost,
 error rates and seeded-workspace figures, each arm against a baseline arm
-("Inspect a run").
+("Inspect a run"). A square whose counted runs include one that played
+another start than its pin has a `start` line naming each by run id and the
+race and class ids it ran as, off its session record (else its launch
+config); `--runs` marks the same on the run ids, and `--json` carries it as
+`otherStart`.
 
 **Adding or changing a campaign** needs no release:
 
