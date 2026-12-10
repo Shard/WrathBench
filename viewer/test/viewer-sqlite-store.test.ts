@@ -28,6 +28,7 @@ import { Trajectory } from "../../runner/src/trajectory";
 import { writeLegacy05Moves, writeLegacy05Run } from "../../runner/test/fixtures/legacy05-writer";
 import { recordDrain, recordedMove, writeReadings } from "../../runner/test/fixtures/v1-session";
 import { writeFanoutRun, FANOUT_RUN } from "../../runner/test/fixtures/fanout";
+import { createRenderer } from "../snapshot";
 import { createApi } from "../api";
 import { normalizeBody } from "../body-compare";
 import { clickhouseStore, latestStatesOf, localRunStore, storeFor, type RunStore, type StateTableRow } from "../clickhouse";
@@ -576,6 +577,26 @@ describe("a sealed series", () => {
     expect(handle(new Request("http://x/api/run/run-a/track"))).rejects.toBeInstanceOf(SealedSeriesUnreadable);
     // A series still in the tables reads as ever.
     expect((await store.moveRows("run-live-a")).length).toBe((await sql.moveRows("run-live-a")).length);
+  });
+
+  test("through the real handle, a publish pass keeps a run whose sealed object is gone at its version and renders the rest", async () => {
+    /*
+     * The publisher renders in-process through `createApi`, which lets a store
+     * read's error through as it was thrown (no route turns it into a 500), so
+     * the renderer sees `SealedSeriesUnreadable` itself and keeps that run alone.
+     */
+    const path = await sealedCopy(SQL_PATH);
+    const id = storeIdOf(path);
+    rmSync(join(path, "..", "objects", sealedKey(id, SQLITE_STORE_VERSION, "run-a", "moves")));
+    const store = sqliteRunStore(path);
+    const api = createApi({ runsDir: RUNS, tilesDir: join(RUNS, "..", "no-tiles"), moduleUrl: "http://127.0.0.1:1", store, publicMode: true, configDbPath: join(RUNS, "..", "no-config.sqlite") });
+    const out = await createRenderer({ runsDir: RUNS, api })(111, undefined, { traceSegment: () => false, object: () => true, version: (r) => (r === "run-a" ? "v0prev" : null) });
+    expect(out.failedRuns?.map((f) => [f.runId, f.kept])).toEqual([["run-a", "v0prev"]]);
+    expect(out.failedRuns?.[0]?.why).toMatch(/sealed moves of run-a/);
+    const listed = JSON.parse(out.artifacts.find((a) => a.path === out.snap["runs.json"])!.body) as { runs: { runId: string; snapshot?: { detail: string } }[] };
+    expect(listed.runs.find((r) => r.runId === "run-a")?.snapshot?.detail).toBe("v1/run/run-a/v0prev/detail.json");
+    // Every other sealed run rendered from its objects.
+    expect(listed.runs.filter((r) => r.runId !== "run-a" && r.snapshot !== undefined).length).toBeGreaterThan(0);
   });
 
   test("a write to a sealed series brings its rows back first, and the store reads as one that was never sealed", async () => {

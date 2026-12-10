@@ -693,6 +693,27 @@ describe("createRenderer", () => {
     expect(left.snap["runs.json"]).toBeDefined();
   });
 
+  test("a fan-out character whose sealed series cannot be read fails its run, kept whole; any other character failure leaves it out as before", async () => {
+    const runs = fixture(false);
+    const api = createApi({ runsDir: runs, tilesDir: join(runs, "tiles-unused"), publicMode: true, moduleUrl: "http://127.0.0.1:1" });
+    const withCharacter = (fail: () => never) => async (req: Request): Promise<Response> => {
+      const path = new URL(req.url).pathname;
+      if (path === `/api/run/${encodeURIComponent(`${DEAD_RUN}~Alfa`)}/track`) fail();
+      const res = await api(req);
+      if (path !== `/api/run/${DEAD_RUN}/track` || res.status !== 200) return res;
+      const track = (await res.json()) as Record<string, unknown>;
+      return Response.json({ ...track, fanout: [{ id: `${DEAD_RUN}~Alfa`, character: "Alfa" }] });
+    };
+    const published = { traceSegment: () => false, object: () => true, version: (id: string) => (id === DEAD_RUN ? "v0prev" : null) };
+    const sealed = await createRenderer({ runsDir: runs, api: withCharacter(() => { throw new SealedSeriesUnreadable(`${DEAD_RUN}~Alfa`, "moves", "gone"); }) })(111, undefined, published);
+    expect(sealed.failedRuns?.map((f) => [f.runId, f.kept])).toEqual([[DEAD_RUN, "v0prev"]]);
+    expect(sealed.artifacts.some((a) => a.path.startsWith(`v1/run/${DEAD_RUN}/`))).toBe(false);
+    // Anything else on a character is what it was before: the character is left out this pass, the run renders, nothing fails.
+    const other = await createRenderer({ runsDir: runs, api: withCharacter(() => { throw new Error("boom"); }) })(222, undefined, published);
+    expect(other.failedRuns ?? []).toEqual([]);
+    expect(other.artifacts.some((a) => a.path.startsWith(`v1/run/${DEAD_RUN}/`))).toBe(true);
+  });
+
   test("a run archived mid-pass costs its own artifacts and nothing else", async () => {
     /*
      * The runner archives a finished run by moving its directory out of the

@@ -56,7 +56,7 @@ export const SEAL_BUDGET_MS = 2_000;
 /** Rows a frame holds: what sealing and reading hold of a series beyond its rows. */
 export const SEAL_PAGE_ROWS = 2_000;
 /** How much decoded text a read leaves behind between collections (`readSealed`). */
-const GC_EVERY_BYTES = 96 * 1024 * 1024;
+const GC_EVERY_BYTES = 32 * 1024 * 1024;
 
 /** The kinds a series is sealed as; its `states` rows stay in the file. */
 export const SEALED_KINDS = ["items", "moves"] as const;
@@ -163,8 +163,9 @@ export async function readSealed<T>(objects: BodyStore | null, runId: string, ki
        * Each frame leaves its decompressed text and its lines behind, and the
        * engine collects them late: on a 200,000-sample inventory that garbage
        * was most of the peak, half again the rows themselves. A collection
-       * every `GC_EVERY_BYTES` of decoded text keeps the peak under the table
-       * read's, at a few collections a long series.
+       * every `GC_EVERY_BYTES` of decoded text keeps the peak at the table
+       * read's or under, light series and heavy alike (96 MB left a light
+       * one 30% over; 8 MB bought little more for four times the collections).
        */
       decoded += text.length;
       if (decoded >= GC_EVERY_BYTES) {

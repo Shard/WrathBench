@@ -91,6 +91,9 @@ function windows(runs: readonly [number, number][]): number {
   return runs.reduce((n, r) => n + r[1], 0);
 }
 
+/** A run a pass could not render and what it kept (`publish-core.ts`): its id, then the rest of the line. */
+const FAILED_RUN = / publish: run (\S+) failed to render (.*)$/;
+
 /** The report, from the state file's text, when it was written, and the log's pass lines. Pure. */
 export function report(text: string, writtenAt: number | null, logLines: readonly string[], runId: string | null, now: number, passes = 3): string[] {
   const out: string[] = [];
@@ -144,8 +147,20 @@ export function report(text: string, writtenAt: number | null, logLines: readonl
   if (passes > 0) {
     if (passLines.length === 0) say("passes", "no pass in the log's tail");
     for (const [i, l] of passLines.entries()) out.push(`${(i === 0 ? "passes" : "").padEnd(10)} ${cap(l, WIDTH - 11)}`);
-    const trouble = logLines.filter((l) => !/ publish: gen /.test(l) && /fail|error|withheld|refus/i.test(l)).slice(-3);
+    const trouble = logLines.filter((l) => !/ publish: gen /.test(l) && !FAILED_RUN.test(l) && /fail|error|withheld|refus/i.test(l)).slice(-3);
     for (const l of trouble) out.push(`${"".padEnd(10)} ${cap(l, WIDTH - 11)}`);
+    // Runs a pass could not render (a sealed series that cannot be read), the latest line per run in the log's tail.
+    const failed = new Map<string, string>();
+    for (const l of logLines) {
+      const m = FAILED_RUN.exec(l);
+      if (m !== null) {
+        failed.delete(m[1]!);
+        failed.set(m[1]!, `${m[1]}: ${m[2]}`);
+      }
+    }
+    const recent = [...failed.values()].slice(-MAX_WITHHELD);
+    for (const [i, f] of recent.entries()) out.push(cap(`${(i === 0 ? "failed" : "").padEnd(10)} ${f}`, WIDTH));
+    if (failed.size > recent.length) out.push(`           (+${failed.size - recent.length} more failed)`);
   }
   if (runId !== null) {
     const versions = state.runVersions[runId];

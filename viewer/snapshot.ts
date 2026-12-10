@@ -769,7 +769,10 @@ export function createRenderer(
      * are read one at a time. One whose track does not read is left out of the
      * run's list this pass, and a window that is missing or does not read is
      * not listed this pass: either leaves the run incomplete, to be tried
-     * again, and neither costs the run its page.
+     * again, and neither costs the run its page. The one exception is a
+     * character whose sealed series cannot be read (`isOneSeriesFailure`):
+     * that fails the run, which keeps its published version whole and is
+     * reported, rather than publishing a list with a character quietly gone.
      */
     const renderFanout = async (
       list: readonly { id: string; character: string }[],
@@ -779,8 +782,10 @@ export function createRenderer(
       const characters: { id: string; character: string; track: TrackResponse; listed: number[] }[] = [];
       let complete = true;
       for (const c of list) {
-        // A 404 is a character not there; anything else fails the run, which then keeps its published version whole.
-        const t = await getIfPresent<TrackResponse>(`/api/run/${encodeURIComponent(c.id)}/track`);
+        const t = await getIfPresent<TrackResponse>(`/api/run/${encodeURIComponent(c.id)}/track`).catch((e: unknown) => {
+          if (isOneSeriesFailure(e)) throw e;
+          return null;
+        });
         if (t === null) {
           complete = false;
           continue;
