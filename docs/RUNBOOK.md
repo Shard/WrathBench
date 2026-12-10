@@ -2776,9 +2776,21 @@ not correctly rounded, so `83.9116` in the files is stored as
 
 **Rebuilding the sqlite store** (a layout change refused at startup, or any
 doubt about what it holds): stop the collector, delete the file with its
-`-wal` and `-shm`, and start the collector again; its first pass is the
-replay, and the store is not ready until it finishes. The viewer, publisher
-and inspect reopen the new file by themselves.
+`-wal` and `-shm` and the `objects/` directory beside it, and start the
+collector again; its first pass is the replay, and the store is not ready
+until it finishes. The viewer, publisher and inspect reopen the new file by
+themselves.
+
+A finished run's heavy series (its inventory history and moves) are not in
+the file but in objects beside it, written by the collector once the run has
+ended or paused and been quiet for ten minutes (`collector/README.md`,
+"Sealed series"); a resumed run's come back into the file at its first
+write. They sit in `data/store/objects/` unless `WRATHBENCH_STORE_OBJECTS`
+names another directory or an `s3://` bucket. An object that goes missing is
+an error on that run's track and character page, never an empty series, and
+on the public site that run keeps its last published version (the publisher
+logs `run … failed to render`); if the run resumes, its series is dropped and
+read again from its files, and a rebuild writes them all again.
 
 The collector's offsets record what it has added, not what the store still
 holds: it keeps, per v1 series, how many trace samples it added and skips a
@@ -2791,12 +2803,105 @@ needs `--replay` (or `data/collector/collector.sqlite` deleted) to refill them.
 # compose
 docker compose -f infra/compose.yml -f infra/compose.sqlite.yml stop collector
 rm -f data/store/store.sqlite data/store/store.sqlite-wal data/store/store.sqlite-shm
+rm -rf data/store/objects
 docker compose -f infra/compose.yml -f infra/compose.sqlite.yml start collector
 ```
 
 On the cluster the same three steps are a scale of the collector Deployment
 to zero, the delete from a pod that mounts `store` (the runner pod), and a
 scale back to one: the operator's to run, as any write is.
+
+### A bucket for the sealed series
+
+Optional, and off by default: with no bucket the sealed series are files in
+`data/store/objects/` and there is no server to run. A deployment on the
+sqlite store may put them in any S3-compatible bucket by configuration alone:
+Cloudflare R2, AWS S3, or a self-hosted server such as MinIO, Garage or
+versitygw, named here as examples only. Nothing in the chart deploys one.
+
+```yaml
+sqliteStore:
+  enabled: true
+  objects:
+    s3:
+      enabled: true
+      bucket: wrathbench-store          # made beforehand, out of band
+      prefix: sealed                    # optional
+      endpoint: https://<your S3 endpoint>
+      region: us-east-1                 # what the server signs against (below)
+      virtualHostedStyle: false
+      secretName: wrathbench-objects    # an existing Secret of its own (not envSecretName: refused)
+      accessKeyIdKey: OBJECTS_ACCESS_KEY_ID
+      secretAccessKeyKey: OBJECTS_SECRET_ACCESS_KEY
+      egress: []                        # with networkPolicy on: the endpoint as {cidr, port}; empty is a public one
+```
+
+That renders `WRATHBENCH_STORE_OBJECTS=s3://<bucket>/<prefix>` on every pod
+that reads the store, and the `WRATHBENCH_OBJECTS_S3_*` settings, the
+credentials by `secretKeyRef`, on the three that read or write sealed series
+(the collector, the viewer and the publisher; the runner pod, where inspect
+runs, gets no credential and says a bucket's series are the files' to read).
+A compose deployment sets the same variables on those services itself. A full
+release applies it.
+
+**Switching a store that has sealed series to another location** is refused
+at start (`ObjectsElsewhere`): the file records where its objects are. Either
+rebuild the store, or copy the objects to the new place first and start the
+collector once with `WRATHBENCH_STORE_OBJECTS_MOVED=1` to record it.
+
+**What the bucket holds**: each ended or paused run's inventory history and
+moves, two objects per series under `sealed/<store id>/v<layout>/`, written
+when the run goes quiet and read by its track and character pages. The
+`<store id>` is the store file's own, so a rebuilt file (a new id) never
+overwrites the old one's objects. **What it
+never holds**: the sqlite file (the metadata, the listings' rows, the
+collector's offsets), which stays on the data volume, and anything of a live
+run, whose series stay in the file until it ends or pauses. The run files
+themselves stay on the data volume too.
+
+**The settings that bite:**
+
+- **Region.** Requests are signed with SigV4, and a region the server does
+  not expect is refused outright (`AuthorizationHeaderMalformed … the region
+  'x' is wrong`). R2 takes `auto`, AWS the bucket's region, most self-hosted
+  servers `us-east-1`, the default when unset.
+- **Path-style or virtual-hosted.** Path-style (`<endpoint>/<bucket>/<key>`)
+  is the default and what self-hosted servers expect. With
+  `virtualHostedStyle: true` the endpoint must be the bucket's own host
+  (`https://<bucket>.<service host>`): Bun's client sends the key as the
+  whole path to that host and does not add the bucket itself.
+- **The bucket must exist.** Bun's client has no bucket operations; create it
+  with the provider's console or CLI before the switch. Until it can be
+  written, every seal fails: the collector logs one line, keeps the rows in
+  the file and tries again five minutes on.
+- **Not the publisher's bucket settings.** The store's bucket has its own
+  variables and its own Secret; `S3_*`, which the publisher uses for the
+  public site, is never read for it. A session token in the environment
+  (`S3_SESSION_TOKEN`, `AWS_SESSION_TOKEN`) is refused, because Bun's client
+  would send it to the store's endpoint.
+- **Egress.** With `networkPolicy` on and `egress` empty, the collector is
+  given the internet rule (a public endpoint); with `egress` listed, that
+  alone, never the whole internet. The viewer and the publisher get the
+  listed entries too.
+- **Timeouts.** Every bucket call gives up after 30 seconds: a bucket that
+  hangs fails the pages of its sealed series, and sealing backs off; nothing
+  else waits on it.
+
+**Lifecycle is the deployment's.** Nothing here expires, versions or
+compresses objects beyond the zstd they are written in, and nothing deletes
+them: a series re-sealed after a resume overwrites its own keys, and the
+prefix of a rebuilt store's old id (`sealed/<old id>/`) is left behind, to
+delete by hand or by a lifecycle rule scoped to it. A write that fails
+mid-way can leave an incomplete multipart upload, which a rule aborting
+incomplete uploads clears. Never expire the current store id's prefix: an
+object expired from under a sealed series makes that run's track and
+character page fail rather than show less, until the run resumes or the
+store is rebuilt.
+
+**Losing the bucket is recoverable** while the run files exist: rebuild the
+store (above), whose passes read every run again and seal what has finished,
+writing the objects afresh under the new file's id. The objects are derived,
+never the record.
 
 ### Archiving runs
 

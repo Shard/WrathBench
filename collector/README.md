@@ -265,9 +265,98 @@ through the totals scanner. That is most of why its replay is several times
 faster than ClickHouse's.
 
 Rebuilding is the same as for ClickHouse, with one file in place of a
-database: stop the collector, delete the file with its `-wal` and `-shm`,
-start it again; its first pass is the replay. Readers reopen the new file by
-themselves.
+database: stop the collector, delete the file with its `-wal` and `-shm`
+(and its `objects/` directory, below), start it again; its first pass is the
+replay. Readers reopen the new file by themselves.
+
+### Sealed series
+
+The file is the small cross-run index the listings read; one run's heavy
+series leave it once the run is done (`src/sealed.ts`). After a pass, its
+rows committed and the file marked filled, the collector seals each series (a
+run, or a fan-out character) whose run has ended or paused and whose run
+heartbeat and own newest row have both been quiet for ten minutes: its
+inventory history and its moves, each as the rows the per-run reads return,
+one object per kind, written through `BodyStore` (`src/body-store.ts`),
+streamed back and checked before the seal is recorded. In the same
+transaction its `state_items` and `moves` rows are deleted and their pages
+given back to the file (`auto_vacuum = INCREMENTAL`); its `states` rows stay,
+because every listing reads them across the corpus. The track and the
+character page read a sealed series' objects in place of its tables
+(`viewer/sqlite-store.ts`), the same rows and so the same bytes.
+
+| object | key | holds |
+| --- | --- | --- |
+| inventory | `sealed/<store id>/v<layout>/<series id>/items.zst` | its `stateItemRows` (`ts`, `seq`, the inventory JSON) |
+| moves | `sealed/<store id>/v<layout>/<series id>/moves.zst` | its `moveRows` |
+
+An object is a run of frames, each a page of 2,000 rows as newline-separated
+JSON, zstd-compressed, behind its 4-byte big-endian length: sealing reads a
+page and writes a frame, reading decodes a frame at a time, so neither holds
+a series as text or as bytes, only its rows, as the table read does.
+`series.objects` records each object's key, size, row count and sha256, which
+every read checks. A kind the series had no rows of has no object. The
+`<store id>` is the file's own, made when the file is (`store.store_id`), so
+two files given one objects location never write each other's keys.
+
+**What can go wrong, and what it costs.** Each is one series, never a pass:
+
+- An object missing, short or not the one sealed (`SealedSeriesUnreadable`)
+  fails that series' track and character page, never with an empty series,
+  which would send the viewer to the files. If a write comes for that series
+  (it resumed), the series is dropped from the file and its offsets
+  forgotten, and the next pass reads it again from its run's files
+  (`SeriesRebuilding`, one log line).
+- An objects store that does not answer (`ObjectStoreUnavailable`: every
+  bucket call has a 30-second timeout) fails the same pages. A write to such a
+  series waits for the next pass; sealing stops for the pass at the first
+  such failure and is tried again five minutes on.
+- A seal that fails for its own reasons backs that series off, 15 minutes
+  doubling to a day, recorded in the file before the attempt (so a seal that
+  crashes the process is not retried on every start).
+- At most eight seals a pass, none begun two seconds into it: sealing a
+  backlog (a new file's, after a rebuild) is spread over passes and never
+  holds ingestion for long. A one-shot pass (`--once`) seals nothing; the
+  service's passes do.
+- Any other failure reading one run is that run's: logged, its buffered rows
+  dropped, its folds forgotten, read again next pass. The runs after it in
+  the pass are read as usual.
+
+**A run that never ends.** A paused run is sealed like an ended one: a paused
+freeplay character is the largest series there is, and it spends its pauses
+as objects. Its first write after it resumes brings the rows back into the
+tables from the objects, clears the seal and lands on the series as it was;
+its next pause seals it again. That restore is the one path every write to a
+sealed series takes (a resumed run, a fold revision that re-adds every
+sample, a replay), so the never-ending case costs no rule of its own. A live
+run's series, and a run that stopped without a verdict (an owner killed),
+stay in the tables.
+
+Where the objects live is one rule, shared by the collector, the viewer and
+(by a pinned copy) inspect (`objectsStoreFor`):
+
+| `WRATHBENCH_STORE_OBJECTS` | objects in |
+| --- | --- |
+| unset | `objects/` beside the store's file: the same volume and mount every reader already has |
+| a path | that directory, which may not lie inside the runs tree |
+| `s3://<bucket>/<prefix>` | that bucket, through Bun's built-in S3 client, at `WRATHBENCH_OBJECTS_S3_ENDPOINT` with `WRATHBENCH_OBJECTS_S3_REGION` (default `us-east-1`) and `WRATHBENCH_OBJECTS_S3_ACCESS_KEY_ID` / `WRATHBENCH_OBJECTS_S3_SECRET_ACCESS_KEY`; path-style unless `WRATHBENCH_OBJECTS_S3_VIRTUAL_HOST=1`, when the endpoint is the bucket's own host |
+
+The bucket's settings have names of their own and every one is passed to the
+client, because Bun's client otherwise falls back to `S3_*` and `AWS_*`,
+which on the publisher's pod are the public site's bucket; a missing one is
+refused. Bun's client also sends `S3_SESSION_TOKEN` or `AWS_SESSION_TOKEN`
+from the environment to any endpoint it is given, so with a bucket named,
+either one being set is refused. A bucket is optional and nothing deploys one;
+a credential is never logged (the store's label and identity carry the
+bucket, prefix and endpoint, any user or password in the endpoint struck).
+
+The file records which objects store its seals went to (`store.objects`, its
+backend and location), and a writer or reader configured for another one is
+refused (`ObjectsElsewhere`) rather than read every sealed series as gone.
+Moving them is a rebuild of the store, or the objects copied to the new place
+first and `WRATHBENCH_STORE_OBJECTS_MOVED=1` on the collector once to record
+it. A writer with no objects store at all is refused on a file that has
+sealed series, whose writes would land past the seals.
 
 The offsets say what was added, not what the store still holds. A restart
 skips a v1 trace it has read whole (its mark: the samples added, the trace's

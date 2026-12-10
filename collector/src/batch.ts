@@ -45,6 +45,15 @@ export class Batcher {
     await this.sink.insert(table, buf.rows);
   }
 
+  /**
+   * Drop every buffered row: what a run that failed mid-read leaves behind.
+   * Nothing buffered has its offset committed (every source flushes before it
+   * commits), so the rows are read again with the run.
+   */
+  discard(): void {
+    this.buffers.clear();
+  }
+
   async flushAll(): Promise<void> {
     for (const table of [...this.buffers.keys()]) await this.flush(table);
   }

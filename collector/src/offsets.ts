@@ -115,6 +115,17 @@ export class OffsetStore {
       .run(runId, file, sig);
   }
 
+  /**
+   * Forget what was read of one series' samples and moves (a run's, or a
+   * fan-out character's under `<run-id>~<Character>`): a 0.5 run's rowid
+   * cursors, a v1 series' trace mark and its events and calls cursors. Its run
+   * row and totals stand.
+   */
+  forgetSeries(id: string): void {
+    this.db.query(`DELETE FROM table_cursor WHERE run_id = ?`).run(id);
+    this.db.query(`DELETE FROM file_signature WHERE run_id = ? AND file IN ('trace', 'events', 'calls')`).run(id);
+  }
+
   /** Forget everything about every run: what `--replay` does before a pass. */
   reset(): void {
     this.db.exec(`DELETE FROM file_offset; DELETE FROM table_cursor; DELETE FROM file_signature;`);

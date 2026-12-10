@@ -766,6 +766,37 @@ clickhouse:
 # of every run); until then the listings are empty and a run's own page reads
 # its files.
 sqliteStore:
+  # Where a finished run's sealed series go (collector/README.md, "Sealed
+  # series"): by default the `objects/` directory beside the file, on the same
+  # mount, with nothing to configure. `s3.enabled` sends them to any
+  # S3-compatible bucket instead (docs/RUNBOOK.md, "A bucket for the sealed
+  # series"); only the connection settings live here, and no server is
+  # deployed. The bucket must exist already (Bun's client makes none), and
+  # the credentials come from an existing Secret by reference. Rendered on
+  # every pod that reads or writes the store; off renders nothing.
+  objects:
+    s3:
+      enabled: false
+      bucket: ""
+      # Every key under this prefix; empty is the bucket's root.
+      prefix: ""
+      # The service's URL (https://…). With virtualHostedStyle, the bucket's
+      # own host (https://<bucket>.<service host>), as Bun's client takes it.
+      endpoint: ""
+      # What the server signs against: SigV4 fails on any other. R2 takes
+      # `auto`, AWS the bucket's region, most self-hosted servers `us-east-1`.
+      region: ""
+      virtualHostedStyle: false
+      # An existing Secret and its two keys; nothing here creates it.
+      secretName: ""
+      # Not the publisher's names, nor its Secret (`envSecretName`, refused).
+      accessKeyIdKey: OBJECTS_ACCESS_KEY_ID
+      secretAccessKeyKey: OBJECTS_SECRET_ACCESS_KEY
+      # With networkPolicy on: the endpoint as `{cidr, port}` entries, the
+      # only egress the collector then gets for it. Empty means a public
+      # endpoint, reached through the "internet" rule (which excludes the LAN
+      # and the cluster).
+      egress: []
   enabled: false
   # The tee (collector/README.md, "The tee"): ClickHouse stays the store and
   # every reader stays on it, and the collector also fills the sqlite file, in

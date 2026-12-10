@@ -82,7 +82,7 @@
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 /** runner/src/trajectory.ts: a heartbeat older than this has no owner. */
 export const HEARTBEAT_DEAD_MS = 120_000;
@@ -1073,7 +1073,19 @@ export function storeChoiceOf(env: Readonly<Record<string, string | undefined>>)
 }
 
 /** The sqlite store's layout version (collector/src/sqlite-store.ts `SQLITE_STORE_VERSION`), pinned by the test. */
-export const SQLITE_STORE_VERSION = 1;
+export const SQLITE_STORE_VERSION = 2;
+
+/**
+ * Where a sqlite store's sealed objects are, by the rule `objectsStoreFor`
+ * (collector/src/body-store.ts) applies, copied because this file imports
+ * nothing and pinned to it by the test: `objects/` beside the file, a named
+ * directory, or a bucket (which inspect does not read).
+ */
+export function objectsLocationOf(storePath: string, env: Readonly<Record<string, string | undefined>>): { kind: "dir"; dir: string } | { kind: "s3" } {
+  const named = env["WRATHBENCH_STORE_OBJECTS"] ?? "";
+  if (named.startsWith("s3://")) return { kind: "s3" };
+  return { kind: "dir", dir: named.length > 0 ? named : join(dirname(storePath), "objects") };
+}
 
 /** What the `source` lines call the sqlite store. */
 export const SQLITE_LABEL = "the sqlite store";
@@ -1106,9 +1118,53 @@ export function sqliteInspectStore(path: string): InspectStore {
   }
   // The series id resolved by its own lookup, so each read is a primary-key range.
   const sid = "(SELECT sid FROM series WHERE run_id = ?)";
+  /*
+   * A sealed series' inventory is not in the file but in its object
+   * (collector/src/sealed.ts), the `items` kind: read from the objects
+   * directory (WRATHBENCH_STORE_OBJECTS, else `objects/` beside the file),
+   * checked against the seal as the viewer checks it, and joined back onto
+   * the samples by (ts, seq). A bucket is not read here: such a series says
+   * so, and --files reads the run.
+   */
+  const sealQ = db.prepare("SELECT objects FROM series WHERE run_id = ? AND sealed_at IS NOT NULL");
+  const objects = objectsLocationOf(path, process.env);
+  /** A sealed series' inventory by (ts, seq), off its object; null when the series is not sealed. */
+  const sealedItems = (id: string, seal: string | null): Map<string, string> | null => {
+    if (seal === null) return null;
+    const o = (JSON.parse(seal) as Record<string, { key: string; bytes: number; rows: number; sha256: string } | undefined>)["items"];
+    if (o === undefined) return new Map();
+    if (objects.kind === "s3") throw new StoreError(`${SQLITE_LABEL} keeps ${id}'s inventory in a bucket, which inspect does not read; --files reads the run`);
+    let bytes: Uint8Array;
+    try {
+      bytes = readFileSync(join(objects.dir, o.key));
+    } catch {
+      throw new StoreError(`${SQLITE_LABEL}: ${id}'s sealed inventory ${o.key} is not in ${objects.dir}; --files reads the run`);
+    }
+    if (bytes.length !== o.bytes || new Bun.CryptoHasher("sha256").update(bytes).digest("hex") !== o.sha256) {
+      throw new StoreError(`${SQLITE_LABEL}: ${id}'s sealed inventory ${o.key} is not the object sealed; --files reads the run`);
+    }
+    // Frames: a 4-byte length, then zstd of newline-separated rows (collector/src/sealed.ts).
+    const out = new Map<string, string>();
+    for (let at = 0; at < bytes.length; ) {
+      const n = new DataView(bytes.buffer, bytes.byteOffset + at, 4).getUint32(0);
+      for (const line of Bun.zstdDecompressSync(bytes.subarray(at + 4, at + 4 + n)).toString().split("\n")) {
+        if (line.length === 0) continue;
+        const r = JSON.parse(line) as { ts: number; seq: number; items: string };
+        out.set(`${r.ts}:${r.seq}`, r.items);
+      }
+      at += 4 + n;
+    }
+    return out;
+  };
   const series = `FROM states t LEFT JOIN state_items i ON i.sid = t.sid AND i.ts = t.ts AND i.seq = t.seq WHERE t.sid = ${sid}`;
-  const sample = "t.ts, t.level, t.xp, t.money, t.quests_completed, t.map, t.x, t.y, t.z, i.items";
-  const unpack = (r: Record<string, unknown>): Record<string, unknown> => ({ ...r, items: r["items"] instanceof Uint8Array ? Bun.zstdDecompressSync(r["items"]).toString() : "" });
+  const sample = "t.ts, t.level, t.xp, t.money, t.quests_completed, t.map, t.x, t.y, t.z, t.seq AS _seq, i.items";
+  const unpacker = (id: string, seal: string | null): ((r: Record<string, unknown>) => Record<string, unknown>) => {
+    const sealed = sealedItems(id, seal);
+    return ({ _seq, ...r }) => ({
+      ...r,
+      items: sealed !== null ? (sealed.get(`${r["ts"] as number}:${_seq as number}`) ?? "") : r["items"] instanceof Uint8Array ? Bun.zstdDecompressSync(r["items"]).toString() : "",
+    });
+  };
   const q = {
     run: db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE run_id = ?`),
     latest: db.prepare(`SELECT t.ts, t.level, t.xp, t.money, t.quests_completed, t.turn, t.zone, t.next_level_xp FROM states t WHERE t.sid = ${sid} ORDER BY t.seq DESC LIMIT 1`),
@@ -1139,10 +1195,14 @@ export function sqliteInspectStore(path: string): InspectStore {
       return out;
     },
     quests: async (id) => q.quests.all(id) as { ts: number; quests: number | null }[],
-    samples: async (id, since, until) => (q.samples.all(id, Math.floor(since), Math.floor(until)) as Record<string, unknown>[]).map(unpack),
+    // The seal and the samples in one snapshot: a seal landing between the two cannot leave a sample's inventory read from an emptied table.
+    samples: async (id, since, until) => {
+      const { seal, rows } = db.transaction(() => ({ seal: (sealQ.get(id) as { objects: string } | null)?.objects ?? null, rows: q.samples.all(id, Math.floor(since), Math.floor(until)) as Record<string, unknown>[] }))();
+      return rows.map(unpacker(id, seal));
+    },
     async sampleBefore(id, ts) {
-      const r = q.before.get(id, Math.floor(ts)) as Record<string, unknown> | null;
-      return r === null ? null : unpack(r);
+      const { seal, r } = db.transaction(() => ({ seal: (sealQ.get(id) as { objects: string } | null)?.objects ?? null, r: q.before.get(id, Math.floor(ts)) as Record<string, unknown> | null }))();
+      return r === null ? null : unpacker(id, seal)(r);
     },
     extent: none,
     rows: none,

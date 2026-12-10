@@ -123,6 +123,7 @@ spec:
             {{- include "wrathbench.clickhouseEnv" . | nindent 12 }}
             {{- end }}
             {{- with include "wrathbench.sqliteStoreEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
+            {{- with include "wrathbench.sqliteObjectsEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
             - name: WRATHBENCH_VIEWER_LAN
               value: "1"
             - name: WRATHBENCH_VIEWER_PORT

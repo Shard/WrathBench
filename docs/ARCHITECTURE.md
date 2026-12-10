@@ -983,6 +983,13 @@ process instead of a database, keeping only the tables a read path reads and
 dropping the rest as they arrive. That is a quickstart, not a deployment:
 on the real corpus it does once per start what the store does once, ever.
 
+On the sqlite store, once a run has ended or paused, its heavy per-run series (inventory history
+and moves) leave the file for objects behind a small body store
+(`collector/src/body-store.ts`): a directory beside the file by default, or
+any S3-compatible bucket by configuration. The file stays the cross-run
+index the listings read; one run's track reads its objects, with the same
+bytes (`collector/README.md`, "Sealed series").
+
 ## What is deliberately absent
 
 Perturbation tooling, per-character credentials, multi-agent play beyond a party of five loops of one model.

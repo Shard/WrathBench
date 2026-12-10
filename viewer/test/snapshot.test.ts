@@ -32,6 +32,7 @@ import { PUBLIC_ATTRIBUTION } from "../public-projection";
 import type { PositionsResponse, TraceSegment } from "../api-types";
 import { SEG_MS, unpackSegs, windowOf } from "@wrathbench/inspector/codec/trace";
 import { tempDirs } from "../../runner/test/fixtures/temp-dirs";
+import { SealedSeriesUnreadable } from "../../collector/src/sealed";
 
 const tempDir = tempDirs();
 
@@ -666,6 +667,53 @@ describe("without the history", () => {
 });
 
 describe("createRenderer", () => {
+  test("a run whose track cannot be read keeps its published version, is reported, and the pass goes on", async () => {
+    /*
+     * A store read that fails for one run (a sealed series whose object is
+     * gone, an objects store that does not answer): the handle rejects that
+     * run's track. The pass must not fail; the run keeps the version the
+     * bucket already shows, named so the flip keeps it, or is left out when it
+     * never had one.
+     */
+    const runs = fixture(false);
+    const api = createApi({ runsDir: runs, tilesDir: join(runs, "tiles-unused"), publicMode: true, moduleUrl: "http://127.0.0.1:1" });
+    const broken: (req: Request) => Promise<Response> = async (req) => {
+      if (new URL(req.url).pathname === `/api/run/${DEAD_RUN}/track`) throw new SealedSeriesUnreadable(DEAD_RUN, "moves", "gone");
+      return api(req);
+    };
+    const kept = await createRenderer({ runsDir: runs, api: broken })(111, undefined, { traceSegment: () => false, object: () => true, version: (id) => (id === DEAD_RUN ? "v0prev" : null) });
+    expect(kept.failedRuns).toEqual([{ runId: DEAD_RUN, why: "the sealed moves of snap-run-dead cannot be read (gone)", kept: "v0prev" }]);
+    expect(rowOf(kept, DEAD_RUN).snapshot.detail).toBe(`v1/run/${DEAD_RUN}/v0prev/detail.json`);
+    expect(kept.reused).toContain(`v1/run/${DEAD_RUN}/v0prev/detail.json`);
+    expect(kept.artifacts.some((a) => a.path.startsWith(`v1/run/${DEAD_RUN}/`))).toBe(false);
+    // Never published: left out, said, and the pass still whole.
+    const left = await createRenderer({ runsDir: runs, api: broken })(222);
+    expect(left.failedRuns).toEqual([{ runId: DEAD_RUN, why: "the sealed moves of snap-run-dead cannot be read (gone)", kept: null }]);
+    expect(rowOf(left, DEAD_RUN).snapshot).toBeUndefined();
+    expect(left.snap["runs.json"]).toBeDefined();
+  });
+
+  test("a fan-out character whose sealed series cannot be read fails its run, kept whole; any other character failure leaves it out as before", async () => {
+    const runs = fixture(false);
+    const api = createApi({ runsDir: runs, tilesDir: join(runs, "tiles-unused"), publicMode: true, moduleUrl: "http://127.0.0.1:1" });
+    const withCharacter = (fail: () => never) => async (req: Request): Promise<Response> => {
+      const path = new URL(req.url).pathname;
+      if (path === `/api/run/${encodeURIComponent(`${DEAD_RUN}~Alfa`)}/track`) fail();
+      const res = await api(req);
+      if (path !== `/api/run/${DEAD_RUN}/track` || res.status !== 200) return res;
+      const track = (await res.json()) as Record<string, unknown>;
+      return Response.json({ ...track, fanout: [{ id: `${DEAD_RUN}~Alfa`, character: "Alfa" }] });
+    };
+    const published = { traceSegment: () => false, object: () => true, version: (id: string) => (id === DEAD_RUN ? "v0prev" : null) };
+    const sealed = await createRenderer({ runsDir: runs, api: withCharacter(() => { throw new SealedSeriesUnreadable(`${DEAD_RUN}~Alfa`, "moves", "gone"); }) })(111, undefined, published);
+    expect(sealed.failedRuns?.map((f) => [f.runId, f.kept])).toEqual([[DEAD_RUN, "v0prev"]]);
+    expect(sealed.artifacts.some((a) => a.path.startsWith(`v1/run/${DEAD_RUN}/`))).toBe(false);
+    // Anything else on a character is what it was before: the character is left out this pass, the run renders, nothing fails.
+    const other = await createRenderer({ runsDir: runs, api: withCharacter(() => { throw new Error("boom"); }) })(222, undefined, published);
+    expect(other.failedRuns ?? []).toEqual([]);
+    expect(other.artifacts.some((a) => a.path.startsWith(`v1/run/${DEAD_RUN}/`))).toBe(true);
+  });
+
   test("a run archived mid-pass costs its own artifacts and nothing else", async () => {
     /*
      * The runner archives a finished run by moving its directory out of the

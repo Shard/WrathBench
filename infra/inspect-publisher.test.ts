@@ -55,4 +55,19 @@ describe("the report", () => {
     expect(out.some((l) => l.includes("pass failed"))).toBe(true);
     for (const l of out) expect(l.length).toBeLessThanOrEqual(200);
   });
+
+  test("lists each run a pass could not render, its latest line, apart from the other trouble", () => {
+    const log = [
+      ...LOG,
+      "2030-01-02T11:58:01.000Z publish: run run-a failed to render (the sealed moves of run-a cannot be read (gone)) — kept at its published version v1a; the rest of the pass goes on",
+      "2030-01-02T11:58:02.000Z publish: run run-b failed to render (the objects store did not answer) — left out: nothing of it was published before; the rest of the pass goes on",
+      "2030-01-02T11:59:01.000Z publish: run run-a failed to render (the sealed moves of run-a cannot be read (gone)) — kept at its published version v2a; the rest of the pass goes on",
+    ];
+    const out = report(stateText(), NOW - 120_000, log, null, NOW);
+    const failed = out.filter((l) => /^(failed| {6})     run-[ab]: /.test(l));
+    expect(failed.length).toBe(2);
+    expect(failed[0]).toStartWith("failed     run-b: (the objects store did not answer) — left out");
+    expect(failed[1]).toContain("run-a: (the sealed moves of run-a cannot be read (gone)) — kept at its published version v2a");
+    expect(out.some((l) => l.includes("pass failed"))).toBe(true);
+  });
 });

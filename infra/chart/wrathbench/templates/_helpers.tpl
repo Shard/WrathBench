@@ -434,6 +434,68 @@ does. Both render nothing with `sqliteStore` off, and are included through
 # The derived store as one sqlite file (values.yaml `sqliteStore`).
 - name: WRATHBENCH_STORE_DB
   value: /wrathbench/data/store/store.sqlite
+{{- with .Values.sqliteStore.objects.s3 }}{{ if .enabled }}
+{{- if or (not .bucket) (not .endpoint) (not .secretName) }}
+{{- fail "sqliteStore.objects.s3: enabled needs bucket, endpoint and secretName (an existing Secret holding the credentials)" }}
+{{- end }}
+{{- if eq .secretName $.Values.envSecretName }}
+{{- fail "sqliteStore.objects.s3.secretName is envSecretName, the Secret the public site's publisher reads its bucket from: give the store's bucket a Secret of its own" }}
+{{- end }}
+# Its sealed series in a bucket (values.yaml `sqliteStore.objects.s3`): where, on every pod that reads the store.
+- name: WRATHBENCH_STORE_OBJECTS
+  value: {{ printf "s3://%s/%s" .bucket (.prefix | default "") | quote }}
+{{- end }}{{ end }}
+{{- end }}
+{{- end -}}
+{{/*
+The bucket's connection and credentials (values.yaml `sqliteStore.objects.s3`),
+by reference, on the pods that read or write sealed series alone: the
+collector, the viewer and the publisher. The runner pod reads none (inspect
+says a bucket's series are the files' to read), so it gets the location and
+no credential.
+*/}}
+{{- define "wrathbench.sqliteObjectsEnv" -}}
+{{- if include "wrathbench.on.objectsBucket" . }}
+{{- with .Values.sqliteStore.objects.s3 }}
+- name: WRATHBENCH_OBJECTS_S3_ENDPOINT
+  value: {{ .endpoint | quote }}
+{{- with .region }}
+- name: WRATHBENCH_OBJECTS_S3_REGION
+  value: {{ . | quote }}
+{{- end }}
+- name: WRATHBENCH_OBJECTS_S3_VIRTUAL_HOST
+  value: {{ ternary "1" "0" (.virtualHostedStyle | default false) | quote }}
+- name: WRATHBENCH_OBJECTS_S3_ACCESS_KEY_ID
+  valueFrom:
+    secretKeyRef:
+      name: {{ .secretName }}
+      key: {{ .accessKeyIdKey }}
+- name: WRATHBENCH_OBJECTS_S3_SECRET_ACCESS_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ .secretName }}
+      key: {{ .secretAccessKeyKey }}
+{{- end }}
+{{- end }}
+{{- end -}}
+{{/* With the sealed series in a bucket: the pods that read or write the store reach its endpoint (networkpolicy.yaml). */}}
+{{- define "wrathbench.on.objectsBucket" -}}{{ if and (include "wrathbench.on.sqliteStore" .) .Values.sqliteStore.objects.s3.enabled }}true{{ end }}{{- end -}}
+{{- /* The bucket's egress: its listed `{cidr, port}`s when given (a LAN or in-cluster endpoint), else the internet rule (a public one). */}}
+{{- define "wrathbench.np.objectsBucketEgress" -}}
+{{- if .Values.sqliteStore.objects.s3.egress }}
+{{- include "wrathbench.np.objectsBucket" . }}
+{{- else }}
+{{- include "wrathbench.np.internet" . }}
+{{- end }}
+{{- end -}}
+{{- define "wrathbench.np.objectsBucket" -}}
+{{- range .Values.sqliteStore.objects.s3.egress }}
+- to:
+    - ipBlock:
+        cidr: {{ .cidr }}
+  ports:
+    - protocol: TCP
+      port: {{ .port }}
 {{- end }}
 {{- end -}}
 {{/*

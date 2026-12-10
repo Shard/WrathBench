@@ -147,4 +147,62 @@ describe.skipIf(helm === null)("the chart on the sqlite store", () => {
     expect(names).not.toContain("wrathbench-collector");
     for (const [name, c] of workloads(docs)) expect(c.flatMap((x) => x.env ?? []).map((e) => e.name), name).not.toContain("WRATHBENCH_STORE_DB");
   }, HELM_TEST_MS);
+  test("a bucket for the sealed series: its location on the store's pods, its credentials by reference on the three that read sealed series, never the publisher's names", () => {
+    const S3 = [
+      "--set", "sqliteStore.enabled=true",
+      "--set", "sqliteStore.objects.s3.enabled=true",
+      "--set", "sqliteStore.objects.s3.bucket=store-bucket",
+      "--set", "sqliteStore.objects.s3.prefix=sealed",
+      "--set", "sqliteStore.objects.s3.endpoint=https://objects.example.com",
+      "--set", "sqliteStore.objects.s3.region=auto",
+      "--set", "sqliteStore.objects.s3.secretName=store-objects",
+    ];
+    const { docs } = render(...S3);
+    type E = { name: string; value?: string; valueFrom?: { secretKeyRef?: { name: string; key: string } } };
+    const withLocation: string[] = [];
+    const withCredentials: string[] = [];
+    for (const [name, containers] of workloads(docs)) {
+      const env = containers.flatMap((c) => c.env ?? []) as E[];
+      const objects = env.find((e) => e.name === "WRATHBENCH_STORE_OBJECTS");
+      if (objects !== undefined) {
+        withLocation.push(name);
+        expect(objects.value, name).toBe("s3://store-bucket/sealed");
+      }
+      // S3_* is the publisher's public bucket and nothing of this one's.
+      if (name !== "wrathbench-publisher") expect(env.filter((e) => e.name.startsWith("S3_")), name).toEqual([]);
+      if (env.find((e) => e.name === "WRATHBENCH_OBJECTS_S3_ACCESS_KEY_ID") === undefined) continue;
+      withCredentials.push(name);
+      expect(env.find((e) => e.name === "WRATHBENCH_OBJECTS_S3_ENDPOINT")?.value).toBe("https://objects.example.com");
+      expect(env.find((e) => e.name === "WRATHBENCH_OBJECTS_S3_REGION")?.value).toBe("auto");
+      expect(env.find((e) => e.name === "WRATHBENCH_OBJECTS_S3_VIRTUAL_HOST")?.value).toBe("0");
+      expect(env.find((e) => e.name === "WRATHBENCH_OBJECTS_S3_ACCESS_KEY_ID")?.valueFrom?.secretKeyRef).toEqual({ name: "store-objects", key: "OBJECTS_ACCESS_KEY_ID" });
+      expect(env.find((e) => e.name === "WRATHBENCH_OBJECTS_S3_SECRET_ACCESS_KEY")?.valueFrom?.secretKeyRef).toEqual({ name: "store-objects", key: "OBJECTS_SECRET_ACCESS_KEY" });
+    }
+    expect(withLocation.sort()).toEqual(READERS_AND_WRITER);
+    // The runner pod reads no sealed series: the location, no credential.
+    expect(withCredentials.sort()).toEqual(["wrathbench-collector", "wrathbench-publisher", "wrathbench-viewer"]);
+    const collectorPolicy = (...extra: string[]): string => {
+      const docs = render(...S3, "--set", "networkPolicy.enabled=true", ...KUBE_API, ...extra).docs;
+      return JSON.stringify(docs.find((d) => d?.kind === "NetworkPolicy" && d.metadata?.name === "wrathbench-collector")!.spec!.egress);
+    };
+    // A public endpoint: the internet rule. A listed LAN endpoint: that alone, never the whole internet.
+    expect(collectorPolicy()).toContain("0.0.0.0/0");
+    const lan = collectorPolicy("--set", "sqliteStore.objects.s3.egress[0].cidr=192.168.1.20/32", "--set", "sqliteStore.objects.s3.egress[0].port=7070");
+    expect(lan).toContain("192.168.1.20/32");
+    expect(lan).not.toContain("0.0.0.0/0");
+    // Without a bucket the collector reaches nothing outside.
+    const none = render("--set", "sqliteStore.enabled=true", "--set", "networkPolicy.enabled=true", ...KUBE_API).docs;
+    expect(JSON.stringify(none.find((d) => d?.kind === "NetworkPolicy" && d.metadata?.name === "wrathbench-collector")!.spec!.egress)).not.toContain("0.0.0.0/0");
+    // The publisher's own env Secret is refused as the bucket's.
+    const shared = run(...S3.slice(0, -2), "--set", "sqliteStore.objects.s3.secretName=wrathbench-env");
+    expect(shared.code).not.toBe(0);
+    expect(shared.err).toContain("give the store's bucket a Secret of its own");
+  }, HELM_TEST_MS);
+
+  test("a bucket without its settings is refused; off (the default), nothing of it renders", () => {
+    const r = run("--set", "sqliteStore.enabled=true", "--set", "sqliteStore.objects.s3.enabled=true", "--set", "sqliteStore.objects.s3.bucket=b");
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain("enabled needs bucket, endpoint and secretName");
+    expect(render("--set", "sqliteStore.enabled=true").text).not.toContain("WRATHBENCH_STORE_OBJECTS");
+  }, HELM_TEST_MS);
 });

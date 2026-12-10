@@ -573,6 +573,24 @@ describe("what a skipped run names is the flip's, whatever passes failed before 
     expect(under(store, "v1/run/runA/")).toEqual(objectsOf("runA", "v2").sort());
   });
 
+  test("a run the renderer could not render keeps its published version through the flip, and the pass log says so", async () => {
+    const store = new FakeStore();
+    const state = emptyState();
+    await publishPass(pass("gen1", [{ id: "runA", ver: "v1" }, { id: "runB", ver: "v1" }]), store, state);
+    const failing: PassRenderer = async (sink, published) => {
+      // The renderer asks the engine what the bucket shows, to keep it.
+      expect(published?.version("runA")).toBe("v1");
+      const out = await pass("gen2", [{ id: "runB", ver: "v2" }], objectsOf("runA", "v1"))(sink, published);
+      return { ...out, failedRuns: [{ runId: "runA", why: "the sealed moves of runA cannot be read (gone)", kept: "v1" }] };
+    };
+    const lines: string[] = [];
+    const report = await publishPass(failing, store, state, { log: (l) => lines.push(l) });
+    expect(report.flipped).toBe(true);
+    expect(lines).toContain("publish: run runA failed to render (the sealed moves of runA cannot be read (gone)) — kept at its published version v1; the rest of the pass goes on");
+    for (const key of objectsOf("runA", "v1")) expect(store.objects.has(key)).toBe(true);
+    expect(store.deletes()).not.toContain("v1/run/runA/v1/detail.json");
+  });
+
   test("a pass that names a skipped key the bucket does not hold does not flip", async () => {
     const store = new FakeStore();
     const state = emptyState();

@@ -69,6 +69,9 @@
  * withheld the same way: an unscored probe with no public form.
  */
 
+import { ObjectStoreUnavailable } from "../collector/src/body-store";
+import { SealedSeriesUnreadable } from "../collector/src/sealed";
+import { ObjectsElsewhere } from "../collector/src/sqlite-store";
 import { statSync } from "node:fs";
 import { clipMedia, CLIP_CONTENT_TYPE, pickHighlight, readClips, type ClipMediaKind } from "./camera";
 import { join } from "node:path";
@@ -137,6 +140,8 @@ export interface MediaArtifact {
 }
 
 export interface SnapshotResult {
+  /** Runs this pass could not render: each kept its published version, or was left out. Absent is none. */
+  failedRuns?: FailedRun[];
   /**
    * The manifest's identity: the hash of the aggregate name/version pairs. It
    * moves when the manifest's content moves and not otherwise, which is
@@ -377,6 +382,20 @@ export interface PublishedTrace {
   traceSegment(runId: string, t0: number): boolean;
   /** Whether the bucket holds this key. Optional: a view without it skips no run. */
   object?(path: string): boolean;
+  /** The version of a run the bucket shows, or null: what a run that fails to render keeps. Optional: without it such a run is left out. */
+  version?(runId: string): string | null;
+}
+
+/** A failure that is one sealed series' (`collector/src/sealed.ts`), not the viewer's: what a pass survives by keeping that run's published version. */
+function isOneSeriesFailure(e: unknown): boolean {
+  return e instanceof SealedSeriesUnreadable || e instanceof ObjectStoreUnavailable || e instanceof ObjectsElsewhere;
+}
+
+/** A run a pass could not render, and the version it kept (null: left out, never published). */
+export interface FailedRun {
+  runId: string;
+  why: string;
+  kept: string | null;
 }
 
 /**
@@ -750,7 +769,10 @@ export function createRenderer(
      * are read one at a time. One whose track does not read is left out of the
      * run's list this pass, and a window that is missing or does not read is
      * not listed this pass: either leaves the run incomplete, to be tried
-     * again, and neither costs the run its page.
+     * again, and neither costs the run its page. The one exception is a
+     * character whose sealed series cannot be read (`isOneSeriesFailure`):
+     * that fails the run, which keeps its published version whole and is
+     * reported, rather than publishing a list with a character quietly gone.
      */
     const renderFanout = async (
       list: readonly { id: string; character: string }[],
@@ -760,7 +782,10 @@ export function createRenderer(
       const characters: { id: string; character: string; track: TrackResponse; listed: number[] }[] = [];
       let complete = true;
       for (const c of list) {
-        const t = await getIfPresent<TrackResponse>(`/api/run/${encodeURIComponent(c.id)}/track`).catch(() => null);
+        const t = await getIfPresent<TrackResponse>(`/api/run/${encodeURIComponent(c.id)}/track`).catch((e: unknown) => {
+          if (isOneSeriesFailure(e)) throw e;
+          return null;
+        });
         if (t === null) {
           complete = false;
           continue;
@@ -821,6 +846,8 @@ export function createRenderer(
     const media: MediaArtifact[] = [];
     /** Keys a cold row names that this pass did not render (`SnapshotResult.reused`). */
     const reused: string[] = [];
+    /** Runs this pass could not render (`SnapshotResult.failedRuns`). */
+    const failedRuns: FailedRun[] = [];
     /** Each run's published clips this pass, rendered or cold: the home page's clip is picked from them. */
     const clipsOf = new Map<string, ClipsResponse>();
     /*
@@ -915,124 +942,163 @@ export function createRenderer(
             if (cold.clips !== null) clipsOf.set(row.runId, cold.clips);
             continue;
           }
-          const [detail, track, entries, scratchpad] = await Promise.all([
-            getIfPresent<RunDetailResponse>(`/api/run/${id}`).then((b) => (b === null ? null : projectRunDetail(b))),
-            getIfPresent<TrackResponse>(`/api/run/${id}/track`).then((b) => (b === null ? null : projectTrack(b))),
-            getIfPresent<EntriesResponse>(`/api/run/${id}/entries?limit=${ENTRIES_WINDOW}`).then((b) =>
-              b === null ? null : projectEntries(b),
-            ),
-            // A run with no scratchpad.md is a 404 here and simply has no artifact.
-            getTextIfPresent(`/api/run/${id}/scratchpad`),
-          ]);
-          // Any of the three JSON halves missing means the run went away
-          // mid-pass; a row must never point at part of a set, so all are
-          // dropped together.
-          if (detail === null || track === null || entries === null) continue;
-          // The camera's clips, on a run that has any: a 404 is a run without.
-          const clipsBody = await getIfPresent<ClipsResponse>(`/api/run/${id}/clips`);
-          const camera = clipsBody === null ? null : await publishClips(row.runId, projectClips(clipsBody));
-          /*
-           * The run's closed trace windows the bucket does not hold yet, each its
-           * own immutable object. Only listed windows are asked for, so a 404 is
-           * the run going away mid-pass, and the run is dropped like any other
-           * half going missing: its track lists these, and must not land
-           * without them. A run with no trace lists none and costs nothing here.
-           */
-          const segments: SnapshotArtifact[] = [];
-          let segmentMissing = false;
-          for (const t0 of track.trace === undefined ? [] : unpackSegs(track.trace.segs, track.trace.segMs)) {
-            if (published?.traceSegment(row.runId, t0) === true) continue;
-            const seg = await getIfPresent<TraceSegment>(`/api/run/${id}/trace/${t0}`);
-            if (seg === null) {
-              segmentMissing = true;
-              break;
+          try {
+            const [detail, track, entries, scratchpad] = await Promise.all([
+              getIfPresent<RunDetailResponse>(`/api/run/${id}`).then((b) => (b === null ? null : projectRunDetail(b))),
+              getIfPresent<TrackResponse>(`/api/run/${id}/track`).then((b) => (b === null ? null : projectTrack(b))),
+              getIfPresent<EntriesResponse>(`/api/run/${id}/entries?limit=${ENTRIES_WINDOW}`).then((b) =>
+                b === null ? null : projectEntries(b),
+              ),
+              // A run with no scratchpad.md is a 404 here and simply has no artifact.
+              getTextIfPresent(`/api/run/${id}/scratchpad`),
+            ]);
+            // Any of the three JSON halves missing means the run went away
+            // mid-pass; a row must never point at part of a set, so all are
+            // dropped together.
+            if (detail === null || track === null || entries === null) continue;
+            // The camera's clips, on a run that has any: a 404 is a run without.
+            const clipsBody = await getIfPresent<ClipsResponse>(`/api/run/${id}/clips`);
+            const camera = clipsBody === null ? null : await publishClips(row.runId, projectClips(clipsBody));
+            /*
+             * The run's closed trace windows the bucket does not hold yet, each its
+             * own immutable object. Only listed windows are asked for, so a 404 is
+             * the run going away mid-pass, and the run is dropped like any other
+             * half going missing: its track lists these, and must not land
+             * without them. A run with no trace lists none and costs nothing here.
+             */
+            const segments: SnapshotArtifact[] = [];
+            let segmentMissing = false;
+            for (const t0 of track.trace === undefined ? [] : unpackSegs(track.trace.segs, track.trace.segMs)) {
+              if (published?.traceSegment(row.runId, t0) === true) continue;
+              const seg = await getIfPresent<TraceSegment>(`/api/run/${id}/trace/${t0}`);
+              if (seg === null) {
+                segmentMissing = true;
+                break;
+              }
+              segments.push({
+                path: traceSegmentKey(row.runId, t0),
+                body: envelope(projectTraceSegment(seg)),
+                contentType: "application/json",
+                cacheControl: IMMUTABLE_CACHE,
+              });
             }
-            segments.push({
-              path: traceSegmentKey(row.runId, t0),
-              body: envelope(projectTraceSegment(seg)),
+            if (segmentMissing) continue;
+            // A published fan-out run's characters, their tracks and their windows (`renderFanout`).
+            const fan = track.fanout === undefined || track.fanout.length === 0 ? null : await renderFanout(track.fanout, published, fanoutShare.get(row.runId) ?? 0);
+            if (fan !== null) fanoutWhole.set(row.runId, fan.complete);
+            const runTrack: TrackResponse = fan === null ? track : { ...track, fanout: fan.characters.map((c) => ({ id: c.id, character: c.character })) };
+            if (track.trace !== undefined) traceListed.set(row.runId, new Set(unpackSegs(track.trace.segs, track.trace.segMs)));
+            // The version covers everything the row points at, so a window that
+            // grew, a scratchpad rewritten, or a track that gained a field
+            // (`travel`) between two identical details still lands on a new key
+            // rather than mutating an immutable one. The track used to be left
+            // out because a successor attempt moves the detail's `character`
+            // with it; that covers nothing else, and a key the edge caches for
+            // a year cannot be corrected in place.
+            // The clips join the hash only where there are any, so a run without
+            // keeps the key it always had.
+            // A fan-out run's characters' tracks join it only where there are any, so every other run keeps its key.
+            const ver = hash12(
+              [
+                addressable(detail),
+                addressable(runTrack),
+                addressable(entries),
+                scratchpad ?? "",
+                ...(camera === null ? [] : [addressable(camera.clips)]),
+                ...(fan === null ? [] : fan.characters.map((c) => `${c.character}\n${addressable(c.track)}`)),
+              ].join("\n"),
+            );
+            // Run ids are `isValidRunId`-safe (`[A-Za-z0-9._-]+`), so they are bucket
+            // keys as-is; anything else never got a run directory to be listed from.
+            const base = `v1/run/${row.runId}/${ver}`;
+            const paths: NonNullable<typeof row.snapshot> = {
+              detail: `${base}/detail.json`,
+              track: `${base}/track.json`,
+              entries: `${base}/entries.json`,
+              ...(scratchpad === null ? {} : { scratchpad: `${base}/scratchpad.json` }),
+              ...(camera === null ? {} : { clips: `${base}/clips.json` }),
+            };
+            const immutable = (path: string, body: string): SnapshotArtifact => ({
+              path,
+              body,
               contentType: "application/json",
               cacheControl: IMMUTABLE_CACHE,
             });
+            perRun[i] = [
+              immutable(paths.detail, envelope(detail)),
+              immutable(paths.track, envelope(runTrack)),
+              immutable(paths.entries!, envelope(entries)),
+              ...(paths.scratchpad === undefined ? [] : [immutable(paths.scratchpad, envelope({ text: scratchpad }))]),
+              ...(paths.clips === undefined || camera === null ? [] : [immutable(paths.clips, envelope(camera.clips))]),
+              // Beside the run's own track, under its version: found from the run's row (`fanoutTrackKey`).
+              ...(fan === null ? [] : fan.characters.map((c) => immutable(fanoutTrackKey(paths.track, c.character), envelope(c.track)))),
+              // In the same batch, so in the same run wave as the track listing them.
+              ...segments,
+              ...(fan === null ? [] : fan.segments),
+            ];
+            row.snapshot = paths;
+            perRunMedia[i] = camera?.media ?? [];
+            if (camera !== null) clipsOf.set(row.runId, camera.clips);
+            // Remembered whatever this pass's upload does: a later pass skips
+            // only once the bucket holds every key, so a failed PUT renders again.
+            if (fingerprint !== null) {
+              coldRuns.set(row.runId, {
+                fingerprint,
+                snapshot: paths,
+                trace: track.trace === undefined ? null : unpackSegs(track.trace.segs, track.trace.segMs),
+                fanout:
+                  fan === null
+                    ? null
+                    : {
+                        complete: fan.complete,
+                        trace: fan.characters.map((c): [string, number[]] => [c.id, c.track.trace === undefined ? [] : unpackSegs(c.track.trace.segs, c.track.trace.segMs)]),
+                      },
+                renderedAt: wall,
+                media: (camera?.media ?? []).map((m) => m.path),
+                clips: camera?.clips ?? null,
+              });
+            } else coldRuns.delete(row.runId);
+          } catch (e) {
+            /*
+             * One run whose sealed series cannot be read (its object gone or not
+             * the one sealed, an objects store that does not answer or is not
+             * the one the store recorded), its own or a fan-out character's, is
+             * that run's alone: it keeps the version the bucket already shows,
+             * or is left out when it never had one, and the pass goes on,
+             * reported (`failedRuns`). Anything else (a route answering 500, a
+             * broken viewer) still fails the pass, as it always has: a snapshot
+             * that quietly kept old versions would hide it.
+             */
+            if (!isOneSeriesFailure(e)) throw e;
+            const kept = published?.version?.(row.runId) ?? null;
+            failedRuns.push({ runId: row.runId, why: e instanceof Error ? e.message : String(e), kept });
+            perRun[i] = undefined;
+            perRunMedia[i] = undefined;
+            clipsOf.delete(row.runId);
+            coldRuns.delete(row.runId);
+            fanoutWhole.delete(row.runId);
+            const listed = traceListed.get(row.runId);
+            if (listed !== undefined) traceListed.set(row.runId, new Set([...listed].filter((t0) => published?.traceSegment(row.runId, t0) === true)));
+            if (kept === null) {
+              delete row.snapshot;
+              continue;
+            }
+            const base = `v1/run/${row.runId}/${kept}`;
+            const has = (path: string): boolean => holds?.(path) === true;
+            row.snapshot = {
+              detail: `${base}/detail.json`,
+              track: `${base}/track.json`,
+              entries: `${base}/entries.json`,
+              ...(has(`${base}/scratchpad.json`) ? { scratchpad: `${base}/scratchpad.json` } : {}),
+              ...(has(`${base}/clips.json`) ? { clips: `${base}/clips.json` } : {}),
+            };
+            // Named by this flip as a skipped run's are, so the version is kept and not pruned.
+            reused.push(row.snapshot.detail);
           }
-          if (segmentMissing) continue;
-          // A published fan-out run's characters, their tracks and their windows (`renderFanout`).
-          const fan = track.fanout === undefined || track.fanout.length === 0 ? null : await renderFanout(track.fanout, published, fanoutShare.get(row.runId) ?? 0);
-          if (fan !== null) fanoutWhole.set(row.runId, fan.complete);
-          const runTrack: TrackResponse = fan === null ? track : { ...track, fanout: fan.characters.map((c) => ({ id: c.id, character: c.character })) };
-          if (track.trace !== undefined) traceListed.set(row.runId, new Set(unpackSegs(track.trace.segs, track.trace.segMs)));
-          // The version covers everything the row points at, so a window that
-          // grew, a scratchpad rewritten, or a track that gained a field
-          // (`travel`) between two identical details still lands on a new key
-          // rather than mutating an immutable one. The track used to be left
-          // out because a successor attempt moves the detail's `character`
-          // with it; that covers nothing else, and a key the edge caches for
-          // a year cannot be corrected in place.
-          // The clips join the hash only where there are any, so a run without
-          // keeps the key it always had.
-          // A fan-out run's characters' tracks join it only where there are any, so every other run keeps its key.
-          const ver = hash12(
-            [
-              addressable(detail),
-              addressable(runTrack),
-              addressable(entries),
-              scratchpad ?? "",
-              ...(camera === null ? [] : [addressable(camera.clips)]),
-              ...(fan === null ? [] : fan.characters.map((c) => `${c.character}\n${addressable(c.track)}`)),
-            ].join("\n"),
-          );
-          // Run ids are `isValidRunId`-safe (`[A-Za-z0-9._-]+`), so they are bucket
-          // keys as-is; anything else never got a run directory to be listed from.
-          const base = `v1/run/${row.runId}/${ver}`;
-          const paths: NonNullable<typeof row.snapshot> = {
-            detail: `${base}/detail.json`,
-            track: `${base}/track.json`,
-            entries: `${base}/entries.json`,
-            ...(scratchpad === null ? {} : { scratchpad: `${base}/scratchpad.json` }),
-            ...(camera === null ? {} : { clips: `${base}/clips.json` }),
-          };
-          const immutable = (path: string, body: string): SnapshotArtifact => ({
-            path,
-            body,
-            contentType: "application/json",
-            cacheControl: IMMUTABLE_CACHE,
-          });
-          perRun[i] = [
-            immutable(paths.detail, envelope(detail)),
-            immutable(paths.track, envelope(runTrack)),
-            immutable(paths.entries!, envelope(entries)),
-            ...(paths.scratchpad === undefined ? [] : [immutable(paths.scratchpad, envelope({ text: scratchpad }))]),
-            ...(paths.clips === undefined || camera === null ? [] : [immutable(paths.clips, envelope(camera.clips))]),
-            // Beside the run's own track, under its version: found from the run's row (`fanoutTrackKey`).
-            ...(fan === null ? [] : fan.characters.map((c) => immutable(fanoutTrackKey(paths.track, c.character), envelope(c.track)))),
-            // In the same batch, so in the same run wave as the track listing them.
-            ...segments,
-            ...(fan === null ? [] : fan.segments),
-          ];
-          row.snapshot = paths;
-          perRunMedia[i] = camera?.media ?? [];
-          if (camera !== null) clipsOf.set(row.runId, camera.clips);
-          // Remembered whatever this pass's upload does: a later pass skips
-          // only once the bucket holds every key, so a failed PUT renders again.
-          if (fingerprint !== null) {
-            coldRuns.set(row.runId, {
-              fingerprint,
-              snapshot: paths,
-              trace: track.trace === undefined ? null : unpackSegs(track.trace.segs, track.trace.segMs),
-              fanout:
-                fan === null
-                  ? null
-                  : {
-                      complete: fan.complete,
-                      trace: fan.characters.map((c): [string, number[]] => [c.id, c.track.trace === undefined ? [] : unpackSegs(c.track.trace.segs, c.track.trace.segMs)]),
-                    },
-              renderedAt: wall,
-              media: (camera?.media ?? []).map((m) => m.path),
-              clips: camera?.clips ?? null,
-            });
-          } else coldRuns.delete(row.runId);
         }
       };
       await Promise.all(Array.from({ length: Math.min(RUN_CONCURRENCY, group.length) }, worker));
+
       const made = perRun.flatMap((a) => a ?? []);
       const madeMedia = perRunMedia.flatMap((m) => m ?? []);
       if (stream === undefined) {
@@ -1177,7 +1243,7 @@ export function createRenderer(
       ...artifacts,
     ];
 
-    return { gen, snap: paths, artifacts: out, withdrawn, media, ...(reused.length > 0 ? { reused: reused.sort() } : {}) };
+    return { gen, snap: paths, artifacts: out, withdrawn, media, ...(reused.length > 0 ? { reused: reused.sort() } : {}), ...(failedRuns.length > 0 ? { failedRuns } : {}) };
   };
 }
 

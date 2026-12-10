@@ -911,6 +911,18 @@ read behind the results and ladder build (`stateRowsByRun`, every listed
 run's samples; 430 ms for 400,000 synthetic samples on a workstation, where
 ClickHouse's answer to it is parsed as JSON on the same loop), and one long
 run's series on its own page (`stateRows`, about 10 ms per 20,000 samples).
+A finished run's inventory history and moves are not in the file but in its
+sealed objects (`collector/README.md`, "Sealed series"): streamed and decoded
+a frame at a time, its size and sha256 checked, on the event loop as any
+store read is, with a full collection every 32 MB of decoded text so the
+read holds about what the table read did. On a synthetic character with
+204,000 inventory samples and 240,000 moves, reading both took 0.9 s and
+367 MB off the objects against 1.0 s and 430 MB off the tables; on a lighter
+one (34,000 and 120,000), 151 MB against 147 MB. What those collections cost
+in the viewer's own larger heap, beside other requests, is not measured. A sealed object that
+cannot be read, or an objects store that does not answer, fails that run's
+track and character page, as an unreachable store does, and nothing else; the
+publisher keeps that run's last published version.
 
 The listing's order and the map's do not rest on the store's: runs that
 started in the same millisecond are listed by run id (byte order). That tie
