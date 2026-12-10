@@ -2738,8 +2738,8 @@ sqliteStore:
       enabled: true
       bucket: wrathbench-store          # made beforehand, out of band
       prefix: sealed                    # optional
-      endpoint: https://<account>.r2.cloudflarestorage.com
-      region: auto                      # what the server signs against
+      endpoint: https://<your S3 endpoint>
+      region: us-east-1                 # what the server signs against (below)
       virtualHostedStyle: false
       secretName: wrathbench-objects    # an existing Secret
       accessKeyIdKey: S3_ACCESS_KEY_ID
