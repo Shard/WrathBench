@@ -766,7 +766,6 @@ clickhouse:
 # of every run); until then the listings are empty and a run's own page reads
 # its files.
 sqliteStore:
-  enabled: false
   # Where a finished run's sealed series go (collector/README.md, "Sealed
   # series"): by default the `objects/` directory beside the file, on the same
   # mount, with nothing to configure. `s3.enabled` sends them to any
@@ -796,6 +795,7 @@ sqliteStore:
       # the cluster, as `{cidr, port}`, which the "internet" rule excludes. A
       # public endpoint needs nothing here.
       egress: []
+  enabled: false
 
 # Tails data/runs into the derived store, ClickHouse or the sqlite file.
 # Nothing else writes to the store, and the runner does not know it exists.

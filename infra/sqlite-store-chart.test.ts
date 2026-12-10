@@ -99,6 +99,12 @@ describe.skipIf(helm === null)("the chart on the sqlite store", () => {
     expect(collector).toEqual(["CLICKHOUSE_URL", "CLICKHOUSE_DATABASE", "CLICKHOUSE_USER", "CLICKHOUSE_PASSWORD", "WRATHBENCH_RUNS_DIR", "WRATHBENCH_COLLECTOR_DB"]);
   }, HELM_TEST_MS);
 
+  test("the viewer group off renders neither store nor collector", () => {
+    const { docs } = render("--set", "sqliteStore.enabled=true", "--set", "groups.viewer.enabled=false");
+    const names = docs.map((d) => d?.metadata?.name);
+    expect(names).not.toContain("wrathbench-collector");
+    for (const [name, c] of workloads(docs)) expect(c.flatMap((x) => x.env ?? []).map((e) => e.name), name).not.toContain("WRATHBENCH_STORE_DB");
+  }, HELM_TEST_MS);
   test("a bucket for the sealed series: its settings on exactly the store's pods, the credentials by reference, never the publisher's S3_* names", () => {
     const S3 = [
       "--set", "sqliteStore.enabled=true",
@@ -143,12 +149,5 @@ describe.skipIf(helm === null)("the chart on the sqlite store", () => {
     expect(r.code).not.toBe(0);
     expect(r.err).toContain("enabled needs bucket, endpoint and secretName");
     expect(render("--set", "sqliteStore.enabled=true").text).not.toContain("WRATHBENCH_STORE_OBJECTS");
-  }, HELM_TEST_MS);
-
-  test("the viewer group off renders neither store nor collector", () => {
-    const { docs } = render("--set", "sqliteStore.enabled=true", "--set", "groups.viewer.enabled=false");
-    const names = docs.map((d) => d?.metadata?.name);
-    expect(names).not.toContain("wrathbench-collector");
-    for (const [name, c] of workloads(docs)) expect(c.flatMap((x) => x.env ?? []).map((e) => e.name), name).not.toContain("WRATHBENCH_STORE_DB");
   }, HELM_TEST_MS);
 });

@@ -967,13 +967,6 @@ fall back to memory. The listing and per-run routes serve the same bytes off
 it as off the in-memory store and ClickHouse's store, which the tests hold
 them to (`collector/README.md`, "The sqlite store").
 
-Once a run has ended or paused, its heavy per-run series (inventory history
-and moves) leave the file for objects behind a small body store
-(`collector/src/body-store.ts`): a directory beside the file by default, or
-any S3-compatible bucket by configuration. The file stays the cross-run
-index the listings read; one run's track reads its objects, with the same
-bytes (`collector/README.md`, "Sealed series").
-
 With neither configured the viewer builds the same rows in memory by running
 the collector's own ingestion over the runs directory — which is what a bare
 clone, `bun run viewer` on a laptop and every test get. It is the same code
@@ -981,6 +974,13 @@ path, so a row means the same thing on both; it simply holds the answer in a
 process instead of a database, keeping only the tables a read path reads and
 dropping the rest as they arrive. That is a quickstart, not a deployment:
 on the real corpus it does once per start what the store does once, ever.
+
+On the sqlite store, once a run has ended or paused, its heavy per-run series (inventory history
+and moves) leave the file for objects behind a small body store
+(`collector/src/body-store.ts`): a directory beside the file by default, or
+any S3-compatible bucket by configuration. The file stays the cross-run
+index the listings read; one run's track reads its objects, with the same
+bytes (`collector/README.md`, "Sealed series").
 
 ## What is deliberately absent
 
