@@ -7,7 +7,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { appendFileSync, copyFileSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadRunConfig } from "../runner/src/config";
 import { MIN_TOKEN_LENGTH as RUNNER_MIN_TOKEN_LENGTH } from "../runner/src/session-token";
@@ -47,6 +47,7 @@ import {
   RUN_DB_BUSY_TIMEOUT_MS,
   scanByRowid,
   SQLITE_STORE_VERSION as INSPECT_SQLITE_STORE_VERSION,
+  sqliteInspectStore,
   storeChoiceOf,
   verdictOf,
 } from "./inspect-run";
@@ -81,7 +82,7 @@ function makeRun(runsDir: string, runId: string, shape: Shape, opts: { token?: s
   const states: Legacy05State[] = [];
   for (let i = 1; i <= 3; i++) {
     clock = t0 + i * 60_000;
-    states.push({ ts: clock, level: i + 1, xp: i * 100, money: 12_345, questsCompleted: i, turn: i, zone: 12 });
+    states.push({ ts: clock, level: i + 1, xp: i * 100, money: 12_345, questsCompleted: i, turn: i, zone: 12, items: [{ name: "Invented Jerky", count: 4, equipped: false }] });
     traj.append({ t: "tool_call", turn: i, call: i, name: "run_snippet", args: { code: `return ${i};` } });
     traj.append({ t: "snippet", turn: i, call: i, code: `return ${i};` });
     traj.append({ t: "snippet_result", turn: i, call: i, name: "run_snippet", isError: false, text: `ok (5ms)\n=> ${i}` });
@@ -272,6 +273,26 @@ describe("on the collector's sqlite store", async () => {
     const r2 = await over(["run", "run-ended", "--runs-dir", RUNS], { WRATHBENCH_STORE_DB: newer });
     expect(r2.at("source")).toContain(`the files: the sqlite store at ${newer} is layout ${COLLECTOR_SQLITE_STORE_VERSION + 1}`);
     expect(r2.at("source")).toContain("the collector is a newer build than this one");
+  });
+
+  test("a sealed series' samples carry their inventory from its object, as the unsealed ones did", async () => {
+    const sealed = join(tmp("inspect-sqlite-sealed-"), "store.sqlite");
+    copyFileSync(path, sealed);
+    if (existsSync(`${path}-wal`)) copyFileSync(`${path}-wal`, `${sealed}-wal`);
+    const s = openStoreForWrite(sealed);
+    await sqliteSink(s).afterPass!(NOW + 3_600_000 * 24 * 365 * 100);
+    const ids = (s.query("SELECT run_id FROM series WHERE sealed_at IS NOT NULL").all() as { run_id: string }[]).map((r) => r.run_id);
+    s.close();
+    expect(ids.length).toBeGreaterThan(0);
+    const [a, b] = [sqliteInspectStore(path), sqliteInspectStore(sealed)];
+    let items = 0;
+    for (const id of ids) {
+      const want = await a.samples(id, 0, Number.MAX_SAFE_INTEGER);
+      expect(await b.samples(id, 0, Number.MAX_SAFE_INTEGER), id).toEqual(want);
+      expect(await b.sampleBefore(id, Number.MAX_SAFE_INTEGER), id).toEqual(await a.sampleBefore(id, Number.MAX_SAFE_INTEGER));
+      items += want.filter((r) => r["items"] !== "").length;
+    }
+    expect(items).toBeGreaterThan(0);
   });
 
   test("its copy of the store rule and the layout version are the collector's", () => {

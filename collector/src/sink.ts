@@ -17,6 +17,8 @@
 import type { CollectorConfig } from "./config";
 
 export interface Sink {
+  /** Told after every pass, its rows flushed, at the pass's clock: the sqlite store seals finished series here. */
+  afterPass?(now: number): Promise<void>;
   /** Insert rows into `table` (unqualified). Returns once they are accepted. */
   insert(table: string, rows: readonly unknown[]): Promise<void>;
   /** Run a statement that returns nothing worth parsing (DDL). */

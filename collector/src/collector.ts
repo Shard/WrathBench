@@ -139,6 +139,7 @@ export class Collector {
     }
     this.ingester.retainListed(listed);
     await this.batcher.flushAll();
+    await this.deps.sink.afterPass?.(this.now());
     return stats;
   }
 

@@ -258,9 +258,62 @@ The constraints, plainly:
   the corpus.
 
 Rebuilding is the same as for ClickHouse, with one file in place of a
-database: stop the collector, delete the file with its `-wal` and `-shm`,
-start it again; its first pass is the replay. Readers reopen the new file by
-themselves.
+database: stop the collector, delete the file with its `-wal` and `-shm`
+(and its `objects/` directory, below), start it again; its first pass is the
+replay. Readers reopen the new file by themselves.
+
+### Sealed series
+
+The file is the small cross-run index the listings read; one run's heavy
+series leave it once the run is done (`src/sealed.ts`). After every pass the
+collector seals each series (a run, or a fan-out character) whose run has
+ended or paused and whose files have been quiet for ten minutes: its state
+samples, its inventory history and its moves, each as the rows the per-run
+reads return, JSON, zstd, one object per kind, written through `BodyStore`
+(`src/body-store.ts`) and read back before the seal is recorded. In the same
+transaction its `state_items` and `moves` rows are deleted and their pages
+given back to the file (`auto_vacuum = INCREMENTAL`); its `states` rows stay,
+because every listing reads them across the corpus. The run page, the track
+and the character page read a sealed series' objects in place of its tables
+(`viewer/sqlite-store.ts`), the same rows and so the same bytes; an object
+that is missing, short or not the one sealed is an error, never an empty
+series, which would send the viewer to the files.
+
+| object | key | holds |
+| --- | --- | --- |
+| state samples | `sealed/v<layout>/<series id>/states.json.zst` | the series' `stateRows`, oldest first |
+| inventory | `sealed/v<layout>/<series id>/items.json.zst` | its `stateItemRows` (`ts`, `seq`, the inventory JSON) |
+| moves | `sealed/v<layout>/<series id>/moves.json.zst` | its `moveRows` |
+
+`series.objects` records each object's key, size, row count and hash, which
+every read checks. A kind the series had no rows of has no object.
+
+**A run that never ends.** A paused run is sealed like an ended one: a paused
+freeplay character is the largest series there is, and it spends its pauses
+as objects. Its first write after it resumes brings the rows back into the
+tables from the objects, clears the seal and lands on the series as it was;
+its next pause seals it again. That restore is the one path every write to a
+sealed series takes (a resumed run, a fold revision that re-adds every
+sample, a replay), so the never-ending case costs no rule of its own. A live
+run's series, and a run that stopped without a verdict (an owner killed),
+stay in the tables.
+
+Where the objects live is one rule, shared by the collector and every
+reader (`objectsStoreFor`):
+
+| `WRATHBENCH_STORE_OBJECTS` | objects in |
+| --- | --- |
+| unset | `objects/` beside the store's file: the same volume and mount every reader already has |
+| a path | that directory |
+| `s3://<bucket>/<prefix>` | that bucket, through Bun's built-in S3 client, at `WRATHBENCH_OBJECTS_S3_ENDPOINT` with `WRATHBENCH_OBJECTS_S3_REGION` (default `us-east-1`) and `WRATHBENCH_OBJECTS_S3_ACCESS_KEY_ID` / `WRATHBENCH_OBJECTS_S3_SECRET_ACCESS_KEY`; path-style unless `WRATHBENCH_OBJECTS_S3_VIRTUAL_HOST=1`, when the endpoint is the bucket's own host |
+
+The bucket's settings have names of their own and every one is passed to the
+client, because Bun's client otherwise falls back to `S3_*` and `AWS_*`, which
+on the publisher's pod are the public site's bucket; a missing one is refused.
+A bucket is optional and nothing deploys one; a credential is never logged
+(the store's label is the bucket, prefix and endpoint). The directory backend
+is also today's runs tree, as is: `dirBodyStore(runsDir)` reads a run's files
+as `<run-id>/<path>`, an archived run's by the same key, with nothing copied.
 
 The offsets say what was added, not what the store still holds. A restart
 skips a v1 trace it has read whole (its mark: the samples added, the trace's

@@ -23,7 +23,9 @@
 
 import { Database } from "bun:sqlite";
 import { statSync } from "node:fs";
-import { checkStoreVersion, MOVE_COLUMNS, STATE_COLUMNS, StoreNotReady, unpackItems } from "../collector/src/sqlite-store";
+import { objectsStoreFor, type BodyStore } from "../collector/src/body-store";
+import { readSealed, type SealedKind, type SealedObjects } from "../collector/src/sealed";
+import { checkStoreVersion, selectSeries, SERIES_READS, STATE_COLUMNS, StoreNotReady, unpackItems } from "../collector/src/sqlite-store";
 import type {
   LatestReading,
   LatestState,
@@ -38,9 +40,6 @@ import type {
 } from "./clickhouse";
 import type { StateItemsRow } from "./api-types";
 
-/** A per-series table's columns as `t.<col>`, `run_id` from the series it is keyed by. */
-const select = (c: readonly (readonly [string, string])[], runId: string): string => c.map(([n]) => (n === "run_id" ? `${runId} AS run_id` : `t.${n}`)).join(", ");
-const ONE = `FROM %T t WHERE t.sid = (SELECT sid FROM series WHERE run_id = ?1) ORDER BY t.ts, t.seq`;
 const MANY = `FROM series s JOIN %T t ON t.sid = s.sid WHERE s.run_id IN (SELECT value FROM json_each(?)) ORDER BY t.sid, t.ts, t.seq`;
 
 interface LatestRow {
@@ -66,10 +65,13 @@ function prepare(db: Database) {
     readingsAll: db.prepare(`SELECT run_id, level, xp, money, quests FROM latest ORDER BY run_id`),
     latestOne: db.prepare(`SELECT run_id, level, xp, money, quests, items FROM latest WHERE run_id = ?`),
     readingsOf: db.prepare(`SELECT run_id, level, xp, money, quests FROM latest WHERE run_id IN (SELECT value FROM json_each(?)) ORDER BY run_id`),
-    states: db.prepare(`SELECT ${select(STATE_COLUMNS, "?1")} ${ONE.replace("%T", "states")}`),
-    statesOf: db.prepare(`SELECT ${select(STATE_COLUMNS, "s.run_id")} ${MANY.replace("%T", "states")}`),
-    items: db.prepare(`SELECT t.ts, t.seq, t.items ${ONE.replace("%T", "state_items")}`),
-    moves: db.prepare(`SELECT ${select(MOVE_COLUMNS, "?1")} ${ONE.replace("%T", "moves")}`),
+    states: db.prepare(SERIES_READS.states),
+    statesOf: db.prepare(`SELECT ${selectSeries(STATE_COLUMNS, "s.run_id")} ${MANY.replace("%T", "states")}`),
+    items: db.prepare(SERIES_READS.items),
+    moves: db.prepare(SERIES_READS.moves),
+    seal: db.prepare(`SELECT objects FROM series WHERE run_id = ? AND sealed_at IS NOT NULL`),
+    /** `f` in one read transaction: one snapshot of the file however many statements it runs. */
+    snapshot: <T>(f: () => T): T => db.transaction(f)(),
     stamp: db.prepare(`SELECT states_n, states_at, moves_n, moves_at FROM series WHERE run_id = ?`),
     filled: db.prepare(`SELECT 1 AS one FROM filled WHERE id = 1`),
   };
@@ -117,7 +119,7 @@ function lazyHandle(path: string): () => Queries {
   };
 }
 
-export function sqliteRunStore(path: string): RunStore {
+export function sqliteRunStore(path: string, objects: BodyStore | null = objectsStoreFor(path)): RunStore {
   const handle = lazyHandle(path);
   const map = <T>(rows: LatestRow[], f: (r: LatestRow) => T): Map<string, T> => {
     const out = new Map<string, T>();
@@ -131,6 +133,29 @@ export function sqliteRunStore(path: string): RunStore {
     } catch (e) {
       return Promise.reject(e);
     }
+  };
+  /**
+   * One series' rows of one kind: its sealed object's when the collector has
+   * sealed it (`collector/src/sealed.ts`), else its table's. The seal and the
+   * table are read in one snapshot, so a seal that lands between the two can
+   * never leave this reading a table already emptied. An object that cannot
+   * be read rejects (`SealedSeriesUnreadable`), never answers an empty series.
+   */
+  const seriesOf = <T>(runId: string, kind: SealedKind, fromTable: (q: Queries) => T[]): Promise<T[]> => {
+    let got: { sealed: SealedObjects | null; rows: T[] };
+    try {
+      const q = handle();
+      got = q.snapshot(() => {
+        const s = q.seal.get(runId) as { objects: string } | null;
+        return s === null ? { sealed: null, rows: fromTable(q) } : { sealed: JSON.parse(s.objects) as SealedObjects, rows: [] };
+      });
+    } catch (e) {
+      return Promise.reject(e);
+    }
+    if (got.sealed === null) return Promise.resolve(got.rows);
+    const o = got.sealed[kind];
+    // Sealed with none of this kind: it had none, and the table has none either.
+    return o === undefined ? Promise.resolve([]) : readSealed<T>(objects, runId, kind, o);
   };
   return {
     runRows: () => read((q) => q.runs.all() as RunTableRow[]),
@@ -148,9 +173,10 @@ export function sqliteRunStore(path: string): RunStore {
       runIds.length === 0 ? Promise.resolve(new Map()) : read((q) => map(q.readingsOf.all(JSON.stringify(runIds)) as LatestRow[], readingOf)),
     runListing: () => read((q) => q.listing.all() as RunListingRow[]),
     factRows: () => read((q) => q.facts.all() as FactTableRow[]),
+    // A sealed series keeps its states in the file (`collector/src/sealed.ts`).
     stateRows: (runId) => read((q) => q.states.all(runId) as StatePointRow[]),
     stateItemRows: (runId) =>
-      read((q) =>
+      seriesOf(runId, "items", (q) =>
         (q.items.all(runId) as { ts: number; seq: number; items: Uint8Array }[]).map((r): StateItemsRow => ({ ts: r.ts, seq: r.seq, items: unpackItems(r.items) })),
       ),
     stateRowsByRun: (runIds) =>
@@ -164,7 +190,7 @@ export function sqliteRunStore(path: string): RunStore {
         }
         return out;
       }),
-    moveRows: (runId) => read((q) => q.moves.all(runId) as MoveTableRow[]),
+    moveRows: (runId) => seriesOf(runId, "moves", (q) => q.moves.all(runId) as MoveTableRow[]),
     seriesStamp: (runId) =>
       read((q): SeriesStamp => {
         const r = q.stamp.get(runId) as { states_n: number; states_at: number; moves_n: number; moves_at: number } | null;

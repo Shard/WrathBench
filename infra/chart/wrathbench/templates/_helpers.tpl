@@ -434,6 +434,44 @@ does. Both render nothing with `sqliteStore` off, and are included through
 # The derived store as one sqlite file (values.yaml `sqliteStore`).
 - name: WRATHBENCH_STORE_DB
   value: /wrathbench/data/store/store.sqlite
+{{- with .Values.sqliteStore.objects.s3 }}{{ if .enabled }}
+{{- if or (not .bucket) (not .endpoint) (not .secretName) }}
+{{- fail "sqliteStore.objects.s3: enabled needs bucket, endpoint and secretName (an existing Secret holding the credentials)" }}
+{{- end }}
+# Its sealed series in a bucket (values.yaml `sqliteStore.objects.s3`); the credentials by reference.
+- name: WRATHBENCH_STORE_OBJECTS
+  value: {{ printf "s3://%s/%s" .bucket (.prefix | default "") | quote }}
+- name: WRATHBENCH_OBJECTS_S3_ENDPOINT
+  value: {{ .endpoint | quote }}
+{{- with .region }}
+- name: WRATHBENCH_OBJECTS_S3_REGION
+  value: {{ . | quote }}
+{{- end }}
+- name: WRATHBENCH_OBJECTS_S3_VIRTUAL_HOST
+  value: {{ ternary "1" "0" (.virtualHostedStyle | default false) | quote }}
+- name: WRATHBENCH_OBJECTS_S3_ACCESS_KEY_ID
+  valueFrom:
+    secretKeyRef:
+      name: {{ .secretName }}
+      key: {{ .accessKeyIdKey }}
+- name: WRATHBENCH_OBJECTS_S3_SECRET_ACCESS_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ .secretName }}
+      key: {{ .secretAccessKeyKey }}
+{{- end }}{{ end }}
+{{- end }}
+{{- end -}}
+{{/* With the sealed series in a bucket: the pods that read or write the store reach its endpoint (networkpolicy.yaml). */}}
+{{- define "wrathbench.on.objectsBucket" -}}{{ if and (include "wrathbench.on.sqliteStore" .) .Values.sqliteStore.objects.s3.enabled }}true{{ end }}{{- end -}}
+{{- define "wrathbench.np.objectsBucket" -}}
+{{- range .Values.sqliteStore.objects.s3.egress }}
+- to:
+    - ipBlock:
+        cidr: {{ .cidr }}
+  ports:
+    - protocol: TCP
+      port: {{ .port }}
 {{- end }}
 {{- end -}}
 {{- define "wrathbench.sqliteStoreMount" -}}

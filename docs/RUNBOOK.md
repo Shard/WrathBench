@@ -2689,9 +2689,19 @@ well above its steady state. The chart change ships only in a full release.
 
 **Rebuilding the sqlite store** (a layout change refused at startup, or any
 doubt about what it holds): stop the collector, delete the file with its
-`-wal` and `-shm`, and start the collector again; its first pass is the
-replay, and the store is not ready until it finishes. The viewer, publisher
-and inspect reopen the new file by themselves.
+`-wal` and `-shm` and the `objects/` directory beside it, and start the
+collector again; its first pass is the replay, and the store is not ready
+until it finishes. The viewer, publisher and inspect reopen the new file by
+themselves.
+
+A finished run's heavy series (its inventory history and moves) are not in
+the file but in objects beside it, written by the collector once the run has
+ended or paused and been quiet for ten minutes (`collector/README.md`,
+"Sealed series"); a resumed run's come back into the file at its first
+write. They sit in `data/store/objects/` unless `WRATHBENCH_STORE_OBJECTS`
+names another directory or an `s3://` bucket. An object that goes missing is
+an error on that run's track and character page, never an empty series; a rebuild
+writes them all again.
 
 The collector's offsets record what it has added, not what the store still
 holds: it keeps, per v1 series, how many trace samples it added and skips a
@@ -2704,12 +2714,84 @@ needs `--replay` (or `data/collector/collector.sqlite` deleted) to refill them.
 # compose
 docker compose -f infra/compose.yml -f infra/compose.sqlite.yml stop collector
 rm -f data/store/store.sqlite data/store/store.sqlite-wal data/store/store.sqlite-shm
+rm -rf data/store/objects
 docker compose -f infra/compose.yml -f infra/compose.sqlite.yml start collector
 ```
 
 On the cluster the same three steps are a scale of the collector Deployment
 to zero, the delete from a pod that mounts `store` (the runner pod), and a
 scale back to one: the operator's to run, as any write is.
+
+### A bucket for the sealed series
+
+Optional, and off by default: with no bucket the sealed series are files in
+`data/store/objects/` and there is no server to run. A deployment on the
+sqlite store may put them in any S3-compatible bucket by configuration alone:
+Cloudflare R2, AWS S3, or a self-hosted server such as MinIO, Garage or
+versitygw, named here as examples only. Nothing in the chart deploys one.
+
+```yaml
+sqliteStore:
+  enabled: true
+  objects:
+    s3:
+      enabled: true
+      bucket: wrathbench-store          # made beforehand, out of band
+      prefix: sealed                    # optional
+      endpoint: https://<account>.r2.cloudflarestorage.com
+      region: auto                      # what the server signs against
+      virtualHostedStyle: false
+      secretName: wrathbench-objects    # an existing Secret
+      accessKeyIdKey: S3_ACCESS_KEY_ID
+      secretAccessKeyKey: S3_SECRET_ACCESS_KEY
+      egress: []                        # with networkPolicy on, a LAN or in-cluster endpoint as {cidr, port}
+```
+
+That renders `WRATHBENCH_STORE_OBJECTS=s3://<bucket>/<prefix>` and the
+`WRATHBENCH_OBJECTS_S3_*` settings, the credentials by `secretKeyRef`, on
+every pod that reads or writes the store (collector, viewer, publisher,
+runner); a compose deployment sets the same variables on those services
+itself. A full release applies it.
+
+**What the bucket holds**: each ended or paused run's inventory history and
+moves, two zstd objects per series under `sealed/v<layout>/`, written once
+when the run goes quiet and read by its track and character pages. **What it
+never holds**: the sqlite file (the metadata, the listings' rows, the
+collector's offsets), which stays on the data volume, and anything of a live
+run, whose series stay in the file until it ends or pauses. The run files
+themselves stay on the data volume too.
+
+**The settings that bite:**
+
+- **Region.** Requests are signed with SigV4, and a region the server does
+  not expect is refused outright (`AuthorizationHeaderMalformed … the region
+  'x' is wrong`). R2 takes `auto`, AWS the bucket's region, most self-hosted
+  servers `us-east-1`, the default when unset.
+- **Path-style or virtual-hosted.** Path-style (`<endpoint>/<bucket>/<key>`)
+  is the default and what self-hosted servers expect. With
+  `virtualHostedStyle: true` the endpoint must be the bucket's own host
+  (`https://<bucket>.<service host>`): Bun's client sends the key as the
+  whole path to that host and does not add the bucket itself.
+- **The bucket must exist.** Bun's client has no bucket operations; create it
+  with the provider's console or CLI before the switch. Until it can be
+  written, every seal fails: the collector logs one line, keeps the rows in
+  the file and tries again five minutes on.
+- **Not the publisher's bucket settings.** The store's bucket has its own
+  variables; `S3_*`, which the publisher uses for the public site, is never
+  read for it.
+- **Egress.** With `networkPolicy` on, the collector is given the internet
+  rule only when a bucket is configured; an endpoint on the LAN or in the
+  cluster needs its `{cidr, port}` in `egress`.
+
+**Lifecycle is the deployment's.** Nothing here expires, versions or
+compresses objects beyond the zstd they are written in; a lifecycle rule or
+storage class is the bucket owner's choice, and an object expired from under
+a sealed series makes that run's track fail rather than show less.
+
+**Losing the bucket is recoverable** while the run files exist: rebuild the
+store (above), whose first pass reads every run again and seals what has
+finished, writing the objects afresh. The objects are derived, never the
+record.
 
 ### Archiving runs
 

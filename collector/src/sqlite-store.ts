@@ -43,6 +43,8 @@ import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
+import { objectsStoreFor, type BodyStore } from "./body-store";
+import { encodeSealed, hashOf, readSealed, SEAL_RETRY_MS, sealCandidates, SEALED_KINDS, sealedKey, type SealedObjects } from "./sealed";
 import { SinkAborted, type Sink } from "./sink";
 
 /** Column kinds: `s` a string ('' for absent), `n` a nullable number, `i` a number (0 for absent). */
@@ -125,6 +127,22 @@ export const MOVE_COLUMNS: readonly (readonly [string, Kind])[] = [
 
 const cols = (c: readonly (readonly [string, Kind])[]): string => c.map(([n]) => n).join(", ");
 
+/** A per-series table's columns as `t.<col>`, `run_id` given as `runId` (a parameter or a column). */
+export const selectSeries = (c: readonly (readonly [string, string])[], runId: string): string => c.map(([n]) => (n === "run_id" ? `${runId} AS run_id` : `t.${n}`)).join(", ");
+const ofSeries = (table: string): string => `FROM ${table} t WHERE t.sid = (SELECT sid FROM series WHERE run_id = ?1) ORDER BY t.ts, t.seq`;
+
+/**
+ * One series' rows, oldest first, in the shape the per-run reads return them
+ * (`viewer/sqlite-store.ts`): what a reader serves, and what a sealed series'
+ * objects hold (`sealed.ts`), so the two cannot differ. `items` is the raw
+ * column, zstd (`unpackItems`).
+ */
+export const SERIES_READS = {
+  states: `SELECT ${selectSeries(STATE_COLUMNS, "?1")} ${ofSeries("states")}`,
+  items: `SELECT t.ts, t.seq, t.items ${ofSeries("state_items")}`,
+  moves: `SELECT ${selectSeries(MOVE_COLUMNS, "?1")} ${ofSeries("moves")}`,
+} as const;
+
 /** The columns of a per-series table after its key: `run_id` is replaced by the series' integer id. */
 const after = (c: readonly (readonly [string, Kind])[]): readonly (readonly [string, Kind])[] => c.filter(([n]) => n !== "run_id" && n !== "ts" && n !== "seq");
 
@@ -136,7 +154,7 @@ const after = (c: readonly (readonly [string, Kind])[]): readonly (readonly [str
  * rebuild to do rather than read as missing columns. Raise it with any change
  * to `SQLITE_SCHEMA`.
  */
-export const SQLITE_STORE_VERSION = 1;
+export const SQLITE_STORE_VERSION = 2;
 
 /*
  * A series is a run, or a fan-out character (`<run-id>~<Character>`). The
@@ -154,7 +172,9 @@ CREATE TABLE IF NOT EXISTS series (
   states_n INTEGER NOT NULL DEFAULT 0,
   states_at INTEGER NOT NULL DEFAULT 0,
   moves_n INTEGER NOT NULL DEFAULT 0,
-  moves_at INTEGER NOT NULL DEFAULT 0
+  moves_at INTEGER NOT NULL DEFAULT 0,
+  sealed_at INTEGER,
+  objects TEXT
 );
 CREATE TABLE IF NOT EXISTS states (sid INTEGER, ts INTEGER, seq INTEGER, ${cols(after(STATE_COLUMNS))}, PRIMARY KEY (sid, ts, seq)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS state_items (sid INTEGER, ts INTEGER, seq INTEGER, items, PRIMARY KEY (sid, ts, seq)) WITHOUT ROWID;
@@ -275,6 +295,13 @@ export function checkStoreVersion(db: Database, path: string): void {
 export function openStoreForWrite(path: string): Database {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path);
+  /*
+   * So a sealed series' deleted rows give their pages back to the file
+   * (`incremental_vacuum`). It takes only on a new file, and only before the
+   * switch to WAL writes its first page; on a file that has tables it changes
+   * nothing.
+   */
+  db.exec("PRAGMA auto_vacuum = INCREMENTAL");
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA synchronous = NORMAL");
   db.exec("PRAGMA busy_timeout = 5000");
@@ -420,7 +447,7 @@ const later = (a: Pick, b: Pick | null): boolean => b === null || a.ts > b.ts ||
  * (a rewrite over its own key is counted once, as `count()` over `FINAL`
  * counts it) at the cost of a second statement on a rewrite alone.
  */
-export function sqliteSink(db: Database, lease: WriterLease | null = null): Sink {
+export function sqliteSink(db: Database, lease: WriterLease | null = null, objects: BodyStore | null = objectsOf(db)): Sink {
   const statement = (verb: string, table: string, names: string) =>
     db.prepare(`${verb} INTO ${table} (${names}) VALUES (${names.split(", ").map(() => "?").join(", ")})`);
   const runs = statement("INSERT OR REPLACE", "runs", cols(RUN_COLUMNS));
@@ -599,11 +626,122 @@ export function sqliteSink(db: Database, lease: WriterLease | null = null): Sink
     w(rows);
   });
 
+  // ------------------------------------------------------------ sealed series (sealed.ts)
+
+  const reads = { items: db.prepare(SERIES_READS.items), moves: db.prepare(SERIES_READS.moves) };
+  const counts = db.prepare(`SELECT states_n, moves_n FROM series WHERE sid = ?`);
+  const isSealed = db.prepare(`SELECT objects FROM series WHERE run_id = ? AND sealed_at IS NOT NULL`);
+  const markSealed = db.prepare(`UPDATE series SET sealed_at = ?, objects = ? WHERE sid = ?`);
+  const unmark = db.prepare(`UPDATE series SET sealed_at = NULL, objects = NULL WHERE sid = ?`);
+  const dropItems = db.prepare(`DELETE FROM state_items WHERE sid = ?`);
+  const dropMoves = db.prepare(`DELETE FROM moves WHERE sid = ?`);
+  const restoreMove = statement("INSERT OR REPLACE", "moves", `sid, ts, seq, ${cols(after(MOVE_COLUMNS))}`);
+  /** After a pass whose seals failed, none is tried before this: a bucket that is down is not re-read every five seconds. */
+  let sealAgainAt = 0;
+
+  /**
+   * Seal one series: its rows read in one snapshot, each kind written as an
+   * object and read back, then, in one write transaction and only if the
+   * series gained nothing meanwhile, the seal recorded and its `state_items`
+   * and `moves` rows deleted. False when it was not sealed.
+   */
+  const seal = async (sid: number, runId: string, now: number): Promise<boolean> => {
+    const snap = db.transaction(() => ({
+      n: counts.get(sid) as { states_n: number; moves_n: number },
+      rows: {
+        items: (reads.items.all(runId) as { ts: number; seq: number; items: Uint8Array }[]).map((r) => ({ ts: r.ts, seq: r.seq, items: unpackItems(r.items) })),
+        moves: reads.moves.all(runId) as unknown[],
+      },
+    }))();
+    const sealed: SealedObjects = {};
+    for (const kind of SEALED_KINDS) {
+      const rows = snap.rows[kind];
+      if (rows.length === 0) continue;
+      const bytes = encodeSealed(rows);
+      const key = sealedKey(SQLITE_STORE_VERSION, runId, kind);
+      await objects!.put(key, bytes);
+      const back = await objects!.read(key);
+      if (back === null || back.length !== bytes.length || hashOf(back) !== hashOf(bytes)) {
+        throw new Error(`collector: sealing ${runId}: ${key} did not read back from ${objects!.label} as written`);
+      }
+      sealed[kind] = { key, bytes: bytes.length, rows: rows.length, hash: hashOf(bytes) };
+    }
+    return db.transaction((): boolean => {
+      lease?.renew();
+      const n = counts.get(sid) as { states_n: number; moves_n: number };
+      if (n.states_n !== snap.n.states_n || n.moves_n !== snap.n.moves_n) return false;
+      markSealed.run(now, JSON.stringify(sealed), sid);
+      if (sealed.items !== undefined) dropItems.run(sid);
+      if (sealed.moves !== undefined) dropMoves.run(sid);
+      return true;
+    }).immediate();
+  };
+
+  /**
+   * Before a write to a sealed series: its inventory and moves back into the
+   * tables from its objects, and the seal cleared, so the write lands on the
+   * series as it was. The series' counts are untouched, as they were by the
+   * seal. An object that cannot be read stops the write (`SealedSeriesUnreadable`).
+   */
+  const restoreSealed = async (rows: readonly Record<string, unknown>[]): Promise<void> => {
+    if (objects === null) return;
+    const ids = new Set<string>();
+    for (const r of rows) ids.add(String(r["run_id"]));
+    for (const runId of ids) {
+      const held = isSealed.get(runId) as { objects: string } | null;
+      if (held === null) continue;
+      const o = JSON.parse(held.objects) as SealedObjects;
+      const itemRows = o.items === undefined ? [] : await readSealed<{ ts: number; seq: number; items: string }>(objects, runId, "items", o.items);
+      const moved = o.moves === undefined ? [] : await readSealed<Record<string, unknown>>(objects, runId, "moves", o.moves);
+      const sid = sidOf(runId);
+      db.transaction(() => {
+        lease?.renew();
+        for (const r of itemRows) items.run(sid, r.ts, r.seq, packItems(r.items));
+        for (const r of moved) restoreMove.run(sid, value(r, "ts", "i"), value(r, "seq", "i"), ...after(MOVE_COLUMNS).map(([n, k]) => value(r, n, k)));
+        unmark.run(sid);
+      }).immediate();
+    }
+  };
+
+  /*
+   * After every pass: seal what has finished (`sealCandidates`), then give
+   * the freed pages back to the file. Nothing without an objects store.
+   */
+  const afterPass = async (now: number): Promise<void> => {
+    if (objects === null || now < sealAgainAt) return;
+    let sealed = 0;
+    /*
+     * A seal that fails (a bucket down, a bucket that does not exist) leaves
+     * the series in the tables, correct as ever, and is tried again
+     * `SEAL_RETRY_MS` on: one line, never the pass failed. A lost lease
+     * still stops it.
+     */
+    const failed: string[] = [];
+    let first = "";
+    for (const c of sealCandidates(db, now)) {
+      try {
+        if (await seal(c.sid, c.runId, now)) sealed++;
+      } catch (e) {
+        if (e instanceof LeaseLost) throw e;
+        if (failed.length === 0) first = e instanceof Error ? e.message : String(e);
+        failed.push(c.runId);
+      }
+    }
+    if (failed.length > 0) {
+      sealAgainAt = now + SEAL_RETRY_MS;
+      console.warn(`collector: sealing ${failed.length} series into ${objects.label} failed (${first}); their rows stay in the file, tried again in ${SEAL_RETRY_MS / 60_000} minutes`);
+    }
+    // Stepped to its end: the pragma frees a page a step, and a bare exec may take only the first.
+    if (sealed > 0) db.query("PRAGMA incremental_vacuum").all();
+  };
+
   return {
+    afterPass,
     async insert(table, rows) {
       const w = writers[table];
       // `turns`, `events`, `milestones`, `episodic`: not this store's.
       if (w === undefined || rows.length === 0) return;
+      if (table === "states" || table === "moves") await restoreSealed(rows as readonly Record<string, unknown>[]);
       // A lost lease throws `LeaseLost` here, before a row is written; a `SinkAborted`, so the service stops.
       write.immediate(w, rows as readonly Record<string, unknown>[]);
     },
@@ -611,4 +749,10 @@ export function sqliteSink(db: Database, lease: WriterLease | null = null): Sink
       /* ClickHouse DDL; this store's schema is applied when it is opened */
     },
   };
+}
+
+/** The objects store beside a store file (`objectsStoreFor`); none for an in-memory database, which seals nothing. */
+function objectsOf(db: Database): BodyStore | null {
+  const path = db.filename;
+  return path === "" || path === ":memory:" ? null : objectsStoreFor(path);
 }

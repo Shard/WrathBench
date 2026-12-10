@@ -767,6 +767,35 @@ clickhouse:
 # its files.
 sqliteStore:
   enabled: false
+  # Where a finished run's sealed series go (collector/README.md, "Sealed
+  # series"): by default the `objects/` directory beside the file, on the same
+  # mount, with nothing to configure. `s3.enabled` sends them to any
+  # S3-compatible bucket instead (docs/RUNBOOK.md, "A bucket for the sealed
+  # series"); only the connection settings live here, and no server is
+  # deployed. The bucket must exist already (Bun's client makes none), and
+  # the credentials come from an existing Secret by reference. Rendered on
+  # every pod that reads or writes the store; off renders nothing.
+  objects:
+    s3:
+      enabled: false
+      bucket: ""
+      # Every key under this prefix; empty is the bucket's root.
+      prefix: ""
+      # The service's URL (https://…). With virtualHostedStyle, the bucket's
+      # own host (https://<bucket>.<service host>), as Bun's client takes it.
+      endpoint: ""
+      # What the server signs against: SigV4 fails on any other. R2 takes
+      # `auto`, AWS the bucket's region, most self-hosted servers `us-east-1`.
+      region: ""
+      virtualHostedStyle: false
+      # An existing Secret and its two keys; nothing here creates it.
+      secretName: ""
+      accessKeyIdKey: S3_ACCESS_KEY_ID
+      secretAccessKeyKey: S3_SECRET_ACCESS_KEY
+      # With networkPolicy on: the endpoint for a server on the LAN or in
+      # the cluster, as `{cidr, port}`, which the "internet" rule excludes. A
+      # public endpoint needs nothing here.
+      egress: []
 
 # Tails data/runs into the derived store, ClickHouse or the sqlite file.
 # Nothing else writes to the store, and the runner does not know it exists.

@@ -247,6 +247,12 @@ spec:
     {{- end }}
     # The OpenRouter catalogue a /config draft fetch reads.
     {{- include "wrathbench.np.internet" . | nindent 4 }}
+    {{- if include "wrathbench.on.objectsBucket" $ }}
+    {{- with include "wrathbench.np.objectsBucket" . | trim }}
+    # The sealed series' bucket on the LAN or in the cluster (sqliteStore.objects.s3.egress).
+    {{- . | nindent 4 }}
+    {{- end }}
+    {{- end }}
 {{- end }}
 {{- if include "wrathbench.on.publisher" $ }}
 ---
@@ -271,6 +277,12 @@ spec:
     {{- end }}
     # The bucket (S3_ENDPOINT, https).
     {{- include "wrathbench.np.internet" . | nindent 4 }}
+    {{- if include "wrathbench.on.objectsBucket" $ }}
+    {{- with include "wrathbench.np.objectsBucket" . | trim }}
+    # The sealed series' bucket on the LAN or in the cluster (sqliteStore.objects.s3.egress).
+    {{- . | nindent 4 }}
+    {{- end }}
+    {{- end }}
 {{- end }}
 {{- if include "wrathbench.on.collector" $ }}
 ---
@@ -289,6 +301,11 @@ spec:
     {{- /* On the sqlite store it reaches nothing: the file is on its own volume. */}}
     {{- if include "wrathbench.on.clickhouse" $ }}
     {{- include "wrathbench.np.clickhouse" . | nindent 4 }}
+    {{- end }}
+    {{- if include "wrathbench.on.objectsBucket" $ }}
+    # The sealed series' bucket (sqliteStore.objects.s3): a public endpoint, or one listed in its egress.
+    {{- include "wrathbench.np.internet" . | nindent 4 }}
+    {{- with include "wrathbench.np.objectsBucket" . | trim }}{{ . | nindent 4 }}{{ end }}
     {{- end }}
 {{- end }}
 {{- /* On whenever templates/log-retention.yaml renders the CronJob. */}}
