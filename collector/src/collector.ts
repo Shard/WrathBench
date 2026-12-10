@@ -46,6 +46,10 @@ export interface CollectorDeps {
   onPass?: (stats: PassStats) => void;
 }
 
+/** A failing run's first wait before it is read again, doubling with each failure in a row. */
+export const RUN_BACKOFF_MS = 30_000;
+export const RUN_BACKOFF_MAX_MS = 30 * 60_000;
+
 export class Collector {
   private readonly batcher: Batcher;
   private readonly ingester: Ingester;
@@ -54,6 +58,15 @@ export class Collector {
   private readonly lastSeen = new Map<string, string>();
   /** Run ids already reported as living in two directories; logged once each. */
   private readonly reportedDuplicates = new Set<string>();
+  /**
+   * Runs whose last read failed, and when each may be read again
+   * (`RUN_BACKOFF_MS` doubling to `RUN_BACKOFF_MAX_MS`). A run that fails
+   * every pass would otherwise refold its trace from the start every five
+   * seconds, and one waiting on an objects store that does not answer would
+   * spend that store's timeout every pass. Bounded by the runs listed: a run
+   * no longer listed is dropped from it with the rest of its state.
+   */
+  private readonly backoff = new Map<string, { failures: number; until: number }>();
 
   constructor(private readonly deps: CollectorDeps) {
     this.now = deps.now ?? Date.now;
@@ -127,6 +140,8 @@ export class Collector {
     for (const entry of entries) {
       stats.seen++;
       listed.add(entry.runId);
+      const held = this.backoff.get(entry.runId);
+      if (held !== undefined && this.now() < held.until) continue;
       const before = this.lastSeen.get(entry.runId);
       if (before !== undefined && before === entry.sig) {
         /*
@@ -152,11 +167,18 @@ export class Collector {
          * so that next read is from its first byte.
          */
         if (err instanceof SeriesRebuilding) for (const id of err.series) this.forgetSeries(id);
-        else log(`collector: ${entry.runId} failed this pass (${err instanceof Error ? err.message : String(err)}); read again next pass`);
+        else {
+          // Backed off, doubling: a run that keeps failing is not refolded from its start every pass.
+          const failures = (held?.failures ?? 0) + 1;
+          const wait = Math.min(RUN_BACKOFF_MS * 2 ** (failures - 1), RUN_BACKOFF_MAX_MS);
+          this.backoff.set(entry.runId, { failures, until: this.now() + wait });
+          log(`collector: ${entry.runId} failed this pass (${err instanceof Error ? err.message : String(err)}); read again in ${Math.round(wait / 1000)} s`);
+        }
         this.ingester.forgetRun(entry.runId);
         this.lastSeen.delete(entry.runId);
         continue;
       }
+      this.backoff.delete(entry.runId);
       this.lastSeen.set(entry.runId, entry.sig);
       const touched =
         r.trajectoryLines + r.episodicLines + r.states + r.moves > 0 || r.run || r.totals;
@@ -169,6 +191,7 @@ export class Collector {
       if (r.totals) stats.totals++;
     }
     this.ingester.retainListed(listed);
+    for (const id of this.backoff.keys()) if (!listed.has(id)) this.backoff.delete(id);
     await this.batcher.flushAll();
     return stats;
   }

@@ -79,12 +79,12 @@ describe("the sqlite lane", () => {
     await writeRuns(runsDir);
     const path = join(tmp(), "store.sqlite");
     const cfg = readConfig({ runsDir, sessionStore: null });
-    const end = await runSqliteLane({ path, cfg, once: true, replay: false, signal: new AbortController().signal, log: quiet });
+    const end = await runSqliteLane({ path, cfg, once: true, replay: false, signal: new AbortController().signal, log: quiet, seal: false });
     expect(end.kind).toBe("done");
     expect(storeReadiness(path).ready).toBe(true);
     const held = new WriterLease(openStoreForWrite(path), Date.now, "elsewhere:1");
     expect(held.tryAcquire().ok).toBe(true);
-    const refused = await runSqliteLane({ path, cfg, once: true, replay: false, signal: new AbortController().signal, log: quiet });
+    const refused = await runSqliteLane({ path, cfg, once: true, replay: false, signal: new AbortController().signal, log: quiet, seal: false });
     expect(refused).toMatchObject({ kind: "refused" });
     expect(refused.kind === "refused" && refused.why).toContain("elsewhere:1");
     held.release();
@@ -95,7 +95,7 @@ describe("the sqlite lane", () => {
     const db = new Database(path);
     db.exec("CREATE TABLE x (a); PRAGMA user_version = 999");
     db.close();
-    const end = await runSqliteLane({ path, cfg: readConfig({ runsDir: tmp(), sessionStore: null }), once: true, replay: false, signal: new AbortController().signal, log: quiet });
+    const end = await runSqliteLane({ path, cfg: readConfig({ runsDir: tmp(), sessionStore: null }), once: true, replay: false, signal: new AbortController().signal, log: quiet, seal: false });
     expect(end).toMatchObject({ kind: "refused" });
   });
 });
@@ -106,7 +106,7 @@ describe("the tee", () => {
     await writeRuns(runsDir);
     const cfg = readConfig({ runsDir, sessionStore: null });
     const alone = join(tmp(), "alone.sqlite");
-    expect((await runSqliteLane({ path: alone, cfg, once: true, replay: false, signal: new AbortController().signal, log: quiet })).kind).toBe("done");
+    expect((await runSqliteLane({ path: alone, cfg, once: true, replay: false, signal: new AbortController().signal, log: quiet, seal: false })).kind).toBe("done");
     const teed = join(tmp(), "tee.sqlite");
     const lines: string[] = [];
     expect(await runTee({ path: teed, cfg, once: true, replay: true, signal: new AbortController().signal, log: (m) => lines.push(m) })).toBe(true);

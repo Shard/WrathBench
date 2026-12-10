@@ -8,6 +8,7 @@
 
 import type { CollectorConfig } from "./config";
 import { runSqliteLane, type LaneEnd } from "./sqlite-lane";
+import { sealingOf } from "./sqlite-store";
 
 declare const self: Worker;
 
@@ -24,7 +25,7 @@ self.onmessage = (e: MessageEvent<TeeRequest>) => {
     return;
   }
   // The tee's file is the comparison's alone: one another build laid out is filled again, not refused.
-  runSqliteLane({ path: msg.path, cfg: msg.cfg, once: msg.once, replay: msg.replay, signal: controller.signal, log, rebuildOtherLayout: true }).then(
+  runSqliteLane({ path: msg.path, cfg: msg.cfg, once: msg.once, replay: msg.replay, signal: controller.signal, log, rebuildOtherLayout: true, seal: sealingOf(true) }).then(
     (end) => self.postMessage({ type: "end", end } satisfies TeeReply),
     (err: unknown) => self.postMessage({ type: "failed", why: err instanceof Error ? (err.stack ?? err.message) : String(err) } satisfies TeeReply),
   );

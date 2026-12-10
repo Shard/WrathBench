@@ -17,7 +17,8 @@ import type { CollectorConfig } from "./config";
 import { OffsetStore } from "./offsets";
 import { Database } from "bun:sqlite";
 import { rmSync } from "node:fs";
-import { LEASE_BEAT_MS, markFilled, openStoreForWrite, sqliteSink, StoreLayoutMismatch, WriterLease } from "./sqlite-store";
+import { pruneObjects } from "./prune";
+import { LEASE_BEAT_MS, markFilled, objectsOf, openStoreForWrite, sqliteSink, StoreLayoutMismatch, WriterLease } from "./sqlite-store";
 
 /** How a lane ended. */
 export type LaneEnd =
@@ -47,6 +48,8 @@ export interface LaneOptions {
    * every start. Never the store's own file, which its readers read.
    */
   rebuildOtherLayout?: boolean;
+  /** Seal finished series into objects (`sealingOf`): on for the store, off for the tee unless asked. Existing seals are read and restored either way. */
+  seal: boolean;
 }
 
 /** The tables every layout of the store has had: what marks a file as one, whatever its version. */
@@ -57,28 +60,29 @@ const STORE_MARKER_TABLES = ["runs", "series", "latest", "writer", "filled"] as 
  * tables (a `collector.sqlite` or the config store reads version 0 too, and
  * must never be taken for one), and is its writer lease free? The lease is
  * taken and given straight back, so a collector of another build still
- * writing it is never deleted from under. Null when it may go; otherwise why
- * not.
+ * writing it is never deleted from under. Its store id, if it recorded one,
+ * so the new file's prune may delete its objects (`prune.ts`).
  */
-function claimStaleStore(path: string): string | null {
+function claimStaleStore(path: string): { ok: true; storeId: string | null } | { ok: false; why: string } {
   let db: Database;
   try {
     db = new Database(path);
   } catch (e) {
-    return e instanceof Error ? e.message : String(e);
+    return { ok: false, why: e instanceof Error ? e.message : String(e) };
   }
   try {
     db.exec("PRAGMA busy_timeout = 5000");
     const have = new Set((db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name));
     const missing = STORE_MARKER_TABLES.filter((t) => !have.has(t));
-    if (missing.length > 0) return `the file at ${path} is not a sqlite store (it has no ${missing.join(", ")} table); refusing to delete it`;
+    if (missing.length > 0) return { ok: false, why: `the file at ${path} is not a sqlite store (it has no ${missing.join(", ")} table); refusing to delete it` };
     const lease = new WriterLease(db);
     const got = lease.tryAcquire();
-    if (!got.ok) return `the sqlite store at ${path} is another layout and has a writer (${got.by.holder}); not deleting it from under that writer`;
+    if (!got.ok) return { ok: false, why: `the sqlite store at ${path} is another layout and has a writer (${got.by.holder}); not deleting it from under that writer` };
     lease.release();
-    return null;
+    const id = have.has("store") ? ((db.query("SELECT store_id FROM store WHERE id = 1").get() as { store_id: string } | null)?.store_id ?? null) : null;
+    return { ok: true, storeId: id };
   } catch (e) {
-    return e instanceof Error ? e.message : String(e);
+    return { ok: false, why: e instanceof Error ? e.message : String(e) };
   } finally {
     db.close();
   }
@@ -91,8 +95,8 @@ export async function runSqliteLane(o: LaneOptions): Promise<LaneEnd> {
     db = openStoreForWrite(o.path);
   } catch (e) {
     if (!(e instanceof StoreLayoutMismatch && o.rebuildOtherLayout === true)) return { kind: "refused", why: e instanceof Error ? e.message : String(e) };
-    const why = claimStaleStore(o.path);
-    if (why !== null) return { kind: "refused", why };
+    const claim = claimStaleStore(o.path);
+    if (!claim.ok) return { kind: "refused", why: claim.why };
     o.log(`collector: ${e.message.split(":")[0]}; deleting it to fill it again from the runs`);
     for (const f of ["", "-wal", "-shm"]) rmSync(`${o.path}${f}`, { force: true });
     try {
@@ -100,6 +104,8 @@ export async function runSqliteLane(o: LaneOptions): Promise<LaneEnd> {
     } catch (again) {
       return { kind: "refused", why: again instanceof Error ? again.message : String(again) };
     }
+    // The replaced file's objects are this one's to prune.
+    if (claim.storeId !== null) db.query("INSERT OR IGNORE INTO prior_stores (store_id) VALUES (?)").run(claim.storeId);
   }
   const lease = new WriterLease(db);
   let offsets: OffsetStore | null = null;
@@ -131,7 +137,16 @@ export async function runSqliteLane(o: LaneOptions): Promise<LaneEnd> {
     const store = db;
     // Readers wait for this before they serve the file (`StoreNotReady`); a filled file stays filled.
     const filled = (): void => markFilled(store, Date.now());
-    const collector = new Collector({ cfg, sink: sqliteSink(db, lease), offsets, log: o.log, onPass: filled });
+    const objects = objectsOf(db);
+    /*
+     * Objects no seal refers to (a rebuilt file's, a series read again from
+     * its files): deleted now, holding the lease, before any seal of this
+     * writer's begins. Bounded and logged; a failure costs space, never the lane.
+     */
+    if (objects !== null && !o.once) {
+      await pruneObjects(db, objects, o.log).catch((e: unknown) => o.log(`collector: pruning ${objects.label} failed (${e instanceof Error ? e.message : String(e)}); tried again at the next start`));
+    }
+    const collector = new Collector({ cfg, sink: sqliteSink(db, lease, objects, { seal: o.seal }), offsets, log: o.log, onPass: filled });
     if (o.replay) {
       o.log(`collector: replay — forgetting every offset under ${cfg.runsDir}`);
       collector.replayFromZero();

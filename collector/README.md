@@ -272,7 +272,12 @@ replay. Readers reopen the new file by themselves.
 ### Sealed series
 
 The file is the small cross-run index the listings read; one run's heavy
-series leave it once the run is done (`src/sealed.ts`). After a pass, its
+series leave it once the run is done (`src/sealed.ts`). Sealing is a switch of
+its own, `WRATHBENCH_STORE_SEAL` (`1` or `0`; the chart's `sqliteStore.seal`):
+unset, the store seals and the tee does not, so turning the tee on writes no
+objects onto the volume the live runs write for a file only the comparison
+reads. A writer that does not seal still reads and restores what an earlier
+one sealed. After a pass, its
 rows committed and the file marked filled, the collector seals each series (a
 run, or a fan-out character) whose run has ended or paused and whose run
 heartbeat and own newest row have both been quiet for ten minutes: its
@@ -319,8 +324,25 @@ two files given one objects location never write each other's keys.
   holds ingestion for long. A one-shot pass (`--once`) seals nothing; the
   service's passes do.
 - Any other failure reading one run is that run's: logged, its buffered rows
-  dropped, its folds forgotten, read again next pass. The runs after it in
-  the pass are read as usual.
+  dropped, its folds forgotten, and the run backed off, 30 seconds doubling
+  to half an hour, so a run that fails every pass is not refolded from its
+  start every five seconds, nor a restore from a bucket that does not answer
+  retried at its timeout every pass. The runs after it in the pass are read
+  as usual, and a read that succeeds clears the backoff.
+
+**Pruning.** Nothing deletes an object as it goes: a rebuilt file, a series
+read again from its files, a seal that lost its race to a new row each leave
+objects no seal names. At every start of the service (`src/prune.ts`), holding
+the lease and before any seal of its own, the writer deletes them: every key
+of its own store id that no `series.objects` names, and every key of a store
+id it records having replaced (`prior_stores`: a tee file another layout
+wrote, deleted and filled again). In the directory beside the file, which no
+other file shares, any other store id's keys go too; in a named directory or
+a bucket another file's keys are never even listed, and a store file deleted
+by hand leaves its `sealed/<store id>/` prefix for the operator to remove.
+At most 5,000 deletions or a minute a start, the rest left for the next, one
+log line (`collector: pruned N sealed objects no seal refers to …`); a
+failure is logged and costs space, never the lane.
 
 **A run that never ends.** A paused run is sealed like an ended one: a paused
 freeplay character is the largest series there is, and it spends its pauses
@@ -413,7 +435,11 @@ is free (taken first), is deleted; any other file is refused, and a tee path
 that is the offsets file or the config store is refused at startup. The
 store's own file is never deleted that way. If the tee's thread has to be
 ended because it did not stop in its grace, its lease is given up from the
-main thread rather than left for two minutes. The chart names
+main thread, with one try that waits at most 50 ms: a thread killed
+mid-transaction can leave the file locked by this same process, and a busy
+wait there would stall ClickHouse's lane; locked, the lease lapses by itself
+and a line says so. The tee seals nothing unless `WRATHBENCH_STORE_SEAL=1`
+("Sealed series"). The chart names
 the same file `sqliteStore.enabled` reads, so turning the store on after the
 comparison keeps what the tee filled: same layout, same offsets.
 

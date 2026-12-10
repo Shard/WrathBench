@@ -78,13 +78,19 @@ spec:
             {{- with include "wrathbench.sqliteStoreEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
             {{- with include "wrathbench.sqliteObjectsEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
             {{- with include "wrathbench.sqliteTeeEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
+            {{- with include "wrathbench.sqliteSealEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
             - name: WRATHBENCH_RUNS_DIR
               value: /wrathbench/data/runs
             {{- if include "wrathbench.on.clickhouse" $ }}
             - name: WRATHBENCH_COLLECTOR_DB
               value: /wrathbench/data/collector/collector.sqlite
             {{- end }}
-          resources: {{ toYaml .Values.collector.resources | nindent 12 }}
+          {{- /* The tee's own limit, when set: both lanes' replay in one container (values.yaml `sqliteStore.teeMemoryLimit`). */}}
+          {{- $res := deepCopy .Values.collector.resources }}
+          {{- if and (include "wrathbench.on.sqliteTee" $) .Values.sqliteStore.teeMemoryLimit }}
+          {{- $_ := set $res "limits" (merge (dict "memory" .Values.sqliteStore.teeMemoryLimit) ($res.limits | default dict)) }}
+          {{- end }}
+          resources: {{ toYaml $res | nindent 12 }}
           volumeMounts:
             # Writable for the WAL side files only (see above).
             - name: data

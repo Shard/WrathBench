@@ -518,6 +518,18 @@ own is, so turning `enabled` on later keeps what the tee filled.
   subPath: store
 {{- end }}
 {{- end -}}
+{{/*
+Whether the collector seals finished series into objects
+(WRATHBENCH_STORE_SEAL, values.yaml `sqliteStore.seal`): unset, the store
+seals and the tee does not; true or false says so for either.
+*/}}
+{{- define "wrathbench.sqliteSealEnv" -}}
+{{- $s := .Values.sqliteStore.seal }}
+{{- if and (or (include "wrathbench.on.sqliteStore" .) (include "wrathbench.on.sqliteTee" .)) (kindIs "bool" $s) }}
+- name: WRATHBENCH_STORE_SEAL
+  value: {{ ternary "1" "0" $s | quote }}
+{{- end }}
+{{- end -}}
 {{- define "wrathbench.sqliteStoreMount" -}}
 {{- if include "wrathbench.on.sqliteStore" . }}
 # The sqlite derived store's directory (WRATHBENCH_STORE_DB). Writable: the
