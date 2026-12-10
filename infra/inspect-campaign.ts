@@ -267,10 +267,11 @@ export interface Filters {
  * moved on from, no row, no store); and every (ref, arm) only the runs
  * remember added, so its counts are tallied too.
  */
-export function campaignOf(pub: PublishedCampaign, row: Campaign | undefined, runs: readonly Pick<RunEntry, "ref" | "arm">[]): Campaign {
+export function campaignOf(pub: PublishedCampaign, row: Campaign | undefined, runs: readonly Pick<RunEntry, "ref" | "arm" | "startedAt">[]): Campaign {
   const def = pub.def;
   const assignments: CampaignAssignment[] = row === undefined ? [] : row.assignments.map((a) => ({ ...a }));
-  for (const r of runs) {
+  // The runs' own refs after the row's, in the order they first ran, as the campaigns page adds its columns.
+  for (const r of [...runs].sort((x, y) => x.startedAt - y.startedAt)) {
     if (r.ref === null || r.arm === null || !def.arms.some((a) => a.id === r.arm)) continue;
     const a = assignments.find((x) => x.model === r.ref);
     if (a === undefined) assignments.push({ model: r.ref, runsPerCell: 0, arms: [r.arm] });
@@ -304,14 +305,24 @@ export function aggregate(
   /** The store row for the campaign id, whichever version it names; undefined without one. */
   row: Campaign | undefined,
   runs: readonly RunEntry[],
-  opts: { baseline: string | null; filters?: Filters } = { baseline: null },
+  opts: {
+    baseline: string | null;
+    filters?: Filters;
+    /**
+     * The roster's names, as the scheduler and the campaigns page hand the
+     * tally its catalog: an assignment whose entry is gone owes nothing
+     * (`campaignAssignments`). Absent: every assignment the row names.
+     */
+    catalog?: readonly string[];
+  } = { baseline: null },
 ): Aggregate {
   const def = pub.def;
   const placed = runs.filter((r) => r.cell !== null && r.ref !== null && r.arm !== null && def.arms.some((a) => a.id === r.arm));
   const active = row !== undefined && row.version === def.version;
   const campaign = campaignOf(pub, active ? row : undefined, placed);
   const owing = active && !isConcluded(row, def.version);
-  const assigned = new Map((active ? row.assignments : []).map((a) => [a.model, a]));
+  const catalog = opts.catalog;
+  const assigned = new Map((active ? row.assignments : []).filter((a) => catalog === undefined || catalog.includes(a.model)).map((a) => [a.model, a]));
   // Every ref the tally knows: the row's and the runs'.
   const squares: CampaignSquare[] = campaignSquares(campaign, campaign.assignments.map((a) => a.model), placed.map((r) => r.probe));
   const isAssigned = (s: CampaignSquare): boolean => {
@@ -320,7 +331,13 @@ export function aggregate(
   };
   const progress = campaignProgress(squares.filter(isAssigned));
   const all: CampaignRow[] = [];
-  for (const s of squares) {
+  // Cells, then assignments, then arms: a cell's arms of one model side by side, and its models in the row's order.
+  const order = (s: CampaignSquare): [number, number, number] => [def.cells.indexOf(s.cell), campaign.assignments.findIndex((a) => a.model === s.ref), def.arms.indexOf(s.arm)];
+  const byOrder = [...squares].sort((x, y) => {
+    const [a, b] = [order(x), order(y)];
+    return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+  });
+  for (const s of byOrder) {
     const mine = placed.filter((r) => r.cell === s.cell.id && r.ref === s.ref && r.arm === s.arm.id);
     const models = [...new Set(mine.map((r) => r.model).filter((m): m is string => m !== null))].sort();
     // A square no assignment of this version owes is a row only where runs remember it.
@@ -657,6 +674,8 @@ export function reachedOf(f: Pick<RunFact, "terminationReason" | "bestLevel">, l
 interface DefinitionRead {
   pub: PublishedCampaign;
   row: Campaign | undefined;
+  /** The roster's names, when a config store was read: the tally's catalog. */
+  catalog?: string[];
   line: string;
 }
 
@@ -672,6 +691,7 @@ export function readDefinition(id: string, version: number, doc: unknown, docWhy
     const blocks = parseCampaignBlocks(d["campaign-defs"], d["campaigns"]);
     const pub = blocks.definitions.find((p) => p.ref === ref);
     const row = blocks.campaigns.find((c) => c.name === id);
+    const catalog = Object.keys(obj(d["roster"]));
     const refused = blocks.refused.find((r) => r.key === `campaigns/${id}`);
     const rowLine =
       row === undefined
@@ -683,10 +703,10 @@ export function readDefinition(id: string, version: number, doc: unknown, docWhy
           : isConcluded(row, version)
             ? "the store row names it and lists it concluded, so nothing is owed"
             : `the store row names it, ${row.enabled ? "enabled" : "disabled"}, ${row.assignments.length} assignment(s)`;
-    if (pub !== undefined) return { pub, row, line: `the config store (published ${new Date(pub.publishedAt).toISOString().slice(0, 10)}, ${pub.source.commit.slice(0, 12)}); ${rowLine}` };
+    if (pub !== undefined) return { pub, row, catalog, line: `the config store (published ${new Date(pub.publishedAt).toISOString().slice(0, 10)}, ${pub.source.commit.slice(0, 12)}); ${rowLine}` };
     const file = fromFile(id, version, definitionsDir);
     if ("error" in file) return { error: `${ref} is not published in the config store, and ${file.error}` };
-    return { pub: file, row, line: `the checkout's ${relPath(id, version, definitionsDir)}, not published in the config store; ${rowLine}` };
+    return { pub: file, row, catalog, line: `the checkout's ${relPath(id, version, definitionsDir)}, not published in the config store; ${rowLine}` };
   }
   const file = fromFile(id, version, definitionsDir);
   if ("error" in file) return { error: `no config store (${docWhy}), and ${file.error}` };
@@ -917,7 +937,7 @@ export async function main(argv: readonly string[], env: Readonly<Record<string,
     const found = campaignRuns(runsDir, parsed.id, parsed.version, now);
     for (const f of found) if (f.fact !== null) f.entry.probe.reached = !f.entry.probe.live && reachedOf(f.fact, levelTarget);
     // The figures, one run at a time, for the runs a counted attempt holds and the filters keep.
-    const preview = aggregate(def.pub, def.row, found.map((f) => ({ ...f.entry, figures: null })), { baseline, filters });
+    const preview = aggregate(def.pub, def.row, found.map((f) => ({ ...f.entry, figures: null })), { baseline, filters, ...(def.catalog !== undefined ? { catalog: def.catalog } : {}) });
     const wanted = new Set(preview.rows.flatMap((r) => r.runIds));
     const countedRuns = new Set(countedRunIds(d, found.map((f) => f.entry)));
     const rc: ReadContext = { ctx, levelTarget, withinMs: within * 60_000, catalogue: catalogueAt(null).cat };
@@ -932,7 +952,7 @@ export async function main(argv: readonly string[], env: Readonly<Record<string,
       }
       runs.push({ ...f.entry, figures });
     }
-    const agg = aggregate(def.pub, def.row, runs, { baseline, filters });
+    const agg = aggregate(def.pub, def.row, runs, { baseline, filters, ...(def.catalog !== undefined ? { catalog: def.catalog } : {}) });
 
     if (flags.has("--json")) {
       out(

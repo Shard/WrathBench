@@ -230,8 +230,8 @@ It answers "what did this campaign version show" in one command, never by
 looping `run` over its runs. Which runs a row holds, counted, launched and
 owed are the scheduler's tally (`campaignSquares`), so they match `--status`
 and the campaigns page; `owed –` means nothing is known to be owed (no store
-row of this version, a row that moved on, a concluded version, or no config
-store at all). Every figure is over the row's counted attempts, a party's
+row of this version, a row that moved on, a concluded version, an assignment
+whose roster entry is gone, or no config store at all). Every figure is over the row's counted attempts, a party's
 members together: live, paused, ownerless and uncounted runs are in the
 `runs` line's verdicts and the `in flight` line, never in a mean, so a row in
 flight says less than it will. Read `n` beside every figure: the level is per

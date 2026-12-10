@@ -306,6 +306,21 @@ describe("a row", () => {
     expect(lines.find((l) => l.startsWith("  vs control (m-a's)"))).toMatch(/^  vs control \(m-a's\) level -2\.00 ± 1\.00 SE \(n 2 vs 2\)/);
   });
 
+  test("rows run cell, then assignment in the row's order, then arm; runs' own refs after", () => {
+    const two = blocks([DEF], { probe: { version: 1, assignments: [{ model: "m-b", runsPerCell: 1 }, { model: "m-a", runsPerCell: 1 }] } });
+    const agg = aggregate(two.pub[0]!, two.rows[0]!, [run({ ref: "m-z", cell: "b" })], { baseline: null });
+    expect(agg.rows.map((r) => `${r.cell}/${r.ref}/${r.arm}`)).toEqual(["a/m-b/control", "a/m-b/treat", "a/m-a/control", "a/m-a/treat", "b/m-b/control", "b/m-b/treat", "b/m-a/control", "b/m-a/treat", "b/m-z/control"]);
+  });
+
+  test("an assignment whose roster entry is gone owes nothing, as the scheduler and the page read it", () => {
+    const two = blocks([DEF], { probe: { version: 1, assignments: [{ model: "m-a", runsPerCell: 2 }, { model: "retired", runsPerCell: 2 }] } });
+    const agg = aggregate(two.pub[0]!, two.rows[0]!, [run({ ref: "retired" })], { baseline: null, catalog: ["m-a"] });
+    expect(agg.rows.filter((r) => r.ref === "retired").map((r) => `${r.cell}/${r.arm}/${r.assigned}/${r.owed}/${r.counted}`)).toEqual(["a/control/false/null/1"]);
+    expect(agg.progress).toMatchObject({ want: 8, done: 0 });
+    // Without a catalog (no config store's roster), the row's assignments stand.
+    expect(aggregate(two.pub[0]!, two.rows[0]!, [], { baseline: null }).progress.want).toBe(16);
+  });
+
   test("in flight: live and paused runs are listed and in no figure", () => {
     const runs = [run({ verdict: "level-target", reached: true, figures: figures({ minutesToEnd: 30 }) }), run({ live: true, figures: null }), run({ verdict: "paused", figures: null })];
     const agg = aggregate(PUB, ROW, runs, { baseline: null });
@@ -461,11 +476,46 @@ async function makeRun(runsDir: string, runId: string, s: Shape): Promise<void> 
   } else await writer.close();
 }
 
+/**
+ * One fan-out probe run, one agent driving two characters each with its own
+ * record: Alfa gets to level 5 twenty minutes in, Bravo ends at 4 and a
+ * quarter.
+ */
+async function makeFanoutRun(runsDir: string, runId: string): Promise<void> {
+  const dir = join(runsDir, runId);
+  const t0 = NOW - 60 * MIN;
+  let clock = t0;
+  const traj = new Trajectory(dir, { now: () => clock });
+  const config = { ...loadRunConfig({ driver: "stub" }), runId, token: TOKEN, runsDir, character: "Alfa", model: "test/model", account: "FANA", driver: "openai", campaign: "probe", campaignVersion: 1, cell: "b", ref: "m-a", arm: "control", fanout: { characters: 2, accounts: ["FANA", "FANB"] } } as RunConfig;
+  await traj.writeMeta({ runId, harnessVersion: "harness-test", startedAt: t0, config, comparability: { episode: "probing" } as never });
+  const writers = ["Alfa", "Bravo"].map((name, i) => {
+    const w = new SessionWriter({ dir: join(dir, "sessions", name), id: `fa0f0f0f0f0f0f0${i}`, stack: { version: "test" }, now: () => clock, log: () => {} });
+    w.open();
+    return { w, character: { guid: String(900 + i), name, race: 1, class: 1 } };
+  });
+  const drain = (character: { guid: string; name: string; race: number; class: number }, rows: TraceRow[], events: EventRow[] = []) => ({ trace: { rows, dropped: 0 }, events: { rows: events, dropped: 0 }, nearby: { rows: [], dropped: 0, through: 0 }, moves: [], character, stream: { connected: true, events: 1, seq: 1 } });
+  for (const x of writers) x.w.ingest(drain(x.character, [key(t0, 4, 100, 1000)]));
+  for (let i = 0; i < 4; i++) {
+    clock = t0 + (2 + i) * MIN;
+    traj.append({ t: "tool_call", turn: i + 1, name: "state_summary", args: {} });
+    traj.append({ t: "tool_result", turn: i + 1, name: "state_summary", isError: false, text: "ok" });
+    traj.append({ t: "response", turn: i + 1, message: { role: "assistant", content: "Both on." }, usage: { prompt_tokens: 500, completion_tokens: 50, cost: 0.005 } });
+  }
+  clock = t0 + 20 * MIN;
+  writers[0]!.w.ingest(drain(writers[0]!.character, [{ ts: clock, kind: "state", data: { level: 5, xp: 0 } } as TraceRow], [{ ts: clock, kind: "level", from: 4, to: 5 }]));
+  clock = t0 + 21 * MIN;
+  writers[1]!.w.ingest(drain(writers[1]!.character, [{ ts: clock, kind: "state", data: { level: 4, xp: 250 } } as TraceRow]));
+  await traj.setTermination(runId, "level-target" as never);
+  traj.close();
+  for (const x of writers) await x.w.close();
+}
+
 const RUNS = tmp("inspect-campaign-");
 await makeRun(RUNS, "probe-c1", { arm: "control", end: { level: 5, xp: 0 }, dingAt: 30, termination: "level-target", snippetErrors: 2, usd: 0.03 });
 await makeRun(RUNS, "probe-c2", { arm: "control", end: { level: 4, xp: 500 }, termination: "episode-limit", snippetErrors: 0, usd: 0.01 });
 await makeRun(RUNS, "probe-t1", { arm: "treat", end: { level: 5, xp: 0 }, dingAt: 25, pause: [5, 10], termination: "level-target", snippetErrors: 1, usd: 0.04, seed: true });
 await makeRun(RUNS, "probe-t2", { arm: "treat", end: { level: 4, xp: 900 }, termination: null, snippetErrors: 0, usd: 0.05, live: true });
+await makeFanoutRun(RUNS, "probe-f1");
 const STORE = await memoryStore(RUNS);
 const CONFIG = { roster: { "m-a": { model: "test/model" } }, campaigns: { probe: { version: 1, assignments: [{ model: "m-a", runsPerCell: 2, arms: ["control", "treat"] }] } }, "campaign-defs": defsBlock(DEF) };
 
@@ -485,7 +535,7 @@ describe("bun wb inspect campaign", () => {
     expect(r.code).toBe(0);
     expect(r.out[0]).toBe("campaign  probe@1: q");
     expect(r.out[1]).toMatch(/^source    definition: the config store \(published 2025-10-09, 0123456789ab\); the store row names it, enabled, 1 assignment\(s\)$/);
-    expect(r.out[2]).toBe("          runs: 4 on disk (0 archived); figures of 3 counted run(s) read from the files (3) (no store (CLICKHOUSE_URL and WRATHBENCH_STORE_DB unset))");
+    expect(r.out[2]).toBe("          runs: 5 on disk (0 archived); figures of 3 counted run(s) read from the files (3) (no store (CLICKHOUSE_URL and WRATHBENCH_STORE_DB unset))");
     expect(r.out).toContain("end       level 5");
     expect(r.out).toContain("baseline  arm control (the default); each other arm against it in its cell and assignment, else the cell's one baseline row, named");
     const c = r.out.indexOf("a · m-a (test/model) · arm control");
@@ -513,7 +563,14 @@ describe("bun wb inspect campaign", () => {
     const b = JSON.parse(stored.out[0]!);
     expect(b.rows).toEqual(a.rows);
     expect(a.rows.find((x: { cell: string; arm: string }) => x.cell === "a" && x.arm === "control").runIds).toEqual(["probe-c1", "probe-c2"]);
-    expect(a.progress).toMatchObject({ want: 8, done: 3, live: 1 });
+    expect(a.progress).toMatchObject({ want: 8, done: 4, live: 1 });
+    // The fan-out run: each character's end, and the first to the level.
+    const f = a.rows.find((x: { cell: string; arm: string }) => x.cell === "b" && x.arm === "control");
+    expect(f.level).toMatchObject({ n: 2, min: 4.25, max: 5 });
+    expect(f.pass).toEqual({ reached: 1, of: 1, rate: 1 });
+    expect(f.minutesToEnd).toEqual({ median: 20, n: 1 });
+    expect(f.usd.mean).toBeCloseTo(0.02, 10);
+    expect(f.runIds).toEqual(["probe-f1"]);
     const out: string[] = [];
     await inspectRunMain(["run", "probe-c1", "--runs-dir", RUNS, "--files"], {}, (l) => out.push(l), () => {}, NOW);
     expect(out.find((l) => l.startsWith("cost"))).toContain("$0.0300 reported by the provider on 10 of 10 responses");
@@ -546,7 +603,7 @@ describe("bun wb inspect campaign", () => {
     expect(r.code).toBe(0);
     const j = JSON.parse(r.out[0]!);
     expect(j.definition).toMatch(/^the checkout's .*probe@1\.json \(no config store: \), so nothing is known to be owed$/);
-    expect(j.rows.map((x: { cell: string; arm: string; owed: number | null }) => `${x.cell}/${x.arm}/${x.owed}`)).toEqual(["a/control/null", "a/treat/null"]);
+    expect(j.rows.map((x: { cell: string; arm: string; owed: number | null }) => `${x.cell}/${x.arm}/${x.owed}`)).toEqual(["a/control/null", "a/treat/null", "b/control/null"]);
   });
 
   test("an empty campaign version: its squares, owed and with nothing in them", async () => {
