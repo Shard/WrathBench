@@ -984,7 +984,7 @@ export function projectTools(t: ToolsResponse): ToolsResponse {
 }
 
 /** A campaign whose config names no account: the pin is the lab's, the class the reader's. */
-export type PublicCampaignView = Omit<CampaignView, "config"> & {
+export type PublicCampaignView = Omit<CampaignView, "config" | "seeds"> & {
   config: (Omit<NonNullable<CampaignView["config"]>, "account">) | null;
 };
 export interface PublicCampaignsResponse extends Omit<CampaignsResponse, "campaigns"> {
@@ -1043,18 +1043,35 @@ function projectArmSummary(a: ArmSummary): ArmSummary {
   };
 }
 
+type CampaignEnd = CampaignsResponse["campaigns"][number]["shape"]["end"][number];
+
+/** One end, public: its kind and its ids, field by field, and nothing else. */
+function publicEnd(e: CampaignEnd): CampaignEnd {
+  if ("level" in e) return { level: e.level };
+  if ("kill" in e) return { kill: { entry: e.kill.entry } };
+  if ("quest" in e) return { quest: { id: e.quest.id } };
+  if ("area" in e) return { area: { id: e.area.id } };
+  if ("spell" in e) return { spell: { id: e.spell.id } };
+  if ("taxi" in e) return { taxi: { area: e.taxi.area } };
+  return { reach: { map: e.reach.map, x: e.reach.x, y: e.reach.y, radius: e.reach.radius } };
+}
+
 /**
  * The campaigns page, public. Kept: everything that says what a campaign asks
  * and what its runs did — the definition, its provenance, the arms, the grid,
  * the comparison and the refusals (store keys and reasons). Withheld: the
  * pinned account, the objective's text (free prose that can quote the world,
  * as on a run row; `shape.objective` reads null), and the registry host of an
- * arm's image.
+ * arm's image. A campaign whose arms start with a module is left out whole,
+ * its refusals with it, and so is every refusal of a module or a module suite:
+ * modules and their results are private (operator, 2026-12-07), and its runs
+ * are withheld already (`isWithheldSeededRun`).
  */
 export function projectCampaigns(c: CampaignsResponse): PublicCampaignsResponse {
+  const withheldIds = new Set(c.campaigns.filter((v) => v.seeds).map((v) => v.id));
   return scrubPathsValue<PublicCampaignsResponse>({
     now: c.now,
-    campaigns: c.campaigns.map(
+    campaigns: c.campaigns.filter((v) => !v.seeds).map(
       (v: CampaignView): PublicCampaignView => ({
         id: v.id,
         version: v.version,
@@ -1070,7 +1087,7 @@ export function projectCampaigns(c: CampaignsResponse): PublicCampaignsResponse 
         shape: {
           objective: null,
           stopAtLevel: v.shape.stopAtLevel,
-          end: v.shape.end.map((e) => ("level" in e ? { level: e.level } : { kill: { entry: e.kill.entry } })),
+          end: v.shape.end.map(publicEnd),
           episodeMs: v.shape.episodeMs,
           idleMs: v.shape.idleMs,
           noXpMs: v.shape.noXpMs,
@@ -1121,8 +1138,20 @@ export function projectCampaigns(c: CampaignsResponse): PublicCampaignsResponse 
         newestAt: v.newestAt,
       }),
     ),
-    refused: c.refused.map((r) => ({ key: r.key, reason: r.reason })),
+    refused: c.refused.filter((r) => !isPrivateRefusal(r, withheldIds)).map((r) => ({ key: r.key, reason: r.reason })),
   });
+}
+
+/**
+ * Whether a campaigns page refusal speaks of something private: a module or
+ * a module suite (`module-defs/*`, `module-suites/*`, or a reason naming
+ * them), or a campaign the public page leaves out — its row, its definition
+ * or one of its pairs (`campaigns/<id>`, `campaign-defs/<id>@<v>`, `<id>@<v>:…`).
+ */
+function isPrivateRefusal(r: { key: string; reason: string }, withheld: ReadonlySet<string>): boolean {
+  if (r.key.startsWith("module-defs") || r.key.startsWith("module-suites") || /module-defs|module-suites/.test(r.reason)) return true;
+  const id = r.key.startsWith("campaigns/") ? r.key.slice("campaigns/".length) : r.key.startsWith("campaign-defs/") ? r.key.slice("campaign-defs/".length).split("@")[0]! : r.key.split("@")[0]!;
+  return withheld.has(id);
 }
 
 const TIER_IDS: readonly TierView[] = ["t0", "t1", "t2", "t3"];

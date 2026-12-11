@@ -48,6 +48,12 @@ export interface CampaignsResponse extends SnapshotEnvelope {
 export interface CampaignView {
   id: string;
   version: number;
+  /**
+   * Whether an arm of it starts its workspace with a module (a static
+   * `--seed`, or one the row assigns): modules and their results are private,
+   * so the public page has none of such a campaign (`projectCampaigns`).
+   */
+  seeds: boolean;
   /** `id@version`. */
   key: string;
   /** The definition's content hash, which every run of it is stamped with. */
@@ -64,9 +70,18 @@ export interface CampaignView {
     /**
      * Every end the definition sets, `stopAtLevel` included as a level end:
      * a `{ level }` ends a run as `level-target`, a `{ kill: { entry } }` as
-     * `kill-target`. Empty when none does.
+     * `kill-target`, and the record ends (`quest`, `area`, `spell`, `taxi`,
+     * `reach`) each as its own `<kind>-target`. Empty when none does.
      */
-    end: ({ level: number } | { kill: { entry: number } })[];
+    end: (
+      | { level: number }
+      | { kill: { entry: number } }
+      | { quest: { id: number } }
+      | { area: { id: number } }
+      | { spell: { id: number } }
+      | { taxi: { area: number } }
+      | { reach: { map: number; x: number; y: number; radius: number } }
+    )[];
     episodeMs: number;
     idleMs: number;
     noXpMs: number | null;

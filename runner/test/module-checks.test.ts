@@ -29,7 +29,8 @@ import {
 import { readModuleSuite, type ModuleSuite } from "../src/module-suite";
 import { checkedIn } from "./fixtures/campaigns";
 import { leadingComment, lex } from "../src/module-lex";
-import { writeSeed } from "./fixtures/seed-modules";
+import { moduleDoc } from "./fixtures/module-store";
+import { writeModuleDir } from "../src/modules";
 import { tempDirs } from "./fixtures/temp-dirs";
 
 const tempDir = tempDirs();
@@ -138,10 +139,11 @@ describe("the good module", () => {
   test("its hash, when the manifest carries one, is checked", () => {
     const dir = tempDir("wrathbench-module-checks-");
     const c = good();
-    const seed = writeSeed(dir, "tester", Object.fromEntries(c.files.map((f) => [f.path, f.content])), { entry: { routine: "play", args: {} } });
-    const { candidate } = readModuleDir(seed.root);
+    // A module directory as bun wb modules export writes one (`writeModuleDir`), the layout readModuleDir reads.
+    const seed = moduleDoc("tester", Object.fromEntries(c.files.map((f) => [f.path, f.content])), { entry: { routine: "play", args: {} } });
+    const { candidate } = readModuleDir(writeModuleDir(dir, seed));
     expect(candidate.hash).toBe(seed.hash);
-    // writeSeed's manifest lists no routines; give it the good module's.
+    // The fixture's manifest lists no routines; give it the good module's.
     expect(failing({ ...candidate, routines: ["play", "rest"] })).toEqual([]);
   });
 });

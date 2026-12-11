@@ -22,7 +22,7 @@ import { PARTY_PAUSE, STALL_PAUSE, SUBSCRIPTION_PAUSE } from "./lapse";
 import { routingSchema } from "./routing";
 import { agentSchema, servingLabelsSchema, servingSchema } from "./serving";
 import { CHARACTER_NAME_RULE, isValidCharacterName } from "./character-name";
-import { partyConfigSchema } from "./party";
+import { partyConfigSchema, startLabelSchema } from "./party";
 import { endConditionSchema } from "./end-conditions";
 import { tenantAccountRefusal } from "../../infra/tenant-accounts";
 import { MIN_TOKEN_LENGTH } from "./session-token";
@@ -109,6 +109,15 @@ export const TERMINATION_REASONS = [
   // (`end-conditions.ts`). A verdict like `level-target`, and the reason a
   // party's other members inherit when one member's run ends on it.
   "kill-target",
+  // A probe campaign's record ends (`end-conditions.ts`): a quest the server
+  // confirmed turned in, an area entered, a spell learned, a flight landed in
+  // an area, a point reached, each read off the session record's own rows.
+  // Verdicts like `level-target`, inherited by a party's other members alike.
+  "quest-target",
+  "area-target",
+  "spell-target",
+  "taxi-target",
+  "reach-target",
   "snippet-runaway", // watchdog: sandbox kept getting killed for blocking
   "turn-limit", // config maxTurns reached (smoke/dev runs)
   "tool-call-limit", // config maxToolCallsPerEpisode reached (bounds an external scaffold's inner loop)
@@ -752,6 +761,13 @@ export const runConfigSchema = z.object({
    * unscored, and what a party key would mean is the promotion's to decide.
    */
   party: partyConfigSchema.optional(),
+  /**
+   * How a solo staged start was staged (`party.ts`, "solo staged"): the scenario, the
+   * kit, the drawn start spot and the staging's hash. Labels, never in the
+   * comparability tuple: a reader groups by them, and a suite refuses to
+   * compare across two staging hashes. Absent on every other run.
+   */
+  start: startLabelSchema.optional(),
   /**
    * Fan-out (Shard/wrath-mcp#29): this run's one agent may have up to
    * `characters` characters in the world at once, on `accounts` (one live

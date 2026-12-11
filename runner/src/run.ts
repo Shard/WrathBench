@@ -72,7 +72,7 @@ import { DRIVER_ADAPTERS, type LaunchInputs } from "./driver-adapters";
 import { DEFAULT_DRIVER, DRIVER_TABLE, entryOf, inProcessRunPodRefusal, isDriver, RUN_POD_STAMP_ENV, type Driver, DRIVERS } from "./drivers";
 import { LAUNCH_CONTEXT_ENV, launchContextOf, launchOwners } from "./launch-context";
 import { referenceProgramPath, resolveReferenceLaunch } from "./reference-program";
-import { loadSeed, SeedLaunchError, seededLaunchRefusal, seedModulesDir, seedProgramFiles, seedRefOf, type LoadedSeed } from "./seed";
+import { readSeedFile, SeedLaunchError, seededLaunchRefusal, seedProgramFiles, seedRefOf, type LoadedSeed } from "./seed";
 import { parseRouting, type RoutingSpec } from "./routing";
 import { providerOfModel } from "./credential-slots";
 import { LOCAL_WITHOUT_SERVING, parseServing, parseServingLabels, type ServingLabels, type ServingSpec } from "./serving";
@@ -102,6 +102,7 @@ import type { SnippetResult } from "@wrathbench/mcp";
 import { harnessVersion, stackCommit } from "./version";
 import { SDK_VERSION } from "@wrathbench/sdk";
 import { Watchdogs } from "./watchdogs";
+import { endConditionsOf } from "./end-conditions";
 import { watchEndRequest } from "./end-request";
 import { className, raceName } from "./characters";
 
@@ -350,9 +351,9 @@ export function configFromArgs(
   });
   const id = c.runId ?? runId;
   // The files the workspace starts with (`--seed`, a probe arm's): refused on
-  // any other launch before the seed is looked for, then read and checked
-  // (`loadSeed`). Identity from here on, like the rest.
-  const loaded = seedFromArgs(args["seed"], c, env);
+  // any other launch before the seed is looked for, then read from the run
+  // directory's seed.json and checked (`readSeedFile`). Identity from here on.
+  const loaded = seedFromArgs(args["seed"], c, join(c.runsDir, id));
   const seed = loaded?.seed;
   // The module alone plays its seed's entry routine and nothing else: refused
   // without a seed, or with one whose manifest names no routine to start.
@@ -360,7 +361,7 @@ export function configFromArgs(
   if (moduleRefused !== null) throw new SeedLaunchError(`--driver ${c.driver} refused: ${moduleRefused}`);
   const moduleAlone = entryOf(c.driver).moduleAlone === true && seed !== undefined;
   if (moduleAlone && loaded?.entry === null) {
-    throw new SeedLaunchError(`--driver ${c.driver} refused: ${seedRefOf(seed)}'s manifest names no entry routine to start (module.json "entry": { "routine": … })`);
+    throw new SeedLaunchError(`--driver ${c.driver} refused: ${seedRefOf(seed)} names no entry routine to start (its "entry": { "routine": … })`);
   }
   // A hand launch that names no model is the seed's (a roster launch passes its entry's model, which owns the run).
   const model = c.model ?? (moduleAlone ? `module/${seedRefOf(seed)}` : undefined);
@@ -378,14 +379,15 @@ export function configFromArgs(
 /**
  * `--seed <id>@<hash12>`: the seed a fresh launch's workspace starts with, or
  * undefined when the launch names none. A launch that may not carry one
- * (`seededLaunchRefusal`) or names one this build does not hold, or holds
- * changed, is a `SeedLaunchError`, which exits 2 before anything is written.
+ * (`seededLaunchRefusal`), or whose directory holds no `seed.json` for it or
+ * one that does not hash to it, is a `SeedLaunchError`, which exits 2 before
+ * anything is written.
  */
-function seedFromArgs(v: string | boolean | undefined, c: RunConfig, env: Readonly<Record<string, string | undefined>>): LoadedSeed | undefined {
+function seedFromArgs(v: string | boolean | undefined, c: RunConfig, runDir: string): LoadedSeed | undefined {
   if (v === undefined) return undefined;
   const refused = seededLaunchRefusal(c);
   if (refused !== null) throw new SeedLaunchError(refused);
-  const load = loadSeed(typeof v === "string" ? v : "", seedModulesDir(env));
+  const load = readSeedFile(runDir, typeof v === "string" ? v : "");
   if (!load.ok) throw new SeedLaunchError(`--seed refused: ${load.reason}`);
   return load.loaded;
 }
@@ -818,12 +820,13 @@ async function main(): Promise<void> {
   }
   /**
    * The files a fresh seeded launch writes into its workspace, read again here
-   * before anything is written: the build's copy must still be the one the
-   * config names (`loadSeed` checks its hash), or the launch is refused.
+   * before anything is written: the run directory's seed.json must still be
+   * the one the config names (`readSeedFile` checks its hash), or the launch
+   * is refused.
    */
   let seedFiles: LoadedSeed | undefined;
   if (!resumed && config.seed !== undefined) {
-    const load = loadSeed(seedRefOf(config.seed), seedModulesDir());
+    const load = readSeedFile(join(config.runsDir, config.runId!), seedRefOf(config.seed));
     if (!load.ok || load.loaded.seed.hash !== config.seed.hash) {
       console.error(`[wrathbench] --seed refused: ${load.ok ? `${seedRefOf(config.seed)} changed after the launch read it` : load.reason}`);
       process.exit(2);
@@ -834,7 +837,7 @@ async function main(): Promise<void> {
   // resume starts nothing, since the host restarts what was running.
   if (entryOf(config.driver).moduleAlone === true) {
     if (!resumed && seedFiles?.entry == null) {
-      console.error(`[wrathbench] --driver ${config.driver} refused: the seed's manifest names no entry routine to start`);
+      console.error(`[wrathbench] --driver ${config.driver} refused: the seed names no entry routine to start`);
       process.exit(2);
     }
     launchInputs = { ...launchInputs, module: { start: resumed ? null : seedFiles!.entry } };
@@ -1134,6 +1137,8 @@ async function main(): Promise<void> {
       ? undefined
       : openSessionRecord({ runDir, runsDir: config.runsDir, ...(config.world !== undefined ? { world: config.world } : {}), ownGuids: [...partyOwnGuids(config.party), ...(launchContext?.ownGuids ?? [])], token: config.token, scrub: (text) => trajectory.scrub(text) });
   const fanoutSignals = config.fanout !== undefined ? new RecordSignals() : undefined;
+  // A definition's record ends are read off the one character's record as it is written (`end-conditions.ts`); a fan-out definition names none.
+  session?.signals.watchEnds(endConditionsOf({ stopAtLevel: config.stopAtLevel ?? null, end: config.end }));
   process.on("exit", () => removeSessionRing(runDir));
   if (session !== undefined) void moduleIdentity(config.moduleUrl, moduleAuthHeaders()).then((m) => session.writer.setModule(m));
 

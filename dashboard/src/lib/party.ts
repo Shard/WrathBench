@@ -40,7 +40,7 @@ export function bossEntriesOf(details: Iterable<RunDetailResponse | null>): Set<
  * alias does not reach `runner/src` (dashboard/test/party.test.ts pins the
  * two). A party whose member ends on one ends the rest on the same reason.
  */
-export const END_REASONS: ReadonlySet<string> = new Set(["level-target", "kill-target"]);
+export const END_REASONS: ReadonlySet<string> = new Set(["level-target", "kill-target", "quest-target", "area-target", "spell-target", "taxi-target", "reach-target"]);
 
 /** A party's colours: one per member slot, as `--member-<n>` tokens and `member-<n>` classes; a ten-player raid's ten each its own. */
 export const MEMBER_SLOTS = 10;

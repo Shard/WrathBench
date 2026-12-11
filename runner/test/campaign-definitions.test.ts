@@ -13,26 +13,11 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { campaignDefinitionSchema, campaignHash, campaignRef, imageRefProblem, issuesOf } from "../src/campaign-def";
+import { RACE_CLASSES } from "../src/characters";
 import { CAMPAIGNS_DIR, checkedInFiles, definition } from "./fixtures/campaigns";
 
-/**
- * The race/class pairs 3.3.5a creates, from AzerothCore's `playercreateinfo`
- * as the live world database holds it (read 2026-10-09). Death Knight (6) is
- * left out: the server creates one only on an account that already holds a
- * level-55 character, and it starts at 55.
- */
-const LEGAL: Record<number, readonly number[]> = {
-  1: [1, 2, 4, 5, 8, 9], // Human
-  2: [1, 3, 4, 7, 9], // Orc
-  3: [1, 2, 3, 4, 5], // Dwarf
-  4: [1, 3, 4, 5, 11], // Night Elf
-  5: [1, 4, 5, 8, 9], // Undead
-  6: [1, 3, 7, 11], // Tauren
-  7: [1, 4, 8, 9], // Gnome
-  8: [1, 3, 4, 5, 7, 8], // Troll
-  10: [2, 3, 4, 5, 8, 9], // Blood Elf
-  11: [1, 2, 3, 5, 7, 8], // Draenei
-};
+/** The race/class pairs 3.3.5a creates (`RACE_CLASSES`). */
+const LEGAL = RACE_CLASSES;
 
 describe("the checked-in definitions", () => {
   const files = checkedInFiles();

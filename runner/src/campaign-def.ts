@@ -22,9 +22,10 @@
 import { z } from "zod";
 import { parseCompactWindow, parseSeedRef } from "./config";
 import { ARM_RESERVED_FLAGS, RUN_FLAGS, flagsOf } from "./run-flags";
-import { PARTY_MAX, partyDefinitionSchema, type PartyMember } from "./party";
+import { PARTY_MAX, STAGED_KITS, partyDefinitionSchema, type PartyMember, type StagedKit } from "./party";
 import { dungeonByStaged } from "./dungeons";
-import { endConditionSchema, type EndCondition } from "./end-conditions";
+import { endConditionSchema, hasRecordEnds, type EndCondition } from "./end-conditions";
+import { createsRaceClass, factionOfRace } from "./characters";
 
 /** Names a campaign id, a cell id and an arm id must all survive: safe in a run id and a path. */
 export const CAMPAIGN_NAME = /^[A-Za-z0-9._-]+$/;
@@ -97,8 +98,26 @@ const armSchema = z
      * written before it hashes as it always did.
      */
     agents: z.literal(1).optional(),
+    /**
+     * The arm's workspace starts with a module the campaign row assigns
+     * (`modules`, or a suite's), one square per module: the fleet passes the
+     * run `--seed <id>@<hash12>` and writes the module beside it as
+     * `seed.json` (`seed.ts`). Optional with no default, so an arm written
+     * before it hashes as it always did; never beside a `--seed` of its own.
+     */
+    seed: z.literal("assigned").optional(),
   })
   .strict();
+
+/** Whether an arm's runs start with a module: a static `--seed` in its args, or one the row assigns. */
+export function armSeeds(arm: Pick<CampaignArm, "args" | "seed">): boolean {
+  return arm.seed === "assigned" || (arm.args ?? []).includes("--seed");
+}
+
+/** Whether an arm takes its module from the campaign row (`seed: "assigned"`): one square per module. */
+export function armTakesModule(arm: Pick<CampaignArm, "seed">): boolean {
+  return arm.seed === "assigned";
+}
 
 /**
  * Where a run of the definition starts. `fresh` (the default, and what a
@@ -109,6 +128,10 @@ const armSchema = z
  * 2026-10-19) — which the run is launched on by name (`--character`) and
  * keeps through hygiene. `level` is the level the scenario stages, stated so
  * the launch note can say it rather than assume it.
+ *
+ * A staged start with no party is one character's, and says what it is
+ * staged in (`kit`, `party.ts`): the fleet draws one eval-pool account
+ * per attempt, names the character and has the stager make it alone.
  */
 const startSchema = z.union([
   z.literal("fresh"),
@@ -117,10 +140,23 @@ const startSchema = z.union([
       /** The fixture scenario the stager applies (infra/fixtures/scenarios.ts). */
       staged: nameSchema,
       level: z.number().int().min(1).max(80),
+      /**
+       * A solo staged start's kit; a party's members wear their loadouts and
+       * name none. Optional with no default, so a definition written before
+       * it hashes as it always did.
+       */
+      kit: z.enum(STAGED_KITS).optional(),
     })
     .strict(),
 ]);
 export type CampaignStart = z.infer<typeof startSchema>;
+
+/** A definition's solo staged start (`start.kit`, no party), or null for any other start. */
+export function soloStartOf(def: Pick<CampaignDefinition, "start" | "party">): { staged: string; level: number; kit: StagedKit } | null {
+  const s = def.start;
+  if (def.party !== undefined || s === undefined || s === "fresh" || s.kit === undefined) return null;
+  return { staged: s.staged, level: s.level, kit: s.kit };
+}
 
 /** A campaign definition, as `runner/campaigns/<id>@<version>.json` holds it. */
 export const campaignDefinitionSchema = z
@@ -192,11 +228,23 @@ export const campaignDefinitionSchema = z
       ctx.addIssue({ code: "custom", path: ["end"], message: "a level end is stopAtLevel or a { level } in end, not both" });
     }
     if (d.wikiCoords && !d.wiki) ctx.addIssue({ code: "custom", path: ["wikiCoords"], message: "wikiCoords needs the reference wiki, and wiki is false" });
-    // The fleet launches a staged run on a character the definition names,
-    // and only a party names its characters; a single staged start would be
-    // a launch with nothing to launch on.
+    // A staged start is a party's, whose block names its characters, or one
+    // character's, which says what it is staged in and is named by the fleet.
     if (d.party === undefined && d.start !== undefined && d.start !== "fresh") {
-      ctx.addIssue({ code: "custom", path: ["start"], message: "a staged start names its characters in a party block; give party, or start fresh" });
+      const kit = d.start.kit;
+      if (kit === undefined) {
+        ctx.addIssue({ code: "custom", path: ["start"], message: `a staged start with no party is one character's: give start.kit (${STAGED_KITS.join(" or ")}), a party block, or start fresh` });
+      } else if (kit === "creation") {
+        // As character creation makes it: any pair the client creates, all of one side, since one scenario stands them all in one place.
+        d.cells.forEach((c, i) => {
+          if (!createsRaceClass(c.race, c.class)) ctx.addIssue({ code: "custom", path: ["cells", i], message: `cell ${c.id}: the client creates no race ${c.race}, class ${c.class}` });
+        });
+        const sides = new Set(d.cells.map((c) => factionOfRace(c.race)));
+        if (sides.size > 1) ctx.addIssue({ code: "custom", path: ["cells"], message: "a creation kit's cells are all of one side: its scenario stands every one of them in the same place" });
+      }
+    }
+    if (d.party !== undefined && d.start !== undefined && d.start !== "fresh" && d.start.kit !== undefined) {
+      ctx.addIssue({ code: "custom", path: ["start", "kit"], message: "kit is a solo staged start's; a party's members wear their loadouts" });
     }
     if (d.party !== undefined) {
       // Characters the model did not create: they are the stager's.
@@ -245,6 +293,17 @@ export const campaignDefinitionSchema = z
             message: `a party's cell carries its leader's start (race ${leader.race}, class ${leader.class}), not race ${c.race}, class ${c.class}`,
           });
         }
+      });
+    }
+    // A record end (a quest, an area, a spell, a landing, a point) is read off
+    // one character's record. A fan-out run is every member's character on
+    // one run, whose one reading would end the whole run on any seat's row.
+    const fanoutArm = d.arms.find((a) => a.agents === 1);
+    if (fanoutArm !== undefined && hasRecordEnds(d.end ?? [])) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["end"],
+        message: `arm ${fanoutArm.id} is one agent driving every member on one run, and a quest, area, spell, taxi or reach end is one character's: give such an end only to a definition with no one-agent arm`,
       });
     }
     // Fan-out drives a party's staged characters; a definition with no party
@@ -298,6 +357,15 @@ export const campaignDefinitionSchema = z
         const ref = parseSeedRef(args[si + 1]);
         if (!ref.ok) ctx.addIssue({ code: "custom", path: ["arms", i, "args"], message: `arm ${a.id}: ${ref.reason}` });
         if (d.party !== undefined) ctx.addIssue({ code: "custom", path: ["arms", i, "args"], message: `arm ${a.id}: --seed is one character's workspace; a party has no seed yet` });
+        if (a.seed !== undefined) ctx.addIssue({ code: "custom", path: ["arms", i, "args"], message: `arm ${a.id}: takes an assigned module (seed: "assigned") and names one with --seed too — one or the other` });
+        // The release image reads a module only from the seed.json the fleet
+        // writes for an assigned arm; a static --seed is a pinned older build's.
+        if (a.image === undefined && a.command === undefined) {
+          ctx.addIssue({ code: "custom", path: ["arms", i, "args"], message: `arm ${a.id} runs the release image, which takes a module only as an assigned one (seed: "assigned") — a static --seed is an older pinned build's` });
+        }
+      }
+      if (a.seed !== undefined && d.party !== undefined) {
+        ctx.addIssue({ code: "custom", path: ["arms", i, "seed"], message: `arm ${a.id}: a module is one character's workspace; a party has no seed yet` });
       }
       // An arm on the release image runs this checkout's run.ts, so its args
       // can be checked here rather than at the first launch. An arm with its

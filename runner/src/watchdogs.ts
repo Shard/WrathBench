@@ -27,6 +27,10 @@
  *                   at or above the definition's `stopAtLevel`. Not a failure:
  *                   the measurement the campaign was commissioned for has been
  *                   taken, and the rest of the clock would buy nothing.
+ *   quest-target, area-target, spell-target, taxi-target, reach-target
+ *                   a probe campaign's record ends: read off the session
+ *                   record's own rows as the stack writes them
+ *                   (`end-conditions.ts`, `noteRecordEnd`). Not failures.
  *   kill-target     a probe campaign's kill end: a kill of the creature the
  *                   definition's `end` names, credited to this character or a
  *                   member of its group (`end-conditions.ts`). Not a failure,
@@ -50,7 +54,7 @@
 
 import type { TerminationReason, WatchdogConfig } from "./config";
 import { WAKE_CAP_MS } from "./wake";
-import { endConditionsOf, killEndDetail, killEndMet, levelTargetOf, type EndCondition, type EndReason, type KillReading } from "./end-conditions";
+import { endConditionsOf, killEndDetail, killEndMet, levelTargetOf, type EndCondition, type EndMet, type EndReason, type KillReading } from "./end-conditions";
 
 export interface WatchdogVerdict {
   reason: TerminationReason;
@@ -84,6 +88,8 @@ export class Watchdogs {
   private targetReached: number | null = null;
   /** The kill that met a kill end, once one has been told. */
   private killReached: string | null = null;
+  /** The record end met (`noteRecordEnd`), once one has been. */
+  private recordReached: { reason: EndReason; detail: string } | null = null;
   /** Another party member's end, as the roster asked this run to follow it (`end-request.ts`). */
   private endRequested: { reason: EndReason; detail: string } | null = null;
   private readonly ends: EndCondition[];
@@ -215,6 +221,16 @@ export class Watchdogs {
   }
 
   /**
+   * A record end the session record met (`RecordEndReader`, through
+   * `RecordSignals`): a quest turned in, an area entered, a spell learned, a
+   * flight landed or a point reached, as the stack wrote it. The first ends
+   * the run at the next check; a run whose ends name none is never handed one.
+   */
+  noteRecordEnd(met: EndMet): void {
+    this.recordReached ??= { reason: met.reason, detail: met.detail };
+  }
+
+  /**
    * The party's end, reached by another member first: the roster asks the
    * rest to end on that member's reason (`infra/party-fate.ts`), and this run
    * ends on it at the next check, through the same wind-down its own end
@@ -271,6 +287,7 @@ export class Watchdogs {
       return { reason: "level-target", detail: `level ${this.targetReached} observed (target ${this.stopAtLevel})` };
     }
     if (this.killReached !== null) return { reason: "kill-target", detail: this.killReached };
+    if (this.recordReached !== null) return { ...this.recordReached };
     if (this.endRequested !== null) return { ...this.endRequested };
     if (this.sandboxRestarts >= this.cfg.maxSandboxRestarts) {
       return {

@@ -30,9 +30,8 @@
  * nothing and stamped as no model's (`MODULE_STAMP`).
  */
 
-import { createHash } from "node:crypto";
 import type { AdapterOutcome, ChatAdapter, ChatRequest, ToolCall } from "./adapter";
-import { isValidCharacterName } from "./character-name";
+import { derivedCharacterName } from "./character-name";
 import type { ChatMessage } from "./context";
 import type { SeedEntry } from "./seed";
 
@@ -51,28 +50,13 @@ export const YIELD_SECONDS = 300;
 /** What a login snippet says back, on one console line. */
 type LoginReport = { v: 1; session: string } | { v: 1; failed: string };
 
-const LETTERS = "abcdefghijklmnopqrstuvwxyz";
 
 /**
  * A character name for a fresh module-alone run, derived from its run id and
- * an index: 10 letters, capitalised, never three alike in a row, so it always
- * passes the game's rules (`isValidCharacterName`). Deterministic, so a
- * retried login walks the same list; the harness invents it because no model
+ * an index (`derivedCharacterName`): the harness invents it because no model
  * is there to.
  */
-export function moduleCharacterName(runId: string, index: number): string {
-  const bytes = createHash("sha256").update(`${runId}\0${index}`).digest();
-  let name = "";
-  for (let i = 0; name.length < 10; i++) {
-    let c = LETTERS[bytes[i % bytes.length]! % LETTERS.length]!;
-    if (name.length >= 2 && name[name.length - 1]!.toLowerCase() === c && name[name.length - 2]!.toLowerCase() === c) {
-      c = LETTERS[(LETTERS.indexOf(c) + 1) % LETTERS.length]!;
-    }
-    name += name.length === 0 ? c.toUpperCase() : c;
-  }
-  if (!isValidCharacterName(name)) throw new Error(`derived character name ${name} breaks the game's naming rules`);
-  return name;
-}
+export const moduleCharacterName = derivedCharacterName;
 
 /** The latest tool result in the window, or undefined when the newest turn is the assistant's. */
 function lastToolResult(messages: readonly ChatMessage[]): string | undefined {

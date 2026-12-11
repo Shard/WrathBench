@@ -22,15 +22,17 @@
  * refused on every other launch. A one-agent arm (`arms[].agents: 1`) runs
  * every member's staged character on one run: its grant (`RunConfig.fanout`)
  * comes from the campaign file's `fanout` half, and it names no `--character`,
- * since no one character is the run.
+ * since no one character is the run. A solo staged start (`start.kit`, no
+ * party) names the character the fleet named and staged, from the file's
+ * `solo` half, and stamps its start as labels (`config.start`).
  *
  * Fresh launches only. A `--resume` reloads the run's own stored config and
  * never comes through here.
  */
 
 import { readCampaignFile, CampaignFileError, type CampaignFile } from "./campaign-file";
-import { campaignRef, cellDimensions, isOneAgentArm } from "./campaign-def";
-import { fanoutConfigOf, partyConfigOf, type PartyMember } from "./party";
+import { armTakesModule, campaignRef, cellDimensions, isOneAgentArm, soloStartOf } from "./campaign-def";
+import { fanoutConfigOf, partyConfigOf, startLabelOf, type PartyMember } from "./party";
 import { isTaskEpisode } from "./episodes";
 import { PROBE_SHAPE_FLAGS } from "./run-flags";
 
@@ -118,6 +120,11 @@ export function campaignLaunch(
       `arm ${file.arm.id} of ${ref} pins image ${file.arm.image}, and this process was not launched in it ($${RUN_IMAGE_ENV} is unset) — a pinned arm runs in a run pod`,
     );
   }
+  // An arm that takes an assigned module runs one only: the fleet names it
+  // with --seed and writes it beside the run as seed.json (`seed.ts`).
+  if (armTakesModule(file.arm) && args["seed"] === undefined) {
+    throw new CampaignLaunchError(`arm ${file.arm.id} of ${ref} takes an assigned module: launch it with --seed <id>@<hash12>, its module written beside the run as seed.json`);
+  }
   const def = file.definition;
   const staged = def.start !== undefined && def.start !== "fresh";
   const character = args["character"];
@@ -150,6 +157,21 @@ export function campaignLaunch(
   if (staged && (typeof character !== "string" || character.length === 0)) {
     throw new CampaignLaunchError(`${campaignRef(def)} starts on a staged character: name it with --character <name>`);
   }
+  // A solo staged start's character is the one the fleet named and staged on
+  // the account it drew, both in the file's solo half; its start is stamped
+  // as labels.
+  const solo = soloStartOf(def);
+  if (solo !== null) {
+    if (file.solo === undefined) {
+      throw new CampaignLaunchError(`${campaignRef(def)} starts on a character the fleet's roster stages alone, and this campaign file names none — it launches through the fleet's roster`);
+    }
+    if (character !== file.solo.character) {
+      throw new CampaignLaunchError(`--character ${String(character)}: ${campaignRef(def)}'s character for this launch is staged as ${file.solo.character}`);
+    }
+    if (typeof args["account"] === "string" && args["account"].toUpperCase() !== file.solo.account.toUpperCase()) {
+      throw new CampaignLaunchError(`--account ${args["account"]}: the character is staged on ${file.solo.account}`);
+    }
+  }
   let member: PartyMember | undefined;
   if (def.party !== undefined) {
     const launch = file.party;
@@ -177,6 +199,7 @@ export function campaignLaunch(
     // Only on a staged start, so every fresh probe's config is what it was.
     ...(staged ? { character } : {}),
     ...(def.party !== undefined && file.party !== undefined ? { party: partyConfigOf(def.party, file.party) } : {}),
+    ...(solo !== null && file.solo !== undefined ? { start: startLabelOf(solo, file.solo) } : {}),
   };
 }
 

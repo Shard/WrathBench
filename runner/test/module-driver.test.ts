@@ -30,7 +30,7 @@ import { ModuleAloneAdapter, moduleCharacterName, parseLoginReport, LOGIN_RETRY_
 import { DEFAULT_POLICY, isCounted, isCountedInSquare, planNextJobs, projectModel } from "../src/models";
 import { readRunFacts, type RunFact } from "../src/run-fact";
 import { configFromArgs } from "../src/run";
-import { SEED_MODULES_ENV, SeedLaunchError, loadSeed } from "../src/seed";
+import { SeedLaunchError, readSeedFile } from "../src/seed";
 import type { SandboxHost } from "../src/sandbox/host";
 import { readMeta, readTrajectory, Trajectory } from "../src/trajectory";
 import { ProgramWake } from "../src/wake";
@@ -50,16 +50,17 @@ const tempDir = tempDirs();
 const FILES = { "main.ts": PLAY_MAIN, "lib/wait.ts": WAIT_LIB };
 const ENTRY = { routine: "play", args: { pace: 1 } };
 
-/** A seed whose manifest names the entry the module alone starts. */
-function seeded(o: { entry?: boolean } = {}): { ref: string; hash: string; env: Record<string, string> } {
-  const mods = tempDir("wb-module-mods-");
-  const s = writeSeed(mods, "starter", FILES, o.entry === false ? {} : { entry: ENTRY });
-  return { ref: s.ref, hash: s.hash, env: { [SEED_MODULES_ENV]: mods } };
+/** A seed naming the entry the module alone starts, written beside the run as the fleet writes it (`seed.json`). */
+function seeded(o: { entry?: boolean } = {}): { ref: string; hash: string; runsDir: string; runDir: string } {
+  const runsDir = tempDir("wb-module-runs-");
+  const runDir = join(runsDir, "module-run");
+  const s = writeSeed(runDir, "starter", FILES, o.entry === false ? {} : { entry: ENTRY });
+  return { ref: s.ref, hash: s.hash, runsDir, runDir };
 }
 
 /** A probe square's argv on the module driver: the campaign file and the run's identity. */
-function probeArgs(extra: string[] = []): string[] {
-  return ["--driver", "module", "--model", "module-alone", "--run-id", "module-run", "--runs-dir", tempDir("wb-module-runs-"), ...goldenLaunches(tempDir("wb-module-probe-"))["probe-program"]!.filter((a) => a !== "--loop" && a !== "program"), ...extra];
+function probeArgs(extra: string[] = [], runsDir: string = tempDir("wb-module-runs-")): string[] {
+  return ["--driver", "module", "--model", "module-alone", "--run-id", "module-run", "--runs-dir", runsDir, ...goldenLaunches(tempDir("wb-module-probe-"))["probe-program"]!.filter((a) => a !== "--loop" && a !== "program"), ...extra];
 }
 
 // ------------------------------------------------------------------ the registry
@@ -86,8 +87,8 @@ describe("a driver that is not a model, on the roster", () => {
     for (const episode of ["e90", "e360", "freeplay", undefined]) {
       expect(() => loadRunConfig({ driver: "module", episode, loop: "program", yield: true })).toThrow("probe-only");
     }
-    const { ref, env } = seeded();
-    expect(() => configFromArgs(["--driver", "module", "--episode", "e90", "--race", "1", "--class", "2", "--seed", ref], env)).toThrow("probe-only");
+    const { ref } = seeded();
+    expect(() => configFromArgs(["--driver", "module", "--episode", "e90", "--race", "1", "--class", "2", "--seed", ref], {})).toThrow("probe-only");
   });
 
   test("a square only counts it: squareNotAModel lets the module alone through and nothing else that is not a model", () => {
@@ -104,16 +105,16 @@ describe("a driver that is not a model, on the roster", () => {
 
 describe("the launch", () => {
   test("a probe square with a seed: the program loop with yield, the seed stamped, the roster's model kept", () => {
-    const { ref, hash, env } = seeded();
-    const c = configFromArgs(probeArgs(["--seed", ref]), env);
+    const { ref, hash, runsDir, runDir } = seeded();
+    const c = configFromArgs(probeArgs(["--seed", ref], runsDir), {});
     expect({ driver: c.driver, loop: c.loop, yield: c.yield, episode: c.episode, model: c.model }).toEqual({ driver: "module", loop: "program", yield: true, episode: "probing", model: "module-alone" });
     expect(c.seed).toEqual({ id: "starter", hash, files: ["lib/wait.ts", "main.ts"] });
     expect(comparabilityOf(c, "0.6.0").seed).toEqual({ id: "starter", hash });
     // A hand launch that names no model is the seed's.
-    const bare = configFromArgs(probeArgs(["--seed", ref]).filter((a, i, all) => a !== "--model" && all[i - 1] !== "--model"), env);
+    const bare = configFromArgs(probeArgs(["--seed", ref], runsDir).filter((a, i, all) => a !== "--model" && all[i - 1] !== "--model"), {});
     expect(bare.model).toBe(`module/${ref}`);
-    // The entry is read off the manifest; it is no part of the seed's identity.
-    const load = loadSeed(ref, env[SEED_MODULES_ENV]);
+    // The entry is read off the seed's file; it is no part of the seed's identity.
+    const load = readSeedFile(runDir, ref);
     expect(load.ok && load.loaded.entry).toEqual(ENTRY);
   });
 
@@ -121,7 +122,7 @@ describe("the launch", () => {
     expect(() => configFromArgs(probeArgs(), {})).toThrow(SeedLaunchError);
     expect(() => configFromArgs(probeArgs(), {})).toThrow("--driver module refused: the module driver plays a seed's entry routine with no model behind it, and this launch names no seed");
     const plain = seeded({ entry: false });
-    expect(() => configFromArgs(probeArgs(["--seed", plain.ref]), plain.env)).toThrow("names no entry routine to start");
+    expect(() => configFromArgs(probeArgs(["--seed", plain.ref], plain.runsDir), {})).toThrow("names no entry routine to start");
   });
 
   test("run.ts without a seed exits 2 before anything is written", async () => {
@@ -331,7 +332,7 @@ describe("never a model's run, yet its square's", () => {
 
   test("the planner takes its square: one counted run of two wanted, so the next is attempt 2; a done square is left alone", () => {
     const campaign = joined(
-      [definition({ id: "ladder", version: 1, cells: [{ id: "a", race: 1, class: 2 }], arms: [{ id: "alone", args: ["--seed", "starter@0123456789ab"] }], resume: false, maxAttemptsPerCell: 8 })],
+      [definition({ id: "ladder", version: 1, cells: [{ id: "a", race: 1, class: 2 }], arms: [{ id: "alone", image: "registry.example/wb/runner:v1-t1", args: ["--seed", "starter@0123456789ab"] }], resume: false, maxAttemptsPerCell: 8 })],
       { ladder: { version: 1, assignments: [{ model: "ml-module-alone", runsPerCell: 2 }] } },
       { "ml-module-alone": { driver: "module" } },
     ).campaigns[0]!;

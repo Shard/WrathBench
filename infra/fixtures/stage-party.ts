@@ -38,6 +38,12 @@
  * SOAP URL and STAGER's password). `stageParty` is what the CLI calls; the
  * smokes call it in-process.
  *
+ * A request that names a `kit` is a solo staged start's: one member, staged
+ * alone and grouped with nobody, on the request's `spot` of the scenario (its
+ * one position where it has no spots). Kit `loadout` takes the steps below
+ * with its class's loadout; kit `creation` takes only the account reset, the
+ * create and the scenario write (`stageCreation`).
+ *
  * Operator tooling: never imported by `runner/` or `sdk/`. A run, once
  * launched, sees only what its own client is sent at login.
  *
@@ -82,7 +88,10 @@
  *      log in grouped. A scenario's keys (`Scenario.keys`, a door on a
  *      dungeon's route) go to the leader with its supplies; a key lands on
  *      the keyring, which no bag view lists, so they are read back off the
- *      saved inventory after the logout.
+ *      saved inventory after the logout. A scenario's items (`Scenario.items`)
+ *      go to the leader after its supplies, read off the bag view
+ *      (`addScenarioItems`); a creation kit's character gets them in a login
+ *      of its own after the scenario write.
  *   6. After that save, health, mana and energy are written full and rage
  *      and runic power empty (`buildRestedStatements`). Every save since the
  *      gear round holds that round's health, clamped to the maximum of a
@@ -101,8 +110,9 @@ import type { SQL } from "bun";
 import { connect as connectModule, guidKey, type WrathClient } from "@wrathbench/sdk";
 import { isEvalPoolAccountName } from "../../runner/src/account-pool";
 import { isValidCharacterName } from "../../runner/src/character-name";
+import { createsRaceClass } from "../../runner/src/characters";
+import { PARTY_MAX, STAGED_KITS, type StagedKit } from "../../runner/src/party";
 import { dungeonByStaged } from "../../runner/src/dungeons";
-import { PARTY_MAX } from "../../runner/src/party";
 import { MODULE_SECRET } from "../smoke/lib/auth";
 import { accountFixtureName, characterNames, type FixtureContext } from "../smoke/lib/fixture";
 import { moduleBase } from "../smoke/lib/module";
@@ -136,18 +146,19 @@ import {
   loadoutFor,
   partyCharacterName,
   partyScenario,
+  soloLoadout,
   stagedLoadout,
   validateLoadout,
   type Loadout,
   type StockLine,
 } from "./loadouts";
 import { PARTY80_LOADOUT_IDS, RAID_LEVEL, RAID_LOADOUTS, RAID_LOADOUT_IDS, raidTrainerSpells, type RaidLoadoutId, type TrainerRow } from "./raid-loadouts";
-import { SCENARIOS, isScenarioName, type Scenario } from "./scenarios";
+import { SCENARIOS, isScenarioName, type Scenario, type ScenarioItem } from "./scenarios";
 import { soapFromEnv, type SoapClient } from "./soap";
-import { clearsStarterLeftovers, enchantTargets, groupKind } from "./staged-state";
+import { clearsStarterLeftovers, creationScenario, enchantTargets, groupKind, soloSpotCount } from "./staged-state";
 
-// Pure parts of the staging that the staging hash reads too (`infra/task-launch.ts`), kept beside it; re-exported for this file's readers.
-export { enchantTargets, groupKind };
+// Pure parts of the staging that the staging hash reads too (`infra/task-launch.ts`, `infra/solo-launch.ts`), kept beside it; re-exported for this file's readers.
+export { creationScenario, enchantTargets, groupKind, soloSpotCount };
 
 /** The pinned party accounts. */
 export const PARTY_ACCOUNT_PATTERN = /^PARTY\d$/;
@@ -173,8 +184,8 @@ export const DEFAULT_PARTY_SCENARIO = "moonbrook-mine";
 export type StageMember = {
   /** The member id (`tank`, `healer`, …), its run id's suffix. */
   member: string;
-  /** The party definition's role word: tank, healer or damage. */
-  role: string;
+  /** The party definition's role word: tank, healer or damage. A solo staged character (`kit`) has none. */
+  role?: string;
   /** The definition's talent tree for the member, when it names one (a raid's): with the class and level, what picks the loadout. */
   spec?: string;
   race: number;
@@ -195,6 +206,14 @@ export type StageRequest = {
   scenario: string;
   level: number;
   members: StageMember[];
+  /**
+   * A solo staged start's kit (`runner/src/party.ts`, "solo staged"): one member, alone
+   * and ungrouped, as character creation made it (`creation`) or in its
+   * class's loadout (`loadout`). Absent on a party's request.
+   */
+  kit?: StagedKit;
+  /** A solo staged start's drawn spot: an index into the scenario's spots, 0 where it has none. */
+  spot?: number;
 };
 
 export type StageStep = "request" | "preflight" | "reset" | "create" | "gear" | "equip" | "supplies" | "verify" | "group" | "logout";
@@ -247,8 +266,13 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 export function parseStageRequest(doc: unknown): { ok: true; request: StageRequest } | { ok: false; errors: string[] } {
   const errors: string[] = [];
   if (!isRecord(doc)) return { ok: false, errors: ["the request is not a JSON object"] };
-  const top = ["party", "campaign", "version", "scenario", "level", "members"];
+  const top = ["party", "campaign", "version", "scenario", "level", "members", "kit", "spot"];
   for (const k of Object.keys(doc)) if (!top.includes(k)) errors.push(`unknown request key '${k}'`);
+  if (doc["kit"] !== undefined && !(STAGED_KITS as readonly unknown[]).includes(doc["kit"])) errors.push(`kit must be one of ${STAGED_KITS.join(", ")}`);
+  if (doc["spot"] !== undefined && (!Number.isInteger(doc["spot"]) || (doc["spot"] as number) < 0)) errors.push("spot must be a non-negative integer");
+  if (doc["spot"] !== undefined && doc["kit"] === undefined) errors.push("spot is a solo staged start's (kit); a party's members stand on its spots in member order");
+  // A solo staged character has no party role.
+  const roleRequired = doc["kit"] === undefined;
   for (const k of ["party", "campaign", "scenario"]) if (typeof doc[k] !== "string" || doc[k] === "") errors.push(`${k} must be a non-empty string`);
   for (const k of ["version", "level"]) if (!Number.isInteger(doc[k])) errors.push(`${k} must be an integer`);
   if (!Array.isArray(doc["members"])) errors.push("members must be an array");
@@ -259,7 +283,10 @@ export function parseStageRequest(doc: unknown): { ok: true; request: StageReque
       continue;
     }
     for (const k of Object.keys(m)) if (!fields.includes(k)) errors.push(`members[${i}]: unknown key '${k}'`);
-    for (const k of ["member", "role", "character", "account", "runId"]) if (typeof m[k] !== "string" || m[k] === "") errors.push(`members[${i}].${k} must be a non-empty string`);
+    for (const k of ["member", "role", "character", "account", "runId"]) {
+      if (k === "role" && !roleRequired && m[k] === undefined) continue;
+      if (typeof m[k] !== "string" || m[k] === "") errors.push(`members[${i}].${k} must be a non-empty string`);
+    }
     for (const k of ["race", "class"]) if (!Number.isInteger(m[k])) errors.push(`members[${i}].${k} must be an integer`);
     if (m["spec"] !== undefined && (typeof m["spec"] !== "string" || m["spec"] === "")) errors.push(`members[${i}].spec must be a non-empty string when given`);
   }
@@ -288,6 +315,7 @@ export function missingKeys(inventory: readonly { entry: number }[], keys: reado
 
 /** What a well-shaped request must also be before anything is touched. Pure. */
 export function checkStageRequest(req: StageRequest): string[] {
+  if (req.kit !== undefined) return checkSoloRequest(req);
   const errors: string[] = [];
   const ms = req.members;
   const max = maxMembers(req.scenario);
@@ -317,6 +345,37 @@ export function checkStageRequest(req: StageRequest): string[] {
     if (typeof l === "string") errors.push(`${m.member}: ${l}`);
     else if (levelOk) errors.push(...validateLoadout(loadoutAt(l, req.level), req.level));
     else errors.push(...validateLoadout(l, l.level));
+  }
+  return errors;
+}
+
+/**
+ * What a solo staged request (`kit`) must also be before anything is touched:
+ * one member, on a stageable account, a spot the scenario has, and a kit the
+ * member can wear there. A `creation` character is any pair the client
+ * creates, staged at its scenario's own level; a `loadout` character is its
+ * class's loadout at a level the loadouts are built for (20, 24, a bracket),
+ * never 80, whose loadouts are a raid member's and keyed by a spec. Pure.
+ */
+export function checkSoloRequest(req: StageRequest): string[] {
+  const errors: string[] = [];
+  if (req.members.length !== 1) errors.push(`a solo staged start (kit ${req.kit}) stages one character, got ${req.members.length}`);
+  const scenario = isScenarioName(req.scenario) ? (SCENARIOS[req.scenario] as Scenario) : undefined;
+  if (scenario === undefined) errors.push(`unknown scenario '${req.scenario}'`);
+  const spot = req.spot ?? 0;
+  if (scenario !== undefined && spot >= soloSpotCount(scenario)) errors.push(`spot ${spot}: scenario '${req.scenario}' has ${soloSpotCount(scenario)} place${soloSpotCount(scenario) === 1 ? "" : "s"} to start`);
+  for (const m of req.members) {
+    if (!isStageableAccount(m.account)) errors.push(`refusing to stage on '${m.account}': only the party accounts (PARTY1..PARTY5) and the eval pool's (EVAL01..) are staged`);
+    if (!isValidCharacterName(m.character)) errors.push(`'${m.character}' is not a character name the game accepts`);
+    if (!/^[a-z][a-z0-9]{0,15}$/.test(m.member)) errors.push(`member id '${m.member}' is not a member id`);
+    if (req.kit === "creation") {
+      if (!createsRaceClass(m.race, m.class)) errors.push(`the client creates no race ${m.race}, class ${m.class}`);
+      if (scenario !== undefined && req.level !== scenario.level) errors.push(`level ${req.level}: a creation kit stages its scenario as written, and '${req.scenario}' is level ${scenario.level}`);
+    } else {
+      const l = soloLoadout(m, req.level);
+      if (typeof l === "string") errors.push(`${m.member}: ${l}`);
+      else errors.push(...validateLoadout(l, req.level));
+    }
   }
   return errors;
 }
@@ -508,6 +567,8 @@ export async function convertToRaid(lead: RaidLeader, opts: { timeoutMs?: number
 
 type Member = {
   index: number;
+  /** The scenario spot it stands on: its member order in a party, the drawn spot of a solo staged start. */
+  spot: number;
   id: string;
   account: string;
   character: string;
@@ -553,10 +614,12 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
     sql ??= await connectDb();
     const scenario = SCENARIOS[req.scenario as keyof typeof SCENARIOS];
     const keys: readonly number[] = (scenario as Scenario).keys ?? [];
+    if (req.kit === "creation") return await stageCreation(req, scenario as Scenario, { base, secret, soap, sql, log, saveWaitMs, t0, clients });
     const members: Member[] = req.members.map((m, index) => {
-      const loadout = stagedLoadout(m, req.level);
+      // A solo staged character wears its class's loadout whatever role it plays in a party, on its drawn spot.
+      const loadout = req.kit === "loadout" ? soloLoadout(m, req.level) : stagedLoadout(m, req.level);
       if (typeof loadout === "string") throw new StageFailure("request", `${m.member}: ${loadout}`, m.character);
-      return { index, id: m.member, account: m.account, character: m.character, runId: m.runId, loadout };
+      return { index, spot: req.kit === "loadout" ? (req.spot ?? 0) : index, id: m.member, account: m.account, character: m.character, runId: m.runId, loadout };
     });
     for (const m of members) {
       // A loadout built for its one level (a raid's, a bracket's) drops trainer rows past a talent it does not take.
@@ -658,7 +721,7 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
       if (!row) throw new StageFailure("create", `${m.character} is not in the characters table after its create`, m.character);
       await waitUntilOffline(sql!, row, saveWaitMs);
       m.guid = row.guid;
-      const placed = partyScenario(m.loadout, m.spells!, scenario, req.level, m.index);
+      const placed = partyScenario(m.loadout, m.spells!, scenario, req.level, m.spot);
       await applyStatements(sql!, buildStatements(row.guid, placed));
       log(`  ${m.character}: created (guid ${row.guid}) and placed: ${placed.description}`);
     });
@@ -728,6 +791,13 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
       for (const l of m.loadout.supplies) await soap.addItem(m.character, l.item, l.count);
       await waitForItems(c, baseline, m.loadout.supplies, `${m.character} supplies`);
       if (m.index === 0) for (const key of keys) await soap.addItem(m.character, key, 1);
+      // The scenario's own items, the leader's (a solo character's), once its supplies are in.
+      const items = (scenario as Scenario).items ?? [];
+      if (m.index === 0 && items.length) {
+        // Its worn bags, as the gear round's save left them: what the bag view must show before a fill is sized.
+        const wornBags = (await readInventory(sql!, m.guid!)).filter((r) => r.bag === 0 && r.slot >= 19 && r.slot <= 22).length;
+        log(`  ${m.character}: carries ${(await addScenarioItems(c, m.character, items, soap, { wornBags })).join("; ")}`);
+      }
     });
 
     const staged: StagedMember[] = [];
@@ -817,6 +887,201 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
     }
     if (ownSql && sql) await sql.close().catch(() => {});
   }
+}
+
+/** What `addScenarioItems` reads of an online character: its bag view. */
+export type BagReader = {
+  state: { bag(): { items: readonly { itemId: number | undefined; count: number | undefined }[]; freeSlots: number; bags: readonly { numSlots: number }[] } };
+};
+
+/**
+ * Wait until an online character's bag view is whole. The SDK gives no
+ * signal that it is: the view is folded from the login's create blocks as
+ * they arrive, and before a worn bag's own block lands it reads as no bag
+ * and its slots are missing from `freeSlots`. So the view counts as whole
+ * once it shows every bag the saved inventory says the character wears
+ * (`wornBags`, equipment slots 19-22), each with its size, and the carried
+ * items it lists have not changed across two reads. Throws after
+ * `timeoutMs`.
+ */
+export async function waitForBagView(c: BagReader, wornBags: number, opts: { timeoutMs?: number; pollMs?: number } = {}): Promise<void> {
+  const pollMs = opts.pollMs ?? 250;
+  const deadline = Date.now() + (opts.timeoutMs ?? 15_000);
+  let last = -1;
+  for (;;) {
+    const view = c.state.bag();
+    const whole = view.bags.length === wornBags && view.bags.every((b) => b.numSlots > 0);
+    if (whole && view.items.length === last) return;
+    last = whole ? view.items.length : -1;
+    if (Date.now() > deadline) {
+      throw new Error(`the bag view shows ${view.bags.length} of the ${wornBags} worn bags the saved inventory holds${whole ? ", and its items kept changing" : ""}: the login's inventory never arrived whole`);
+    }
+    await Bun.sleep(pollMs);
+  }
+}
+
+/** How many of a filling item leave `leave` slots free of `freeSlots`: never fewer than none. */
+export function fillCount(freeSlots: number, leave: number): number {
+  return Math.max(0, freeSlots - leave);
+}
+
+/**
+ * Give an online character its scenario's items (`Scenario.items`) over
+ * SOAP, in order, and wait on its bag view until each line has landed: a
+ * count as given, a fill as many as leave its `leave` slots free, sized off
+ * the bag view once it is whole (`waitForBagView`) and every line before it
+ * landed. Returns what it gave, one line each, for the log. Throws when a
+ * line does not land (bags full, or the store failed), and when a fill
+ * leaves any other number of slots free than its `leave`.
+ */
+export async function addScenarioItems(
+  c: BagReader,
+  character: string,
+  items: readonly ScenarioItem[],
+  soap: Pick<SoapClient, "addItem">,
+  opts: { wornBags: number; timeoutMs?: number; pollMs?: number },
+): Promise<string[]> {
+  const given: string[] = [];
+  await waitForBagView(c, opts.wornBags, opts);
+  for (const it of items) {
+    const n = "count" in it ? it.count : fillCount(c.state.bag().freeSlots, it.fill.leave);
+    if (n > 0) {
+      const baseline = countByItem(c.state.bag().items);
+      await soap.addItem(character, it.entry, n);
+      const want = (baseline.get(it.entry) ?? 0) + n;
+      const deadline = Date.now() + (opts.timeoutMs ?? 15_000);
+      for (;;) {
+        const have = countByItem(c.state.bag().items).get(it.entry) ?? 0;
+        if (have >= want) break;
+        if (Date.now() > deadline) throw new Error(`${character} items: ${it.entry} has ${have}/${want} after .additem (bags full, or the store failed)`);
+        await Bun.sleep(opts.pollMs ?? 250);
+      }
+    }
+    if ("fill" in it) {
+      // A fill is what the scenario is about: exactly `leave` slots free, or the staging fails.
+      const free = c.state.bag().freeSlots;
+      if (free !== it.fill.leave) {
+        throw new Error(`${character} items: after a fill of ${it.entry} x${n} the bags have ${free} slots free, not the ${it.fill.leave} the scenario leaves (${n === 0 ? "they were already fuller than that" : "the item stacks, or the view was not whole"})`);
+      }
+    }
+    given.push(`${it.entry} x${n}${"fill" in it ? `, leaving ${it.fill.leave} slots free` : ""}`);
+  }
+  return given;
+}
+
+/** What `stageParty` hands a creation kit's staging once its preflight passed. */
+type CreationContext = {
+  base: string;
+  secret: string;
+  soap: SoapClient;
+  sql: SQL;
+  log: (msg: string) => void;
+  saveWaitMs: number;
+  t0: number;
+  /** `stageParty`'s open sessions, which its `finally` logs out whatever happens here. */
+  clients: Set<WrathClient>;
+};
+
+/**
+ * A creation kit's one character (`kit: "creation"`): the account emptied,
+ * the character created through `POST /session` as a client creates one,
+ * logged out, and then its scenario written as the smoke fixtures write
+ * theirs (`apply.ts`) — level, position on the drawn spot, homebind, quests,
+ * money, taxi nodes, the scenario's own spells, skills at the level's cap —
+ * and its health and power full. No gear round, no trainer spells, no
+ * talents and no group: the character is what character creation made it,
+ * at the scenario's level and in its place. A failure throws a
+ * `StageFailure`, which `stageParty` answers with.
+ */
+async function stageCreation(req: StageRequest, scenario: Scenario, ctx: CreationContext): Promise<StageOutcome> {
+  const { base, secret, sql, log, saveWaitMs, t0, clients } = ctx;
+  const m = req.members[0]!;
+  const spot = req.spot ?? 0;
+  const token = (phase: string) => `stage-${req.party.replace(/[^\w-]/g, "-").slice(0, 40)}-${m.account}-${phase}-${crypto.randomUUID()}`;
+  log(`solo ${req.party} (${req.campaign}@${req.version}, scenario ${req.scenario} spot ${spot}, level ${req.level}, kit creation): ${m.character} (race ${m.race}, class ${m.class}) on ${m.account} for ${m.runId}`);
+
+  const fixture: FixtureContext = {
+    base,
+    account: m.account,
+    character: m.character,
+    token: token("list"),
+    log,
+    fail: (msg) => {
+      throw new StageFailure("reset", msg, m.character);
+    },
+    createAndLogout: async () => {},
+    contendedDeadlineMs: 3 * 60_000,
+    contendedRetryMs: 10_000,
+  };
+  const names = await characterNames(fixture);
+  if (names.length) {
+    const c = await connectModule({ baseUrl: base, token: token("del"), secret, account: m.account, subscribeEvents: false });
+    try {
+      for (const name of names) await c.deleteCharacter(name, { account: m.account });
+    } finally {
+      c.close();
+    }
+    log(`  ${m.account}: deleted ${names.join(", ")}`);
+  }
+  const left = await characterNames(fixture);
+  if (left.length) throw new StageFailure("reset", `${m.account} still holds ${left.join(", ")} after the deletes`, m.character);
+
+  const c = await connectModule({ baseUrl: base, token: token("create"), secret, account: m.account });
+  clients.add(c);
+  try {
+    await c.createSession({ account: m.account, character: m.character, race: m.race, class: m.class });
+  } catch (e) {
+    throw new StageFailure("create", e instanceof Error ? e.message : String(e), m.character);
+  }
+  await c.logout();
+  c.close();
+  clients.delete(c);
+  const row = await readCharacter(sql, m.account, m.character);
+  if (!row) throw new StageFailure("create", `${m.character} is not in the characters table after its create`, m.character);
+  await waitUntilOffline(sql, row, saveWaitMs);
+  const placed = creationScenario(scenario, spot);
+  await applyStatements(sql, buildStatements(row.guid, placed));
+  log(`  ${m.character}: created (guid ${row.guid}) and placed: ${placed.description}`);
+  // The scenario's items, given online (the server's own generator) in a login of their own, where it now stands.
+  const items = scenario.items ?? [];
+  if (items.length) {
+    const before = await snapshot(sql, row.guid);
+    const s = await connectModule({ baseUrl: base, token: token("items"), secret, account: m.account });
+    clients.add(s);
+    const loginAt = Date.now();
+    try {
+      await s.createSession({ account: m.account, character: m.character });
+    } catch (e) {
+      throw new StageFailure("supplies", e instanceof Error ? e.message : String(e), m.character);
+    }
+    // The bag view is waited on until it is whole (`waitForBagView`): a created character wears the bags its save holds.
+    const wornBags = (await readInventory(sql, row.guid)).filter((r) => r.bag === 0 && r.slot >= 19 && r.slot <= 22).length;
+    const given = await addScenarioItems(s, m.character, items, ctx.soap, { wornBags }).catch((e: unknown) => {
+      throw new StageFailure("supplies", e instanceof Error ? e.message : String(e), m.character);
+    });
+    const left = 1500 - (Date.now() - loginAt);
+    if (left > 0) await Bun.sleep(left); // logout_time is in seconds; see waitForNewSave
+    await s.logout();
+    s.close();
+    clients.delete(s);
+    await waitForNewSave(sql, before, saveWaitMs);
+    log(`  ${m.character}: carries ${given.join("; ")}`);
+  }
+  // Health and power full, after the last save.
+  await applyStatements(sql, buildRestedStatements(row.guid));
+  const dead = await deathInDb(sql, row.guid);
+  if (dead) throw new StageFailure("logout", `${m.character} is dead after its staging (${dead}); nothing is handed to a run`, m.character);
+
+  const ms = Date.now() - t0;
+  const detail = `staged ${m.character} alone in ${Math.round(ms / 1000)}s: created as race ${m.race}, class ${m.class}, at level ${req.level} on spot ${spot} of ${req.scenario}`;
+  log(detail);
+  return {
+    ok: true,
+    detail,
+    leader: m.character,
+    members: [{ member: m.member, account: m.account, character: m.character, loadout: "creation", characterGuid: row.guid, equipped: {}, talents: [] }],
+    ms,
+  };
 }
 
 /** The core's `PLAYER_FLAGS_GHOST`: a released spirit. */

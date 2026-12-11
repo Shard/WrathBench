@@ -29,13 +29,14 @@
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { PartyRole, PartySpec } from "../runner/src/party";
+import type { PartyRole, PartySpec, StagedKit } from "../runner/src/party";
 
 /** One member to stage, in member order. */
 export interface StageMember {
   /** The member id (`tank`, `healer`, …), its run id's suffix. */
   member: string;
-  role: PartyRole;
+  /** A party member's role; a solo staged character (`StageRequest.kit`) has none. */
+  role?: PartyRole;
   /** The definition's talent tree for the member, when it names one: with the class and level, what picks the loadout. Absent when the definition names none. */
   spec?: PartySpec;
   /** The client's own race and class ids. */
@@ -61,6 +62,14 @@ export interface StageRequest {
   level: number;
   /** Every member, in member order; the first leads the party. */
   members: StageMember[];
+  /**
+   * A solo staged start's kit (`runner/src/party.ts`, "solo staged"): the request then
+   * names one member, staged alone and grouped with nobody, on `spot`. Absent
+   * on a party's request, which is what it always was.
+   */
+  kit?: StagedKit;
+  /** A solo staged start's drawn spot: an index into the scenario's spots, 0 where it has one place. */
+  spot?: number;
 }
 
 /** One staged member's character, as the stager reports it: the guid the session record writes. */

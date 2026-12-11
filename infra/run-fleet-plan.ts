@@ -41,7 +41,8 @@ import {
   type ProbeRun,
   type PublishedCampaign,
 } from "../runner/src/campaigns";
-import { cellDimensions, isOneAgentArm } from "../runner/src/campaign-def";
+import { armTakesModule, cellDimensions, isOneAgentArm, soloStartOf } from "../runner/src/campaign-def";
+import { soloLaunchOf } from "./solo-launch";
 import { campaignFileOf, type CampaignFile } from "../runner/src/campaign-file";
 import { fanoutLaunchOf, memberRunId } from "../runner/src/party";
 import { isEvalPoolAccountName } from "../runner/src/account-pool";
@@ -424,7 +425,7 @@ export function policyJob(pick: NextJob): FleetJob {
     // square it was.
     name:
       pick.probe !== undefined
-        ? policyCampaignJobName(pick.name, pick.probe.campaign, pick.probe.cell, pick.probe.arm)
+        ? policyCampaignJobName(pick.name, pick.probe.campaign, pick.probe.cell, pick.probe.arm, pick.probe.module)
         : `${pick.name}-${pick.episode}`,
     enabled: true,
     source: "policy",
@@ -967,6 +968,8 @@ export function jobSpawn(
         ? {
             campaignFile: probeFile,
             ref: r,
+            // The square's module, for an arm that takes an assigned one: the roster writes it beside the run.
+            ...(job.probe?.module !== undefined ? { seed: job.probe.module } : {}),
             // A task episode runs where an eval runs; only a probe takes a run pod.
             ...(job.probe !== undefined ? { launch: { pod: true as const, image: probeFile.arm.image ?? null, command: probeFile.arm.command ?? null } } : {}),
           }
@@ -1012,6 +1015,7 @@ export function jobSpawn(
   if (entries.length === 0 && owesNothing(job.owed?.copies)) fail(`job ${job.name}: its repeat is already met by counted runs — nothing to spawn`);
   if (entries.length === 0) fail(`job ${job.name}: no ref of ${job.ref} is eligible for ${job.episode}`);
   if (job.accounts !== undefined && job.fanout === true) return fanoutSpawn(job, entries, probeFile);
+  if (job.accounts !== undefined && probeFile !== undefined && soloStartOf(probeFile.definition) !== null) return soloSpawn(job, entries, probeFile, stamp);
   if (job.accounts !== undefined) return partySpawn(job, entries, probeFile, stamp);
   const spawn: JobSpawn = {
     name: job.name,
@@ -1163,6 +1167,28 @@ function fanoutSpawn(job: FleetJob, entries: RosterSpec[], probeFile: CampaignFi
   if (named.some((a, i) => a !== accounts[i]!.toUpperCase())) fail(`job ${job.name}: its campaign file names accounts ${named.join(", ")}, the job holds ${accounts.join(", ")}`);
   const entry: RosterSpec = { ...entries[0]!, account: accounts[0]!, campaignFile: { ...probeFile, fanout: launch } };
   const spawn: JobSpawn = { name: job.name, enabled: job.enabled, account: accounts[0]!, accounts: [...accounts], loop: false, entries: [entry] };
+  return job.resume === undefined ? spawn : withResume(spawn, job.resume);
+}
+
+/**
+ * A solo staged start's spawn (`start.kit`, no party): the job's one entry,
+ * on the one account the attempt drew, with a campaign file whose solo half
+ * names that account, the character's name (derived from the run id), the
+ * spot the attempt's ordinal draws and the staging's hash
+ * (`infra/solo-launch.ts`), for the roster to stage and launch as one run. A
+ * resume brings the run's own file, which already names them.
+ */
+function soloSpawn(job: FleetJob, entries: RosterSpec[], probeFile: CampaignFile, stamp: string): JobSpawn {
+  const accounts = job.accounts!;
+  if (accounts.length !== 1) fail(`job ${job.name}: a solo staged start is one character on one account, the job holds ${accounts.length}`);
+  if (entries.length !== 1) fail(`job ${job.name}: a solo staged start is one model's run — ${entries.length} entries to place`);
+  const base = entries[0]!;
+  const account = accounts[0]!;
+  const runId = base.runId ?? bareRunId(job.name, base, stamp);
+  const solo = probeFile.solo ?? soloLaunchOf(probeFile.definition, probeFile.cell, { runId, account, attempt: job.attempt });
+  if (solo.account.toUpperCase() !== account.toUpperCase()) fail(`job ${job.name}: its campaign file stages on ${solo.account}, the job holds ${account}`);
+  const entry: RosterSpec = { ...base, runId, account, campaignFile: { ...probeFile, solo } };
+  const spawn: JobSpawn = { name: job.name, enabled: job.enabled, account, accounts: [account], loop: false, entries: [entry] };
   return job.resume === undefined ? spawn : withResume(spawn, job.resume);
 }
 
@@ -1950,9 +1976,12 @@ export function planResumes(opts: {
         list(`arm ${file.arm.id} pins ${file.arm.image !== undefined ? "an image" : "a command"} and runs only in a run pod; policy.runPods is ${JSON.stringify(config.policy.runPods)} — it resumes once that is "probes"`);
         continue;
       }
-      const probe = { campaign: file.campaign, version: file.version, cell: file.cell.id, arm: file.arm.id };
-      // A one-agent arm whose party drew its accounts comes back on the ones it drew.
-      const drawnFanout = c.drawsAccounts === true ? file.fanout?.members.map((m) => m.account) : undefined;
+      // The square's module is the run's own seed, on an arm that takes an assigned one.
+      const module = armTakesModule(file.arm) ? (f.seed ?? undefined) : undefined;
+      const probe = { campaign: file.campaign, version: file.version, cell: file.cell.id, arm: file.arm.id, ...(module !== undefined ? { module } : {}) };
+      // A one-agent arm whose party drew its accounts comes back on the ones it
+      // drew, and a solo staged start on the one account its character is on.
+      const drawnFanout = c.drawsAccounts === true ? (file.fanout?.members.map((m) => m.account) ?? (file.solo !== undefined ? [file.solo.account] : undefined)) : undefined;
       if (c.drawsAccounts === true && (drawnFanout === undefined || drawnFanout.some((a) => !isEvalPoolAccountName(a)))) {
         list(`campaign ${c.name} draws its accounts from the eval pool, and the run holds ${drawnFanout?.join(", ") ?? f.account ?? "none"} — resume by hand`);
         continue;
@@ -1963,14 +1992,14 @@ export function planResumes(opts: {
           ref,
           episode: "probing",
           repeat: 1,
-          name: pinnedCampaignJobName(file.campaign, file.cell.id, file.arm.id),
+          name: pinnedCampaignJobName(file.campaign, file.cell.id, file.arm.id, module),
           account: drawnFanout[0]!,
           enabled: true,
           source: "pinned",
           probe,
           campaignFile: file,
           accounts: drawnFanout,
-          fanout: true as const,
+          ...(file.fanout !== undefined ? { fanout: true as const } : {}),
         };
         account = drawnFanout[0]!;
       } else if (c.account !== undefined) {
@@ -1990,7 +2019,7 @@ export function planResumes(opts: {
           ref,
           episode: "probing",
           repeat: 1,
-          name: pinnedCampaignJobName(file.campaign, file.cell.id, file.arm.id),
+          name: pinnedCampaignJobName(file.campaign, file.cell.id, file.arm.id, module),
           account: c.account,
           enabled: true,
           source: "pinned",
@@ -2007,7 +2036,7 @@ export function planResumes(opts: {
           ref,
           episode: "probing",
           repeat: 1,
-          name: policyCampaignJobName(ref, file.campaign, file.cell.id, file.arm.id),
+          name: policyCampaignJobName(ref, file.campaign, file.cell.id, file.arm.id, module),
           enabled: true,
           source: "policy",
           attempt: m !== null ? Number(m[1]) : 1,
@@ -2717,14 +2746,14 @@ export function unyieldedDrainReason(
   probeRuns: readonly ProbeRun[],
 ): string {
   if (job.probe === undefined) return "no longer in the config";
-  const { campaign, version, cell, arm } = job.probe;
+  const { campaign, version, cell, arm, module } = job.probe;
   const c = campaigns.find((x) => x.name === campaign);
   if (c === undefined) return `campaign ${campaign} is no longer in the config`;
   if (!c.enabled) return `campaign ${campaign} disabled`;
   if (isConcluded(c, version)) return `campaign ${campaign}@${version} is concluded — nothing more to launch`;
   if (c.version !== version) return `campaign ${campaign} moved to version ${c.version}`;
-  const square = `square ${cell}/${arm} of ${campaign}@${version}`;
-  const sq = campaignSquares(c, catalog, probeRuns).find((s) => s.ref === job.ref && s.cell.id === cell && s.arm.id === arm);
+  const square = `square ${cell}/${arm}${module !== undefined ? `/${module}` : ""} of ${campaign}@${version}`;
+  const sq = campaignSquares(c, catalog, probeRuns).find((s) => s.ref === job.ref && s.cell.id === cell && s.arm.id === arm && s.module === (module ?? null));
   if (sq === undefined) return `${square} is no longer assigned to ${job.ref}`;
   const tally = squareTally(sq);
   if (sq.refused !== null) return `${square} refused: ${sq.refused}`;

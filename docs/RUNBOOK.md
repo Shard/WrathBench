@@ -646,7 +646,9 @@ campaigns   probe campaigns (docs/EPISODES.md, `probing`): the DYNAMIC half only
               `"evals"`: each attempt draws its members' accounts from the eval pool (`EVAL01`…,
               "The account pool") and plays on a world of its own, so party campaigns run side
               by side. Held, with the reason, while `policy.worlds` is off or the pool is short;
-              a paused one resumes on the accounts it drew.
+              a paused one resumes on the accounts it drew. A solo staged definition
+              (`start.kit`, no party; docs/EPISODES.md) takes `"evals"` and nothing else:
+              each attempt draws one account, which the stager stages its character on.
             `credential` — a PINNED campaign's credential, by id: every launch of the campaign
               takes it, overriding the assignments' own placement for those runs only. One that
               cannot carry every assignment refuses the campaign.
@@ -656,9 +658,24 @@ campaigns   probe campaigns (docs/EPISODES.md, `probing`): the DYNAMIC half only
             `concluded` — a list of versions of this id the operator declares finished: each
               launches and resumes nothing, and the page shows it `complete*` with its counts
               as the runs made them.
-            Completion is DERIVED per (id, version, assignment, arm, cell) against the counted
-            probe runs on disk; set `enabled: false` when a sweep is done and its results stay
-            visible. Progress is on the /campaigns page.
+            `modules` — the stored modules (`<id>@<hash12>`) an arm with `seed: "assigned"`
+              runs, one square each ("Modules"); one not in `module-defs` refuses the row.
+            Completion is DERIVED per (id, version, assignment, arm, cell, and the module on an
+            assigned arm) against the counted probe runs on disk; set `enabled: false` when a
+            sweep is done and its results stay visible. Progress is on the /campaigns page.
+module-defs modules, `<id>@<hash12>` → { id, hash, files, memory?, entry?, parent?, routines?,
+            provenance?, checks?, publishedAt }. Written ONLY by `bun wb modules publish` and never
+            changed or deleted, as campaign-defs are; a reseed keeps them. Private: never projected,
+            read on admin routes only ("Modules").
+module-suites  module suites, `<suite>` → { version, enabled (default false), subjects
+            [{ model, runsPerCell, arms? }], alone?: { model, runsPerCell, arms? }, modules
+            [{ ref, status, reason?, addedAt }], champion }. Expands on read into one campaign per
+            definition its suite file (`runner/module-suites/<suite>@<version>.json`) names, over
+            its cells, measuring the modules whose status is screening, validating or promoted,
+            and the champion. Refused by name, alone, when it does not read, names a module not
+            in module-defs, or a definition a `campaigns` row already sweeps. Both module keys
+            are unknown to code older than the release that carries them, which reads a store
+            holding them as if they were absent and refuses to write them.
 queue       jobs, in priority order (never `probing`, never a Deadmines id, which only a tier
             buys): { ref | [refs], episode e90|e360|freeplay,
             repeat n|"loop", enabled, account?, credential? } and nothing else ("Strict keys").
@@ -2647,27 +2664,62 @@ key, so it never pools with an unseeded run.
   episode, freeplay, the snippet loop, a continuation, fan-out, a party and the
   external driver refuse it at launch (exit 2), and the planner parks a pair
   its launch would refuse.
-- A seed is `<id>/<hash12>/` in the runner image's `runner/src/modules/`:
-  `module.json` (`id`, the full `hash`, optional `memory`) and `files/`, at
-  most six TypeScript files with `main.ts` among them, 12,000 characters in
-  all and 6,000 each. The hash is sha256 over the files alone; a copy whose
-  files no longer hash to the manifest's is refused.
-- Seeds are private, like the reference program: `infra/build-images.sh` lays
-  the private checkout's `modules/` at `runner/src/modules/` (gitignored) when
-  it has one, so a seed reaches the fleet only with a release. A build without
-  the one an arm names refuses the launch in one line and writes nothing.
+- A seed is a module (below): at most six TypeScript files with `main.ts`
+  among them, 12,000 characters in all and 6,000 each, named by sha256 over
+  its files (and memory) alone.
+- It reaches the run as `seed.json` in the run directory, written by the
+  fleet's roster from the config store before the launch: the run checks it
+  against its `--seed` ref and refuses, in one line and writing nothing, a
+  launch whose directory holds none or one that does not hash to the ref. No
+  image carries a module.
+- An arm takes one with `"seed": "assigned"` and its campaign row's (or
+  suite's) `modules`, one square per module. A static `--seed` in an arm's
+  args is legal only on an arm pinned to an older build, which reads the
+  module from its own image; the release image refuses it.
 - Every run of a campaign that seeds an arm, its control runs included, is
-  withheld from the public site.
+  withheld from the public site, and so is the campaign's page.
 
 What a seeded run did with its seed is `bun wb inspect program <run-id>
 --diff-seed`: the newest version against the seed, read from the version it
-loaded as and checked against its hash.
+loaded as, or from the run's `seed.json`, checked against its hash.
 
-To check a seed in an image:
+### Modules
+
+Modules live in the config store, never in git or an image
+(`runner/src/module-store.ts`): `module-defs` holds each, `module-suites` the
+suites that measure them. A new module or variant is played with no release.
 
 ```
-docker run --rm <runner image> bun -e 'const r = (await import("/wrathbench/runner/src/seed.ts")).loadSeed("<id>@<hash12>"); console.log(r.ok ? r.loaded.seed : r.reason)'
+bun wb modules publish <dir> [--dry-run]     # <dir>/module.json + <dir>/files/; checked here
+bun wb modules assign <suite> <ref> [--status screening|validating|promoted|…] [--champion]
+bun wb modules assign --campaign <id> <ref>  # a plain campaign row's modules instead
+bun wb modules status [suite]                # read-only: refs, rows, what they expand to
+bun wb modules export <dir> [ref…]           # out to <dir>/<id>/<hash12>/ here; no ref: the promoted ones
 ```
+
+- `publish` reads a module directory: `module.json` (`id`, and optionally the
+  `hash` the files must give, `memory`, `entry` for the module alone,
+  `parent`, `routines`, `provenance`, `checks`) and `files/`. It is the layout
+  `export` writes, so the private checkout's copy round-trips.
+- `assign` writes the suite or campaign row; a module must be published first.
+  A suite row is set by hand first (`bun wb config set module-suites/<suite>
+  '{"version":1,"subjects":[…],"alone":{…}}'`); it is off until `enabled`.
+  `assign` prints the squares it adds (cells × assignment arms, runs wanted,
+  launches at the attempt cap); on an enabled row it writes only with
+  `--yes`, and `--dry-run` prints the same and writes nothing.
+- `publish` and `assign` are writes to the store; `status` and `export` read.
+- A row or suite is refused, with the reason, when an arm takes an assigned
+  module and none is assigned, or modules are assigned and no arm takes one
+  (`ml@1` over `scenario-climb@1` is such a suite: its arms carry a static
+  `--seed`).
+- Assign or enable nothing module-related until every pod runs a build that
+  carries this machinery, and never assign a module to a campaign whose arms
+  pin an older image: such a run refuses its launch, and each refusal spends an
+  attempt. The roster cannot tell an older pinned image from a newer one.
+- No rollback by an older build's `config seed --force` once modules are
+  stored: that build does not know `module-defs` and deletes them.
+- Module text is in the config store's audit history and in `config export`
+  and `modules export` output: private, like the store, and never published.
 
 ### The module alone
 
@@ -2680,9 +2732,8 @@ model's:
 bun wb config set roster/ml-module-alone '{"model":"module-alone","driver":"module","tier":"t1"}'
 ```
 
-- Its arm carries the seed (`"args": ["--seed", "<id>@<hash12>"]`), and the
-  seed's `module.json` names the routine to start:
-  `"entry": { "routine": "play", "args": {} }`. A launch without a seed, or
+- Its arm takes the module (`"seed": "assigned"`), and the module names the
+  routine to start: `"entry": { "routine": "play", "args": {} }`. A launch without a seed, or
   with one that names no entry, is refused in one line (exit 2) before
   anything is written, and the planner parks a pair whose arm has no seed.
 - It is probe-only: no target, no freeplay, and a hand launch on any episode
@@ -2753,7 +2804,8 @@ before any run is spent on it (`runner/src/module-propose.ts`):
   `result.json` beside the proposal.
 - **Collecting** (`collectProposal`) on the fleet runs the checks a last time,
   writes their report into the manifest, publishes the module and assigns it
-  to the suite as `screening`, or records it as `check-failed`.
+  to the suite as `screening`, or records it as `check-failed`, in the store's
+  `module-defs` and `module-suites` (see "Modules").
 - **Private inputs**: the proposer's instructions are the private checkout's
   `module-proposer/PROMPT.md`, laid at `runner/src/module-proposer/`
   (gitignored) by `infra/build-images.sh` as the seeds are. Without it, or

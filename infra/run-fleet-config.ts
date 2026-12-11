@@ -17,9 +17,9 @@ import { parseServing } from "../runner/src/serving";
 import { QUEUE_JOB_KEYS, rosterEntryRefusal, strictKeyWhy, unknownKeysOf } from "../runner/src/roster-refusal";
 import {
   applyPairRefusals,
+  armModules,
   campaignSquares,
   campaignWork,
-  parseCampaignBlocks,
   pinnedCampaignJobName,
   policyCampaignJobName,
   type Campaign,
@@ -29,6 +29,7 @@ import {
   type PublishedCampaign,
 } from "../runner/src/campaigns";
 import type { CampaignFile } from "../runner/src/campaign-file";
+import { parseCampaignConfig, type PublishedModule, type SuiteReader } from "../runner/src/module-store";
 import { isOneAgentArm } from "../runner/src/campaign-def";
 import { isCounted, isCountedInSquare, parsePolicyBlock, parseTier, parseIdle, type ModelState, type SchedulingPolicy } from "../runner/src/models";
 import { TIERS, pinnedRefs as pinnedRefsOf, policyExclusion as policyExclusionOf, policyRefs as policyRefsOf, type IdleMode, type RosterModel, type Tier } from "../runner/src/roster-entry";
@@ -375,6 +376,12 @@ export interface FleetConfig {
   /** Every published campaign definition (`campaign-defs`), whether a row names it or not. */
   campaignDefs: PublishedCampaign[];
   /**
+   * Every module in the store (`module-defs`), by its ref and what a reader
+   * may know of it: never its files' text, which only the roster reads, at a
+   * launch, straight from the store (`readStoredSeed`).
+   */
+  modules: PublishedModule[];
+  /**
    * Campaign rows and published definitions read but not used, by store key
    * (a version nobody published, a definition that no longer checks out).
    * Carried to `--status` and `/api/campaigns`.
@@ -430,7 +437,7 @@ function pinsOf(jobs: readonly FleetJob[], campaigns: readonly Campaign[]): Pin[
       get accounts() { return c.accounts ?? (c.account === undefined ? [] : [c.account]); },
       get enabled() { return c.enabled; },
       set enabled(v: boolean) { c.enabled = v; },
-      jobNames: c.cells.flatMap((cell) => c.arms.map((arm) => pinnedCampaignJobName(c.name, cell.id, arm.id))),
+      jobNames: c.cells.flatMap((cell) => c.arms.flatMap((arm) => armModules(c, arm).map((m) => pinnedCampaignJobName(c.name, cell.id, arm.id, m ?? undefined)))),
     })),
   ];
 }
@@ -584,11 +591,13 @@ export function pinnedCampaignJobs(
     if ((c.accounts !== undefined || c.drawsAccounts === true) && campaignSquares(c, catalog, probeRuns).some((s) => s.live > 0)) continue;
     const next = campaignWork([c], catalog, probeRuns, healthy)[0];
     if (next === undefined) continue;
-    const name = pinnedCampaignJobName(c.name, next.cell.id, next.arm.id);
+    const name = pinnedCampaignJobName(c.name, next.cell.id, next.arm.id, next.module);
+    const probe = { campaign: c.name, version: c.version, cell: next.cell.id, arm: next.arm.id, ...(next.module !== undefined ? { module: next.module } : {}) };
     let accounts = c.accounts;
     if (c.drawsAccounts === true) {
-      const base: FleetJob = { refs: [next.model], ref: next.model, episode: "probing", repeat: 1, name, enabled: true, source: "pinned", probe: { campaign: c.name, version: c.version, cell: next.cell.id, arm: next.arm.id } };
-      const drawn = draw?.(c, name, c.def.party?.size ?? 0) ?? { held: "no eval pool to draw a party's accounts from here" };
+      const base: FleetJob = { refs: [next.model], ref: next.model, episode: "probing", repeat: 1, name, enabled: true, source: "pinned", probe };
+      // A party draws one account a member; a solo staged start one for its character.
+      const drawn = draw?.(c, name, c.def.party?.size ?? 1) ?? { held: "no eval pool to draw a party's accounts from here" };
       if ("held" in drawn) {
         held?.push({ job: base, why: drawn.held });
         continue;
@@ -604,7 +613,7 @@ export function pinnedCampaignJobs(
       account: accounts?.[0] ?? c.account!,
       enabled: true,
       source: "pinned",
-      probe: { campaign: c.name, version: c.version, cell: next.cell.id, arm: next.arm.id },
+      probe,
       // A party is every member's account at once, and each attempt its own
       // run-id stem (`-a<n>` from the second). This version's count is only
       // the floor: the spawn numbers past every id on disk (`takenRunIds`), so
@@ -682,6 +691,8 @@ export function probeRunsOf(runs: readonly RunFact[]): ProbeRun[] {
       cell: f.cell,
       ref: f.ref ?? null,
       arm: f.arm ?? null,
+      // The module an arm that takes one ran: its square is that module's.
+      ...(f.seed != null ? { seed: f.seed } : {}),
       // The square's own count: the module alone's runs are its arm's evidence (`isCountedInSquare`).
       counted: isCountedInSquare(f),
       live: f.live || f.pause !== null,
@@ -955,7 +966,7 @@ function refJobNames(name: string, jobs: readonly FleetJob[], campaigns: readonl
   for (const ep of EPISODE_IDS) names.add(`${name}-${ep}`);
   for (const c of campaigns) {
     if (!c.assignments.some((a) => a.model === name)) continue;
-    for (const cell of c.cells) for (const arm of c.arms) names.add(policyCampaignJobName(name, c.name, cell.id, arm.id));
+    for (const cell of c.cells) for (const arm of c.arms) for (const m of armModules(c, arm)) names.add(policyCampaignJobName(name, c.name, cell.id, arm.id, m ?? undefined));
   }
   return [...names];
 }
@@ -969,6 +980,8 @@ export interface ParseFleetOptions {
    * out, and gets the refusals `policy.runPods` alone implies.
    */
   onCluster?: boolean;
+  /** Where a module suite's file is read from: the checkout's `runner/module-suites/` unless a test names another. */
+  readSuite?: SuiteReader;
   /**
    * Where the deploy-time self-hosted model hosts are read from
    * (`rosterKeyRefusal`): the process's own unless given, so a test states
@@ -994,6 +1007,8 @@ export function parseFleet(raw: unknown, opts: ParseFleetOptions = {}): FleetCon
     policy?: unknown;
     campaigns?: unknown;
     "campaign-defs"?: unknown;
+    "module-defs"?: unknown;
+    "module-suites"?: unknown;
   };
   if (o.lanes !== undefined) {
     fail("fleet config: `lanes` is not a 0.4 key — a job goes in `queue` ({ ref, episode, repeat, account? }) over a `roster` map (see docs/RUNBOOK.md)");
@@ -1013,7 +1028,10 @@ export function parseFleet(raw: unknown, opts: ParseFleetOptions = {}): FleetCon
   // campaign load as if it were not there. One bad row must not empty the board.
   // The (assignment, arm) pair refusals come last, once the roster's own
   // refusals are settled (`applyPairRefusals` below).
-  const { campaigns, definitions: campaignDefs, refused: blockRefusals } = parseCampaignBlocks(o["campaign-defs"], o.campaigns);
+  // Modules and the suites that measure them are read here too, refused by
+  // key alike: a suite expands into campaigns of its definitions, after the
+  // rows, and never over a definition a row already sweeps.
+  const { campaigns, definitions: campaignDefs, modules, refused: blockRefusals } = parseCampaignConfig(o, opts.readSuite);
   const jobs: FleetJob[] = [];
   const names = new Set<string>();
   const add = (job: FleetJob): void => {
@@ -1159,7 +1177,7 @@ export function parseFleet(raw: unknown, opts: ParseFleetOptions = {}): FleetCon
       ...(opts.onCluster !== undefined ? { onCluster: opts.onCluster } : {}),
     }),
   ];
-  return { notes, preflight, accounts, credentials, roster, jobs, campaigns, campaignDefs, campaignRefusals, policy, refusals };
+  return { notes, preflight, accounts, credentials, roster, jobs, campaigns, campaignDefs, modules, campaignRefusals, policy, refusals };
 }
 
 /** Refuse the config when `account` is a hosted tenant's (infra/tenant-accounts.ts), enabled or not. */
