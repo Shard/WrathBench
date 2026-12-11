@@ -1135,8 +1135,8 @@ async function main(): Promise<void> {
       ? undefined
       : openSessionRecord({ runDir, runsDir: config.runsDir, ...(config.world !== undefined ? { world: config.world } : {}), ownGuids: [...partyOwnGuids(config.party), ...(launchContext?.ownGuids ?? [])], token: config.token, scrub: (text) => trajectory.scrub(text) });
   const fanoutSignals = config.fanout !== undefined ? new RecordSignals() : undefined;
-  // A definition's record ends are read off the record as it is written (`end-conditions.ts`).
-  (session?.signals ?? fanoutSignals)?.watchEnds(endConditionsOf({ stopAtLevel: config.stopAtLevel ?? null, end: config.end }));
+  // A definition's record ends are read off the one character's record as it is written (`end-conditions.ts`); a fan-out definition names none.
+  session?.signals.watchEnds(endConditionsOf({ stopAtLevel: config.stopAtLevel ?? null, end: config.end }));
   process.on("exit", () => removeSessionRing(runDir));
   if (session !== undefined) void moduleIdentity(config.moduleUrl, moduleAuthHeaders()).then((m) => session.writer.setModule(m));
 

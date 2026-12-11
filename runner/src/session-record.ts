@@ -119,6 +119,11 @@ export class RecordSignals {
   private ends: RecordEndReader | undefined;
   private endTold = false;
 
+  /** Whether the run watches any record end (`watchEnds`). */
+  get watchingEnds(): boolean {
+    return this.ends !== undefined;
+  }
+
   /** The record end met since the run began, once: null before it is met and after it was handed over. */
   drainEnd(): EndMet | null {
     const met = this.ends?.reached ?? null;
