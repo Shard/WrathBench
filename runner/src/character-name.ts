@@ -18,3 +18,27 @@ export const CHARACTER_NAME_RULE = "character must be 2-12 letters with no three
 export function isValidCharacterName(name: string): boolean {
   return /^[A-Za-z]{2,12}$/.test(name) && !/(.)\1\1/i.test(name);
 }
+
+const LETTERS = "abcdefghijklmnopqrstuvwxyz";
+
+/**
+ * A character name the harness invents, derived from a run id and an index:
+ * 10 letters, capitalised, never three alike in a row, so it always passes
+ * the game's rules (`isValidCharacterName`). Deterministic, so a retried
+ * login walks the same list. The module alone's fresh character takes it
+ * (`module-adapter.ts`), and so does a solo staged start's, which the fleet
+ * names before the stager creates it.
+ */
+export function derivedCharacterName(runId: string, index: number): string {
+  const bytes = new Bun.CryptoHasher("sha256").update(`${runId}\0${index}`).digest();
+  let name = "";
+  for (let i = 0; name.length < 10; i++) {
+    let c = LETTERS[bytes[i % bytes.length]! % LETTERS.length]!;
+    if (name.length >= 2 && name[name.length - 1]!.toLowerCase() === c && name[name.length - 2]!.toLowerCase() === c) {
+      c = LETTERS[(LETTERS.indexOf(c) + 1) % LETTERS.length]!;
+    }
+    name += name.length === 0 ? c.toUpperCase() : c;
+  }
+  if (!isValidCharacterName(name)) throw new Error(`derived character name ${name} breaks the game's naming rules`);
+  return name;
+}

@@ -520,7 +520,7 @@ export function loadoutAt(l: Loadout, level: number): Loadout {
  * party was before raids, and gets the same object it always did. `level`,
  * when given, is the request's, which a raid loadout must be built for.
  */
-export function loadoutFor(member: { race: number; class: number; role: string; spec?: string }, level?: number): Loadout | string {
+export function loadoutFor(member: { race: number; class: number; role?: string | undefined; spec?: string | undefined }, level?: number): Loadout | string {
   // A levelling bracket's (30 to 75) is its own loadout, keyed by class (`bracket-loadouts.ts`).
   if (level !== undefined && isBracketLevel(level)) return bracketLoadoutFor(member, level);
   if (member.spec !== undefined) {
@@ -549,7 +549,7 @@ export function loadoutFor(member: { race: number; class: number; role: string; 
  * covers (`infra/task-launch.ts`), so the two never resolve differently. At
  * PARTY_LEVEL it is the shipped level-20 object itself.
  */
-export function stagedLoadout(member: { race: number; class: number; role: string; spec?: string }, level: number): Loadout | string {
+export function stagedLoadout(member: { race: number; class: number; role?: string | undefined; spec?: string | undefined }, level: number): Loadout | string {
   const l = loadoutFor(member, level);
   if (typeof l === "string") return l;
   try {
@@ -557,6 +557,21 @@ export function stagedLoadout(member: { race: number; class: number; role: strin
   } catch (e) {
     return e instanceof Error ? e.message : String(e);
   }
+}
+
+/**
+ * The loadout a solo staged character of this race and class wears at
+ * `level` (`kit: "loadout"`), or why there is none. A solo character has no
+ * party role: it wears the one loadout its class has at the level, whatever
+ * role that loadout plays in a party. A spec's loadout (level 80) is a raid
+ * member's and is never one.
+ */
+export function soloLoadout(member: { race: number; class: number }, level: number): Loadout | string {
+  const tried = (["tank", "healer", "damage"] as const).map((role) => stagedLoadout({ ...member, role }, level));
+  const found = tried.find((l): l is Loadout => typeof l !== "string");
+  if (found !== undefined) return found;
+  const reasons = tried as string[];
+  return reasons.find((r) => !/ plays "/.test(r)) ?? reasons[0]!;
 }
 
 /**
@@ -616,6 +631,9 @@ export function partyScenario(loadout: Loadout, trainerSpells: readonly number[]
  * (`checkStageRequest` refuses such a party before anything is touched).
  */
 export function partySpot(base: Scenario, member: number): Scenario["position"] {
+  // A scenario with no spots has one place to stand, its position: the one
+  // member of a solo staged start stands there (`stage-party.ts`, `kit`).
+  if ((base.partySpots?.length ?? 0) === 0 && member === 0) return base.position;
   const spot = base.partySpots?.[member];
   if (!spot) throw new Error(`the scenario (${base.description}) has ${base.partySpots?.length ?? 0} party spots; member ${member + 1} has none`);
   return spot;

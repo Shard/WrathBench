@@ -48,6 +48,7 @@ import {
   campaignRef,
   issuesOf,
   publishedCampaignSchema,
+  soloStartOf,
   type CampaignArm,
   type CampaignCell,
   type CampaignDefinition,
@@ -482,7 +483,8 @@ export function parseCampaigns(
       continue;
     }
     const accounts = def.party !== undefined && Array.isArray(row.accounts) ? row.accounts : undefined;
-    const draws = def.party !== undefined && row.accounts === DRAWN_ACCOUNTS;
+    // A party, or a solo staged start, that draws its accounts per attempt.
+    const draws = (def.party !== undefined || soloStartOf(def) !== null) && row.accounts === DRAWN_ACCOUNTS;
     campaigns.push({
       name,
       version: def.version,
@@ -517,6 +519,13 @@ export function parseCampaigns(
  * party takes a list.
  */
 function partyRowProblem(def: CampaignDefinition, row: z.infer<typeof campaignRowSchema>): string | null {
+  // A solo staged start's one character is staged on an eval-pool account the
+  // fleet draws per attempt, for a world of its own: the stager stages on no
+  // other account, so a row that would let the policy place it on a pool
+  // account is refused rather than left to fail every launch.
+  if (soloStartOf(def) !== null) {
+    return row.accounts === DRAWN_ACCOUNTS ? null : `${campaignRef(def)} starts on one staged character, drawn from the eval pool per attempt: give accounts "${DRAWN_ACCOUNTS}"${row.account != null ? ", not account" : ""}`;
+  }
   if (def.party === undefined) return row.accounts !== undefined ? "accounts is a party's pin, and this definition is no party — pin it with account" : null;
   const size = def.party.size;
   if (row.account !== undefined && row.account !== null) return `a party of ${size} is pinned with accounts (one per member), not account`;
