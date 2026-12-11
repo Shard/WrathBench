@@ -32,7 +32,8 @@ import { createRenderer } from "../snapshot";
 import { DEAD_RUN, poisonedRunsDir } from "../../runner/test/fixtures/poisoned-runs";
 import { moduleDoc } from "../../runner/test/fixtures/module-store";
 import { PLAY_MAIN } from "../../runner/test/fixtures/seed-modules";
-import { definition, publication } from "../../runner/test/fixtures/campaigns";
+import { checkedIn, definition, publication } from "../../runner/test/fixtures/campaigns";
+import { parseFleet } from "../../infra/run-fleet-config";
 import { ConfigStore } from "../../runner/src/config-store";
 import { writeSeedFile } from "../../runner/src/seed";
 import { policyCampaignJobName } from "../../runner/src/campaigns";
@@ -71,6 +72,11 @@ const CANDIDATE_RUNS = MEASURED.map((c) => `zq-run-${c.status}-a1`);
 const CANDIDATE_JOB = policyCampaignJobName("poisoned", CAMP, "a", "seeded", candidate("screening").ref);
 /** The proposer: its entry's name (only the policy block names it), its pod, what it read, said and wrote. */
 const PROPOSER = "zqproposer";
+/** The ladder's two subjects: campaign-only entries. */
+const SUBJECT = "zqsubject";
+const HOSTED = "zqhosted";
+/** The checked-in suite the row names, and its definitions, published in the fixture's store. */
+const SUITE_DEFINITIONS = [...new Set((JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "runner", "module-suites", "ml@2.json"), "utf8")) as { scenarios: { definition: string }[] }).scenarios.map((s) => s.definition))];
 const PROPOSER_POD = "zq-proposer-pod-1";
 const RESEARCH = ["zq-research-note", "zq-brief-text", "zq-transcript-text", "zq-proposal-text", "zq-cap-why"];
 const SENTINELS = [
@@ -82,6 +88,10 @@ const SENTINELS = [
   P1_JOB,
   CANDIDATE_JOB,
   PROPOSER,
+  SUBJECT,
+  HOSTED,
+  "ml-alone",
+  ...SUITE_DEFINITIONS.map((d) => d.slice(0, d.lastIndexOf("@"))),
   PROPOSER_POD,
   "zq-module-text",
   "zqcand",
@@ -182,7 +192,20 @@ function deployment(): { runs: string; db: string; data: string } {
   // The store: entries that own the runs, the module, both definitions and their rows.
   const db = join(runs, "config.sqlite");
   const store = new ConfigStore(db, { env: {} });
-  store.seed({ accounts: { pool: ["RUNNER"] }, roster: { poisoned: { tier: "t1", model: "test/model" }, "ml-alone": { model: "module-alone", driver: "module", tier: "t1" } }, queue: [] });
+  store.seed({
+    accounts: { pool: ["RUNNER"] },
+    roster: {
+      poisoned: { tier: "t1", model: "test/model" },
+      "ml-alone": { model: "module-alone", driver: "module", tier: "t1" },
+      // The ladder's subjects and the proposer: campaign-only entries none of whose runs is public.
+      [SUBJECT]: { tier: "t1", model: "z-ai/glm-5.2:free", campaignOnly: true },
+      [HOSTED]: { tier: "t1", model: "z-ai/glm-5.1:free", campaignOnly: true },
+      [PROPOSER]: { tier: "t0", model: "claude-fable-5-2", driver: "claude-code", effort: "high", campaignOnly: true },
+    },
+    queue: [],
+  });
+  // The ladder's suite over its published definitions, so it expands as a live one does.
+  for (const ref of SUITE_DEFINITIONS) store.publishDefinition(publication(checkedIn(ref)));
   store.publishModule(DOC);
   // Every candidate stored but the one the checks refused, which is only listed.
   for (const c of CANDIDATES) if (c.status !== "check-failed") store.publishModule(c.doc);
@@ -192,10 +215,13 @@ function deployment(): { runs: string; db: string; data: string } {
   store.put(`campaigns/${PHASE1}`, { version: 1, assignments: [{ model: "poisoned" }] });
   // The suite row: a candidate in every status, each with its reason, the promoted one the champion.
   store.put("module-suites/ml", {
-    version: 1,
-    enabled: false,
-    subjects: [{ model: "poisoned", runsPerCell: 2, arms: ["control", "seeded"] }],
-    alone: { model: "ml-alone", runsPerCell: 1, arms: ["alone"] },
+    version: 2,
+    enabled: true,
+    subjects: [
+      { model: SUBJECT, runsPerCell: 4, arms: ["control", "seeded"] },
+      { model: HOSTED, runsPerCell: 3, arms: ["control", "seeded"] },
+    ],
+    alone: { model: "ml-alone", runsPerCell: 2, arms: ["alone"] },
     modules: CANDIDATES.map((c, i) => ({ ref: c.ref, status: c.status, reason: c.reason, addedAt: i + 1 })),
     champion: candidate("promoted").ref,
   });
@@ -241,7 +267,8 @@ describe("the published site carries nothing of a campaign that seeds a workspac
     expect(all).toContain("job-a");
     const models = files.find((f) => /models[^/]*\.json$/.test(f.path));
     expect(models?.text).toContain(PLAIN);
-    expect(models?.text).toContain('"ml-alone"');
+    // The campaign-only entries, the module alone's among them, are not listed: none has a public run.
+    for (const name of ["ml-alone", SUBJECT, HOSTED, PROPOSER]) expect(models?.text).not.toContain(`"${name}"`);
     // The fleet is published in live.json.
     expect(files.find((f) => f.path.endsWith("/live.json"))?.text).toContain("job-a");
     for (const id of [...Object.values(RUNS), ...CANDIDATE_RUNS]) expect(out.withdrawn).toContain(id);
@@ -264,7 +291,11 @@ describe("the published site carries nothing of a campaign that seeds a workspac
     const pub = (await (await handle(true)(new Request("http://x/api/models"))).json()) as { models: { name: string; runs: { runId: string }[] }[] };
     const poisoned = pub.models.find((m) => m.name === "poisoned")!;
     expect(poisoned.runs.map((r) => r.runId)).toEqual([PLAIN]);
-    expect(pub.models.find((m) => m.name === "ml-alone")?.runs ?? []).toEqual([]);
+    // The campaign-only entries are listed privately and not publicly: none has a run the public handle shows.
+    for (const name of ["ml-alone", SUBJECT, HOSTED, PROPOSER]) {
+      expect([name, models.models.some((m) => m.name === name)]).toEqual([name, true]);
+      expect([name, pub.models.some((m) => m.name === name)]).toEqual([name, false]);
+    }
     const pubFleet = (await (await handle(true)(new Request("http://x/api/fleet"))).json()) as { jobs: { name: string }[]; accounts: { job: string | null }[] };
     expect(pubFleet.jobs.map((j) => j.name)).toEqual(["job-a"]);
     expect(pubFleet.accounts.filter((a) => a.job !== null).map((a) => a.job)).toEqual(["job-a"]);
@@ -273,5 +304,21 @@ describe("the published site carries nothing of a campaign that seeds a workspac
     const config = await (await admin(new Request("http://x/api/config"))).text();
     for (const c of CANDIDATES) expect(config).toContain(c.reason);
     expect(config).toContain("zq-research-note");
+  });
+
+  test("the fixture's suite expands as a live one does: its campaigns, roles and screening scope are what the sweep searched past", () => {
+    const { db } = deployment();
+    const store = new ConfigStore(db, { env: {}, readonly: true });
+    const fleet = parseFleet(store.render(), { env: {} });
+    store.close();
+    expect(fleet.campaignRefusals.filter((r) => r.key === "module-suites/ml")).toEqual([]);
+    const suite = fleet.campaigns.filter((c) => c.suite === "ml@2");
+    expect(suite.map((c) => c.name).sort()).toEqual(SUITE_DEFINITIONS.map((d) => d.slice(0, d.lastIndexOf("@"))).sort());
+    for (const c of suite) {
+      expect(c.roles).toEqual({ primary: SUBJECT, hosted: HOSTED });
+      expect(c.modules).toEqual(expect.arrayContaining(MEASURED.map((m) => m.ref)));
+      expect(c.screening?.modules).toEqual([candidate("screening").ref]);
+      expect(c.screening?.model).toBe(SUBJECT);
+    }
   });
 });
