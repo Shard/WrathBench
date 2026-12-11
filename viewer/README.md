@@ -81,7 +81,8 @@ is created empty, and every page serves its labelled empty state.
   (`groups.ts`: `runner`, `evals`, `viewer`, comma-separated); unset is all
   three. An off group's routes answer the 404 any unknown path gets: runner's
   `/api/fleet`, `/api/models` and `/api/tools`, evals' `/api/ladder`,
-  `/api/campaigns`, `/api/episodes` and `/api/dungeons`. `/api/results` is the
+  `/api/campaigns`, `/api/episodes`, `/api/dungeons` and the module ladder's
+  `/api/modules` (private whatever the groups say). `/api/results` is the
   viewer's (the runs page reads it); with evals off it defaults to every
   episode and serves no ladder condition. `/api/info` names the groups when one is off, the public
   projection keeps them, and the dashboard drops those pages. A viewer told the
@@ -972,12 +973,35 @@ readonly, and the runs directory is only ever listed and read. The routes and
 their response shapes are `api.ts`, the route modules it mounts
 (`api-results.ts` the results and ladder builder, `api-run.ts` a run's own,
 and, imported only with their group or switch on, `api-fleet.ts` the
-runner's, `api-evals.ts` the evals', `config-api.ts` and `admin-api.ts` the
-admin switch's; over the tail cache `api-tails.ts` and the shared
-`api-context.ts`), and `api-types.ts` with a file of each group's own beside
-it (`api-types-runner.ts`, `api-types-evals.ts`, `api-types-admin.ts`, along
+runner's, `api-evals.ts` the evals', `api-modules.ts` the module ladder's,
+`config-api.ts` and `admin-api.ts` the admin switch's; over the tail cache
+`api-tails.ts` and the shared `api-context.ts`), and `api-types.ts` with a
+file of each group's own beside it (`api-types-runner.ts`,
+`api-types-evals.ts`, `api-types-modules.ts`, `api-types-admin.ts`, along
 the same seams); anything that is not a route is the
 built SPA, or the not-built notice when there is none.
+
+### The module ladder (private)
+
+`/api/modules` and `/api/modules/<id>@<hash12>` (`api-modules.ts`) are the
+evals group's and exist only on a private handle: a public one answers both
+with the 403 every withheld route gives, before reading anything, the
+dashboard's snapshot client refuses both, and the publisher renders neither,
+because modules, their statuses and their scores are private
+(`runner/src/module-store.ts`). The first is every suite row in the config
+store with its champion and each module's status, reason, lineage and screen,
+`bun wb inspect modules --json`'s own readout of the suite (`readSuiteTable`
+and `modulesJson` in `infra/inspect-modules.ts`: one derivation, not a second),
+each module's held-out lift per subject, the scheduler's tally of its squares,
+and the research loop's policy, the caps holding a subject today and the
+fleet's proposal records where they are beside the runs (on the cluster they
+are on the fleet pod's mount only, and the route says so). The second is one
+module: its manifest facts, its files by path and size, its lineage and
+children, and per suite each scenario's cells against control, its parent and
+itself alone, with the runs behind them. A suite's reading reads every
+counted run, so it is held a minute per suite; the rows are read fresh. A
+module's file text is in neither: it is the config API's
+(`GET /api/config/module-defs/<ref>`), behind the admin switch.
 
 ### The inspector's API
 

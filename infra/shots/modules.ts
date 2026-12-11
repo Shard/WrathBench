@@ -15,11 +15,12 @@
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { emptyTraceSheet, emptyTraceState, SessionWriter, type EventRow, type TraceRow } from "@wrathbench/mcp/record";
-import type { CampaignDefinition } from "../../runner/src/campaign-def";
+import { campaignHash, type CampaignDefinition } from "../../runner/src/campaign-def";
 import { loadRunConfig, type RunConfig } from "../../runner/src/config";
 import { ConfigStore } from "../../runner/src/config-store";
 import { endConditionsOf, levelTargetOf } from "../../runner/src/end-conditions";
-import { moduleRefOf, type ModuleDef, type ModuleStatus } from "../../runner/src/module-store";
+import { moduleRefOf, seedFileOf, type ModuleDef, type ModuleStatus } from "../../runner/src/module-store";
+import { writeSeedFile } from "../../runner/src/seed";
 import { readModuleSuite, type SuiteScenario } from "../../runner/src/module-suite";
 import { Trajectory } from "../../runner/src/trajectory";
 import { checkedIn, publication } from "../../runner/test/fixtures/campaigns";
@@ -155,6 +156,9 @@ async function writeRun(runsDir: string, runId: string, s: RunShape, now: number
   traj.setCharacter(runId, "Fixturan");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "image.json"), JSON.stringify({ ref: IMAGE, digest: DIGEST, pod: "fx", node: "fx", startedAt: t0 }));
+  // What the launcher writes beside every campaign run, and the module beside a seeded one: what keeps them all off the public site.
+  writeFileSync(join(dir, "campaign.json"), JSON.stringify({ campaign: s.def.id, version: s.def.version, hash: campaignHash(s.def), cell, arm: s.def.arms.find((a) => a.id === s.arm), definition: s.def }));
+  if (s.module !== null) writeSeedFile(dir, seedFileOf(s.module));
   const writer = new SessionWriter({ dir: join(dir, "session"), id: `fx${runId.replace(/[^0-9a-f]/g, "").slice(-12).padStart(14, "0")}`, stack: { version: "fixture" }, now: () => clock, log: () => {} });
   writer.open();
   const character = { guid: "7", name: "Fixturan", race: cell.race, class: cell.class };
