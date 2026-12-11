@@ -124,12 +124,50 @@ describe("fightTrackOf keeps what it read under the streams' stamps", () => {
     expect(reads.trace).toBe(perRead);
     stamps.events = "e2";
     expect(await fightTrackOf("stamped", handle, false)).toEqual(first!);
-    expect(reads.trace).toBe(2 * perRead);
-    // Settling is a key of its own: read once more, then kept whatever is written.
+    // Every segment here is closed: the kept folds over them stand, and nothing is read again.
+    expect(reads.trace).toBe(perRead);
+    // Settling is a key of its own: kept whatever is written after.
     await fightTrackOf("stamped", handle, true);
     stamps.trace = "t9";
     await fightTrackOf("stamped", handle, true);
-    expect(reads.trace).toBe(3 * perRead);
+    expect(reads.trace).toBe(perRead);
+  });
+
+  test("a live record is folded from where its closed segments end: the open one and any new are read, the closed ones once", async () => {
+    const all = record();
+    const live = { trace: all.trace.slice(0, SEGMENTS - 2), events: all.events.slice(0, SEGMENTS - 2) };
+    const stamps = { trace: "t1", events: "e1" };
+    const asked: string[] = [];
+    const handle = {
+      id: "live",
+      async stat(stream: string) {
+        return stream === "trace" || stream === "events" ? { stamp: stamps[stream], touched: 0 } : null;
+      },
+      async segments(stream: "trace" | "events"): Promise<SegmentInfo[]> {
+        // The newest segment is the one still being written.
+        return live[stream].map((_, i, list) => ({ t0: T0 + i * SEG, t1: T0 + (i + 1) * SEG, ref: `${stream}/${i}`, closed: i < list.length - 1 }));
+      },
+      async read(stream: "trace" | "events", segments: readonly SegmentInfo[], o?: { kinds?: readonly string[] }): Promise<Row[][]> {
+        if (stream === "trace") asked.push(...segments.map((g) => g.ref));
+        return segments.map((g) => live[stream][Number(g.ref.split("/")[1])]!.filter((r) => o?.kinds === undefined || o.kinds.includes(r.kind)));
+      },
+    } as unknown as SessionHandle;
+    const whole = (rows: { trace: Row[][]; events: Row[][] }) => fightOf(flat(rows.trace, TRACE_KINDS) as FightTraceRow[], flat(rows.events, EVENT_KINDS) as FightEventRow[], BOSS_ENTRIES);
+    expect(await fightTrackOf("live", handle, false)).toEqual(whole(live));
+    expect(asked).toHaveLength(SEGMENTS - 2);
+    // The open segment grows and a new one opens: the closed ones are not read again, and the track is still a whole read's.
+    asked.length = 0;
+    live.trace = all.trace.slice(0, SEGMENTS - 1);
+    live.events = all.events.slice(0, SEGMENTS - 1);
+    stamps.trace = "t2";
+    expect(await fightTrackOf("live", handle, false)).toEqual(whole(live));
+    expect(asked).toEqual([`trace/${SEGMENTS - 3}`, `trace/${SEGMENTS - 2}`]);
+    asked.length = 0;
+    live.trace = all.trace;
+    live.events = all.events;
+    stamps.trace = "t3";
+    expect(await fightTrackOf("live", handle, false)).toEqual(whole(all));
+    expect(asked).toEqual([`trace/${SEGMENTS - 2}`, `trace/${SEGMENTS - 1}`]);
   });
 
   test("a read that failed part-way is served and not kept", async () => {

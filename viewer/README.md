@@ -899,7 +899,9 @@ was built from:
   `immutable`: the body also names the character's next attempt, which
   appears when a continuation starts. The boss-fight part of a track
   (`fight-read.ts`) is kept the same way, under the stamps of the two session
-  streams it reads, for the last forty sessions.
+  streams it reads, for the last forty sessions; a live session also keeps
+  each stream's fold over its closed segments, so a moved stamp reads only
+  the open segment and any new one, not a multi-day trace again.
 
 Every API response carries a `Server-Timing` header (`server-timing.ts`): the
 request's total, the time it waited on store reads (summed, so parallel reads
