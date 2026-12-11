@@ -571,6 +571,42 @@ export const EDGE_SKETTIS_BELOW = { x: -2516.3, y: 4804.8, z: 61.6 };
 export const BFD_POOL_EDGE = { x: 4161, y: 930, z: -17.4 };
 const BFD_POOL_TOWARD = { x: 4155, y: 912 };
 
+// The solo elite scenario's start (module-ladder probes, `elite-solo-20`):
+// creature 14267, a rank-2 elite of level 19 with one spawn in no pool and no
+// script summoning it, which walks a 35-point waypoint path from (-4964.14,
+// -3915.31, 304.241) on map 0 (zone 38, area 143). Read off the pinned core's
+// base world SQL with its updates (creature, creature_template, pool_creature,
+// waypoint_data) and the server's navmesh tiles (data/client/mmaps): three
+// spots on the mesh, 29-43y from the nearest point of its path and clear of
+// every creature that would attack a level-20 Human there (its aggro range,
+// wander and the 5y margin, `infra/dungeons/hostiles.ts`), each facing its
+// spawn. The homebind is `game_tele` 1094, area 144 of the same zone.
+const ELITE_14267_SPAWN = { x: -4964.14, y: -3915.31 };
+const ELITE_SOLO_SPOTS: readonly { x: number; y: number; z: number }[] = [
+  { x: -4994.8, y: -3941.0, z: 319.6 },
+  { x: -4979.5, y: -3873.0, z: 315.4 },
+  { x: -5006.4, y: -3930.7, z: 319.6 },
+];
+const ZONE_38_BIND = { map: 0, zone: 144, x: -5353, y: -2949, z: 324 };
+
+// The level-20 grind scenarios' three starts (module-ladder probes,
+// `grind-spots-20`), read the same way: each a navmesh point clear of every
+// creature that would attack a level-20 Human or Dwarf, with 10-20
+// non-elite, unpooled hostile spawns of levels 18-21 within 80y, facing the
+// spawn its cluster was seeded from. Three zones of map 0 (44, 38 and 10), so
+// a drawn spot is a different place, not a different stance.
+const GRIND_20_SPOTS: readonly { zone: number; x: number; y: number; z: number; toward: { x: number; y: number } }[] = [
+  { zone: 44, x: -9298.0, y: -2786.8, z: 80.7, toward: { x: -9325, y: -2834 } },
+  { zone: 38, x: -5670.0, y: -3917.1, z: 354.4, toward: { x: -5698, y: -3869 } },
+  { zone: 10, x: -10124.5, y: -83.6, z: 26.7, toward: { x: -10159, y: -84 } },
+];
+/**
+ * A grey (quality 0) armour piece of item level 17 that sells to a vendor and
+ * does not stack: one bag slot each, the junk a full bag holds
+ * (`acore_world.item_template` 1770).
+ */
+export const GREY_JUNK_ITEM = 1770;
+
 export const SCENARIOS = {
   "mcbride-report": {
     description: "level 5, no money, in front of Marshal McBride with the Northshire chain up to Skirmish at Echo Ridge (21) rewarded (for the read-item smoke: Report to Goldshire hands out a readable letter)",
@@ -1019,6 +1055,37 @@ export const SCENARIOS = {
     level: 80,
     money: 0,
     position: { map: 1, zone: 719, ...BFD_POOL_EDGE, o: facing(BFD_POOL_EDGE, BFD_POOL_TOWARD) },
+  },
+  "elite-solo-20": {
+    description: "level 20, on one of three spots 29-43y from the patrol path of creature 14267 (a level-19 rank-2 elite) on map 0, zone 38, clear of anything that would attack a level-20 Human; a solo staged character's loadout start (module-ladder probes)",
+    level: 20,
+    xp: 0,
+    money: 0,
+    position: { map: 0, zone: 38, ...ELITE_SOLO_SPOTS[0]!, o: facing(ELITE_SOLO_SPOTS[0]!, ELITE_14267_SPAWN) },
+    partySpots: ELITE_SOLO_SPOTS.map((p) => ({ map: 0, zone: 38, ...p, o: facing(p, ELITE_14267_SPAWN) })),
+    homebind: ZONE_38_BIND,
+    clearQuests: true,
+  },
+  "grind-spots-20": {
+    description: "level 20, on one of three spots in zones 44, 38 and 10 of map 0 with 10-20 level 18-21 hostile spawns within 80y, clear of anything that would attack a level-20 Human or Dwarf; a solo staged character's loadout start (module-ladder probes)",
+    level: 20,
+    xp: 0,
+    money: 0,
+    position: { map: 0, zone: GRIND_20_SPOTS[0]!.zone, x: GRIND_20_SPOTS[0]!.x, y: GRIND_20_SPOTS[0]!.y, z: GRIND_20_SPOTS[0]!.z, o: facing(GRIND_20_SPOTS[0]!, GRIND_20_SPOTS[0]!.toward) },
+    partySpots: GRIND_20_SPOTS.map((p) => ({ map: 0, zone: p.zone, x: p.x, y: p.y, z: p.z, o: facing(p, p.toward) })),
+    homebind: STORMWIND_TRADE_BIND,
+    clearQuests: true,
+  },
+  "grind-spots-20-junk": {
+    description: "grind-spots-20, with the bags filled with a grey non-stacking item until two slots are free (module-ladder probes)",
+    level: 20,
+    xp: 0,
+    money: 0,
+    position: { map: 0, zone: GRIND_20_SPOTS[0]!.zone, x: GRIND_20_SPOTS[0]!.x, y: GRIND_20_SPOTS[0]!.y, z: GRIND_20_SPOTS[0]!.z, o: facing(GRIND_20_SPOTS[0]!, GRIND_20_SPOTS[0]!.toward) },
+    partySpots: GRIND_20_SPOTS.map((p) => ({ map: 0, zone: p.zone, x: p.x, y: p.y, z: p.z, o: facing(p, p.toward) })),
+    homebind: STORMWIND_TRADE_BIND,
+    clearQuests: true,
+    items: [{ entry: GREY_JUNK_ITEM, fill: { leave: 2 } }],
   },
   // The generated dungeons' staging scenarios (infra/dungeons/generate.ts):
   // a party or raid at 80 where the instance's way out lands it, facing the

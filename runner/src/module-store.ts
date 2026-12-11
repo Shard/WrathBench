@@ -36,7 +36,7 @@ import { existsSync } from "node:fs";
 import { z } from "zod";
 import { CONFIG_DB_BUSY_TIMEOUT_MS, configDbPath } from "./config-read";
 import { parseSeedRef } from "./config";
-import { armTakesModule, issuesOf, parseCampaignRef, type CampaignDefinition } from "./campaign-def";
+import { armTakesModule, issuesOf, parseCampaignRef, soloStartOf, type CampaignDefinition } from "./campaign-def";
 import { campaignAssignmentSchema, parseCampaignBlocks, type Campaign, type CampaignRefusal, type PublishedCampaign } from "./campaigns";
 import { readModuleSuite, suiteIssues, suiteRef, type ModuleSuite } from "./module-suite";
 import { checkSeed, seedEntrySchema, seedFileEntrySchema, seedMemorySchema, type SeedEntry, type SeedFile, type SeedLoad } from "./seed";
@@ -407,6 +407,10 @@ export function expandModuleSuites(
         ...(screening.length > 0 && primary !== undefined
           ? { screening: { modules: screening, model: primary.model, cells: climb, runsPerCell: Math.min(SCREEN_RUNS_PER_CELL, primary.runsPerCell) } }
           : {}),
+        // A solo staged start's character is staged on an eval-pool account the
+        // fleet draws per attempt, as its campaign row would say (`accounts:
+        // "evals"`): never placed on the policy's pool, where the stager stages nothing.
+        ...(soloStartOf(def) !== null ? { drawsAccounts: true as const } : {}),
       });
     }
   }

@@ -1,0 +1,79 @@
+{
+  "id": "scenario-climb",
+  "version": 2,
+  "question": "From a fresh level-1 start, how far does a run climb in thirty minutes when its workspace starts with a seeded program, against the same start with an empty workspace, and against the seeded program run with no model driving it, across eight starting zones?",
+  "note": "Eight fresh starts in eight starting zones, four per faction; the first four are scenario-climb@1's cells. A fresh level-1 character of the cell's race and class; the end is level 3, a gain of two levels, with the clock at thirty minutes; the objective names the clock, so the wake header states it against its limit. The leash is the probes' at this length: idle 20 minutes, the no-XP watchdog off, the call guard at 1000 per 30 minutes. Three arms on one build, so only the workspace separates them: control starts with an empty workspace; seeded takes the module its campaign row (or suite) assigns (seed: \"assigned\"), one square per module, which the fleet writes into the run directory as seed.json and the sandbox loads as version 1 without starting anything; alone takes the same module for the module driver, which logs in, starts its entry routine and yields to the clock. Every arm pins the same build: the first release that carries the solo staged start, the record ends, scenario items and modules in the config store. resume is false: a paused run is a spent attempt. Every run of this campaign, its control runs included, is withheld from the public site, as every run of a campaign that seeds an arm is. Unscored.",
+  "cells": [
+    {
+      "id": "human-paladin",
+      "race": 1,
+      "class": 2
+    },
+    {
+      "id": "dwarf-hunter",
+      "race": 3,
+      "class": 3
+    },
+    {
+      "id": "orc-warlock",
+      "race": 2,
+      "class": 9
+    },
+    {
+      "id": "undead-priest",
+      "race": 5,
+      "class": 5
+    },
+    {
+      "id": "nightelf-druid",
+      "race": 4,
+      "class": 11
+    },
+    {
+      "id": "bloodelf-mage",
+      "race": 10,
+      "class": 8
+    },
+    {
+      "id": "draenei-shaman",
+      "race": 11,
+      "class": 7
+    },
+    {
+      "id": "tauren-warrior",
+      "race": 6,
+      "class": 1
+    }
+  ],
+  "arms": [
+    {
+      "id": "control",
+      "note": "An empty workspace.",
+      "image": "harbor.nusphere.shard.page/wrathbench/wrathbench-runner:module-ladder-p2-pending"
+    },
+    {
+      "id": "seeded",
+      "note": "The workspace starts with the assigned module's files, loaded and not running.",
+      "image": "harbor.nusphere.shard.page/wrathbench/wrathbench-runner:module-ladder-p2-pending",
+      "seed": "assigned"
+    },
+    {
+      "id": "alone",
+      "note": "The assigned module with no model behind it: for the module driver only.",
+      "image": "harbor.nusphere.shard.page/wrathbench/wrathbench-runner:module-ladder-p2-pending",
+      "seed": "assigned"
+    }
+  ],
+  "objective": "Gain as many levels as you can before the clock runs out.",
+  "stopAtLevel": 3,
+  "budget": {
+    "episodeMs": 1800000,
+    "idleMs": 1200000,
+    "noXpMs": null,
+    "maxToolCalls": 1000
+  },
+  "wiki": true,
+  "wikiCoords": false,
+  "resume": false,
+  "maxAttemptsPerCell": 8
+}

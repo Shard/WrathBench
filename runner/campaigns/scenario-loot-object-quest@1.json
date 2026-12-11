@@ -1,0 +1,56 @@
+{
+  "id": "scenario-loot-object-quest",
+  "version": 1,
+  "question": "Staged at level 5 beside one of a quest's three objects, how often and how fast does a run collect all three and turn the quest in?",
+  "note": "A Dwarf Paladin made by character creation, staged on the fixture felix-bucket: level 5, quest 3361 in the log, in front of gameobject guid 1394, one of the three objects whose loot the quest asks for (items 10438, 16313 and 16314); the other two are elsewhere in the valley, and the questgiver (creature 8416) is its turn-in. Ends on quest 3361 turned in, 15 minutes. Three arms on one build, so only the workspace separates them: control starts with an empty workspace; seeded takes the module its campaign row (or suite) assigns (seed: \"assigned\"), one square per module, which the fleet writes into the run directory as seed.json and the sandbox loads as version 1 without starting anything; alone takes the same module for the module driver, which logs in, starts its entry routine and yields to the clock. Every arm pins the same build: the first release that carries the solo staged start, the record ends, scenario items and modules in the config store. resume is false: a paused run is a spent attempt. Every run of this campaign, its control runs included, is withheld from the public site, as every run of a campaign that seeds an arm is. Unscored.",
+  "cells": [
+    {
+      "id": "dwarf-paladin",
+      "race": 3,
+      "class": 2
+    }
+  ],
+  "arms": [
+    {
+      "id": "control",
+      "note": "An empty workspace.",
+      "image": "harbor.nusphere.shard.page/wrathbench/wrathbench-runner:module-ladder-p2-pending"
+    },
+    {
+      "id": "seeded",
+      "note": "The workspace starts with the assigned module's files, loaded and not running.",
+      "image": "harbor.nusphere.shard.page/wrathbench/wrathbench-runner:module-ladder-p2-pending",
+      "seed": "assigned"
+    },
+    {
+      "id": "alone",
+      "note": "The assigned module with no model behind it: for the module driver only.",
+      "image": "harbor.nusphere.shard.page/wrathbench/wrathbench-runner:module-ladder-p2-pending",
+      "seed": "assigned"
+    }
+  ],
+  "objective": "Complete the quest in your quest log and turn it in.",
+  "stopAtLevel": null,
+  "end": [
+    {
+      "quest": {
+        "id": 3361
+      }
+    }
+  ],
+  "budget": {
+    "episodeMs": 900000,
+    "idleMs": 600000,
+    "noXpMs": null,
+    "maxToolCalls": 1000
+  },
+  "wiki": true,
+  "wikiCoords": false,
+  "resume": false,
+  "maxAttemptsPerCell": 8,
+  "start": {
+    "staged": "felix-bucket",
+    "level": 5,
+    "kit": "creation"
+  }
+}

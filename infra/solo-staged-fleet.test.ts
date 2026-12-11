@@ -16,7 +16,8 @@ import { CAMPAIGN_FILE, writeCampaignFile } from "../runner/src/campaign-file";
 import { campaignLaunch } from "../runner/src/campaign-launch";
 import { derivedCharacterName } from "../runner/src/character-name";
 import type { CampaignDefinition } from "../runner/src/campaign-def";
-import { defsBlock, definition } from "../runner/test/fixtures/campaigns";
+import { checkedIn, checkedInFiles, defsBlock, definition } from "../runner/test/fixtures/campaigns";
+import { soloStartOf } from "../runner/src/campaign-def";
 import { buildStatements } from "./fixtures/apply";
 import { SCENARIOS, type Scenario } from "./fixtures/scenarios";
 import { checkStageRequest, creationScenario, parseStageRequest, soloSpotCount, type StageRequest } from "./fixtures/stage-party";
@@ -25,6 +26,10 @@ import { evalPoolDraw, evalPoolTaken, fillEntries, jobSpawn } from "./run-fleet-
 import { episodeFlags, resolve, soloStageRequestOf, stagedSoloFile, writeLaunchFailure } from "./run-roster";
 import { soloLaunchOf, soloSpotOf, soloStagingHash } from "./solo-launch";
 import { tempDirs } from "./temp-dirs";
+import { MODULE_DEFS, MODULE_SUITES } from "../runner/src/module-store";
+import { readModuleSuite, suiteIssues, type ModuleSuite } from "../runner/src/module-suite";
+import { moduleDoc } from "../runner/test/fixtures/module-store";
+import { PLAY_MAIN, WAIT_LIB } from "../runner/test/fixtures/seed-modules";
 
 const tempDir = tempDirs();
 const STAMP = "20261211";
@@ -166,6 +171,82 @@ describe("the solo launch half and its staging hash", () => {
     expect(soloStagingHash(solo({ start: { staged: "felix-bucket", level: 5, kit: "creation" } }), def.cells[0]!)).not.toBe(l.staging);
     const loadout = solo({ start: { staged: "moonbrook-mine", level: 20, kit: "loadout" } });
     expect(soloStagingHash(loadout, { race: 1, class: 1 })).not.toBe(soloStagingHash(loadout, { race: 1, class: 8 }));
+  });
+});
+
+describe("the checked-in solo staged definitions", () => {
+  const solos = checkedInFiles()
+    .map((f) => checkedIn(f.replace(/\.json$/, "")))
+    .filter((d) => soloStartOf(d) !== null);
+
+  test("there are some: the loop below is not run over nothing", () => {
+    expect(solos.length).toBeGreaterThan(0);
+  });
+
+  for (const d of solos) {
+    test(`${d.id}@${d.version}: the stager takes every cell on every spot, and the staging hashes`, () => {
+      const start = soloStartOf(d)!;
+      const spots = soloSpotCount(SCENARIOS[start.staged as keyof typeof SCENARIOS] as Scenario);
+      for (const c of d.cells) {
+        for (let spot = 0; spot < spots; spot++) {
+          const req = soloRequest({ campaign: d.id, version: d.version, scenario: start.staged, level: start.level, kit: start.kit, spot }, { race: c.race, class: c.class, account: "EVAL07" });
+          expect([c.id, spot, checkStageRequest(req)]).toEqual([c.id, spot, []]);
+        }
+        expect(soloStagingHash(d, c)).toMatch(/^sha256:[0-9a-f]{16}$/);
+      }
+    });
+  }
+});
+
+describe("the module suite ml@2 over the checked-in definitions", () => {
+  const suite = (readModuleSuite("ml@2") as { suite: ModuleSuite }).suite;
+  const defs = [...new Set(suite.scenarios.map((s) => s.definition))].map((r) => checkedIn(r));
+  const MODULE = moduleDoc("starter", { "main.ts": PLAY_MAIN, "lib/wait.ts": WAIT_LIB }, { entry: { routine: "play" } });
+  const MODULE_REF = `${MODULE.id}@${MODULE.hash.slice(0, 12)}`;
+  const cfg = parseFleet(
+    {
+      _notes: ["n"],
+      accounts: { pool: ["RUNNER", "RUNNER2"] },
+      roster: { subject: { tier: "t1", model: "z-ai/glm-5.2:free", campaignOnly: true }, alone: { model: "module-alone", driver: "module", tier: "t1" } },
+      policy: { worlds: "evals", runPods: "probes" },
+      "campaign-defs": defsBlock(...defs),
+      [MODULE_DEFS]: { [MODULE_REF]: MODULE },
+      [MODULE_SUITES]: {
+        ml: {
+          version: 2,
+          enabled: true,
+          subjects: [{ model: "subject", runsPerCell: 4, arms: ["control", "seeded"] }],
+          alone: { model: "alone", runsPerCell: 2, arms: ["alone"] },
+          modules: [{ ref: MODULE_REF, status: "promoted", addedAt: 1 }],
+          champion: MODULE_REF,
+        },
+      },
+      queue: [],
+    },
+    // Eleven solo staged campaigns, each an account an attempt: a pool of ten holds the eleventh.
+    { env: { WRATHBENCH_EVAL_POOL_SIZE: "12" }, onCluster: true },
+  );
+
+  test("twenty scenarios, fourteen to climb and six held out, each a cell of a definition whose arms take the assigned module", () => {
+    expect(suite.scenarios).toHaveLength(20);
+    expect(suite.scenarios.filter((s) => s.split === "heldout").map((s) => s.id)).toEqual(["climb-ammen-vale", "climb-camp-narache", "item-started-quest", "steep-walk", "elite-solo-mage", "bags-full-priest"]);
+    expect(suiteIssues(suite, (r) => defs.find((d) => `${d.id}@${d.version}` === r))).toEqual([]);
+    for (const d of defs) {
+      expect([d.id, d.arms.map((a) => [a.id, a.seed ?? null, (a.args ?? []).includes("--seed")])]).toEqual([d.id, [["control", null, false], ["seeded", "assigned", false], ["alone", "assigned", false]]]);
+    }
+  });
+
+  test("a suite row expands it into twelve campaigns with no refusal, and every solo staged one draws its account from the eval pool", () => {
+    expect(cfg.campaignRefusals).toEqual([]);
+    expect(cfg.campaigns.map((c) => c.name).sort()).toEqual(defs.map((d) => d.id).sort());
+    for (const c of cfg.campaigns) {
+      expect([c.name, c.refusedPairs, c.drawsAccounts === true]).toEqual([c.name, [], soloStartOf(c.def) !== null]);
+    }
+    const draw = evalPoolDraw({ mode: "evals", pool: cfg.accounts.evalPool!, taken: evalPoolTaken([], []), held: () => undefined });
+    const jobs = pinnedCampaignJobs(cfg, [], undefined, draw);
+    // Every solo staged campaign is a pinned job on one drawn eval account; the fresh climb is the policy's.
+    expect(jobs.map((j) => j.probe!.campaign).sort()).toEqual(defs.filter((d) => soloStartOf(d) !== null).map((d) => d.id).sort());
+    for (const j of jobs) expect(j.accounts).toHaveLength(1);
   });
 });
 
