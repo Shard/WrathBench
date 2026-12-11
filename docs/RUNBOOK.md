@@ -95,6 +95,7 @@ bun wb inspect audit '<run-id>~Name' --op WB_MOVE_RESULT --last 20      # one fa
 bun wb inspect audit --smoke edge-drop --op move_edge_drop --since 1h   # a smoke's sessions (from the smoke-session ledger)
 bun wb inspect encounters <run-id> [--json] [--until T] # boss pulls as the run view derives them: kill, wipe or reset, lowest health, who went down; an encounter of several one row an attempt; party wipes no boss is named for (adds, trash); per dungeon, the route bosses done, the one it stopped on and the wipes, as the board reads them
 bun wb inspect campaign <id>@<version> [--baseline control] [--within 10] [--runs] [--json]   # one probe campaign version whole: a row per cell × assignment × arm
+bun wb inspect modules [--suite <id>@<version>] [--module <id>@<hash12>] [--runs] [--json]   # a module suite scored off its runs: per module and per scenario, against control
 bun wb inspect publisher [<run-id>]                  # last flip, versions per run, the secret scan, last passes
 ```
 
@@ -2702,6 +2703,33 @@ bun wb config set roster/ml-module-alone '{"model":"module-alone","driver":"modu
   do count toward their own campaign square's `runsPerCell`, and the entry's
   `model` is what its runs record (`module/<id>@<hash12>` on a hand launch
   that names none).
+
+### Module suites
+
+A module suite, `runner/module-suites/<id>@<version>.json`
+(`runner/src/module-suite.ts`), lists the scenarios a seed is scored on: each
+one cell of a published definition, on the `climb` or the `heldout` split,
+with the limit and the partial credit a run that misses the end earns, and
+the map, areas and world layers it needs as metadata. Like a definition, a
+version is never edited once runs are read against it; a change is the next
+version, and `bun test` checks that every suite parses and agrees with the
+definitions it names (each cell there, each limit the definition's clock).
+
+`bun wb inspect modules` reads a suite off its runs as the module ladder's
+derivation scores them (`viewer/module-ladder.ts`, versioned as
+`MODULE_SCORE_VERSION`): a run's arm is what it carries (no seed is the
+control, a seed driven by a model seeded, the module driver the module
+alone), each counted run scores in [0, 1] (a pass 1 down to 0.5 by its time
+against the limit, a miss half its progress), and each scenario's module
+mean is set against the control's with Welch's error. Per module it gives the
+held-out lift (the ladder number), the climb lift per subject, the module
+alone and the model share, each with a seeded bootstrap error over the
+scenarios and then the runs (undefined while any arm of a scenario in it has
+one run). A comparison whose runs ran on two images or two
+staging hashes is refused with the reason, and left out of every pooled
+figure. The promotion rule is the derivation's (`promotion`) but is not read
+by the command: it needs the parent, which subject is primary and the
+candidate's manifest, which no run carries.
 
 ### Choosing the derived store
 
