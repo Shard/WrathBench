@@ -40,6 +40,7 @@ import { Show } from "solid-js";
 import type { AgentPosition, TrackResponse } from "../api/client";
 import { shortRunId } from "../lib/format";
 import { replayHref, replayHrefFor } from "../lib/mapstate";
+import { isSeatId, runIdOf } from "../lib/livegroups";
 import { colorOf, pipName } from "../lib/mapview";
 import { InfoHint } from "./InfoHint";
 import { partyHref } from "../lib/party";
@@ -96,7 +97,8 @@ export function PlayBar(props: PlayBarProps) {
                 <Show when={replayHrefFor(props.track, p())}>
                   {(href) => (
                     <A class="playbar-btn" href={href()} title="replay this run's recorded track">
-                      replay {pipName(p())} →
+                      {/* A live fan-out character's way in is its run's replay, so it says the run. */}
+                      replay {isSeatId(p().runId) ? shortRunId(runIdOf(p().runId)) : pipName(p())} →
                     </A>
                   )}
                 </Show>

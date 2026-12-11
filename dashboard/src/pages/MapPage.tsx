@@ -1444,7 +1444,8 @@ export default function MapPage() {
     ctx.font = "12px ui-monospace, monospace";
     pipBoxes = list.map((pip) => {
       const p = project(view, pip.x, pip.y);
-      return { x: p.sx - PUCK_R_SEL, y: p.sy - PUCK_R_SEL, w: PUCK_R_SEL * 2 + 4 + ctx.measureText(pipName(pip.data)).width + 6, h: PUCK_R_SEL * 2 };
+      const name = labelOf(pip.data);
+      return { x: p.sx - PUCK_R_SEL, y: p.sy - PUCK_R_SEL, w: PUCK_R_SEL * 2 + 4 + (name === null ? 0 : ctx.measureText(name).width + 6), h: PUCK_R_SEL * 2 };
     });
     ctx.restore();
     const r = NEARBY_DOT_R;

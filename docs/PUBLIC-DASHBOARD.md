@@ -781,9 +781,12 @@ on the public map): each one's position in `live.json` under its session id,
 as a run's own is, its `recent` windows cut to the ones its published track
 lists, and kept only where its run is published and its roster token
 strikable, the same test its replay routes make. The map draws them as one
-party. Each carries its open window as its `tail`, as every live position
-does, so a raid in a fight adds ten windows' worth to `live.json`: a raid's
-windows run to tens of kilobytes, a few hundred at the most. Nothing
+party. Unlike a run's own position, a character's carries no `tail`: the
+public map plays a publish cadence and the edge cache behind `generatedAt`,
+further back than an open window reaches, so no tail is ever at its
+playhead, and a raid's ten in a fight measured some 700 KB of `live.json`
+(a copy of an ended Onyxia attempt, mid-pull), most of a file every reader
+polls. Nothing
 else of a character's is published: not its record, its events or calls, its
 session, and the
 run's detail carries neither the `fanout` list nor `fanoutLead`, so the run

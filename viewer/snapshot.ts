@@ -1286,9 +1286,17 @@ function livePositions(
       const cue = flag === true && Object.hasOwn(nearby, p.runId) ? { nearby: true as const } : {};
       if (p.trace === undefined) return { ...rest, ...cue };
       const known = listed.get(p.runId);
+      /*
+       * A fan-out character's open window is left out. The public map plays a
+       * publish cadence and its edge cache behind `generatedAt` (about seven
+       * minutes), further back than any open window reaches, so a tail is
+       * never at its playhead; and a raid's ten in a fight are some 700 KB of
+       * a file every reader polls.
+       */
+      const tail = parseFanoutSessionId(p.runId) === null ? p.trace.tail : null;
       return {
         ...rest,
-        trace: { segMs: p.trace.segMs, recent: p.trace.recent.filter((t0) => known?.has(t0) === true), tail: p.trace.tail },
+        trace: { segMs: p.trace.segMs, recent: p.trace.recent.filter((t0) => known?.has(t0) === true), tail },
         ...cue,
       };
     }),

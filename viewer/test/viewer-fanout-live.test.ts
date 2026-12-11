@@ -102,6 +102,8 @@ describe("a live fan-out run in a publisher pass", () => {
     let named = 0;
     for (const p of live.positions.filter((x) => x.runId.startsWith(`${RAID}~`))) {
       expect(p.trace).toBeDefined();
+      // No open window: the public playhead never reaches one, and ten in a fight are most of the file.
+      expect({ id: p.runId, tail: p.trace!.tail }).toEqual({ id: p.runId, tail: null });
       for (const t0 of p.trace!.recent) {
         named++;
         expect({ id: p.runId, t0, there: objects.has(traceSegmentKey(p.runId, t0)) }).toEqual({ id: p.runId, t0, there: true });
