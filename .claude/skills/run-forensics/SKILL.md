@@ -15,7 +15,7 @@ which question, how to read the answer, and what never to do.
 
 ```
 bun wb inspect live                                   # every run with a heartbeat: live, or ownerless
-bun wb inspect run <run-id> [--since 2h] [--until 1h] # verdict, model, level/xp, quests across restarts, counts, errors by class, model silences, marks, cost, sizes, trace, nearby
+bun wb inspect run <run-id> [--since 2h] [--until 1h] # verdict, model, level/xp, quests across restarts, the server check on a world's run, counts, errors by class, model silences, marks, cost, sizes, trace, nearby
 bun wb inspect trajectory <run-id> --last 20          # one capped line per snippet or tool call with its result
 bun wb inspect trajectory <run-id> --errors --last 10
 bun wb inspect trajectory <run-id> --grep 'moveTo|too_far' --since 30m

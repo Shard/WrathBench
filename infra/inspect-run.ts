@@ -92,6 +92,8 @@ export const MIN_TOKEN_LENGTH = 32;
 export const REDACTED = "[redacted]";
 /** runner/src/archive-dir.ts. */
 export const ARCHIVE_DIR = "archive";
+/** infra/server-check.ts. */
+export const SERVER_CHECK_FILE = "server-check.json";
 
 const RUN_ID = /^[A-Za-z0-9._-]+$/;
 export const DEFAULT_WIDTH = 200;
@@ -2626,6 +2628,26 @@ async function characterReadings(via: Via, runId: string, refs: readonly Session
   return out;
 }
 
+/**
+ * The fleet's check of a world-per-eval run against the world's characters
+ * database (`infra/server-check.ts`): its verdict, then each character that
+ * did not agree. Null when the run has none (no world of its own, or a world
+ * not yet ended).
+ */
+export function serverCheckLine(dir: string): string | null {
+  let c: { verdict?: unknown; world?: unknown; characters?: unknown };
+  try {
+    c = JSON.parse(readFileSync(join(dir, SERVER_CHECK_FILE), "utf8")) as typeof c;
+  } catch {
+    return null;
+  }
+  if (typeof c.verdict !== "string" || !Array.isArray(c.characters)) return null;
+  const off = (c.characters as { character?: unknown; verdict?: unknown; reason?: unknown }[])
+    .filter((x) => x.verdict !== "agree")
+    .map((x) => `${String(x.character)} ${String(x.verdict)}${typeof x.reason === "string" ? ` (${x.reason})` : ""}`);
+  return `${c.verdict} with world ${String(c.world)}'s characters database${off.length > 0 ? `: ${off.join("; ")}` : ""}`;
+}
+
 export async function inspectRun(runId: string, opts: Ctx & Window, out: Out): Promise<number> {
   const dir = findRunDir(opts.runsDir, runId);
   if (dir === null) {
@@ -2692,6 +2714,9 @@ export async function inspectRun(runId: string, opts: Ctx & Window, out: Out): P
       "started",
       `${iso(started)}${started !== null ? ` (${fmtAge(opts.now - started)} ago)` : ""}${row?.ended_at != null ? ` · ended ${iso(row.ended_at)} (${fmtAge(opts.now - row.ended_at)} ago)` : ""}`,
     );
+
+    const server = serverCheckLine(dir);
+    if (server !== null) say("server", server);
 
     const characters = fanout ? await characterReadings(via, runId, refs) : [];
     if (fanout) {

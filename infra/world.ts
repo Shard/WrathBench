@@ -22,7 +22,8 @@
  *            worldserver and db-import digests it first ran, unless it is up.
  *   park     a paused, resumable attempt keeps its world without a pod: the
  *            pod is deleted with its full grace, so the characters save.
- *   end      at the verdict: the console log saved, the pod gone, the schema
+ *   end      at the verdict: the console log saved, the pod gone, each run's
+ *            server check written (`infra/server-check.ts`), the schema
  *            dropped, the realm row deleted, the record marked ended.
  *
  * What a world must never be is a worldserver over the SHARED world's state.
@@ -51,6 +52,7 @@ import { worldsOf, type WorldsSetting } from "./run-fleet-credentials";
 import { readCameraTemplate, startWorldCamera } from "./camera-pods";
 import type { FleetWorldView } from "../viewer/api-types-runner";
 import { dbPassword } from "./db-env";
+import { recordServerChecks, type ServerCharacterRow } from "./server-check";
 
 // ------------------------------------------------------------------ names
 
@@ -391,6 +393,8 @@ export interface WorldDb {
   putRealm(realmId: number, id: string): Promise<void>;
   deleteRealm(realmId: number): Promise<void>;
   dropSchema(schema: string): Promise<void>;
+  /** The characters a world's schema holds on these accounts (`infra/server-check.ts`); absent, no check is made. */
+  characterRows?(schema: string, accounts: readonly string[]): Promise<ServerCharacterRow[]>;
   close(): Promise<void>;
 }
 
@@ -446,6 +450,15 @@ export async function mysqlWorldDb(env: Record<string, string | undefined> = pro
     async dropSchema(schema) {
       checkWorldSchema(schema);
       await sql.unsafe(`DROP DATABASE IF EXISTS \`${schema}\``);
+    },
+    async characterRows(schema, accounts) {
+      checkWorldSchema(schema);
+      if (accounts.length === 0) return [];
+      const rows = (await sql.unsafe(
+        `SELECT a.username AS account, c.name, c.level, c.xp, c.money, c.online, c.logout_time FROM \`${schema}\`.characters c JOIN account a ON a.id = c.account WHERE a.username IN (${accounts.map(() => "?").join(", ")})`,
+        [...accounts],
+      )) as { account: string; name: string; level: unknown; xp: unknown; money: unknown; online: unknown; logout_time: unknown }[];
+      return rows.map((r) => ({ account: String(r.account), name: String(r.name), level: Number(r.level), xp: Number(r.xp), money: Number(r.money), online: Number(r.online) !== 0, savedAt: Number(r.logout_time) }));
     },
     async close() {
       await sql.close();
@@ -609,6 +622,8 @@ export interface WorldLauncherOptions {
   random?: (n: number) => Uint8Array;
   /** The chart's camera pod template (infra/camera-pods.ts), when the camera block is on. */
   cameraTemplate?: Pod;
+  /** The runs directory, for the server check a world's end makes (`endWorld`). */
+  runsDir?: string;
 }
 
 export type WorldStart = { ok: true; id: string; url: string } | { ok: false; reason: string; noCapacity?: true };
@@ -848,7 +863,11 @@ export class WorldLauncher {
 
   /** The world's end: its log saved, its pod gone, then its schema and realm row. */
   async end(id: string, why: string): Promise<void> {
-    await endWorld({ client: this.opts.client, db: this.opts.db, store: this.opts.store, podName: this.podName(id), log: this.opts.log, now: this.now, sleep: this.sleep }, id, why);
+    await endWorld(
+      { client: this.opts.client, db: this.opts.db, store: this.opts.store, podName: this.podName(id), log: this.opts.log, now: this.now, sleep: this.sleep, ...(this.opts.runsDir !== undefined ? { runsDir: this.opts.runsDir } : {}) },
+      id,
+      why,
+    );
   }
 
   private async saveLog(id: string, pod: string, why: string): Promise<boolean> {
@@ -902,7 +921,17 @@ async function removeWorldPod(client: WorldK8s, name: string, graceS: number, sl
  * that will not go keeps its schema: the record stays open for the reconcile.
  */
 export async function endWorld(
-  o: { client: WorldK8s; db: () => Promise<WorldDb>; store: WorldStore; podName: string; log: (line: string) => void; now?: () => number; sleep?: (ms: number) => Promise<void> },
+  o: {
+    client: WorldK8s;
+    db: () => Promise<WorldDb>;
+    store: WorldStore;
+    podName: string;
+    log: (line: string) => void;
+    now?: () => number;
+    sleep?: (ms: number) => Promise<void>;
+    /** Where the world's runs are: each gets its server check (`infra/server-check.ts`) before the schema goes. */
+    runsDir?: string;
+  },
   id: string,
   why: string,
 ): Promise<void> {
@@ -920,6 +949,11 @@ export async function endWorld(
   try {
     const db = await o.db();
     try {
+      // The characters database is the server's reading of the runs, and this is its last moment: never in the drop's way.
+      if (o.runsDir !== undefined && db.characterRows !== undefined) {
+        const rows = db.characterRows.bind(db);
+        await recordServerChecks({ world: rec, runsDir: o.runsDir, rows, now, log: o.log });
+      }
       await db.dropSchema(rec.schema);
       schemaDropped = true;
       await db.deleteRealm(rec.realmId);
@@ -1018,7 +1052,11 @@ export async function reconcileWorlds(o: {
     if (held(rec)) continue;
     const fate = worldFateOf(rec.runIds.map((id) => join(o.runsDir, id)));
     if (fate === "end") {
-      await endWorld({ client: o.client, db: o.db, store: o.store, podName: o.podName(rec.id), log: o.log, ...(o.now !== undefined ? { now: o.now } : {}), ...(o.sleep !== undefined ? { sleep: o.sleep } : {}) }, rec.id, "reconcile: every run has its verdict");
+      await endWorld(
+        { client: o.client, db: o.db, store: o.store, podName: o.podName(rec.id), log: o.log, runsDir: o.runsDir, ...(o.now !== undefined ? { now: o.now } : {}), ...(o.sleep !== undefined ? { sleep: o.sleep } : {}) },
+        rec.id,
+        "reconcile: every run has its verdict",
+      );
       if (o.store.read(rec.id)?.state === "ended") report.ended.push(rec.id);
     } else if (rec.state !== "parked") {
       await saveWorldLog(o.client, o.store, rec.id, o.podName(rec.id), "parked by the reconcile");
@@ -1112,6 +1150,7 @@ export function loadWorldLauncher(opts: {
     template,
     db: opts.db ?? (() => mysqlWorldDb(env)),
     store: new WorldStore(join(opts.repoRoot, WORLDS_DIR)),
+    runsDir: join(opts.repoRoot, "data", "runs"),
     owner,
     rosterPid: opts.rosterPid,
     log: opts.log,
