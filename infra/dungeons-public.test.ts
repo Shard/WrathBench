@@ -20,7 +20,7 @@ import { verifyPublication } from "./publish-accept";
 import { classifyPath } from "./publish-core";
 import type { DungeonsResponse, EpisodesResponse } from "../viewer/api-types-evals";
 import { DUNGEON_SOLO_CLEARED_RUN, DUNGEON_SOLO_RUN, FANOUT_LIVE_RUN, FANOUT_RUN, NAXXRAMAS_RUN, NAXXRAMAS_SHORT_RUN, ONYXIA_KILLED_RUN, ONYXIA_SHORT_RUN, ONYXIA_UNREAD_RUN, RAID_RUN, writeFixture } from "./shots/fixture";
-import { projectTrack, projectTraceSegment, type PublicRunsResponse } from "../viewer/public-projection";
+import { projectFight, projectTrack, projectTraceSegment, type PublicRunsResponse } from "../viewer/public-projection";
 import { fanoutTrackKey, traceSegmentKey } from "../viewer/public-keys";
 import { unpackSegs } from "@wrathbench/inspector/codec/trace";
 import type { TraceSegment, TrackResponse } from "../viewer/api-types";
@@ -137,6 +137,7 @@ describe("a publisher pass over the fixture", () => {
     }
     // Every character of every published fan-out run: listed by its run's track, its own track beside it, and every window that lists.
     const runs = JSON.parse(objects.get(res.snap["runs.json"]!)!) as PublicRunsResponse;
+    const fights = new Set<string>();
     for (const id of PUBLISHED) {
       const row = runs.runs.find((r) => r.runId === id)!;
       const track = JSON.parse(objects.get(row.snapshot!.track)!) as TrackResponse;
@@ -147,12 +148,17 @@ describe("a publisher pass over the fixture", () => {
         const body = objects.get(fanoutTrackKey(row.snapshot!.track, c.character));
         expect({ id: c.id, track: body !== undefined }).toEqual({ id: c.id, track: true });
         const own = JSON.parse(body!) as TrackResponse;
-        expect({ id: c.id, runId: own.runId, name: own.characterName, points: own.points.length > 0, fight: "fight" in own }).toEqual({ id: c.id, runId: c.id, name: c.character, points: true, fight: false });
+        expect({ id: c.id, runId: own.runId, name: own.characterName, points: own.points.length > 0 }).toEqual({ id: c.id, runId: c.id, name: c.character, points: true });
+        // Its part in the boss fights, as numbers (operator, 2026-12-11): what the projection keeps of it, unchanged by another.
+        if (own.fight !== undefined) expect({ id: c.id, fight: projectFight(own.fight) }).toEqual({ id: c.id, fight: own.fight });
+        if (own.fight !== undefined) fights.add(id);
         const windows = own.trace === undefined ? [] : unpackSegs(own.trace.segs, own.trace.segMs);
         expect({ id: c.id, windows: windows.length > 0 }).toEqual({ id: c.id, windows: true });
         for (const t0 of windows) expect({ id: c.id, t0, there: objects.has(traceSegmentKey(c.id, t0)) }).toEqual({ id: c.id, t0, there: true });
       }
     }
+    // Every raid run's replay has its boss fights.
+    expect(RAIDS.filter((id) => !fights.has(id))).toEqual([]);
     // A probe's characters: no key and no body names one.
     for (const [key, body] of objects) for (const id of [...PROBES, RAID_RUN]) expect({ key, named: key.includes(`${id}~`) || body.includes(`${id}~`) }).toEqual({ key, named: false });
     const dungeons = JSON.parse(objects.get(res.snap["dungeons.json"]!)!) as DungeonsResponse;
@@ -173,7 +179,7 @@ describe("a publisher pass over the fixture", () => {
 });
 
 describe("a fan-out character on a public handle", () => {
-  test("a published run's character is served, its class and windows with it and its fight not; a probe's is not served at all", async () => {
+  test("a published run's character is served, its class, windows and fight with it; a probe's is not served at all", async () => {
     const id = `${RAID_RUN}~Healraidb`;
     const track = (await (await get(false, `/api/run/${id}/track`)).json()) as TrackResponse;
     expect(track.class).toBe(5);
@@ -189,7 +195,7 @@ describe("a fan-out character on a public handle", () => {
     const first = run.fanout![0]!;
     const pub = (await (await get(true, `/api/run/${first.id}/track`)).json()) as TrackResponse;
     const priv = (await (await get(false, `/api/run/${first.id}/track`)).json()) as TrackResponse;
-    expect({ runId: pub.runId, class: typeof pub.class, fight: "fight" in pub, privateFight: "fight" in priv }).toEqual({ runId: first.id, class: "number", fight: false, privateFight: true });
+    expect({ runId: pub.runId, class: typeof pub.class, fight: "fight" in pub, privateFight: "fight" in priv }).toEqual({ runId: first.id, class: "number", fight: true, privateFight: true });
     expect(pub).toEqual(projectTrack(priv));
     const t0 = unpackSegs(pub.trace!.segs, pub.trace!.segMs)[0]!;
     const seg = await get(true, `/api/run/${first.id}/trace/${t0}`);

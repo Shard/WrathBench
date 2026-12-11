@@ -618,23 +618,23 @@ copy-and-delete projection is not statically bounded. The rules, mapped to
   chapters: each one's time and creature entry, and no name. Only a run that
   has one carries the field, so no other run is re-keyed by it. The kills of a
   party member's block already carried the same times and entries.
-- **A character's part in the boss fights is withheld, for now.** The private
-  track's `fight` does not reach `track.json`: `PUBLISH_FIGHT` in
-  `viewer/public-projection.ts` is false until the operator says it ships, so
-  the public replay has no boss bar, pulls or wipes and every published track
-  is the bytes it was. Its health rings are drawn all the same, from the
-  trace's `hp`, `hpMax`, `dead` and `ghost`, which were public already. What
-  the switch would publish (`projectFight`), for the replay's boss bar and the
-  timeline's pulls and wipes: a boss of the dungeon registry by its entry and its health
-  in percent while it was the character's target (and, where the record has
-  it, the map and whole-yard place the boss stood at, for the replay's boss
-  pin), when the character was down
-  or in combat, and the boss kills it was told of. The trace's `target` stays
-  withheld; this is one reading derived from it at the source, and a target
-  that is no registered boss never reaches the field. The entry is the one a
-  boss kill already ships and the health what the public nearby layer already
-  draws a unit by. Only a character that met a boss or entered an instance
-  would carry the field, so no other track would be re-keyed by it.
+- **A character's part in the boss fights ships** (operator, 2026-12-11) on
+  its `track.json` as `fight`, for the replay's boss bar and the timeline's
+  pulls and wipes, numbers only (`projectFight`): each reading of a boss of
+  the dungeon registry, as `[time, entry, health %]`, with the map and
+  whole-yard place it stood at where the record has it (the replay's boss
+  pin), read while it was the character's target or in its client's view; the
+  times the character went down or into combat, as the two bits of the
+  trace's public `dead`/`ghost` and `combat`; and the times and entries of
+  the boss kills it was told of. The trace's `target` and the events'
+  `health` rows stay withheld; this is one reading derived from them at the
+  source, and a creature that is no registered boss never reaches it. The
+  entry is the one a boss kill already ships, the health and place what the
+  public nearby layer already draws a unit by. Only a character that met a
+  boss or entered an instance carries the field, so no other track is
+  re-keyed by it; a 0.5 run's own track carries none on the public site,
+  whose read would walk a whole freeplay trace each full render for a record
+  with no in-view readings.
 - **Deaths are public** (operator, 2026-10-18), everywhere a page shows them.
   A run's death count, its releases and resurrects and each death's turn and
   time ship on its `detail.json` (`projectDeaths`; the time since 2026-11-16,
@@ -773,9 +773,11 @@ every other fan-out run it answers none. It fails closed: a character whose
 own token the run's `roster.json` does not hold at a strikable length (no
 roster, one that does not read, or a token under the floor) is neither listed
 nor served nor published, while the run's own page still is
-(`hasStrikableRosterToken`). Nothing
+(`hasStrikableRosterToken`). A character's track carries its `fight`, as
+every track does (above), so the raid's replay has its boss bar and its
+pulls and wipes (operator, 2026-12-11). Nothing
 else of a character's is published: not its record, its events or calls, its
-session, its `fight` (withheld from every track, `PUBLISH_FIGHT`), and the
+session, and the
 run's detail carries neither the `fanout` list nor `fanoutLead`, so the run
 page names no character: its level is the lead's and its race and class the
 launch's first character's. The accounts in `meta.json` and `roster.json`

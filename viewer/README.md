@@ -471,7 +471,9 @@ the run's own detail, track, entries and scratchpad, and each character's
 replay feed (`/track` and its trace windows, operator 2026-12-09), which a
 public handle answers for such a run's characters and no other's. The run's
 track lists them (`fanout`); its detail carries neither that list nor
-`fanoutLead`, and no character's session record or `fight` is published.
+`fanoutLead`, and no character's session record is published; each
+character's track carries its `fight` as numbers (`projectFight`, operator
+2026-12-11), as every published track does.
 `roster.json`, the characters' session tokens, is read for one thing: a public
 body that names the run has every one of those tokens struck from it
 (`publicText`, `strikableSessionTokens`). It is never served, copied or logged.

@@ -25,13 +25,12 @@ import {
   projectTraceIndex,
   projectTraceSegment,
   projectNearby,
-  PUBLISH_FIGHT,
 } from "./public-projection";
 import { NEARBY_SPAN_MS } from "@wrathbench/inspector/codec/nearby";
 import { scrubPathsText } from "./scrub-paths";
 import { SEG_MS } from "@wrathbench/inspector/codec/trace";
 import { nearbyWindow, traceIndex, traceSegment } from "@wrathbench/inspector";
-import { fanoutSession, fanoutSessions, isFanoutRun, runSession } from "./runs-source";
+import { fanoutSession, fanoutSessions, isFanoutRun, isV1Run, runSession } from "./runs-source";
 import { fightTrackOf } from "./fight-read";
 import { parseFanoutSessionId } from "../runner/src/run-reader";
 import { latestFrameResponse } from "./camera-live";
@@ -262,8 +261,7 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
     const run = await runRowOne(parent, Date.now(), false);
     const settled = isSettled(run);
     const trace = await closedWindows(`${runsDir}\0${id}`, session, Date.now());
-    // Not read for a public body while the field is withheld, as for a run's own track: the read walks the whole trace.
-    const fight = publicMode && !PUBLISH_FIGHT ? null : await fightTrackOf(`${runsDir}\0${id}`, session, settled);
+    const fight = await fightTrackOf(`${runsDir}\0${id}`, session, settled);
     // The character's own class, off its sheet: the run's row is the launch's first character's.
     const klass = (await session.session().catch(() => null))?.character?.class;
     const shell = (core: TrackCore): TrackResponse => ({
@@ -517,13 +515,14 @@ export function createRunApi(ctx: ApiContext): (req: Request, url: URL, path: st
       const travel = tail.travel;
       /*
        * The character's part in the boss fights, off its own record; a fan-out
-       * run's is each character's. Not read for a public body while the field
-       * is withheld (`PUBLISH_FIGHT`): `projectTrack` drops it whole, and the
-       * read walks the run's whole trace, which on a long 0.5 freeplay run is
-       * millions of rows for a fight that is not published.
+       * run's is each character's. Not read for a public body of a 0.5 run:
+       * the read walks the run's whole trace, which on a long 0.5 freeplay run
+       * is millions of rows for a publisher pass that renders every run (what
+       * ran it out of memory), and a 0.5 record has no in-view boss readings
+       * to draw a bar from. The private view still reads it.
        */
       const fight =
-        isFanoutRun(runsDir, runId) || (publicMode && !PUBLISH_FIGHT)
+        isFanoutRun(runsDir, runId) || (publicMode && !isV1Run(runsDir, runId))
           ? null
           : await fightTrackOf(`${runsDir}\0${runId}`, runSession(runsDir, runId), settled);
       const fanout = isFanoutRun(runsDir, runId) ? { fanout: publicMode ? publicFanout(runId) : fanoutSessions(runsDir, runId) } : {};
