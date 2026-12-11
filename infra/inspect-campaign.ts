@@ -904,6 +904,33 @@ const USAGE = `usage: bun wb inspect campaign <id>@<version> [--model M] [--cell
 const VALUED = new Set(["--model", "--cell", "--arm", "--baseline", "--within", "--runs-dir"]);
 const BARE = new Set(["--runs", "--json", "--files"]);
 
+/** The config store's rendered document, as the viewer reads it, or null with why; the one a test hands in when it does. */
+export function configDocOf(env: Readonly<Record<string, string | undefined>>, deps: { config?: unknown }): { doc: unknown; docWhy: string } {
+  if (deps.config !== undefined) return { doc: deps.config, docWhy: "" };
+  const read = readFleetConfig(configDbPath(env as Record<string, string | undefined>));
+  if (read.status !== "ok") return { doc: null, docWhy: read.status === "empty" ? `${read.path} is empty or absent` : `${read.path} is unreadable` };
+  try {
+    return { doc: JSON.parse(read.text), docWhy: "" };
+  } catch {
+    return { doc: null, docWhy: `${read.path} does not render` };
+  }
+}
+
+/** The derived store by the collector's rule, as `inspect run` takes it, or why the files are read; the one a test hands in when it does. */
+export function storeOf(files: boolean, env: Readonly<Record<string, string | undefined>>, deps: { store?: InspectStore | null }): { store: InspectStore | null; noStore: string } | { error: string } {
+  if (files) return { store: null, noStore: "--files" };
+  if (deps.store !== undefined) return { store: deps.store, noStore: "no store (CLICKHOUSE_URL and WRATHBENCH_STORE_DB unset)" };
+  try {
+    const choice = storeChoiceOf(env);
+    if (choice.kind === "clickhouse") return { store: clickhouseStore(clickhouseConfigOf(env)!), noStore: "" };
+    if (choice.kind === "memory") return { store: null, noStore: "no store (CLICKHOUSE_URL and WRATHBENCH_STORE_DB unset)" };
+    if (!existsSync(choice.path)) return { store: null, noStore: `${SQLITE_LABEL} at ${choice.path} is not there yet (the collector creates it)` };
+    return { store: sqliteInspectStore(choice.path), noStore: "" };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
 /** What the CLI is handed besides its arguments, for the tests: a store, the rendered config document, where definitions are. */
 export interface CampaignDeps {
   store?: InspectStore | null;
@@ -951,19 +978,7 @@ export async function main(argv: readonly string[], env: Readonly<Record<string,
   const runsDir = (flags.get("--runs-dir") as string | undefined) ?? env["WRATHBENCH_RUNS_DIR"] ?? "data/runs";
 
   // The definition and the row.
-  let doc: unknown = null;
-  let docWhy = "";
-  if (deps.config !== undefined) doc = deps.config;
-  else {
-    const read = readFleetConfig(configDbPath(env as Record<string, string | undefined>));
-    if (read.status === "ok") {
-      try {
-        doc = JSON.parse(read.text);
-      } catch {
-        docWhy = `${read.path} does not render`;
-      }
-    } else docWhy = read.status === "empty" ? `${read.path} is empty or absent` : `${read.path} is unreadable`;
-  }
+  const { doc, docWhy } = configDocOf(env, deps);
   const def = readDefinition(parsed.id, parsed.version, doc, docWhy, deps.definitionsDir ?? DEFINITIONS_DIR);
   if ("error" in def) {
     err(def.error);
@@ -985,24 +1000,12 @@ export async function main(argv: readonly string[], env: Readonly<Record<string,
   }
 
   // The store, by the collector's rule, as `inspect run` takes it.
-  let store: InspectStore | null = null;
-  let noStore = "";
-  if (flags.has("--files")) noStore = "--files";
-  else if (deps.store !== undefined) {
-    store = deps.store;
-    noStore = "no store (CLICKHOUSE_URL and WRATHBENCH_STORE_DB unset)";
-  } else {
-    try {
-      const choice = storeChoiceOf(env);
-      if (choice.kind === "clickhouse") store = clickhouseStore(clickhouseConfigOf(env)!);
-      else if (choice.kind === "memory") noStore = "no store (CLICKHOUSE_URL and WRATHBENCH_STORE_DB unset)";
-      else if (!existsSync(choice.path)) noStore = `${SQLITE_LABEL} at ${choice.path} is not there yet (the collector creates it)`;
-      else store = sqliteInspectStore(choice.path);
-    } catch (e) {
-      err((e as Error).message);
-      return 2;
-    }
+  const chosen = storeOf(flags.has("--files"), env, deps);
+  if ("error" in chosen) {
+    err(chosen.error);
+    return 2;
   }
+  const { store, noStore } = chosen;
   const ctx: Ctx = { runsDir, now, width: 200, store, noStore };
   const filters: Filters = {
     ...(flags.has("--model") ? { model: flags.get("--model") as string } : {}),
