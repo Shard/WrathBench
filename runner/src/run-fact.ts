@@ -190,6 +190,12 @@ export interface RunFact {
   ref?: string | null;
   arm?: string | null;
   /**
+   * The module the run's workspace started with (`config.seed`), as
+   * `<id>@<hash12>`, or null: the square of an arm that takes an assigned
+   * module is its module's.
+   */
+  seed?: string | null;
+  /**
    * The party this run is a member of (`config.party`): its id — the attempt's
    * run-id stem, shared by every member — which member, and the size. Null on
    * every run that is not a party member; optional so a fact built by hand
@@ -750,6 +756,19 @@ export function accountsOfRun(f: Pick<RunFact, "account" | "fanoutAccounts">): s
   return f.account === null ? [] : [f.account];
 }
 
+/**
+ * A launch-failed stub's module when the roster could not read it (`seedRef`,
+ * `writeLaunchFailure`): its ref alone, so the attempt lands in its square.
+ */
+export function seedRefOfStub(v: unknown): string | null {
+  return typeof v === "string" && /^[a-z0-9][a-z0-9-]{0,47}@[0-9a-f]{12}$/.test(v) ? v : null;
+}
+
+/** A run's seed stamp as its square reads it: `<id>@<hash12>`, or null. */
+export function seedRefOfConfig(s: { id?: unknown; hash?: unknown } | undefined): string | null {
+  return s !== undefined && s !== null && typeof s.id === "string" && typeof s.hash === "string" ? `${s.id}@${s.hash.slice(0, 12)}` : null;
+}
+
 function partyOfConfig(p: { id?: unknown; member?: unknown; size?: unknown } | undefined): RunFact["party"] {
   if (p === undefined || p === null || typeof p !== "object") return null;
   const id = str(p.id);
@@ -815,6 +834,8 @@ function readRunReading(
       campaignVersion?: unknown;
       ref?: unknown;
       arm?: unknown;
+      seed?: { id?: unknown; hash?: unknown };
+      seedRef?: unknown;
       party?: { id?: unknown; member?: unknown; size?: unknown };
       fanout?: { accounts?: unknown };
       credential?: unknown;
@@ -876,6 +897,7 @@ function readRunReading(
     campaignVersion: num(meta.config?.campaignVersion),
     ref: str(meta.config?.ref),
     arm: str(meta.config?.arm),
+    seed: seedRefOfConfig(meta.config?.seed) ?? seedRefOfStub(meta.config?.seedRef),
     party: partyOfConfig(meta.config?.party),
     fanoutAccounts: fanoutAccountsOfConfig(meta.config?.fanout),
     credential: str(meta.config?.credential),
@@ -1052,7 +1074,7 @@ export function runFactCacheVersion(): string {
     .update(
       [
         String(RUN_FACT_CACHE_SCHEMA),
-        ...[readRunFact, readRunReading, isStamped, partyOfConfig, fanoutAccountsOfConfig, runFactKey, runDbWriteInFlight, verdictOfTrajectory, tallyRecords, RecordCountScanner, harnessSeries, isEpisodeId, heartbeatAt, openRunDb, readRunRow, bestLevelOf, fanoutReadings, fanoutLead, str, num, parseSubscriptionUsage].map(String),
+        ...[readRunFact, readRunReading, isStamped, partyOfConfig, seedRefOfConfig, seedRefOfStub, fanoutAccountsOfConfig, runFactKey, runDbWriteInFlight, verdictOfTrajectory, tallyRecords, RecordCountScanner, harnessSeries, isEpisodeId, heartbeatAt, openRunDb, readRunRow, bestLevelOf, fanoutReadings, fanoutLead, str, num, parseSubscriptionUsage].map(String),
         JSON.stringify([EPISODE_IDS, MODEL_RESPONSE_RECORD, HEARTBEAT_FILE]),
       ].join("\n"),
     )

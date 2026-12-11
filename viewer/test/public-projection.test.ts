@@ -1395,6 +1395,7 @@ describe("projectCampaigns", () => {
         smuggle({
           id: "race-probe",
           version: 1,
+          seeds: false,
           key: "race-probe@1",
           hash: "sha256:0123456789abcdef",
           source: smuggle({ commit: "0123456789abcdef0123456789abcdef01234567", path: "runner/campaigns/race-probe@1.json", branch: ["master"] }),

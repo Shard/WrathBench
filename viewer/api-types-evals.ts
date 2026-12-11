@@ -48,6 +48,12 @@ export interface CampaignsResponse extends SnapshotEnvelope {
 export interface CampaignView {
   id: string;
   version: number;
+  /**
+   * Whether an arm of it starts its workspace with a module (a static
+   * `--seed`, or one the row assigns): modules and their results are private,
+   * so the public page has none of such a campaign (`projectCampaigns`).
+   */
+  seeds: boolean;
   /** `id@version`. */
   key: string;
   /** The definition's content hash, which every run of it is stamped with. */

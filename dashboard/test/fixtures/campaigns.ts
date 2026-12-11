@@ -42,6 +42,7 @@ function square(column: string, over: Partial<Square> = {}): Square {
 const WAKE: CampaignView = {
   id: "wake-probe",
   version: 1,
+  seeds: false,
   key: "wake-probe@1",
   hash: "f00dfeedcafe0123456789abcdef",
   source: { commit: "0123456789abcdef0123456789abcdef01234567", path: "runner/campaigns/wake-probe@1.json", branch: ["master"] },
@@ -213,6 +214,7 @@ const WAKE: CampaignView = {
 const SIDE: CampaignView = {
   id: "side-probe",
   version: 2,
+  seeds: false,
   key: "side-probe@2",
   hash: "abcdef0123456789",
   source: null,

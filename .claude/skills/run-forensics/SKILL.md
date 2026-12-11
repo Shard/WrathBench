@@ -221,8 +221,8 @@ by their directories; when the record's saves do not line up with the
 versions at all, the `written` line says so, every version is timed by its
 directory and what made each is not shown. `--diff-seed` reads the seed from the version it loaded as, checked
 against the seed's hash; when the model saved before it first loaded, that
-version holds the edit too, so it reads the build's copy
-(`runner/src/modules/`, the runner pod's) or says it has none. A seed that
+version holds the edit too, so it reads the `seed.json` the fleet wrote
+beside the run (a seed from an older build's image left none) or says it has none. A seed that
 carries `memory.json` cannot be checked from a version and reads `UNVERIFIED`.
 
 ## What `campaign` can say

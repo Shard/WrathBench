@@ -1757,8 +1757,8 @@ export function planNextJobs(
       episode: "probing",
       account: accounts.shift()!,
       attempt: (st?.attempts ?? 0) + 1,
-      why: `campaign ${w.campaign}@${w.version} cell ${w.cell.id} arm ${w.arm.id} (${w.done}/${w.want}${w.maxAttempts !== undefined ? `, attempt ${w.attempts + 1}/${w.maxAttempts}` : ""})`,
-      probe: { campaign: w.campaign, version: w.version, cell: w.cell.id, arm: w.arm.id },
+      why: `campaign ${w.campaign}@${w.version} cell ${w.cell.id} arm ${w.arm.id}${w.module !== undefined ? ` module ${w.module}` : ""} (${w.done}/${w.want}${w.maxAttempts !== undefined ? `, attempt ${w.attempts + 1}/${w.maxAttempts}` : ""})`,
+      probe: { campaign: w.campaign, version: w.version, cell: w.cell.id, arm: w.arm.id, ...(w.module !== undefined ? { module: w.module } : {}) },
     });
   }
   // Idle work: lowest priority, only for accounts nothing else wanted, so an

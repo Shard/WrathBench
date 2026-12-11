@@ -1,0 +1,185 @@
+/**
+ * The published site, swept whole, for anything of a campaign that seeds a
+ * workspace (operator, 2026-12-07: modules and their results are private).
+ *
+ * The fixture is the one a live deployment would hold: a config store with
+ * roster entries that own every fixture run (a model's entry and the module
+ * alone's), a stored module, a campaign whose arms take it and a phase-1
+ * campaign whose arm names it statically; runs of each (seeded, alone and
+ * control, the phase-1 ones with no seed.json); and a supervisor state whose
+ * jobs include a live module square and a phase-1 square. A publisher pass
+ * is written out to a directory and every file in it is searched for each
+ * sentinel: the module's id and hash12, each private run id, each seeding
+ * campaign's id, and the module job's name. `/api/fleet` and `/api/models` of
+ * a public handle are searched the same way. The plain probe and the
+ * fixture's own run are the positive control: they are published, so the
+ * search is over real output, not an empty one.
+ */
+import { describe, expect, test } from "bun:test";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createApi } from "../api";
+import { createRenderer } from "../snapshot";
+import { DEAD_RUN, poisonedRunsDir } from "../../runner/test/fixtures/poisoned-runs";
+import { moduleDoc } from "../../runner/test/fixtures/module-store";
+import { PLAY_MAIN } from "../../runner/test/fixtures/seed-modules";
+import { definition, publication } from "../../runner/test/fixtures/campaigns";
+import { ConfigStore } from "../../runner/src/config-store";
+import { writeSeedFile } from "../../runner/src/seed";
+import { policyCampaignJobName } from "../../runner/src/campaigns";
+
+const MOD = "zqmodule";
+const DOC = moduleDoc(MOD, { "main.ts": `${PLAY_MAIN}// zq-module-text\n` }, { entry: { routine: "play" } });
+const HASH12 = DOC.hash.slice(0, 12);
+const REF = `${MOD}@${HASH12}`;
+/** A campaign whose arms take the stored module. */
+const CAMP = "zqassigned";
+/** A phase-1 campaign: a static --seed on a pinned build, its runs with no seed.json. */
+const PHASE1 = "zqphaseone";
+const IMAGE = "registry.example/wb/runner:v1-t1";
+const RUNS = {
+  seeded: "zq-run-seeded-a1",
+  alone: "zq-run-alone-a1",
+  control: "zq-run-control-a1",
+  p1Seeded: "zq-run-p1-seeded-a1",
+  p1Control: "zq-run-p1-control-a1",
+} as const;
+const PLAIN = "zq-run-plain-a1";
+const MODULE_JOB = policyCampaignJobName("ml-alone", CAMP, "a", "alone", REF);
+const P1_JOB = policyCampaignJobName("poisoned", PHASE1, "a", "seeded");
+const SENTINELS = [MOD, HASH12, CAMP, PHASE1, MODULE_JOB, P1_JOB, "zq-module-text", ...Object.values(RUNS)];
+
+type Arm = { id: string; image?: string; args?: string[]; seed?: "assigned" };
+const ARMS: Arm[] = [{ id: "control", image: IMAGE }, { id: "seeded", image: IMAGE, seed: "assigned" }, { id: "alone", image: IMAGE, seed: "assigned" }];
+const P1_ARMS: Arm[] = [{ id: "control", image: IMAGE }, { id: "seeded", image: IMAGE, args: ["--seed", REF] }];
+
+/** A copy of the fixture's model run as a square of `campaign`. */
+function probeCopy(runs: string, to: string, campaign: string, arms: Arm[], arm: string, o: { seed?: boolean; alone?: boolean } = {}): void {
+  const dir = join(runs, to);
+  cpSync(join(runs, DEAD_RUN), dir, { recursive: true, preserveTimestamps: true });
+  const meta = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8").split(DEAD_RUN).join(to)) as { config: Record<string, unknown>; comparability: Record<string, unknown> };
+  // No effort, as the roster entries that own them state none.
+  meta.comparability = { ...meta.comparability, effort: null };
+  const { apiBase: _host, ...config } = meta.config;
+  meta.config = {
+    // On OpenRouter, as the roster entry that owns it is: the fixture's own run is on a LAN host.
+    ...config,
+    episode: "probing",
+    campaign,
+    campaignVersion: 1,
+    cell: "a",
+    arm,
+    ref: o.alone === true ? "ml-alone" : "poisoned",
+    // An account of its own: the fixture's job holds RUNNER, and a copy read as live there would be that job's run.
+    account: `ZQ${Object.values(RUNS).indexOf(to as never) + 2}`,
+    ...(o.alone === true ? { driver: "module", model: "module-alone" } : {}),
+    ...(o.seed === true ? { seed: { id: MOD, hash: DOC.hash, files: ["main.ts"] } } : {}),
+  };
+  writeFileSync(join(dir, "meta.json"), JSON.stringify(meta));
+  const def = { id: campaign, version: 1, cells: [{ id: "a", race: 1, class: 1 }], arms };
+  writeFileSync(join(dir, "campaign.json"), JSON.stringify({ campaign, version: 1, hash: "sha256:0", cell: def.cells[0], arm: arms.find((a) => a.id === arm), definition: def }));
+  writeFileSync(join(dir, "trajectory.jsonl"), readFileSync(join(dir, "trajectory.jsonl"), "utf8").split(DEAD_RUN).join(to));
+}
+
+/** The runs, the supervisor's state and the config store a deployment holding a module would have. */
+function deployment(): { runs: string; db: string } {
+  const runs = poisonedRunsDir();
+  probeCopy(runs, RUNS.seeded, CAMP, ARMS, "seeded", { seed: true });
+  probeCopy(runs, RUNS.alone, CAMP, ARMS, "alone", { seed: true, alone: true });
+  probeCopy(runs, RUNS.control, CAMP, ARMS, "control");
+  probeCopy(runs, RUNS.p1Seeded, PHASE1, P1_ARMS, "seeded", { seed: true });
+  probeCopy(runs, RUNS.p1Control, PHASE1, P1_ARMS, "control");
+  probeCopy(runs, PLAIN, "zqplain", [{ id: "base" }], "base");
+  const seed = { id: DOC.id, hash: DOC.hash, files: DOC.files };
+  writeSeedFile(join(runs, RUNS.seeded), seed);
+  writeSeedFile(join(runs, RUNS.alone), seed);
+  // The supervisor's state: the fixture's own job, a live module square and a phase-1 square.
+  const statePath = join(runs, "fleet-state.json");
+  const state = JSON.parse(readFileSync(statePath, "utf8")) as { accounts: { pool: Record<string, string | null> }; jobs: Record<string, unknown>; paused: unknown[]; ended: unknown[] };
+  const job = (ref: string, account: string, models: string[]) => ({ ref, episode: "probing", account, source: "policy", models, pid: 4242, spawnedAt: Date.now() - 60_000, exitCode: null, draining: false, alive: true });
+  state.jobs[MODULE_JOB] = job("ml-alone", "RUNNER5", ["module-alone"]);
+  state.jobs[P1_JOB] = job("poisoned", "RUNNER6", ["test/model"]);
+  state.accounts.pool = { ...state.accounts.pool, RUNNER5: MODULE_JOB, RUNNER6: P1_JOB };
+  state.paused = [{ runId: RUNS.control, model: "test/model", account: "RUNNER7", reason: "operator-pause", since: 1, pauseCount: 1, resumeAfter: null, elapsedMs: 1, budgetMs: 2, why: `campaign ${CAMP}` }];
+  state.ended = [{ runId: RUNS.seeded, model: "test/model", ref: "poisoned", detail: `ended ${CAMP}` }];
+  writeFileSync(statePath, JSON.stringify(state));
+  // The store: entries that own the runs, the module, both definitions and their rows.
+  const db = join(runs, "config.sqlite");
+  const store = new ConfigStore(db, { env: {} });
+  store.seed({ accounts: { pool: ["RUNNER"] }, roster: { poisoned: { tier: "t1", model: "test/model" }, "ml-alone": { model: "module-alone", driver: "module", tier: "t1" } }, queue: [] });
+  store.publishModule(DOC);
+  store.publishDefinition(publication(definition({ id: CAMP, cells: [{ id: "a", race: 1, class: 1 }], arms: ARMS as never })));
+  store.publishDefinition(publication(definition({ id: PHASE1, cells: [{ id: "a", race: 1, class: 1 }], arms: P1_ARMS as never })));
+  store.put(`campaigns/${CAMP}`, { version: 1, assignments: [{ model: "poisoned", arms: ["control", "seeded"] }, { model: "ml-alone", arms: ["alone"] }], modules: [REF] });
+  store.put(`campaigns/${PHASE1}`, { version: 1, assignments: [{ model: "poisoned" }] });
+  store.close();
+  return { runs, db };
+}
+
+/** Every file under `dir`, by path, with its text. */
+function filesUnder(dir: string): { path: string; text: string }[] {
+  const out: { path: string; text: string }[] = [];
+  const walk = (d: string): void => {
+    for (const name of readdirSync(d)) {
+      const p = join(d, name);
+      if (statSync(p).isDirectory()) walk(p);
+      else out.push({ path: p, text: readFileSync(p, "utf8") });
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+/** The sentinels a text carries. */
+const found = (text: string): string[] => SENTINELS.filter((s) => text.includes(s));
+
+describe("the published site carries nothing of a campaign that seeds a workspace", () => {
+  test("a publisher pass, written out and every file searched: no module, no private run, no seeding campaign, no module job", async () => {
+    const { runs, db } = deployment();
+    const out = await createRenderer({ runsDir: runs, configDbPath: db })(Date.now());
+    const site = mkdtempSync(join(tmpdir(), "wb-site-sweep-"));
+    for (const a of out.artifacts) {
+      mkdirSync(dirname(join(site, a.path)), { recursive: true });
+      writeFileSync(join(site, a.path), a.body);
+    }
+    const files = filesUnder(site);
+    const leaks = files.flatMap((f) => [...found(f.path), ...found(f.text)].map((s) => `${f.path.slice(site.length + 1)}: ${s}`));
+    expect(leaks).toEqual([]);
+    // The positive control: real output, the plain probe and the fixture's own run in it, the models and the fleet published.
+    const all = files.map((f) => f.text).join("\n");
+    expect(all).toContain(PLAIN);
+    expect(all).toContain(DEAD_RUN);
+    expect(all).toContain('"poisoned"');
+    expect(all).toContain("job-a");
+    const models = files.find((f) => /models[^/]*\.json$/.test(f.path));
+    expect(models?.text).toContain(PLAIN);
+    expect(models?.text).toContain('"ml-alone"');
+    // The fleet is published in live.json.
+    expect(files.find((f) => f.path.endsWith("/live.json"))?.text).toContain("job-a");
+    for (const id of Object.values(RUNS)) expect(out.withdrawn).toContain(id);
+  }, 60_000);
+
+  test("/api/fleet and /api/models of a public handle: no module job, no private run in any row, count or total", async () => {
+    const { runs, db } = deployment();
+    const handle = (publicMode: boolean) => createApi({ runsDir: runs, tilesDir: join(runs, "no-tiles"), publicMode, configDbPath: db, moduleUrl: "http://127.0.0.1:1" });
+    for (const route of ["/api/fleet", "/api/models", "/api/runs", "/api/campaigns", "/api/positions", "/api/results?episode=all&includeOverrides=1"]) {
+      const body = await (await handle(true)(new Request(`http://x${route}`))).text();
+      expect(`${route}: ${found(body).join(", ")}`).toBe(`${route}: `);
+    }
+    // The private handle has them all: the rows are there to be withheld.
+    const fleet = (await (await handle(false)(new Request("http://x/api/fleet"))).json()) as { jobs: { name: string }[] };
+    expect(fleet.jobs.map((j) => j.name)).toEqual(expect.arrayContaining([MODULE_JOB, P1_JOB, "job-a"]));
+    const models = (await (await handle(false)(new Request("http://x/api/models"))).json()) as { models: { name: string; runs: { runId: string }[] }[] };
+    const ids = models.models.flatMap((m) => m.runs.map((r) => r.runId));
+    for (const id of Object.values(RUNS)) expect(ids).toContain(id);
+    // Public: the entries' rows are there, made of the public runs alone.
+    const pub = (await (await handle(true)(new Request("http://x/api/models"))).json()) as { models: { name: string; runs: { runId: string }[] }[] };
+    const poisoned = pub.models.find((m) => m.name === "poisoned")!;
+    expect(poisoned.runs.map((r) => r.runId)).toEqual([PLAIN]);
+    expect(pub.models.find((m) => m.name === "ml-alone")?.runs ?? []).toEqual([]);
+    const pubFleet = (await (await handle(true)(new Request("http://x/api/fleet"))).json()) as { jobs: { name: string }[]; accounts: { job: string | null }[] };
+    expect(pubFleet.jobs.map((j) => j.name)).toEqual(["job-a"]);
+    expect(pubFleet.accounts.filter((a) => a.job !== null).map((a) => a.job)).toEqual(["job-a"]);
+  });
+});

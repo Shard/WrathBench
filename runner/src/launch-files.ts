@@ -1,6 +1,7 @@
 /**
  * Files a launcher writes into a run directory before the run itself exists:
- * a probe's `campaign.json` (`campaign-file.ts`), a run pod's `image.json`
+ * a probe's `campaign.json` (`campaign-file.ts`) and a seeded one's module,
+ * `seed.json` (`seed.ts`), a run pod's `image.json`
  * (`infra/run-pod.ts`) and the pointer to the run's own world, `world.json`
  * (`infra/world.ts`). A directory holding nothing else is not a run — a
  * launch that failed before run.ts started leaves one behind — so the runner
@@ -13,7 +14,10 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-export const LAUNCH_FILES: readonly string[] = ["campaign.json", "image.json", "world.json"];
+/** A seeded run's module, as the fleet writes it beside the run (`seed.ts`). */
+export const SEED_FILE = "seed.json";
+
+export const LAUNCH_FILES: readonly string[] = ["campaign.json", "image.json", "world.json", SEED_FILE];
 
 /** Whether a directory is absent or holds nothing but launch files. */
 export function holdsOnlyLaunchFiles(dir: string): boolean {
