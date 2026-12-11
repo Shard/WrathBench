@@ -91,6 +91,8 @@ export interface ResearchIO {
   facts: readonly RunFact[];
   /** The store, writable; the pass closes it. */
   openStore: () => ConfigStore;
+  /** The store, read-only, for what a pass reads (a dry run writes nothing); absent: `openStore`. */
+  openReadStore?: () => ConfigStore;
   /** The tick's ledger; undefined when there is none to read (the proposer is then held). */
   ledger: ResearchLedger | undefined;
   /** The in-cluster client and the run-pod template; null off the cluster. */
@@ -151,7 +153,7 @@ export async function gatherResearch(io: ResearchIO, o: { manual?: boolean } = {
   let suite: ResearchSnapshot["suite"] = { why: "policy.moduleResearch.suite names no suite" };
   const modules = new Map<string, ModuleFacts>();
   if (policy.suite !== null) {
-    const store = io.openStore();
+    const store = (io.openReadStore ?? io.openStore)();
     try {
       const raw = store.get(`${MODULE_SUITES_PREFIX}${policy.suite}`);
       const row = raw === undefined ? null : moduleSuiteRowSchema.safeParse(raw);
@@ -417,6 +419,7 @@ export function researchIO(o: {
     config: o.config,
     facts: o.facts,
     openStore: () => new ConfigStore(configDbPath()),
+    openReadStore: () => new ConfigStore(configDbPath(), { readonly: true }),
     ledger: o.ledger,
     cluster: o.cluster,
     ...(o.clusterWhy !== undefined ? { clusterWhy: o.clusterWhy } : {}),

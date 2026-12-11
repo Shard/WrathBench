@@ -586,6 +586,14 @@ policy      Only where runs execute. `maxSessions { <driver>: n }` — how many 
             after reading it: a list of `"deadmines"` (the five-agent episode) and `"codex"`
             (codex rows on either Deadmines id). Absent or empty clears neither, and the policy
             holds those picks, saying why. Anything else is refused.
+            `moduleResearch` — the module ladder's research loop ("Module research"): `enabled`
+            (false; the admin "module autoresearch" button), `suite` (the suite row's bare id,
+            `ml`; its version is the row's), `proposer` (a claude-code roster entry),
+            `proposalsPerDay` 3, `inFlight` 1, `approve` `"auto"` or `"operator"`,
+            `localRunsPerDay` 60, `hostedUsdPerDay` 15, `proposerUsdPerDay` 20. Absent: the loop
+            does nothing and no cap holds. A wrong value is refused, an unknown key ignored, and
+            older code ignores the whole block, so it may be written before the release that reads
+            it.
             `maxConcurrent`, `paid` and `subscriptions` are refused by name: their work is the
             credentials' ("Credentials").
 site        { previewSeries?, name?, theme?, home?, about? } or absent: what the dashboard shows,
@@ -2789,13 +2797,77 @@ before any run is spent on it (`runner/src/module-propose.ts`):
   scenario has ends it at once, with no report and no retry. The verdict is
   `result.json` beside the proposal.
 - **Collecting** (`collectProposal`) on the fleet runs the checks a last time,
-  writes their report into the manifest, publishes the module and assigns it
-  to the suite as `screening`, or records it as `check-failed`.
+  writes their report into the manifest, publishes the module (its ordinal in
+  its provenance) and assigns it to the suite as `screening` (`proposed` with
+  `approve: "operator"`), or lists it as `check-failed` with its reason and
+  never stores it (`runner/src/module-registry.ts`).
 - **Private inputs**: the proposer's instructions are the private checkout's
   `module-proposer/PROMPT.md`, laid at `runner/src/module-proposer/`
-  (gitignored) by `infra/build-images.sh` as the seeds are. Without it, or
-  without the bundle at `data/wiki/bundle.sqlite`, the pod refuses in one line
-  (exit 2) before the CLI starts.
+  (gitignored) by `infra/build-images.sh` from the same private HEAD as the
+  reference program. Without it, or without the bundle at
+  `data/wiki/bundle.sqlite`, the pod refuses in one line (exit 2) before the
+  CLI starts.
+
+### Module research
+
+The loop that climbs the module ladder (`infra/module-research.ts`,
+decisions in `infra/module-research-plan.ts`). While the store's policy has a
+`moduleResearch` block ("Config reference"), the supervisor runs a pass every
+ten minutes, after its tick, on the cluster, not while paused:
+
+1. **Collect** each proposal whose pod left a verdict; a pod gone with none is
+   recorded as failed.
+2. **Screen** each `screening` candidate: its squares are the primary
+   subject's (the suite row's first) on the climb split, two runs each. Once
+   they and its parent's there are settled with nothing live, its climb lift
+   against its parent decides: below 0 `rejected`, else `validating`;
+   unreadable `held`.
+3. **Validate** each `validating` candidate: every square, every subject and
+   alone. Once settled, the six promotion rules decide: `promoted` (the new
+   champion, the old one `retired`), `held` (rule 4 alone fails: it plays by
+   itself; or a rule still unreadable), or `rejected`. Every status is written
+   with its reason.
+4. **Propose** when `enabled`, the suite row is enabled with a champion that
+   has counted climb runs and two subjects, fewer than `inFlight` proposals and
+   candidates are in flight, the day's `proposalsPerDay` and
+   `proposerUsdPerDay` are open (a cost the CLI did not report counts 0), and
+   the proposer's entry has a Claude credential slot the tick left free, under
+   its usage gate at both thresholds, with no held launch waiting on it.
+
+A proposal in flight holds its credential's slot on every tick until it is
+collected. The tick holds the suite's primary subject for the rest of the UTC
+day at `localRunsPerDay` runs on the suite, and the hosted subject (its second)
+at `hostedUsdPerDay`; nothing live is touched. `enabled` off stops new
+proposals only: a proposal in flight is still collected, a candidate still
+decided, and its squares still run while the suite row is enabled. A proposer
+pod is owned by the fleet pod, so a fleet restart ends one mid-proposal; it is
+then recorded as failed.
+
+Briefs and proposals are kept in `data/module-ladder/{briefs,proposals}/<n>/`
+beside the runs, never under them: nothing the viewer or the publisher reads
+reaches them, and the supervisor's lines name refs and statuses only.
+
+```
+bun wb modules status                 # the switch, the caps, each proposal and what it cost
+bun wb modules propose --dry-run      # one pass: what it would collect, decide and start, and why not
+bun wb modules propose                # one pass by hand; proposes though enabled is off
+```
+
+**The first cycle, by hand.** After the release that carries the loop:
+
+1. A Claude subscription roster entry for the proposer, `campaignOnly`:
+   `bun wb config set roster/ml-proposer '{"model":"<model>","driver":"claude-code","effort":"high","tier":"t0","campaignOnly":true}'`.
+2. The suite row enabled with its champion and at least two subjects (`bun wb
+   modules status ml` shows it), the champion's baseline counted.
+3. The block, switch off: `bun wb config patch policy
+   '{"moduleResearch":{"enabled":false,"suite":"ml","proposer":"ml-proposer"}}'`
+   (the patch replaces the whole `moduleResearch` block; `runPods` and the
+   rest of `policy` stay).
+4. `bun wb modules propose --dry-run`, then `bun wb modules propose`: one
+   proposer pod. `bun wb modules status` follows it; the supervisor collects
+   it and screens the candidate with no further step.
+5. To let it run on its own, the admin "module autoresearch" button on the
+   campaigns section (or `enabled: true` in the block).
 
 ### Choosing the derived store
 

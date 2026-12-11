@@ -21,9 +21,9 @@
  * Its hash, over its files, is what a proposed module's manifest cites.
  *
  * The proposer's instructions are private operator content, laid into the
- * operator's runner image at `PROPOSER_PROMPT_PATH` (gitignored, as the
- * seeds are): the brief carries them as an input, and this repository holds
- * no copy of their text.
+ * operator's runner image at `PROPOSER_PROMPT_PATH` (gitignored, from the
+ * private checkout as the reference program is): the brief carries them as an
+ * input, and this repository holds no copy of their text.
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
