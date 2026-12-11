@@ -46,6 +46,7 @@ import {
   type SuiteReader,
 } from "./module-store";
 import { seedHash } from "./seed";
+import { campaignSquares, type CampaignSquare } from "./campaigns";
 
 /** A module refused before anything is written. The message is the operator's whole notice. */
 export class ModuleRefused extends Error {
@@ -145,6 +146,47 @@ export function assignToCampaign(row: unknown, campaign: string, ref: string): u
   return { ...r, modules: modules.includes(ref) ? modules : [...modules, ref] };
 }
 
+/** The config document with one row replaced. */
+function withRow(doc: Record<string, unknown>, key: string, value: unknown): Record<string, unknown> {
+  const [head, name] = [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
+  return { ...doc, [head]: { ...((doc[head] ?? {}) as Record<string, unknown>), [name]: value } };
+}
+
+/** Whether a row, as it would be written, schedules: a campaign row is on unless it says otherwise, a suite is off. */
+function isEnabled(row: unknown, campaign: boolean): boolean {
+  const e = (row as { enabled?: unknown }).enabled;
+  return campaign ? e !== false : e === true;
+}
+
+/**
+ * What a module row write adds: per campaign, the squares it creates — of
+ * the module, and the control and other squares a suite that measured nothing
+ * before now sweeps — as cells × assignment arms, the runs they want and the
+ * launches the attempt cap allows. Nothing is written; read off the same
+ * parse the supervisor takes (`parseCampaignConfig`).
+ */
+export function launchPlan(before: Record<string, unknown>, after: Record<string, unknown>, ref: string, readSuite?: SuiteReader): { squares: number; lines: string[] } {
+  const catalog = Object.keys((after["roster"] ?? {}) as Record<string, unknown>);
+  const key = (s: CampaignSquare): string => `${s.campaign}@${s.version}/${s.ref}/${s.arm.id}/${s.cell.id}/${s.module ?? ""}`;
+  const squaresOf = (doc: Record<string, unknown>) => parseCampaignConfig(doc, readSuite).campaigns.flatMap((c) => campaignSquares(c, catalog, []).map((s) => ({ c, s })));
+  const had = new Set(squaresOf(before).map(({ s }) => key(s)));
+  const added = squaresOf(after).filter(({ s }) => !had.has(key(s)));
+  const lines: string[] = [];
+  for (const name of [...new Set(added.map(({ s }) => `${s.campaign}@${s.version}`))]) {
+    const mine = added.filter(({ s }) => `${s.campaign}@${s.version}` === name);
+    const cells = new Set(mine.map(({ s }) => s.cell.id)).size;
+    const pairs = new Set(mine.map(({ s }) => `${s.ref}/${s.arm.id}`)).size;
+    const want = mine.reduce((n, { s }) => n + s.want, 0);
+    const ofRef = mine.filter(({ s }) => s.module === ref).length;
+    const cap = mine[0]!.c.maxAttemptsPerCell;
+    lines.push(
+      `${name}: +${mine.length} square(s), ${ofRef} of ${ref} = ${cells} cell(s) × ${pairs} assignment arm(s); ${want} run(s) wanted, ${cap === undefined ? "no attempt cap" : `at most ${mine.length * cap} launch(es)`}`,
+    );
+  }
+  if (lines.length === 0) lines.push(`${ref}: no square added — nothing more launches for it`);
+  return { squares: added.length, lines };
+}
+
 /** `status`'s lines: refs, rows and refusals, never a file. */
 export function statusLines(doc: Record<string, unknown>, suite?: string, readSuite?: SuiteReader): string[] {
   const out: string[] = [];
@@ -193,8 +235,9 @@ const USAGE = `usage: bun runner/src/modules.ts <command> [options]
 
   publish <dir> [--dry-run]       a module directory (module.json, files/) into the store, once
   publish -                       a checked module row read from stdin (what publish --k8s pipes in)
-  assign <suite> <ref> [--status ${MODULE_STATUSES.join("|")}] [--champion]
-  assign --campaign <id> <ref>    a module onto a suite row, or a campaign row's modules
+  assign <suite> <ref> [--status ${MODULE_STATUSES.join("|")}] [--champion] [--dry-run] [--yes]
+  assign --campaign <id> <ref>    a module onto a suite row, or a campaign row's modules; prints the
+                                  squares it adds, and on an enabled row writes only with --yes
   status [<suite>]                the modules, the suites and what they expand to; refs only
   export <dir> [<ref>…]           modules out into <dir>/<id>/<hash12>/; no ref: the promoted ones
   get [<ref>…]                    the module rows as JSON (what export --k8s reads)
@@ -226,6 +269,7 @@ export async function main(argv: string[], io: { out: (s: string) => void; err: 
   const k8s = has("--k8s");
   const dryRun = has("--dry-run");
   const champion = has("--champion");
+  const yes = has("--yes");
   const status = opt("--status");
   const campaign = opt("--campaign");
   const namespace = opt("--namespace") ?? process.env["WRATHBENCH_K8S_NAMESPACE"] ?? "wrathbench";
@@ -279,14 +323,28 @@ export async function main(argv: string[], io: { out: (s: string) => void; err: 
         const store = new ConfigStore(db);
         try {
           if (store.get(`${MODULE_DEFS_PREFIX}${ref}`) === undefined) throw new ModuleRefused(`${ref} is not in the store — publish it first with bun wb modules publish`);
-          if (campaign !== undefined) {
-            if (status !== undefined || champion) throw new ModuleRefused("a campaign row lists its modules; --status and --champion are a suite's");
-            store.put(`campaigns/${campaign}`, assignToCampaign(store.get(`campaigns/${campaign}`), campaign, ref), opts);
-            io.err(`campaigns/${campaign}: ${ref} assigned`);
-          } else {
-            store.put(`${MODULE_SUITES_PREFIX}${target}`, assignToSuite(store.get(`${MODULE_SUITES_PREFIX}${target}`), target, ref, { ...(status !== undefined ? { status: status as ModuleStatus } : {}), champion }), opts);
-            io.err(`${MODULE_SUITES_PREFIX}${target}: ${ref} assigned${champion ? ", champion" : ""}`);
+          if (campaign !== undefined && (status !== undefined || champion)) throw new ModuleRefused("a campaign row lists its modules; --status and --champion are a suite's");
+          const key = campaign !== undefined ? `campaigns/${campaign}` : `${MODULE_SUITES_PREFIX}${target}`;
+          const before = store.get(key);
+          const next =
+            campaign !== undefined
+              ? assignToCampaign(before, campaign, ref)
+              : assignToSuite(before, target, ref, { ...(status !== undefined ? { status: status as ModuleStatus } : {}), champion });
+          // What the write starts: the squares it adds, and whether the row is on.
+          const doc = store.render();
+          const plan = launchPlan(doc, withRow(doc, key, next), ref);
+          for (const line of plan.lines) io.out(line);
+          const enabled = isEnabled(next, campaign !== undefined);
+          if (dryRun) {
+            io.err(`${key}: dry run, nothing written${enabled ? " (the row is enabled: this would launch at once)" : ""}`);
+            return 0;
           }
+          if (enabled && plan.squares > 0 && !yes) {
+            io.err(`${key} is enabled, so this starts launching at once — pass --yes to write it, or --dry-run to look`);
+            return 2;
+          }
+          store.put(key, next, opts);
+          io.err(`${key}: ${ref} assigned${champion ? ", champion" : ""}`);
           return 0;
         } finally {
           store.close();

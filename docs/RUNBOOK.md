@@ -2702,10 +2702,22 @@ bun wb modules export <dir> [ref…]           # out to <dir>/<id>/<hash12>/ her
 - `assign` writes the suite or campaign row; a module must be published first.
   A suite row is set by hand first (`bun wb config set module-suites/<suite>
   '{"version":1,"subjects":[…],"alone":{…}}'`); it is off until `enabled`.
+  `assign` prints the squares it adds (cells × assignment arms, runs wanted,
+  launches at the attempt cap); on an enabled row it writes only with
+  `--yes`, and `--dry-run` prints the same and writes nothing.
 - `publish` and `assign` are writes to the store; `status` and `export` read.
-- A campaign whose arms take an assigned module, and a suite's campaigns,
-  launch only on a build that carries this machinery: never assign a module to
-  a campaign whose arms pin an older image.
+- A row or suite is refused, with the reason, when an arm takes an assigned
+  module and none is assigned, or modules are assigned and no arm takes one
+  (`ml@1` over `scenario-climb@1` is such a suite: its arms carry a static
+  `--seed`).
+- Assign or enable nothing module-related until every pod runs a build that
+  carries this machinery, and never assign a module to a campaign whose arms
+  pin an older image: such a run refuses its launch, and each refusal spends an
+  attempt. The roster cannot tell an older pinned image from a newer one.
+- No rollback by an older build's `config seed --force` once modules are
+  stored: that build does not know `module-defs` and deletes them.
+- Module text is in the config store's audit history and in `config export`
+  and `modules export` output: private, like the store, and never published.
 
 ### The module alone
 

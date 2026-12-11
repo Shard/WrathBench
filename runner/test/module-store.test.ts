@@ -217,13 +217,20 @@ describe("module-suites: a row expands into its suite's campaigns", () => {
     expect(missing.campaignRefusals.map((r) => [r.key, r.reason.includes("not in the store")])).toEqual([["module-suites/ml", true]]);
     const nofile = parseFleet(suiteDoc({ [MODULE_SUITES]: { ml: { ...SUITE_ROW, version: 2 } } }), { env: {}, readSuite });
     expect(nofile.campaignRefusals.map((r) => r.key)).toEqual(["module-suites/ml"]);
-    const taken = parseFleet(suiteDoc({ campaigns: { climb: { version: 1, assignments: [{ model: "subject" }] } } }), { env: {}, readSuite });
+    const taken = parseFleet(suiteDoc({ campaigns: { climb: { version: 1, assignments: [{ model: "subject" }], modules: [ref(A)] } } }), { env: {}, readSuite });
     expect(taken.campaigns.map((c) => [c.name, c.suite ?? null])).toEqual([["climb", null]]);
     expect(taken.campaignRefusals.find((r) => r.key === "module-suites/ml")?.reason).toContain("already swept by another campaign");
     // A campaign row naming a module the store does not hold is refused alone too.
     const row = parseFleet(suiteDoc({ [MODULE_SUITES]: undefined, campaigns: { climb: { version: 1, assignments: [{ model: "subject" }], modules: ["starter@0123456789ab"] } } }), { env: {}, readSuite });
     expect(row.campaigns).toEqual([]);
     expect(row.campaignRefusals.map((r) => r.key)).toEqual(["campaigns/climb"]);
+    // An assigned arm with no module to run is a stated refusal, never a campaign of no squares.
+    const none = parseFleet(suiteDoc({ [MODULE_SUITES]: undefined, campaigns: { climb: { version: 1, assignments: [{ model: "subject" }] } } }), { env: {}, readSuite });
+    expect(none.campaigns).toEqual([]);
+    expect(none.campaignRefusals.map((r) => [r.key, r.reason.includes("assigns none")])).toEqual([["campaigns/climb", true]]);
+    const idle = parseFleet(suiteDoc({ [MODULE_SUITES]: { ml: { ...SUITE_ROW, modules: [{ ...SUITE_ROW.modules[2]! }], champion: null } } }), { env: {}, readSuite });
+    expect(idle.campaigns).toEqual([]);
+    expect(idle.campaignRefusals.find((r) => r.key === "module-suites/ml")?.reason).toContain("measures no module");
   });
 
   test("the store writes a suite row that reads and refuses one that does not", () => {
@@ -236,7 +243,7 @@ describe("module-suites: a row expands into its suite's campaigns", () => {
     s.close();
   });
 
-  test("the checked-in ml@1 over scenario-climb@1: its static seed arms keep their one square each, whatever the row assigns", () => {
+  test("the checked-in ml@1 over scenario-climb@1 is refused in a plain line: its arms take no assigned module, so a stored one would never run", () => {
     const def = checkedIn("scenario-climb@1");
     const roster = { ...CONFIG.roster, hosted: { tier: "t1", model: "z-ai/glm-5.2:free", campaignOnly: true } };
     const fleet = parseFleet(
@@ -250,12 +257,14 @@ describe("module-suites: a row expands into its suite's campaigns", () => {
       },
       { env: {}, onCluster: true },
     );
-    expect(fleet.campaignRefusals).toEqual([]);
-    const [c] = fleet.campaigns;
-    expect(c!.suite).toBe("ml@1");
-    const squares = campaignSquares(c!, ["subject", "alone"], []);
-    expect(squares.every((s) => s.module === null)).toBe(true);
-    expect(squares.reduce((n, s) => n + s.want, 0)).toBe(4 * (5 * 2 + 3));
+    expect(fleet.campaigns).toEqual([]);
+    expect(fleet.campaignRefusals.map((r) => r.key)).toEqual(["module-suites/ml"]);
+    expect(fleet.campaignRefusals[0]!.reason).toContain('scenario-climb@1 has no arm that takes an assigned module (seed: "assigned")');
+    // A campaign row naming a module over it is refused the same way, while the row without one is today's.
+    const row = parseFleet({ ...CONFIG, roster, policy: { runPods: "probes" }, "campaign-defs": defsBlock(def), [MODULE_DEFS]: { [ref(A)]: A }, campaigns: { "scenario-climb": { version: 1, assignments: [{ model: "subject" }], modules: [ref(A)] } } }, { env: {}, onCluster: true });
+    expect(row.campaignRefusals.map((r) => [r.key, r.reason.includes("no arm of scenario-climb@1 takes an assigned module")])).toEqual([["campaigns/scenario-climb", true]]);
+    const plain = parseFleet({ ...CONFIG, roster, policy: { runPods: "probes" }, "campaign-defs": defsBlock(def), campaigns: { "scenario-climb": { version: 1, assignments: [{ model: "subject" }] } } }, { env: {}, onCluster: true });
+    expect(campaignSquares(plain.campaigns[0]!, ["subject"], []).every((s) => s.module === null)).toBe(true);
   });
 });
 

@@ -57,8 +57,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { armTakesModule, campaignDefinitionSchema, campaignHash, campaignRef, cellOf, issuesOf, offStart, parseCampaignRef, type CampaignDefinition, type RecordedStart } from "../runner/src/campaign-def";
-import { campaignProgress, campaignSquares, isConcluded, parseCampaignBlocks, partyAttempt, type Campaign, type CampaignAssignment, type CampaignProgress, type CampaignSquare, type ProbeRun, type PublishedCampaign } from "../runner/src/campaigns";
+import { campaignProgress, campaignSquares, isConcluded, partyAttempt, type Campaign, type CampaignAssignment, type CampaignProgress, type CampaignSquare, type ProbeRun, type PublishedCampaign } from "../runner/src/campaigns";
 import { configDbPath, readFleetConfig } from "../runner/src/config-read";
+import { parseCampaignConfig } from "../runner/src/module-store";
 import { endConditionsOf, isEndReason, levelTargetOf } from "../runner/src/end-conditions";
 import { readRunFact, type RunFact } from "../runner/src/run-fact";
 import { observedStartOf } from "../runner/src/run-reader";
@@ -315,7 +316,8 @@ export function campaignOf(pub: PublishedCampaign, row: Campaign | undefined, ru
     excludeUnhealthy: false,
     concluded: [...(row?.concluded ?? [])],
     modules,
-    cells: def.cells,
+    // A module suite sweeps only its own cells of the definition.
+    cells: row?.suite !== undefined ? row.cells : def.cells,
     arms: def.arms,
     resume: def.resume,
     ...(def.maxAttemptsPerCell !== null ? { maxAttemptsPerCell: def.maxAttemptsPerCell } : {}),
@@ -749,11 +751,12 @@ export function readDefinition(id: string, version: number, doc: unknown, docWhy
   const ref = campaignRef({ id, version });
   if (doc !== null) {
     const d = obj(doc);
-    const blocks = parseCampaignBlocks(d["campaign-defs"], d["campaigns"]);
+    // The rows and every module suite's expansion, as the supervisor reads them (`parseCampaignConfig`).
+    const blocks = parseCampaignConfig(d);
     const pub = blocks.definitions.find((p) => p.ref === ref);
     const row = blocks.campaigns.find((c) => c.name === id);
     const catalog = Object.keys(obj(d["roster"]));
-    const refused = blocks.refused.find((r) => r.key === `campaigns/${id}`);
+    const refused = blocks.refused.find((r) => r.key === `campaigns/${id}` || (r.key.startsWith("module-suites/") && r.reason.includes(ref)));
     const rowLine =
       row === undefined
         ? refused !== undefined
@@ -763,7 +766,7 @@ export function readDefinition(id: string, version: number, doc: unknown, docWhy
           ? `the store row names v${row.version}, so nothing of v${version} is owed`
           : isConcluded(row, version)
             ? "the store row names it and lists it concluded, so nothing is owed"
-            : `the store row names it, ${row.enabled ? "enabled" : "disabled"}, ${row.assignments.length} assignment(s)`;
+            : `${row.suite !== undefined ? `module suite ${row.suite} sweeps it` : "the store row names it"}, ${row.enabled ? "enabled" : "disabled"}, ${row.assignments.length} assignment(s)${row.modules.length > 0 ? `, module(s) ${row.modules.join(", ")}` : ""}`;
     if (pub !== undefined) return { pub, row, catalog, line: `the config store (published ${new Date(pub.publishedAt).toISOString().slice(0, 10)}, ${pub.source.commit.slice(0, 12)}); ${rowLine}` };
     const file = fromFile(id, version, definitionsDir);
     if ("error" in file) return { error: `${ref} is not published in the config store, and ${file.error}` };

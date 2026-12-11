@@ -110,4 +110,29 @@ describe("bun wb modules", () => {
     expect((await run(["export", promoted, "--db", db])).code).toBe(0);
     expect(moduleOfDir(join(promoted, "starter", hash.slice(0, 12))).hash).toBe(hash);
   });
+
+  test("assign on an enabled row says what it starts and writes only with --yes; --dry-run shows the same and writes nothing", async () => {
+    const { db, dir, ref } = setup();
+    await run(["publish", dir, "--db", db]);
+    const s = new ConfigStore(db, { env: {} });
+    s.patch("campaigns/climb", { enabled: true });
+    s.close();
+    const rowOf = () => new ConfigStore(db, { readonly: true }).get("campaigns/climb") as { modules?: string[] };
+    // The definition's two cells, the one assignment on its two arms: the control squares come on with the module's.
+    const plan = "climb@1: +4 square(s), 2 of " + ref + " = 2 cell(s) × 2 assignment arm(s); 4 run(s) wanted, at most 12 launch(es)";
+    const dry = await run(["assign", "--campaign", "climb", ref, "--dry-run", "--db", db]);
+    expect([dry.code, dry.out]).toEqual([0, [plan]]);
+    expect(dry.err.join("\n")).toContain("this would launch at once");
+    expect(rowOf().modules).toBeUndefined();
+    const held = await run(["assign", "--campaign", "climb", ref, "--db", db]);
+    expect([held.code, held.out]).toEqual([2, [plan]]);
+    expect(held.err.join("\n")).toContain("pass --yes");
+    expect(rowOf().modules).toBeUndefined();
+    const yes = await run(["assign", "--campaign", "climb", ref, "--yes", "--db", db]);
+    expect(yes.code).toBe(0);
+    expect(rowOf().modules).toEqual([ref]);
+    // Assigned already: nothing more launches, and no --yes is asked for.
+    const again = await run(["assign", "--campaign", "climb", ref, "--db", db]);
+    expect([again.code, again.out]).toEqual([0, [`${ref}: no square added — nothing more launches for it`]]);
+  });
 });

@@ -124,8 +124,9 @@ export function isWithheldSeededRun(runsDir: string, runId: string, campaign: st
   const file = read("campaign.json") as { arm?: { args?: unknown; seed?: unknown }; definition?: { arms?: { args?: unknown; seed?: unknown }[] } } | null;
   const arms = [...(file?.definition?.arms ?? []), ...(file?.arm !== undefined ? [file.arm] : [])];
   if (arms.some((a) => (Array.isArray(a.args) && a.args.includes("--seed")) || a.seed !== undefined)) return true;
-  const meta = read("meta.json") as { config?: { seed?: unknown } } | null;
-  return meta?.config?.seed !== undefined && meta.config.seed !== null;
+  const meta = read("meta.json") as { config?: { seed?: unknown; seedRef?: unknown } } | null;
+  // A launch-failed stub names the module it could not get by its ref alone (`seedRef`).
+  return (meta?.config?.seed !== undefined && meta.config.seed !== null) || (meta?.config?.seedRef !== undefined && meta.config.seedRef !== null);
 }
 
 /**
