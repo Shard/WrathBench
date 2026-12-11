@@ -13,7 +13,8 @@
  * yet. Without the file nothing is wrapped.
  *
  * What it refuses is narrow, so a compliant run never meets it: a race or a
- * class that is given and differs from the pin. A call that matches, a call
+ * class that is a valid id and differs from the pin (a value that is no id is
+ * left to the SDK's own refusal). A call that matches, a call
  * that names neither (a login of an existing character), and every call once
  * the seat has been in the world go through as they always have. The
  * refusal's code is `pinned_start`; the runner adds the pin's sentence to a
@@ -43,13 +44,19 @@ export function parsePinnedStart(text: string): PinnedStart | undefined {
 
 /**
  * The refusal for a createSession request on a pinned run, or undefined when
- * it goes through: only a race or class that is given and is not the pin's.
+ * it goes through: only a race or class that is a valid id (an integer in
+ * 1-11) and is not the pin's. Anything else that is not an id (`"1"`,
+ * `"human"`, `null`, 0) goes on to the SDK's own `invalid_race` /
+ * `invalid_class`, which says the type is wrong rather than the value.
  */
 export function pinnedStartRefusal(pin: PinnedStart, request: unknown): string | undefined {
   const r = (typeof request === "object" && request !== null ? request : {}) as { race?: unknown; class?: unknown };
-  const off = (given: unknown, pinned: number): boolean => given !== undefined && given !== pinned;
+  const isId = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 11;
+  // A given value that is no id at all is the SDK's to refuse, whatever the other one is.
+  if ((r.race !== undefined && !isId(r.race)) || (r.class !== undefined && !isId(r.class))) return undefined;
+  const off = (given: unknown, pinned: number): boolean => isId(given) && given !== pinned;
   if (!off(r.race, pin.race) && !off(r.class, pin.class)) return undefined;
-  const given = [r.race !== undefined ? `race ${JSON.stringify(r.race)}` : null, r.class !== undefined ? `class ${JSON.stringify(r.class)}` : null].filter((s) => s !== null).join(", ");
+  const given = [r.race !== undefined ? `race ${String(r.race)}` : null, r.class !== undefined ? `class ${String(r.class)}` : null].filter((s) => s !== null).join(", ");
   return `pinned_start: this run's start is race ${pin.race}, class ${pin.class}, and createSession was given ${given}; no character was created`;
 }
 

@@ -177,7 +177,14 @@ takes from the stack and how.
   `wrath-mcp/mcp/src/sandbox/child.ts`): the runner's extension
   (`runner/src/sandbox/child-extension.ts`) latches spell marks, the snippet
   delta, the turn's event window and the HUD's fields: what the benchmark
-  shows a model. Nothing an extension holds is reachable from a snippet. The
+  shows a model. What it latches is not reachable from a snippet. It changes
+  one thing a snippet does meet: on a run with a pinned start it wraps the
+  client's `createSession`, which then refuses a race or class off the pin
+  (`runner/src/sandbox/pinned-start.ts`). The wrapper's state is out of
+  reach, but the pin it reads is a file in the host's copy of the child's
+  modules, which the child may read, and a snippet could reach the
+  unwrapped method through the client's prototype: it keeps a compliant
+  model on its start, and is no boundary. The
   runner's host (`runner/src/sandbox/host.ts`) subclasses the stack's to drain
   them. What the session leaves on the record is not an extension's: the
   stack's own recorder runs in the same child.

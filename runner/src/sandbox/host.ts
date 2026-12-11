@@ -13,7 +13,7 @@
  * (`../session-record.ts`), in the shapes the loop has always drained.
  */
 
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -263,10 +263,23 @@ export class SandboxHost extends StackSandboxHost {
     this.layPin();
   }
 
+  /**
+   * The mirror's pin file as it should be. `start()` runs on nearly every
+   * sandbox call, so it is written only when it is missing or differs, and
+   * through a rename, so a child starting at that moment reads the whole
+   * file or none of it, never a torn one it would take for no pin.
+   */
   private layPin(): void {
     const path = join(this.mirror, "sandbox", PINNED_START_FILE);
-    if (this.pin === undefined) rmSync(path, { force: true });
-    else writeFileSync(path, `${JSON.stringify({ race: this.pin.race, class: this.pin.class })}\n`);
+    if (this.pin === undefined) {
+      if (existsSync(path)) rmSync(path, { force: true });
+      return;
+    }
+    const text = `${JSON.stringify({ race: this.pin.race, class: this.pin.class })}\n`;
+    if (existsSync(path) && readFileSync(path, "utf8") === text) return;
+    const tmp = `${path}.${process.pid}.tmp`;
+    writeFileSync(tmp, text);
+    renameSync(tmp, path);
   }
 
   override async stop(): Promise<void> {

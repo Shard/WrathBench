@@ -12,7 +12,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { Scratchpad, snippetToolResult } from "@wrathbench/mcp";
 import type { AdapterOutcome, ChatAdapter, ChatRequest } from "../src/adapter";
@@ -21,7 +21,7 @@ import { loadRunConfig } from "../src/config";
 import { EpisodicLog } from "../src/episodic";
 import { runLoop, type LoopOptions } from "../src/loop";
 import { freshCharacterNote, pinnedStartSentence } from "../src/prompt";
-import { chosenStartNote, pinnedStartNote } from "../src/run";
+import { chosenStartNote, pinnedStartNote, pinnedStartOf } from "../src/run";
 import { SandboxHost, type HarnessNotice, type SnippetResult } from "../src/sandbox/host";
 import { guardCreateSession, parsePinnedStart, PINNED_START_FILE, pinnedStartRefusal } from "../src/sandbox/pinned-start";
 import { Trajectory } from "../src/trajectory";
@@ -174,7 +174,29 @@ describe("a createSession off the pin is refused", () => {
     expect(pinnedStartRefusal(pin, { character: "Kestrel", class: 4 })).toBe(
       "pinned_start: this run's start is race 1, class 2, and createSession was given class 4; no character was created",
     );
-    expect(pinnedStartRefusal(pin, { character: "Kestrel", race: "1", class: 2 })).toContain('given race "1", class 2');
+    // A value that is no id is the SDK's to refuse (`invalid_race`, `invalid_class`): a wrong type, not a wrong start.
+    expect(pinnedStartRefusal(pin, { character: "Kestrel", race: "1", class: 2 })).toBeUndefined();
+    expect(pinnedStartRefusal(pin, { character: "Kestrel", race: "human", class: 2 })).toBeUndefined();
+    expect(pinnedStartRefusal(pin, { character: "Kestrel", race: null, class: 2 })).toBeUndefined();
+    expect(pinnedStartRefusal(pin, { character: "Kestrel", race: 0, class: 2 })).toBeUndefined();
+    expect(pinnedStartRefusal(pin, { character: "Kestrel", race: 1.5, class: 2 })).toBeUndefined();
+    expect(pinnedStartRefusal(pin, { character: "Kestrel", race: 3, class: "paladin" })).toBeUndefined();
+  });
+
+  test("a matching call that fails leaves the guard armed", async () => {
+    const calls: unknown[] = [];
+    const client = {
+      state: { self: { guid: undefined as string | undefined } },
+      async createSession(request: unknown): Promise<unknown> {
+        calls.push(request);
+        throw new Error("module rejected request: char_create_failed_code_50");
+      },
+    };
+    guardCreateSession(client as never, pin);
+    await expect(client.createSession({ character: "Taken", race: 1, class: 2 })).rejects.toThrow(/char_create_failed_code_50/);
+    expect(calls).toHaveLength(1);
+    await expect(client.createSession({ character: "Other", race: 3, class: 1 })).rejects.toThrow(/^pinned_start: /);
+    expect(calls).toHaveLength(1);
   });
 
   test("the guard sends nothing for a refused call, passes a matching one, and stands down once a character exists", async () => {
@@ -275,10 +297,72 @@ describe("the runner's host lays the pin for the child", () => {
     expect(on.notes ?? []).not.toContain(SENTENCE);
   }, 30_000);
 
+  const restart = (host: SandboxHost): Promise<void> => (host as unknown as { restart: (reason: string) => Promise<void> }).restart("test");
+
+  test("a respawned child finds the pin laid again, even after the file was taken from under the host", async () => {
+    const host = makeHost();
+    host.pinStart({ race: 1, class: 2 });
+    expect((await host.evalSnippet(attempt(3, 1))).error).toContain("pinned_start");
+    await import("node:fs").then((fs) => fs.rmSync(pinFile(host)));
+    await restart(host);
+    expect(existsSync(pinFile(host))).toBe(true);
+    expect((await host.evalSnippet(attempt(3, 1))).error).toContain("pinned_start");
+  }, 30_000);
+
+  test("a child respawned after releasePin carries no guard", async () => {
+    const host = makeHost();
+    host.pinStart({ race: 1, class: 2 });
+    expect((await host.evalSnippet(attempt(3, 1))).error).toContain("pinned_start");
+    host.releasePin();
+    await restart(host);
+    const res = await host.evalSnippet(attempt(3, 1));
+    expect(res.ok).toBe(false);
+    expect(res.error).not.toContain("pinned_start");
+  }, 30_000);
+
+  test("the pin file is written only when it changes", () => {
+    const host = makeHost();
+    host.pinStart({ race: 1, class: 2 });
+    const before = statSync(pinFile(host)).ino;
+    host.pinStart({ race: 1, class: 2 });
+    (host as unknown as { layPin: () => void }).layPin();
+    expect(statSync(pinFile(host)).ino).toBe(before);
+    host.pinStart({ race: 3, class: 1 });
+    expect(parsePinnedStart(readFileSync(pinFile(host), "utf8"))).toEqual({ race: 3, class: 1 });
+  });
+
   test("in the real child, an unpinned run's createSession goes out whatever it names", async () => {
     const host = makeHost();
     const res = await host.evalSnippet(attempt(3, 1));
     expect(res.ok).toBe(false);
     expect(res.error).not.toContain("pinned_start");
   }, 30_000);
+});
+
+describe("which runs are pinned: exactly those whose launch note is the fresh character note", () => {
+  const base = { race: 3, class: 3 };
+  const of = (o: { config?: { race?: number; class?: number; character?: string | undefined; fanout?: unknown; chooseStart?: true | undefined }; resumed?: boolean; staged?: string; continuation?: unknown }) =>
+    pinnedStartOf({ config: { ...base, ...o.config } as never, resumed: o.resumed ?? false, staged: o.staged, continuation: o.continuation });
+
+  test("a fresh launch, and a resume with no character yet", () => {
+    expect(of({})).toEqual({ race: 3, class: 3 });
+    expect(of({ resumed: true })).toEqual({ race: 3, class: 3 });
+  });
+
+  test("never a resume with its character, a staged character, a continuation, fan-out or a chosen start", () => {
+    expect(of({ resumed: true, config: { character: "Kestrel" } })).toBeUndefined();
+    expect(of({ staged: "Kestrel", config: { character: "Kestrel" } })).toBeUndefined();
+    expect(of({ continuation: { from: "run-a", character: "Kestrel", race: 3, class: 3 }, config: { character: "Kestrel" } })).toBeUndefined();
+    expect(of({ config: { fanout: { characters: 5 } } })).toBeUndefined();
+    expect(of({ config: { chooseStart: true } })).toBeUndefined();
+    expect(of({ resumed: true, config: { chooseStart: true } })).toBeUndefined();
+  });
+
+  test("a continuation whose predecessor's character is gone is pinned to the predecessor's start, as its fresh launch note already says", () => {
+    // run.ts takes the predecessor's race and class and clears chooseStart when
+    // the continuation loads, then, finding the character gone, clears the
+    // character and the continuation and does not restore chooseStart: the run
+    // launches fresh with freshCharacterNote on the predecessor's start.
+    expect(of({ continuation: undefined, config: { race: 7, class: 4, character: undefined, chooseStart: undefined } })).toEqual({ race: 7, class: 4 });
+  });
 });

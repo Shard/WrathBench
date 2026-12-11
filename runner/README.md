@@ -1664,7 +1664,12 @@ neither (a login), and every call once the client has a character in the world
 go through as before; once the loop first sees a character the host takes the
 pin away (`releasePin`), so a respawned child carries no guard. Fan-out, a
 staged character, a continuation and a model that chooses its start are never
-pinned. The guard is in the shared sandbox, so it holds on every driver.
+pinned. The guard is in the shared sandbox, so it holds on every driver. A
+value that is no id (`"1"`, `"human"`, `null`) is left to the SDK's own
+`invalid_race`/`invalid_class`. It keeps a compliant model on its start and
+is no boundary: a snippet could reach the unwrapped method through the
+client's prototype. The host writes the pin file only when it changes, through
+a rename, since `start()` runs on nearly every sandbox call.
 
 Timeouts, precisely: a snippet that exceeds the per-snippet timeout is
 abandoned but the runtime survives; a snippet that blocks the event loop gets

@@ -415,6 +415,31 @@ export function pinnedStartNote(res: Pick<SnippetResult, "error" | "value" | "lo
 }
 
 /**
+ * The run's pinned start, or undefined when it has none: its race and class
+ * are the episode's and its launch note is the fresh character note, so the
+ * runs and only the runs `main` gives `freshCharacterNote` — a fresh launch,
+ * and a resume that has no character yet. Never fan-out, a staged character,
+ * a continuation that found its character, or a model that chooses its start.
+ *
+ * A continuation whose predecessor's character is gone has been made fresh by
+ * then (`continuation` undefined, `character` cleared), but it keeps the
+ * predecessor's race and class, and a `chooseStart` the continuation cleared
+ * is not restored: it is pinned to the predecessor's start, which is what its
+ * fresh launch note already tells it.
+ */
+export function pinnedStartOf(o: {
+  config: Pick<RunConfig, "fanout" | "chooseStart" | "character" | "race" | "class">;
+  resumed: boolean;
+  staged: string | undefined;
+  continuation: unknown;
+}): { race: number; class: number } | undefined {
+  const { config } = o;
+  if (config.fanout !== undefined || o.continuation !== undefined || o.staged !== undefined || config.chooseStart === true) return undefined;
+  if (o.resumed && config.character !== undefined) return undefined;
+  return { race: config.race, class: config.class };
+}
+
+/**
  * Copy a predecessor's program files (`<run>/program/files/`, `memory.json`
  * among them) into a new run's workspace, leaving its versions and registry
  * behind. True when there were files to carry. A directory already there is
@@ -1567,23 +1592,14 @@ async function main(): Promise<void> {
   };
 
   /*
-   * A pinned start: the run's race and class are the episode's, and its
-   * launch note is the fresh character note, so the runs and only the runs
-   * the branches below give `freshCharacterNote` (a fresh launch, and a
-   * resume that has no character yet; never fan-out, a staged character, a
-   * continuation or a model that chooses its start). Set before any child
-   * starts, so the first one already refuses a createSession off the pin; the
-   * fixed loop also repeats the sentence until a character exists.
+   * A pinned start (`pinnedStartOf`), set before any child starts, so the
+   * first one already refuses a createSession off the pin; the fixed loop
+   * also repeats the sentence until a character exists.
    */
-  if (
-    config.fanout === undefined &&
-    continuation === undefined &&
-    staged === undefined &&
-    config.chooseStart !== true &&
-    (!resumed || config.character === undefined)
-  ) {
-    pinnedStart = pinnedStartSentence({ race: config.race, class: config.class, raceName: raceName(config.race), className: className(config.class) });
-    sandbox.pinStart({ race: config.race, class: config.class });
+  const pin = pinnedStartOf({ config, resumed, staged, continuation });
+  if (pin !== undefined) {
+    pinnedStart = pinnedStartSentence({ race: pin.race, class: pin.class, raceName: raceName(pin.race), className: className(pin.class) });
+    sandbox.pinStart(pin);
   }
 
   /*
