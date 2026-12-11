@@ -68,3 +68,37 @@ export function characterLabel(race: number | null | undefined, klass: number | 
   const parts = [raceName(race), className(klass)].filter((p): p is string => p !== null);
   return parts.length === 0 ? null : parts.join(" ");
 }
+
+/**
+ * The race/class pairs 3.3.5a creates, from AzerothCore's `playercreateinfo`
+ * (read 2026-10-09). Death Knight (6) is left out: the server creates one only
+ * on an account that already holds a level-55 character, and it starts at 55.
+ */
+export const RACE_CLASSES: Readonly<Record<number, readonly number[]>> = {
+  1: [1, 2, 4, 5, 8, 9], // Human
+  2: [1, 3, 4, 7, 9], // Orc
+  3: [1, 2, 3, 4, 5], // Dwarf
+  4: [1, 3, 4, 5, 11], // Night Elf
+  5: [1, 4, 5, 8, 9], // Undead
+  6: [1, 3, 7, 11], // Tauren
+  7: [1, 4, 8, 9], // Gnome
+  8: [1, 3, 4, 5, 7, 8], // Troll
+  10: [2, 3, 4, 5, 8, 9], // Blood Elf
+  11: [1, 2, 3, 5, 7, 8], // Draenei
+};
+
+/** Whether the client creates this race and class together (`RACE_CLASSES`). */
+export function createsRaceClass(race: number, klass: number): boolean {
+  return RACE_CLASSES[race]?.includes(klass) ?? false;
+}
+
+/** The races of each side. */
+const ALLIANCE_RACES: readonly number[] = [1, 3, 4, 7, 11];
+const HORDE_RACES: readonly number[] = [2, 5, 6, 8, 10];
+
+/** The side a race plays on, or null for an id that is neither's. */
+export function factionOfRace(race: number): "alliance" | "horde" | null {
+  if (ALLIANCE_RACES.includes(race)) return "alliance";
+  if (HORDE_RACES.includes(race)) return "horde";
+  return null;
+}

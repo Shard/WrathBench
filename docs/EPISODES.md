@@ -588,6 +588,20 @@ fleet can launch in a run pod.
   the launch note says it already exists and must not be recreated. A
   definition that says nothing starts fresh, so every definition published
   before `start` existed means what it meant.
+- **Solo staged starts.** A staged start with no party is one character's,
+  and names its kit (`start.kit`): `creation` is the character as character
+  creation made it, with the scenario written at its own level (position,
+  homebind, quests, money, taxi nodes, the scenario's own spells, skills at
+  the level's cap) and no gear, trainer spells or talents; `loadout` is the
+  party loadout of its class at 20, 24 or a bracket, alone and ungrouped. A
+  creation kit's cells are pairs the client creates, all of one side. Its
+  row draws one eval-pool account per attempt (`accounts: "evals"`, the only
+  form it takes), the fleet names the character from the run id, and the
+  attempt's ordinal draws the start spot from the scenario's spots
+  (`partySpots`, or its one position), so attempt k of every arm starts on
+  the same one. The run stamps `config.start` (scenario, kit, spot, staging
+  hash) as labels, never keys. One attempt of a campaign is live at a time,
+  as for a drawn party.
 - **Parties.** A definition with a `party` block launches each square as that
   many runs of the assignment's model at once, one staged character each:
   started, stopped and given one verdict together, and tallied as one attempt
