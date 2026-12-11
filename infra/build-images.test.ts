@@ -480,6 +480,24 @@ describe("build-images.sh and the private reference program", () => {
     expect(r.contexts[0]!.entries.some((e) => e.startsWith("runner/src/reference/"))).toBe(true);
   });
 
+  test("the proposer's instructions come along from the private HEAD's module-proposer/ at runner/src/module-proposer/, and a checkout with none builds without them", () => {
+    const { tree } = cleanRepo();
+    const priv = makePrivate({ "module-proposer/PROMPT.md": "placeholder instructions\n" });
+    const r = run(tree, ["--only", "runner"], { env: { WRATHBENCH_PRIVATE_DIR: priv.dir } });
+    expect(r.code).toBe(0);
+    expect(r.contexts[0]!.read("runner/src/module-proposer/PROMPT.md")).toBe("placeholder instructions\n");
+    const none = run(tree, ["--only", "runner"], { env: { WRATHBENCH_PRIVATE_DIR: cleanPrivate().dir } });
+    expect(none.code).toBe(0);
+    expect(none.out).toContain("no proposer instructions");
+    expect(none.contexts[0]!.entries.some((e) => e.startsWith("runner/src/module-proposer"))).toBe(false);
+    const without = run(tree, ["--only", "runner", "--without-reference"], { env: { WRATHBENCH_PRIVATE_DIR: priv.dir } });
+    expect(without.contexts[0]!.entries.some((e) => e.startsWith("runner/src/module-proposer"))).toBe(false);
+    writeFileSync(join(priv.dir, "module-proposer/PROMPT.md"), "changed\n");
+    const dirty = run(tree, ["--only", "runner"], { env: { WRATHBENCH_PRIVATE_DIR: priv.dir } });
+    expect(dirty.code).toBe(1);
+    expect(dirty.out).toContain("module-proposer has uncommitted changes");
+  });
+
   test("the viewer image is built alone, guarded, with no private checkout and no program in it", () => {
     const { tree, sha } = cleanRepo();
     const r = run(tree, ["--only", "viewer"], { env: { WRATHBENCH_PRIVATE_DIR: "/nonexistent" } });
