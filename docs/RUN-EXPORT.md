@@ -109,8 +109,10 @@ be seen in the data without the export's schema moving.
   `wipes` is read off the encounters, as `bun wb inspect encounters` lists
   them: each pull of a boss lost with at least half the party down (an
   encounter of several creatures once an attempt), and each time every
-  member fell within one stretch of combat with no lost pull ending there
-  (adds, trash, a boss no client read); a reset is no wipe. Before it a wipe
+  member fell within one stretch of combat with no pull lost as a wipe
+  ending there (adds, trash, a boss no client read, or a pull the record
+  ended inside or that read as a reset because most of the party fell
+  before it); a reset alone is no wipe. Before it a wipe
   was every character dead at once, which a raid whose dead are released
   alive at the graveyard almost never is, so a raid's lost pulls read 0. A
   single character's count is its deaths either way, a lost pull's taken

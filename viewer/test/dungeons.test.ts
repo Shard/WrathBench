@@ -398,6 +398,21 @@ describe("an attempt's wipes, read off the encounters (board version 7)", () => 
     expect(onyxia(raid([{ from: 10, low: 50, lost: true }, { from: 30, low: 20, lost: true }, { from: 50, low: 0, lost: false }])).wipes).toBe(2);
   });
 
+  test("six fall to trash and are released, then Onyxia kills the other four in the same fight: her pull reads a reset and the attempt one wipe", () => {
+    const s = (min: number, sec = 0): number => at(min) + sec * S;
+    const r = RAID.map((c, i) => {
+      const down = i < 6 ? s(10, 10 + i) : s(10, 50 + i);
+      const fight: FightTrack = {
+        flags: [[s(10), FIGHT_COMBAT], [down, FIGHT_DOWN], [down + 2 * S, 0], [s(15), 0]],
+        sights: i === 6 ? [[s(10, 36), ONYXIA, 99], [s(10, 40), ONYXIA, 80]] : [],
+        kills: [],
+      };
+      return marks(c, { fight, deaths: [down], resurrects: [down + 2 * S] });
+    });
+    expect(onyxia(r)).toMatchObject({ wipes: 1, deaths: 10 });
+    expect(wipeTimesOf(r, 10)).toEqual([]);
+  });
+
   test("a single character's wipes are its deaths, as before version 7: one at a boss and one to trash", () => {
     const fight: FightTrack = {
       sights: [[at(30) + S, ONYXIA, 99], [at(31), ONYXIA, 70]],

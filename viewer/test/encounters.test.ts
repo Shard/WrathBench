@@ -21,8 +21,10 @@ import {
   lastEndedAt,
   partyFallsOf,
   partyWipesOf,
+  pullFallWipes,
   resetsOf,
   setCreditsOf,
+  wipesOfEncounters,
   type FightEventRow,
   type FightTrack,
   type FightTraceRow,
@@ -354,6 +356,36 @@ describe("a raid released alive at once (Naxxramas's graveyard)", () => {
     // Never all down at once: no party wipe as `partyWipesOf` reads it; every one fallen in the stretch as `partyFallsOf` does.
     expect(partyWipesOf(tracks)).toEqual([]);
     expect(partyFallsOf(tracks)).toEqual([at(41)]);
+  });
+
+  test("six fall to trash and are released, the boss pulled in the same fight kills the other four: the pull reads a reset, the whole party fell, and that is the boss's wipe", () => {
+    const trash = [0, 1, 2, 3, 4, 5].map((i) => member({ flags: [[10, "c"], [20 + i, "d"], [22 + i, "u"], [200, "u"]] }));
+    const four = [0, 1, 2, 3].map((i) => member({ flags: [[10, "c"], [50 + i, "d"], [52 + i, "u"], [200, "u"]], sights: i === 0 ? [[36, 99], [40, 80]] : [] }));
+    const tracks = [...trash, ...four];
+    const list = encountersOf(tracks);
+    expect(list.map((e) => [e.pull, e.end, e.outcome, e.down, e.members])).toEqual([[at(36), at(53), "reset", 4, 10]]);
+    const falls = partyFallsOf(tracks);
+    expect(falls).toEqual([at(53)]);
+    // A reset takes no fall: before, the pull ending near it dropped the wipe and the attempt read none.
+    expect(bossLessWipes(list, falls)).toEqual([]);
+    expect(pullFallWipes(list, falls).map((w) => [w.ts, w.encounter.entry])).toEqual([[at(53), BOSS]]);
+    expect(wipesOfEncounters(list, partyWipesOf(tracks), falls, new Map())).toEqual([at(53)]);
+    const marks = withEncounters([], list, partyWipesOf(tracks), (e) => (e === BOSS ? "Boss" : null), new Map(), falls).marks.filter((m) => m.kind === "wipe");
+    // The pull's own lost mark, and the party wipe at it named for the boss.
+    expect(marks.map((m) => m.ts)).toEqual([at(53), at(53)]);
+    expect(marks.map((m) => m.label)).toContain("Boss · party wipe");
+  });
+
+  test("the party falls inside a pull the record ended in: the open pull's wipe, named for its boss, counted once", () => {
+    const tracks = [0, 1, 2].map((i) => member({ flags: [[10, "c"], [50 + i, "d"]], sights: i === 0 ? [[36, 99], [40, 70]] : [] }));
+    const list = encountersOf(tracks);
+    expect(list.map((e) => [e.pull, e.end, e.outcome])).toEqual([[at(36), null, null]]);
+    const falls = partyFallsOf(tracks);
+    expect(bossLessWipes(list, falls)).toEqual([]);
+    expect(pullFallWipes(list, falls).map((w) => [w.ts, w.encounter.attempt])).toEqual([[at(52), 1]]);
+    expect(wipesOfEncounters(list, partyWipesOf(tracks), falls, new Map())).toEqual([at(52)]);
+    const marks = withEncounters([], list, partyWipesOf(tracks), (e) => (e === BOSS ? "Boss" : null), new Map(), falls).marks;
+    expect(marks.filter((m) => m.kind === "wipe").map((m) => [m.ts, m.label])).toEqual([[at(52), "Boss · party wipe"]]);
   });
 
   test("a wipe at adds, nobody's client reading a boss, is a party wipe on the timeline from the falls; the resets still read all down at once", () => {

@@ -44,8 +44,10 @@
  *   off the encounters, as `bun wb inspect encounters` lists them (version
  *   7, `wipeMomentsOf`): a pull of a boss lost with at least half the party
  *   down (an encounter of several once an attempt), or every member fallen
- *   within one stretch of combat with no lost pull ending there (adds, trash,
- *   a boss nobody's client read). Before version 7 it was every character
+ *   within one stretch of combat with no pull lost as a wipe ending there
+ *   (adds, trash, a boss nobody's client read, or a pull the record ended
+ *   inside or that read as a reset because most had already fallen before
+ *   it). Before version 7 it was every character
  *   dead at once, which a raid whose dead are sent to the graveyard alive
  *   one by one almost never is: a raid's lost pulls read 0.
  * - **A row** is a model condition on one id: its best attempt under the
@@ -179,8 +181,9 @@ export function wipeTimesOf(characters: readonly CharacterMarks[], size: number)
  * encounters` lists them off the characters' fight tracks
  * (`wipesOfEncounters`): each lost pull at a boss with at least half the
  * party down (an encounter of several once an attempt), and each time every
- * member fell within one stretch of combat (`partyFallsOf`) with no lost pull
- * ending on it, at adds, trash or a boss nobody's client read. A reset is no
+ * member fell within one stretch of combat (`partyFallsOf`) with no pull lost
+ * as a wipe ending on it: at adds, trash, a boss nobody's client read, or a
+ * pull the record ended inside or that read as a reset. A reset alone is no
  * wipe. A party of one character falls at each of its deaths (`wipeTimesOf`,
  * size 1), so its count is its deaths, a lost pull's taken once. A record
  * with no fight track for any character reads as before version 7: every

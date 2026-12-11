@@ -22,7 +22,7 @@
  */
 
 import type { LevelUpFacts } from "./api-types";
-import { bossLessWipes, resetsOf, setCreditsOf, type Encounter } from "./encounters";
+import { bossLessWipes, pullFallWipes, resetsOf, setCreditsOf, type Encounter } from "./encounters";
 
 import { isChapter, MARK_KINDS, type MarkKind, type MarkRole } from "../runner/src/mark-kinds";
 
@@ -176,6 +176,7 @@ export function withEncounters(
 ): { marks: TimelineMark[]; attempts: AttemptBand[] } {
   if (encounters.length === 0 && wipes.length === 0 && falls.length === 0) return { marks: [...marks], attempts: [] };
   const who = (e: Encounter): string => name(e.entry) ?? `boss ${e.entry}`;
+  const pullLabel = (e: Encounter): string => (e.attempt > 1 || encounters.some((x) => x.entry === e.entry && x.attempt > 1) ? ` · pull ${e.attempt}` : "");
   const member = new Set([...sets.values()].flatMap((s) => s.members));
   const killed = encounters.filter((e) => e.outcome === "kill");
   // The detail's boss mark for a kill an encounter states: the same kill, told twice.
@@ -183,7 +184,7 @@ export function withEncounters(
   const out: TimelineMark[] = marks.filter((m) => !dup(m));
   const attempts: AttemptBand[] = [];
   for (const e of encounters) {
-    const n = e.attempt > 1 || encounters.some((x) => x.entry === e.entry && x.attempt > 1) ? ` · pull ${e.attempt}` : "";
+    const n = pullLabel(e);
     if (e.end === null || e.end > e.pull) {
       out.push({ ts: e.pull, kind: "pull", role: "event", label: `${who(e)}${n}` });
       attempts.push({ from: e.pull, to: e.end, outcome: e.outcome });
@@ -205,6 +206,8 @@ export function withEncounters(
     }
   }
   for (const ts of bossLessWipes(encounters, falls)) out.push({ ts, kind: "wipe", role: "event", label: "party wipe" });
+  // A fall at a pull the record ended inside, or one that read as a reset, is a wipe at that pull's boss.
+  for (const { ts, encounter: e } of pullFallWipes(encounters, falls)) out.push({ ts, kind: "wipe", role: "event", label: `${who(e)}${pullLabel(e)} · party wipe` });
   return { marks: sortMarks(out), attempts };
 }
 

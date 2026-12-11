@@ -174,6 +174,8 @@ export interface FightTraceFold {
   add(rows: Iterable<FightTraceRow>): void;
   readonly sights: FightTrack["sights"];
   readonly flags: FightTrack["flags"];
+  /** A fold in the same state that rows added to leave this one as it is: what lets a reader keep the fold of a record's closed segments and add only the rest. */
+  clone(): FightTraceFold;
 }
 
 /** `fightOf`'s events half as a fold, like `FightTraceFold`. */
@@ -182,16 +184,27 @@ export interface FightEventsFold {
   readonly kills: FightTrack["kills"];
   readonly seen: FightTrack["sights"];
   readonly instanced: boolean;
+  clone(): FightEventsFold;
 }
 
-export function fightTraceFold(bosses: ReadonlySet<number>): FightTraceFold {
-  const sights: FightTrack["sights"] = [];
-  const flags: FightTrack["flags"] = [];
-  let dead = false;
-  let ghost = false;
-  let combat = false;
-  let bits = -1;
-  let map: number | null = null;
+interface TraceFoldState {
+  sights: FightTrack["sights"];
+  flags: FightTrack["flags"];
+  dead: boolean;
+  ghost: boolean;
+  combat: boolean;
+  bits: number;
+  map: number | null;
+}
+
+export function fightTraceFold(bosses: ReadonlySet<number>, from?: TraceFoldState): FightTraceFold {
+  const sights: FightTrack["sights"] = from === undefined ? [] : [...from.sights];
+  const flags: FightTrack["flags"] = from === undefined ? [] : [...from.flags];
+  let dead = from?.dead ?? false;
+  let ghost = from?.ghost ?? false;
+  let combat = from?.combat ?? false;
+  let bits = from?.bits ?? -1;
+  let map: number | null = from?.map ?? null;
   const add = (trace: Iterable<FightTraceRow>): void => {
     for (const row of trace) {
       if (typeof row.map === "number") map = row.map;
@@ -217,16 +230,17 @@ export function fightTraceFold(bosses: ReadonlySet<number>): FightTraceFold {
       sights.push(at === null ? [row.ts, t.entry, t.hpPct] : [row.ts, t.entry, t.hpPct, ...at]);
     }
   };
-  return { add, sights, flags };
+  return { add, sights, flags, clone: () => fightTraceFold(bosses, { sights, flags, dead, ghost, combat, bits, map }) };
 }
 
-export function fightEventsFold(bosses: ReadonlySet<number>): FightEventsFold {
-  const kills: FightTrack["kills"] = [];
-  const seen: FightTrack["sights"] = [];
-  const fold = {
+export function fightEventsFold(bosses: ReadonlySet<number>, from?: Pick<FightEventsFold, "kills" | "seen" | "instanced">): FightEventsFold {
+  const kills: FightTrack["kills"] = from === undefined ? [] : [...from.kills];
+  const seen: FightTrack["sights"] = from === undefined ? [] : [...from.seen];
+  const fold: FightEventsFold & { instanced: boolean } = {
     kills,
     seen,
-    instanced: false,
+    instanced: from?.instanced ?? false,
+    clone: () => fightEventsFold(bosses, fold),
     add(events: Iterable<FightEventRow>): void {
       for (const e of events) {
         if (e.kind === "health" && typeof e.entry === "number" && bosses.has(e.entry) && typeof e.hpPct === "number") seen.push([e.ts, e.entry, e.hpPct]);
@@ -239,18 +253,13 @@ export function fightEventsFold(bosses: ReadonlySet<number>): FightEventsFold {
   return fold;
 }
 
-/** The track the two folds make, every row of each added: `fightOf`'s result. */
+/** The track the two folds make, every row of each added: `fightOf`'s result. Leaves both folds as they were, so more rows can still be added to them. */
 export function fightFrom(trace: FightTraceFold, events: FightEventsFold): FightTrack | null {
-  const sights = trace.sights;
-  const kills = events.kills;
-  kills.sort((a, b) => a[0] - b[0]);
+  const kills = [...events.kills].sort((a, b) => a[0] - b[0]);
   // The readings in view join the target's in time order; a record with none keeps the trace's as it was.
-  if (events.seen.length > 0) {
-    sights.push(...events.seen);
-    sights.sort((a, b) => a[0] - b[0]);
-  }
+  const sights = events.seen.length === 0 ? [...trace.sights] : [...trace.sights, ...events.seen].sort((a, b) => a[0] - b[0]);
   if (sights.length === 0 && kills.length === 0 && !events.instanced) return null;
-  return { sights, flags: trace.flags, kills };
+  return { sights, flags: [...trace.flags], kills };
 }
 
 type Merged =
@@ -708,25 +717,59 @@ export function setAttemptsOf(encounters: readonly Encounter[], partyWipes: read
   return out.sort((a, b) => a.pull - b.pull);
 }
 
+/** A fall this close to the end of a pull lost as a wipe is that pull's wipe, not another. */
+const SAME_WIPE_MS = 120_000;
+
+/**
+ * The pull a fall of the whole party at `ts` belongs to, when no pull lost
+ * as a wipe already counts it: one the record ended inside (no end, so it
+ * never closed to say how it went), else one that ended a reset (under half
+ * the party down at it) within `SAME_WIPE_MS`, the latest such. Null where
+ * it belongs to none, and `"wipe"` where a wiped pull already counts it.
+ */
+function pullOfFall(encounters: readonly Encounter[], ts: number): Encounter | "wipe" | null {
+  if (encounters.some((e) => e.end !== null && e.outcome === "wipe" && Math.abs(e.end - ts) <= SAME_WIPE_MS)) return "wipe";
+  let at: Encounter | null = null;
+  for (const e of encounters) if (e.end === null && e.pull <= ts && (at === null || e.pull > at.pull)) at = e;
+  if (at !== null) return at;
+  for (const e of encounters) if (e.end !== null && e.outcome === "reset" && Math.abs(e.end - ts) <= SAME_WIPE_MS && (at === null || e.end > at.end!)) at = e;
+  return at;
+}
+
 /**
  * The times the party fell (`falls`: `partyWipesOf`'s or `partyFallsOf`'s)
- * that no lost encounter ends on: trash, an encounter's adds, or a boss
- * nobody's client read, which the record cannot name.
+ * that belong to no pull (`pullOfFall`): trash, an encounter's adds, or a
+ * boss nobody's client read, which the record cannot name. Each a wipe.
  */
 export function bossLessWipes(encounters: readonly Encounter[], falls: readonly number[]): number[] {
-  const lost = encounters.filter((e) => e.end !== null && e.outcome !== "kill").map((e) => e.end!);
-  return falls.filter((ts) => !lost.some((end) => Math.abs(end - ts) <= 120_000));
+  return falls.filter((ts) => pullOfFall(encounters, ts) === null);
+}
+
+/**
+ * The times the party fell that belong to a pull no wipe counts
+ * (`pullOfFall`), each a wipe at that pull's boss: one the record ended
+ * inside, or one that read as a reset because most of the party had already
+ * fallen to trash or adds before it, and then the boss finished the rest.
+ * Only a pull lost as a wipe takes a fall as its own.
+ */
+export function pullFallWipes(encounters: readonly Encounter[], falls: readonly number[]): { ts: number; encounter: Encounter }[] {
+  return falls.flatMap((ts) => {
+    const e = pullOfFall(encounters, ts);
+    return e === null || e === "wipe" ? [] : [{ ts, encounter: e }];
+  });
 }
 
 /**
  * Every wipe the record shows, oldest first, as `bun wb inspect encounters`
  * lists them: each pull of a boss that ended a wipe (at least half the party
  * down), an encounter of several once an attempt (`setAttemptsOf`, its resets
- * off `partyWipes`); and each of `falls` no lost encounter ends on
- * (`bossLessWipes`), which for a party is each time every member fell within
- * one stretch of combat (`partyFallsOf`): adds, trash, or a boss nobody's
- * client read. A reset, the party walking away, is no wipe. The dungeon
- * board's wipes (`wipesOf` in `dungeons.ts`).
+ * off `partyWipes`); and each of `falls` no pull lost as a wipe ends on, which
+ * for a party is each time every member fell within one stretch of combat
+ * (`partyFallsOf`): at adds, trash, or a boss nobody's client read
+ * (`bossLessWipes`), or at a pull the record ended inside or that read as a
+ * reset (`pullFallWipes`).
+ * A reset, the party walking away, is no wipe. The dungeon board's wipes
+ * (`wipesOf` in `dungeons.ts`).
  */
 export function wipesOfEncounters(
   encounters: readonly Encounter[],
@@ -737,5 +780,5 @@ export function wipesOfEncounters(
   const member = new Set([...sets.values()].flatMap((s) => s.members));
   const atBoss = encounters.filter((e) => !member.has(e.entry) && e.outcome === "wipe" && e.end !== null).map((e) => e.end!);
   const atSet = setAttemptsOf(encounters, partyWipes, sets).flatMap((a) => (a.outcome === "wipe" && a.end !== null ? [a.end] : []));
-  return [...atBoss, ...atSet, ...bossLessWipes(encounters, falls)].sort((a, b) => a - b);
+  return [...atBoss, ...atSet, ...bossLessWipes(encounters, falls), ...pullFallWipes(encounters, falls).map((w) => w.ts)].sort((a, b) => a - b);
 }

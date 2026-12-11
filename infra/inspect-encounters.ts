@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { bossName, creatureName, creaturesOf, DUNGEONS, ENCOUNTER_SETS, routeOf, type Dungeon } from "../runner/src/dungeons";
 import { dungeonMarksOf } from "../viewer/dungeon-marks";
 import { progressOf, wipesOf, type CharacterMarks } from "../viewer/dungeons";
-import { bossLessWipes, encountersOf, healthRead, partyFallsOf, partyWipesOf, setAttemptsOf, type Encounter, type EncounterOutcome, type FightTrack, type SetAttempt } from "../viewer/encounters";
+import { bossLessWipes, encountersOf, pullFallWipes, healthRead, partyFallsOf, partyWipesOf, setAttemptsOf, type Encounter, type EncounterOutcome, type FightTrack, type SetAttempt } from "../viewer/encounters";
 import { fightTrackOf } from "../viewer/fight-read";
 import { fanoutSession, fanoutSessions, isFanoutRun, runSession } from "../viewer/runs-source";
 
@@ -112,7 +112,10 @@ export async function main(argv: string[] = Bun.argv.slice(2)): Promise<number> 
   // A wipe at a boss nobody targeted, or at a creature the registry names no boss (an encounter's adds), is no
   // encounter: the record says the party fell, not to whom. Every member fallen in one stretch of combat, not
   // only all down at once: a party released alive at once is never all down together.
-  for (const ts of bossLessWipes(encounters, partyFallsOf(fights))) console.log(`${iso(ts)}  party wipe             no boss read: trash, adds, or a boss nobody targeted`);
+  const falls = partyFallsOf(fights);
+  for (const ts of bossLessWipes(encounters, falls)) console.log(`${iso(ts)}  party wipe             no boss read: trash, adds, or a boss nobody targeted`);
+  // A fall at a pull the record ended inside, or one that read as a reset (most of the party fell before it): that boss's wipe.
+  for (const { ts, encounter: e } of pullFallWipes(encounters, falls)) console.log(`${iso(ts)}  ${(creatureName(e.entry) ?? `entry ${e.entry}`).padEnd(22)} pull ${String(e.attempt).padStart(2)}  party wipe     ${e.end === null ? "the pull open when the record ended" : `the pull a reset, ${e.down}/${e.members} down at it`}`);
   for (const d of dungeonsMet(encounters)) console.log(await progressLine(runsDir, runId, d, until));
   return 0;
 }
