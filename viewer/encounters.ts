@@ -509,8 +509,10 @@ export function partyWipesOf(tracks: readonly (FightTrack | null | undefined)[])
  * again at once (Naxxramas's graveyard), the party is never down at once,
  * and `partyWipesOf` misses the wipe; this does not. Every instant
  * `partyWipesOf` gives is one of these, or falls in a stretch that already
- * gave one. What `bun wb inspect encounters` lists as the wipes no boss is
- * named for; the set credit (`resetsOf`) keeps reading `partyWipesOf`.
+ * gave one. What `bun wb inspect encounters` lists, the replay's timeline
+ * marks and the dungeon board counts as the wipes no boss is named for
+ * (`wipesOfEncounters`); the set credit (`resetsOf`) keeps reading
+ * `partyWipesOf`.
  */
 export function partyFallsOf(tracks: readonly (FightTrack | null | undefined)[]): number[] {
   const flags: { ts: number; member: number; bits: number }[] = [];
@@ -637,4 +639,103 @@ export function setCreditsOf(
     if (set.members.every((m) => down.has(m))) out.set(key, s.ts);
   }
   return out;
+}
+
+/** One attempt at an encounter of several creatures (`setAttemptsOf`). */
+export interface SetAttempt {
+  key: number;
+  attempt: number;
+  pull: number;
+  end: number | null;
+  outcome: EncounterOutcome | null;
+  down: number;
+  members: number;
+  /** Each member creature's lowest health in it, in the set's order; null where it was not pulled. */
+  lows: (number | null)[];
+}
+
+/**
+ * The attempts at each encounter of several (`sets`, by its key: the
+ * registry's `ENCOUNTER_SETS`), oldest first: its members' pulls that overlap,
+ * as one. A kill when the encounter was done in it (`setCreditsOf`: every
+ * member dead with no reset between, the party's resets read off
+ * `partyWipes`, `partyWipesOf`), so a member killed in an attempt the party
+ * lost is no kill of the encounter; else a wipe when any of its pulls was
+ * one, and a reset when none was.
+ */
+export function setAttemptsOf(encounters: readonly Encounter[], partyWipes: readonly number[], sets: ReadonlyMap<number, { members: readonly number[] }>): SetAttempt[] {
+  const keyOf = new Map([...sets].flatMap(([key, s]) => s.members.map((m) => [m, key] as const)));
+  const credits = setCreditsOf(
+    encounters.filter((e) => e.outcome === "kill").map((e) => ({ ts: e.end!, entry: e.entry })),
+    resetsOf(encounters, partyWipes),
+    sets,
+  );
+  const out: SetAttempt[] = [];
+  for (const [key, set] of sets) {
+    const pulls = encounters.filter((e) => keyOf.get(e.entry) === key).sort((a, b) => a.pull - b.pull);
+    const groups: Encounter[][] = [];
+    // A pull before the attempt's pulls so far have all ended is the same attempt.
+    let until = Number.NEGATIVE_INFINITY;
+    for (const e of pulls) {
+      if (e.pull > until) {
+        groups.push([]);
+        until = Number.NEGATIVE_INFINITY;
+      }
+      groups[groups.length - 1]!.push(e);
+      until = Math.max(until, e.end ?? Number.POSITIVE_INFINITY);
+    }
+    const credit = credits.get(key);
+    groups.forEach((g, i) => {
+      const open = g.some((e) => e.end === null);
+      const pull = Math.min(...g.map((e) => e.pull));
+      const end = open ? null : Math.max(...g.map((e) => e.end!));
+      const done = credit !== undefined && credit >= pull && (end === null || credit <= end);
+      out.push({
+        key,
+        attempt: i + 1,
+        pull,
+        end,
+        outcome: done ? "kill" : open ? null : g.some((e) => e.outcome === "wipe") ? "wipe" : "reset",
+        down: Math.max(...g.map((e) => e.down)),
+        members: Math.max(...g.map((e) => e.members)),
+        lows: set.members.map((m) => {
+          const mine = g.filter((e) => e.entry === m);
+          return mine.length === 0 ? null : Math.min(...mine.map((e) => e.low));
+        }),
+      });
+    });
+  }
+  return out.sort((a, b) => a.pull - b.pull);
+}
+
+/**
+ * The times the party fell (`falls`: `partyWipesOf`'s or `partyFallsOf`'s)
+ * that no lost encounter ends on: trash, an encounter's adds, or a boss
+ * nobody's client read, which the record cannot name.
+ */
+export function bossLessWipes(encounters: readonly Encounter[], falls: readonly number[]): number[] {
+  const lost = encounters.filter((e) => e.end !== null && e.outcome !== "kill").map((e) => e.end!);
+  return falls.filter((ts) => !lost.some((end) => Math.abs(end - ts) <= 120_000));
+}
+
+/**
+ * Every wipe the record shows, oldest first, as `bun wb inspect encounters`
+ * lists them: each pull of a boss that ended a wipe (at least half the party
+ * down), an encounter of several once an attempt (`setAttemptsOf`, its resets
+ * off `partyWipes`); and each of `falls` no lost encounter ends on
+ * (`bossLessWipes`), which for a party is each time every member fell within
+ * one stretch of combat (`partyFallsOf`): adds, trash, or a boss nobody's
+ * client read. A reset, the party walking away, is no wipe. The dungeon
+ * board's wipes (`wipesOf` in `dungeons.ts`).
+ */
+export function wipesOfEncounters(
+  encounters: readonly Encounter[],
+  partyWipes: readonly number[],
+  falls: readonly number[],
+  sets: ReadonlyMap<number, { members: readonly number[] }>,
+): number[] {
+  const member = new Set([...sets.values()].flatMap((s) => s.members));
+  const atBoss = encounters.filter((e) => !member.has(e.entry) && e.outcome === "wipe" && e.end !== null).map((e) => e.end!);
+  const atSet = setAttemptsOf(encounters, partyWipes, sets).flatMap((a) => (a.outcome === "wipe" && a.end !== null ? [a.end] : []));
+  return [...atBoss, ...atSet, ...bossLessWipes(encounters, falls)].sort((a, b) => a - b);
 }

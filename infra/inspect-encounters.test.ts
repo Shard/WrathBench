@@ -98,7 +98,7 @@ describe("inspect encounters", () => {
       `${BOSS.name.padEnd(22)} 1 pull(s): 1 kill, 0 wipe, 0 reset, 0 open · lowest 0%`,
       `2030-01-02T12:05:00Z  ${BOSS.name.padEnd(22)} pull  1  kill           1m10s  no health read, pull from combat`,
       "2030-01-02T12:00:50Z  party wipe             no boss read: trash, adds, or a boss nobody targeted",
-      "deadmines              1 of 7 route bosses · Edwin VanCleef not killed",
+      "deadmines              1 of 7 route bosses · Edwin VanCleef not killed · 1 wipe",
     ]);
   });
 
@@ -122,7 +122,7 @@ describe("inspect encounters", () => {
     expect(lines.slice(2)).toEqual([
       `${BOSS.name.padEnd(22)} 1 pull(s): 0 kill, 1 wipe, 0 reset, 0 open · lowest 38%`,
       `2030-01-02T12:00:12Z  ${BOSS.name.padEnd(22)} pull  1  wipe at 38%    0m38s  2/2 down`,
-      "deadmines              0 of 7 route bosses · Edwin VanCleef not killed · stopped on Rhahk'Zor, lowest 38%",
+      "deadmines              0 of 7 route bosses · Edwin VanCleef not killed · stopped on Rhahk'Zor, lowest 38% · 1 wipe",
     ]);
   });
 
@@ -195,11 +195,11 @@ describe("inspect encounters", () => {
     expect(lines).toContain(`2030-01-02T12:05:00Z  ${four.name.padEnd(22)} pull  2  kill           0m50s`);
     expect(lines.filter((l) => four.members.some((m) => l.includes(creatureName(m)!)) && !l.includes("lowest"))).toEqual([]);
     expect(lines).toContain(`2030-01-02T12:08:30Z  ${"Sapphiron".padEnd(22)} pull  1  wipe at 35%    0m55s  2/2 down`);
-    expect(lines.at(-1)).toBe("naxxramas              1 of 15 route bosses · Kel'Thuzad not killed · The Four Horsemen done 2030-01-02T12:05:50Z · stopped on Sapphiron, lowest 35%");
+    expect(lines.at(-1)).toBe("naxxramas              1 of 15 route bosses · Kel'Thuzad not killed · The Four Horsemen done 2030-01-02T12:05:50Z · stopped on Sapphiron, lowest 35% · 2 wipes");
     // Blaumeux died before the wipe, the other three after it: not yet all four dead together.
     expect(until.filter((l) => l.startsWith("naxxramas"))).toEqual([
-      "naxxramas              0 of 15 route bosses · Kel'Thuzad not killed · stopped on The Four Horsemen, lowest not read",
-      "naxxramas              0 of 15 route bosses · Kel'Thuzad not killed · stopped on The Four Horsemen, lowest not read",
+      "naxxramas              0 of 15 route bosses · Kel'Thuzad not killed · stopped on The Four Horsemen, lowest not read · 1 wipe",
+      "naxxramas              0 of 15 route bosses · Kel'Thuzad not killed · stopped on The Four Horsemen, lowest not read · 1 wipe",
     ]);
   });
 
@@ -270,7 +270,7 @@ describe("inspect encounters", () => {
     }
     expect(lines[0]).toBe("fixture-raid: 2 character(s), 2 that met a boss");
     expect(lines[2]).toBe(`${BOSS.name.padEnd(22)} 2 pull(s): 1 kill, 1 wipe, 0 reset, 0 open · lowest 0%`);
-    expect(lines[5]).toBe("deadmines              1 of 7 route bosses · Edwin VanCleef not killed");
+    expect(lines[5]).toBe("deadmines              1 of 7 route bosses · Edwin VanCleef not killed · 1 wipe");
     expect(lines).toHaveLength(6 + 1 + 3);
     const json = JSON.parse(lines[6]!) as Record<string, unknown>[];
     expect(json.map((e) => [e["name"], e["outcome"], "hp" in e])).toEqual([[BOSS.name, "wipe", false], [BOSS.name, "kill", false]]);

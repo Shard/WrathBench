@@ -11,6 +11,7 @@ import {
   FIGHT_DOWN,
   QUIET_MS,
   attemptStartAt,
+  bossLessWipes,
   bossPlaceAt,
   bossHealthAt,
   encounterAt,
@@ -26,8 +27,8 @@ import {
   type FightTrack,
   type FightTraceRow,
 } from "../encounters";
-import { PUBLISH_FIGHT, projectFight, projectTrack } from "../public-projection";
-import { bossLessWipes, runMarks, withEncounters } from "../timeline-marks";
+import { projectFight, projectTrack } from "../public-projection";
+import { runMarks, withEncounters } from "../timeline-marks";
 import { BOSS_ENTRIES } from "../../runner/src/dungeons";
 
 const BOSS = 644;
@@ -355,6 +356,15 @@ describe("a raid released alive at once (Naxxramas's graveyard)", () => {
     expect(partyFallsOf(tracks)).toEqual([at(41)]);
   });
 
+  test("a wipe at adds, nobody's client reading a boss, is a party wipe on the timeline from the falls; the resets still read all down at once", () => {
+    const tracks = [raider(20), raider(25, 36), raider(38), raider(41)];
+    expect(encountersOf(tracks)).toEqual([]);
+    const marks = (falls?: number[]) => withEncounters([], [], partyWipesOf(tracks), () => null, new Map(), falls).marks.map((m) => [m.kind, m.ts, m.label]);
+    // Before the falls were passed: nothing, since the raid was never all down at once.
+    expect(marks()).toEqual([]);
+    expect(marks(partyFallsOf(tracks))).toEqual([["wipe", at(41), "party wipe"]]);
+  });
+
   test("a death soon after the end still counts, once: the last one standing who ran out", () => {
     const tank = { ...raider(30), sights: falling(11, 30).map(([s, hp]) => [at(s), BOSS, hp] as [number, number, number]) };
     const runner = member({ flags: [[10, "c"], [31, "u"], [90, "d"], [92, "u"]] });
@@ -521,12 +531,11 @@ describe("the public projection of a fight track", () => {
     expect(projectFight({ sights: "x", flags: [["a", {}], 7], kills: null } as unknown as FightTrack)).toEqual({ sights: [], flags: [[0, 0]], kills: [] });
   });
 
-  test("a published track carries none while the switch is off: withheld whole, the rest as it was", () => {
+  test("a published track carries its fight as projected (operator, 2026-12-11); one with none stays without the key", () => {
     const base = { runId: "r", characterName: "Fixture", model: "m", harnessVersion: "h", points: [] };
-    expect(PUBLISH_FIGHT).toBe(false);
     expect("fight" in projectTrack(base)).toBe(false);
-    expect("fight" in projectTrack({ ...base, fight })).toBe(false);
-    expect(projectTrack({ ...base, fight })).toEqual(projectTrack(base));
+    expect(projectTrack({ ...base, fight }).fight).toEqual(projectFight(fight));
+    expect(projectTrack({ ...base, fight })).toEqual({ ...projectTrack(base), fight: projectFight(fight) });
   });
 });
 

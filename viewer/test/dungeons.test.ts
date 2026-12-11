@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_POLICY, projectModel } from "../../runner/src/models";
 import type { RunFact } from "../../runner/src/run-fact";
-import { attemptOf, attemptOrder, boardDungeon, boardOf, compareAttempts, costOf, RANKS_BY_LOWEST_HEALTH, wipesOf, type CharacterMarks, type DungeonRun } from "../dungeons";
+import { attemptOf, attemptOrder, boardDungeon, boardOf, compareAttempts, costOf, DUNGEON_BOARD_VERSION, RANKS_BY_LOWEST_HEALTH, wipeMomentsOf, wipesOf, wipeTimesOf, type CharacterMarks, type DungeonRun } from "../dungeons";
 import { BOSS_ENTRIES, dungeonById, routeOf, type Dungeon } from "../../runner/src/dungeons";
 import { projectDungeons } from "../public-projection";
 import type { CostFigure, ResultRun } from "../api-types";
@@ -138,7 +138,7 @@ describe("an attempt", () => {
     ]);
   });
 
-  test("a wipe is every character dead at once, until the first resurrection", () => {
+  test("with no fight track for any character, a wipe is every character dead at once, until the first resurrection, as before version 7", () => {
     const at = (m: number): number => T0 + m * MIN;
     const five = PARTY.map((c, i) => marks(c, { deaths: [at(10 + i), at(40 + i)], resurrects: [at(20)] }));
     expect(wipesOf(five, 5)).toBe(2);
@@ -192,7 +192,7 @@ describe("a raid's encounters", () => {
     expect(naxx("episode-limit", raidOf(false)).bosses).toEqual([30549]);
   });
 
-  test("the encounter read counting a raid released alive at once as wiped, and a boss read full mid-pull as one pull, moves no board figure", () => {
+  test("the encounter read counting a raid released alive at once as wiped, and a boss read full mid-pull as one pull, moves no board figure but the wipes", () => {
     const m = (min: number): number => T0 + min * MIN;
     const s = 1000;
     const GLUTH = 15932;
@@ -207,8 +207,10 @@ describe("a raid's encounters", () => {
       kills: kills.map((k) => [k.ts, k.entry] as [number, number]),
     });
     const raid10 = RAID.map((c, i) => marks(c, { kills, deaths: [fall(i, 29), fall(i, 69)], resurrects: [fall(i, 29) + 2 * s, fall(i, 69) + 2 * s], fight: raiderFight(i) }));
-    // The board as it read before the correction: the four done at the last of their kills, a wipe as every character dead at once (never, here), Gluth where it stopped.
-    expect(naxx("episode-limit", raid10)).toMatchObject({ bosses: [30549], lastBossMs: 53 * MIN, wipes: 0, deaths: 20, stoppedOn: { entry: GLUTH, lowestPct: 45 } });
+    // The board as it read before the correction: the four done at the last of their kills, Gluth where it stopped. The wipes are the
+    // encounters' from version 7: the Four Horsemen's first attempt and Gluth's pull, where every character dead at once read none.
+    expect(naxx("episode-limit", raid10)).toMatchObject({ bosses: [30549], lastBossMs: 53 * MIN, wipes: 2, deaths: 20, stoppedOn: { entry: GLUTH, lowestPct: 45 } });
+    expect(wipeTimesOf(raid10, 10)).toEqual([]);
     // What the correction changes is the private read: one pull at each, each lost pull a wipe with all ten down.
     const list = encountersOf(raid10.map((c) => c.fight ?? null));
     expect(list.map((e) => [e.entry, e.attempt, e.outcome, e.down, e.members])).toEqual([
@@ -329,6 +331,85 @@ describe("the boss an attempt stopped on", () => {
     // Within one condition the best attempt is the lowest too.
     const one = boardOf("onyxia-solo", runs.slice(0, 3).map((r) => ({ ...r, run: { ...r.run, model: "m" } })));
     expect(one.rows.map((r) => [r.n, r.best.runIds[0]])).toEqual([[3, "low"]]);
+  });
+});
+
+describe("an attempt's wipes, read off the encounters (board version 7)", () => {
+  const ONY = dungeonById("onyxias-lair")!;
+  const ONYXIA = 10184;
+  const S = 1000;
+  const at = (m: number): number => T0 + m * MIN;
+  const RAID = Array.from({ length: 10 }, (_, i) => `Raider${i}`);
+  type Fight = { from: number; low: number | null; lost: boolean };
+  /**
+   * Ten raiders over `fights`: each in combat from its minute, Onyxia read
+   * from 99 down to `low` (no reading where null: adds, trash); a lost fight
+   * fells them one by one from two minutes in, each released alive two
+   * seconds later (the graveyard), so never all dead at once; a won one is
+   * her kill three minutes in, nobody down.
+   */
+  const raid = (fights: Fight[]): CharacterMarks[] =>
+    RAID.map((c, i) => {
+      const fight: FightTrack = { sights: [], flags: [], kills: [] };
+      const deaths: number[] = [];
+      const resurrects: number[] = [];
+      const kills: CharacterMarks["kills"] = [];
+      for (const f of fights) {
+        fight.flags.push([at(f.from), FIGHT_COMBAT]);
+        if (f.low !== null) fight.sights.push([at(f.from) + S, ONYXIA, 99], [at(f.from + 1), ONYXIA, f.low]);
+        if (f.lost) {
+          const down = at(f.from + 2) + i * 5 * S;
+          fight.flags.push([down, FIGHT_DOWN], [down + 2 * S, 0]);
+          deaths.push(down);
+          resurrects.push(down + 2 * S);
+        } else {
+          fight.kills.push([at(f.from + 3), ONYXIA]);
+          kills.push(kill(ONYXIA, f.from + 3, "gony"));
+          fight.flags.push([at(f.from + 3) + S, 0]);
+        }
+      }
+      return marks(c, { fight, deaths, resurrects, kills });
+    });
+  const onyxia = (characters: CharacterMarks[]) => attemptOf(ONY, [solo("o", "episode-limit", characters, { episode: "probing" })]);
+
+  test("the version moved with the definition", () => {
+    expect(DUNGEON_BOARD_VERSION).toBe(7);
+  });
+
+  test("a raid's lost pulls are its wipes, though its dead were sent to the graveyard alive and never all down at once", () => {
+    const r = raid([{ from: 10, low: 46, lost: true }, { from: 30, low: 27, lost: true }, { from: 50, low: 35, lost: true }]);
+    expect(onyxia(r)).toMatchObject({ wipes: 3, deaths: 30, stoppedOn: { entry: ONYXIA, lowestPct: 27 } });
+    // What the board read before version 7: every character dead at once, never.
+    expect(wipeTimesOf(r, 10)).toEqual([]);
+  });
+
+  test("a party wipe with no boss read (adds, trash) is one, beside the boss's", () => {
+    const r = raid([{ from: 10, low: null, lost: true }, { from: 30, low: 51, lost: true }]);
+    expect(onyxia(r).wipes).toBe(2);
+    // Each once: the fall that ends a lost pull is that pull's.
+    expect(wipeMomentsOf(r, 10)).toHaveLength(2);
+  });
+
+  test("a clean kill is none; a pull lost with under half the raid down is a reset, no wipe", () => {
+    expect(onyxia(raid([{ from: 10, low: 0, lost: false }]))).toMatchObject({ wipes: 0, deaths: 0, cleared: false, bosses: [ONYXIA] });
+    const few = raid([{ from: 10, low: 60, lost: true }]).map((c, i) => (i < 4 ? c : { ...c, deaths: [], resurrects: [], fight: { ...c.fight!, flags: [[at(10), FIGHT_COMBAT], [at(12), 0]] as [number, number][] } }));
+    expect(onyxia(few)).toMatchObject({ wipes: 0, deaths: 4 });
+    // Two pulls lost and then the kill: two.
+    expect(onyxia(raid([{ from: 10, low: 50, lost: true }, { from: 30, low: 20, lost: true }, { from: 50, low: 0, lost: false }])).wipes).toBe(2);
+  });
+
+  test("a single character's wipes are its deaths, as before version 7: one at a boss and one to trash", () => {
+    const fight: FightTrack = {
+      sights: [[at(30) + S, ONYXIA, 99], [at(31), ONYXIA, 70]],
+      flags: [[at(10), FIGHT_COMBAT], [at(12), FIGHT_DOWN], [at(14), 0], [at(30), FIGHT_COMBAT], [at(32), FIGHT_DOWN], [at(35), 0]],
+      kills: [],
+    };
+    const one = [marks("Solo", { fight, deaths: [at(12), at(32)], resurrects: [at(14), at(35)] })];
+    const a = attemptOf(ONY, [solo("s", "episode-limit", one, { episode: "probing" })]);
+    expect(a).toMatchObject({ wipes: 2, deaths: 2 });
+    expect(a.wipes).toBe(wipeTimesOf(one, 1).length);
+    // The same character with no fight track reads the same.
+    expect(wipesOf([{ ...one[0]!, fight: null }], 1)).toBe(2);
   });
 });
 
