@@ -70,7 +70,7 @@ describe("the per-run score", () => {
 
 describe("one scenario", () => {
   test("means per arm and subject, the lift with Welch's error, alone with no subject", () => {
-    const runs = [run("a", "module", 0.9), run("a", "module", 0.75), run("a", "control", 0.375), run("a", "control", 0), run("a", "alone", 0.8, { subject: "alone-entry" }), run("a", "module", 0.5, { subject: "h" })];
+    const runs = [run("a", "seeded", 0.9), run("a", "seeded", 0.75), run("a", "control", 0.375), run("a", "control", 0), run("a", "alone", 0.8, { subject: "alone-entry" }), run("a", "seeded", 0.5, { subject: "h" })];
     const t = moduleTable(suite([scenario("a")]), runs);
     expect(t.subjects).toEqual(["h", "q"]);
     expect(t.modules).toEqual(["m@aaaaaaaaaaaa"]);
@@ -90,16 +90,16 @@ describe("one scenario", () => {
 
   test("two images or two staging hashes are refused, with the reason", () => {
     const other = "sha256:" + "2".repeat(64);
-    const t = moduleTable(suite([scenario("a")]), [run("a", "module", 0.9), run("a", "control", 0.2, { image: other })]);
+    const t = moduleTable(suite([scenario("a")]), [run("a", "seeded", 0.9), run("a", "control", 0.2, { image: other })]);
     const l = liftOf(t.scenarios[0]!.modules["m@aaaaaaaaaaaa"]!["q"], t.scenarios[0]!.control["q"]);
     expect(l.delta).toBeNull();
     expect(l.refused).toBe("its runs are on 2 images (sha256:111111111111, sha256:222222222222); a comparison reads one image's runs");
-    const s = moduleTable(suite([scenario("a")]), [run("a", "module", 0.9, { staging: "ab".repeat(32) }), run("a", "control", 0.2)]);
+    const s = moduleTable(suite([scenario("a")]), [run("a", "seeded", 0.9, { staging: "ab".repeat(32) }), run("a", "control", 0.2)]);
     expect(liftOf(s.scenarios[0]!.modules["m@aaaaaaaaaaaa"]!["q"], s.scenarios[0]!.control["q"]).refused).toBe("its runs were staged by 2 staging hashes (abababababab, none); a comparison reads one staging's runs");
     // The pooled figure leaves the scenario out and says why.
-    const p = splitLift(t, { kind: "module", module: "m@aaaaaaaaaaaa" }, { kind: "control" }, "climb", ["q"]);
+    const p = splitLift(t, { kind: "seeded", module: "m@aaaaaaaaaaaa" }, { kind: "control" }, "climb", ["q"]);
     expect(p.estimate).toBeNull();
-    expect(p.excluded).toEqual([{ scenario: "a", subject: "q", why: l.refused! }]);
+    expect(p.excluded).toEqual([{ scenario: "a", subject: "q", why: l.refused!, refused: true }]);
   });
 });
 
@@ -124,7 +124,7 @@ describe("figures over scenarios", () => {
   test("the ladder: L(m) on the held-out split only, climb lift per subject, alone and the model share; undefined in words, never NaN", () => {
     const s = suite([scenario("c1"), scenario("c2"), scenario("h1", { split: "heldout" }), scenario("d1", { split: "heldout", family: "directed" })]);
     const runs = [
-      ...["c1", "c2", "h1", "d1"].flatMap((k) => [run(k, "module", 0.8), run(k, "module", 0.6), run(k, "control", 0.3), run(k, "control", 0.1), run(k, "alone", 0.5, { subject: "alone-entry" })]),
+      ...["c1", "c2", "h1", "d1"].flatMap((k) => [run(k, "seeded", 0.8), run(k, "seeded", 0.6), run(k, "control", 0.3), run(k, "control", 0.1), run(k, "alone", 0.5, { subject: "alone-entry" })]),
     ];
     const t = moduleTable(s, runs);
     const [row] = ladderRows(t);
@@ -155,8 +155,8 @@ describe("promotion", () => {
     const runs: ModuleRun[] = [];
     for (const t of S.scenarios)
       for (const subject of ["q", "h"]) {
-        for (const x of o.c) runs.push(run(t.id, "module", x, { subject, module: C }));
-        for (const x of o.p) runs.push(run(t.id, "module", x, { subject, module: P }));
+        for (const x of o.c) runs.push(run(t.id, "seeded", x, { subject, module: C }));
+        for (const x of o.p) runs.push(run(t.id, "seeded", x, { subject, module: P }));
       }
     for (const t of S.scenarios) {
       runs.push(run(t.id, "alone", o.ca, { module: C, subject: "alone-entry" }), run(t.id, "alone", o.ca, { module: C, subject: "alone-entry" }));

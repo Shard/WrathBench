@@ -11,7 +11,7 @@
  * A run is one of three arms by what it carries, never by its arm's name:
  *
  * - `control`: no seed. Its workspace started empty;
- * - `module`: a seed, driven by a model (its `subject`, the roster name it ran
+ * - `seeded`: a seed, driven by a model (its `subject`, the roster name it ran
  *   as);
  * - `alone`: a seed driven by the module driver, with no model behind it. It
  *   has no subject: one mean per (module, scenario) serves every subject.
@@ -46,7 +46,7 @@ export const BOOTSTRAP_SEED = 0x5eed_0001;
 /** Rule 1's one-sided bootstrap p must be below this. */
 export const PROMOTION_P = 0.1;
 
-export type ArmKind = "control" | "module" | "alone";
+export type ArmKind = "control" | "seeded" | "alone";
 
 /** One counted run as the derivation takes it. */
 export interface ModuleRun {
@@ -190,7 +190,7 @@ export function moduleTable(suite: ModuleSuite, runs: readonly ModuleRun[]): Mod
     }
     for (const m of [...modules].sort()) {
       for (const subject of [...subjects].sort()) {
-        const x = mine.filter((r) => r.arm === "module" && r.module === m && r.subject === subject);
+        const x = mine.filter((r) => r.arm === "seeded" && r.module === m && r.subject === subject);
         if (x.length > 0) (mods[m] ??= {})[subject] = cellOf(s.score, x);
       }
       const a = mine.filter((r) => r.arm === "alone" && r.module === m);
@@ -209,7 +209,7 @@ export function moduleTable(suite: ModuleSuite, runs: readonly ModuleRun[]): Mod
 }
 
 /** An arm by what it is: the control, a module driven by the subject, or a module alone. */
-export type ArmRef = { kind: "control" } | { kind: "module"; module: string } | { kind: "alone"; module: string };
+export type ArmRef = { kind: "control" } | { kind: "seeded"; module: string } | { kind: "alone"; module: string };
 
 /** The cell an arm has on a scenario for a subject; undefined when it has no run there. */
 export function cellAt(t: ScenarioTable, arm: ArmRef, subject: string): ArmCell | undefined {
@@ -277,7 +277,7 @@ export interface Pooled {
   /** Scenarios that entered it, per subject. */
   scenarios: Record<string, string[]>;
   /** Scenarios left out, each with why: a side with no run, or a refused comparison. */
-  excluded: { scenario: string; subject: string; why: string }[];
+  excluded: { scenario: string; subject: string; why: string; refused: boolean }[];
 }
 
 /** One scenario × subject's input to a pooled figure: each arm's scores, and the statistic of their means. */
@@ -366,12 +366,12 @@ export function pooled(
       const cells = o.arms.map((a) => cellAt(t, a, subject));
       const missing = o.arms.filter((_, i) => cells[i] === undefined || cells[i]!.n === 0);
       if (missing.length > 0) {
-        excluded.push({ scenario: t.scenario.id, subject, why: `no run of ${missing.map(armText).join(", ")}` });
+        excluded.push({ scenario: t.scenario.id, subject, why: `no run of ${missing.map(armText).join(", ")}`, refused: false });
         return null;
       }
       const refused = comparabilityRefusal(cells);
       if (refused !== null) {
-        excluded.push({ scenario: t.scenario.id, subject, why: refused });
+        excluded.push({ scenario: t.scenario.id, subject, why: refused, refused: true });
         return null;
       }
       (scenarios[subject] ??= []).push(t.scenario.id);
@@ -394,12 +394,12 @@ export function splitLift(table: ModuleTable, a: ArmRef, b: ArmRef, split: Suite
 
 /** The ladder number `L(m)`: the held-out lift against control, each subject weighted equally. */
 export function ladderNumber(table: ModuleTable, module: string, subjects: readonly string[] = table.subjects): Pooled {
-  return splitLift(table, { kind: "module", module }, { kind: "control" }, "heldout", subjects);
+  return splitLift(table, { kind: "seeded", module }, { kind: "control" }, "heldout", subjects);
 }
 
 /** The model share for one subject: mean over the directed scenarios of `S̄(m) − S̄(alone:m)`. */
 export function modelShare(table: ModuleTable, module: string, subject: string): Pooled {
-  return pooled(table, { subjects: [subject], keep: (s) => s.family === "directed", arms: [{ kind: "module", module }, { kind: "alone", module }], stat: DIFF });
+  return pooled(table, { subjects: [subject], keep: (s) => s.family === "directed", arms: [{ kind: "seeded", module }, { kind: "alone", module }], stat: DIFF });
 }
 
 /** The module alone's mean score over every scenario it ran. */
@@ -432,7 +432,7 @@ export function ladderRows(table: ModuleTable): LadderRow[] {
     return {
       module,
       ladder: ladderNumber(table, module),
-      climb: Object.fromEntries(table.subjects.map((s) => [s, splitLift(table, { kind: "module", module }, { kind: "control" }, "climb", [s])])),
+      climb: Object.fromEntries(table.subjects.map((s) => [s, splitLift(table, { kind: "seeded", module }, { kind: "control" }, "climb", [s])])),
       alone: aloneScore(table, module),
       share: Object.fromEntries(table.subjects.map((s) => [s, modelShare(table, module, s)])),
       n,
@@ -504,8 +504,8 @@ function figureText(f: Pooled): string {
  * 6. the files are within the size caps.
  */
 export function promotion(table: ModuleTable, input: PromotionInput): Promotion {
-  const c: ArmRef = { kind: "module", module: input.candidate };
-  const p: ArmRef = { kind: "module", module: input.parent };
+  const c: ArmRef = { kind: "seeded", module: input.candidate };
+  const p: ArmRef = { kind: "seeded", module: input.parent };
   const rules: RuleReading[] = [];
 
   const r1 = splitLift(table, c, p, "climb", [input.primary]);
