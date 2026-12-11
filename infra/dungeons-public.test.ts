@@ -348,11 +348,14 @@ describe("a character whose token the strike cannot name is withheld", () => {
 
 describe("a published fan-out run's windows, a bounded share a pass", () => {
   test("each pass renders at most the budget's windows, every track lists only what the bucket holds, until every window is there", async () => {
+    // The Onyxia run alone in a runs directory of its own: a pass a window, and every pass over the whole fixture took most of a minute.
+    const dir = tempDir("wb-share-");
+    cpSync(join(runsDir, ONYXIA_KILLED_RUN), join(dir, ONYXIA_KILLED_RUN), { recursive: true });
     const segs = new Set<string>();
     const objectsHeld = new Set<string>();
     const published = { traceSegment: (id: string, t0: number) => segs.has(`${id} ${t0}`), object: (k: string) => objectsHeld.has(k) };
     // One window a pass: the budget is crossed by the first.
-    const render = createRenderer({ runsDir, fanoutSegmentBytes: 1 });
+    const render = createRenderer({ runsDir: dir, fanoutSegmentBytes: 1 });
     let total = 0;
     let passes = 0;
     for (; passes < 200; passes++) {
@@ -381,10 +384,12 @@ describe("a published fan-out run's windows, a bounded share a pass", () => {
       if (mine.length === 0) break;
     }
     // Every window of every character, one a pass, then a pass with none to add.
-    const ids = ((await (await get(true, `/api/run/${ONYXIA_KILLED_RUN}/track`)).json()) as TrackResponse).fanout!.map((c) => c.id);
+    const own = createApi({ runsDir: dir, tilesDir: join(dir, "no-tiles"), publicMode: true, moduleUrl: "http://127.0.0.1:1" } as Parameters<typeof createApi>[0]);
+    const ownGet = async (path: string): Promise<Response> => await own(new Request(`http://x${path}`));
+    const ids = ((await (await ownGet(`/api/run/${ONYXIA_KILLED_RUN}/track`)).json()) as TrackResponse).fanout!.map((c) => c.id);
     let windows = 0;
     for (const id of ids) {
-      const t = (await (await get(true, `/api/run/${id}/track`)).json()) as TrackResponse;
+      const t = (await (await ownGet(`/api/run/${id}/track`)).json()) as TrackResponse;
       windows += t.trace === undefined ? 0 : unpackSegs(t.trace.segs, t.trace.segMs).length;
     }
     expect(windows).toBeGreaterThan(10);
