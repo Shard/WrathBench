@@ -2434,7 +2434,17 @@ ever gets the fleet's `WRATHBENCH_WORLDS_MODULE_SECRET` variable itself.
 **After the attempt** the roster reads the runs' own files:
 - every run has its verdict, or never started: the world is ended. Its
   console log is saved to `data/worlds/<id>/server.log`, its pod deleted, its
-  schema dropped and its realm row deleted.
+  schema dropped and its realm row deleted. Between the pod and the schema,
+  the fleet reads each run's characters in the world's characters database
+  and writes `server-check.json` beside the run's record: `agree` when the
+  server holds at least the (level, xp) and money the record reached,
+  `disagree` when the record's (level, xp) is over a row the server saved at
+  a logout and the record is of that one character, `unverified` otherwise
+  (a row never saved at a logout, no such character, a record whose name or
+  falling level says it held another, or money alone over the server's). The
+  read is bounded and never holds up the drop. It is an annotation: `bun wb inspect run` prints it as
+  its `server` line, and nothing counts, orders or ends a run on it. A world's
+  runs are the only ones it covers; freeplay on the shared world is not read.
 - a run may resume: the world is parked. The pod is deleted with its full
   grace and the schema kept, for a resume that boots it again on the digests
   its first boot ran.
