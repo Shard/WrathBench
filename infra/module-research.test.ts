@@ -8,7 +8,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { parseFleet, type FleetConfig } from "./run-fleet-config";
 import { credentialGate, SlotBook, credentialKey, driverKey } from "./run-fleet-credentials";
 import { applyResearch, namesCredential, proposerPlace, researchPass, type ResearchIO } from "./module-research";
@@ -22,7 +22,9 @@ import {
   PROPOSAL_MAX_AGE_MS,
   PROPOSER_ACTIVE_DEADLINE_MS,
   readProposals,
+  recordDir,
   researchTickRead,
+  type ModuleFacts,
   type ProposalState,
   type ResearchSnapshot,
 } from "./module-research-plan";
@@ -35,7 +37,7 @@ import { seedHash } from "../runner/src/seed";
 import { usageOfLine, writeUsage } from "../runner/src/module-propose";
 import { campaignWork, type ProbeRun } from "../runner/src/campaigns";
 import { DEFAULT_MODULE_RESEARCH, type ModuleResearchPolicy } from "../runner/src/models";
-import { moduleSuiteRowSchema, type ModuleSuiteRow, type SuiteReader } from "../runner/src/module-store";
+import { moduleSuiteRowSchema, withModuleStatuses, type ModuleDef, type ModuleSuiteRow, type SuiteReader } from "../runner/src/module-store";
 import type { ModuleSuite } from "../runner/src/module-suite";
 import type { RunFact } from "../runner/src/run-fact";
 import { moduleTable, type ModuleRun } from "../viewer/module-ladder";
@@ -111,7 +113,7 @@ function rowWith(status: string, over: Partial<ModuleSuiteRow> = {}): ModuleSuit
   });
 }
 
-function fleetOf(row: ModuleSuiteRow, policy: Record<string, unknown> = {}): FleetConfig {
+function fleetOf(row: ModuleSuiteRow, policy: Record<string, unknown> = {}, extra: readonly ModuleDef[] = []): FleetConfig {
   const f = parseFleet(
     {
       accounts: { pool: ["RUNNER1", "RUNNER2", "RUNNER3"] },
@@ -120,7 +122,7 @@ function fleetOf(row: ModuleSuiteRow, policy: Record<string, unknown> = {}): Fle
       queue: [],
       policy: { runPods: "probes", ...policy },
       "campaign-defs": defsBlock(CLIMB),
-      "module-defs": { [PR]: P, [CR]: C },
+      "module-defs": Object.fromEntries([P, C, ...extra].map((m) => [refOf(m), m])),
       "module-suites": { ml: row },
     },
     { env: {}, readSuite },
@@ -157,8 +159,8 @@ function baseline(): Played {
     .play("alone", PR, "alone", CELLS, [1.2, 1.3]);
 }
 
-function snapOf(o: { row: ModuleSuiteRow; played: Played; policy?: Partial<ModuleResearchPolicy>; proposals?: ProposalState[]; pods?: Map<number, { state: "live" | "ended"; name: string }>; manual?: boolean; proposer?: ResearchSnapshot["proposer"]; launchWhy?: string | null }): ResearchSnapshot {
-  const fleet = fleetOf(o.row);
+function snapOf(o: { row: ModuleSuiteRow; played: Played; policy?: Partial<ModuleResearchPolicy>; proposals?: ProposalState[]; pods?: Map<number, { state: "live" | "ended"; name: string }>; manual?: boolean; proposer?: ResearchSnapshot["proposer"]; launchWhy?: string | null; extra?: readonly ModuleDef[] }): ResearchSnapshot {
+  const fleet = fleetOf(o.row, {}, o.extra ?? []);
   return {
     now: NOW,
     policy: { ...DEFAULT_MODULE_RESEARCH, enabled: true, suite: "ml", proposer: "fable", ...o.policy },
@@ -169,8 +171,8 @@ function snapOf(o: { row: ModuleSuiteRow; played: Played; policy?: Partial<Modul
     probeRuns: o.played.probes,
     table: moduleTable(SUITE, o.played.runs),
     modules: new Map([
-      [PR, { checksPassed: true, withinCaps: true, parent: null }],
-      [CR, { checksPassed: true, withinCaps: true, parent: PR }],
+      [PR, { checksPassed: true, withinCaps: true, parent: null, proposed: false }],
+      [CR, { checksPassed: true, withinCaps: true, parent: PR, proposed: true }],
     ]),
     proposals: o.proposals ?? [],
     ...(o.pods !== undefined ? { pods: o.pods } : {}),
@@ -240,36 +242,92 @@ describe("validation: every square, then the six rules", () => {
 
   test("a rule its manifest cannot answer is held as undecided once nothing more is coming", () => {
     const s = snapOf({ row: rowWith("validating"), played: validated([2.4, 2.6], [1.2, 1.3]) });
-    const plan = planModuleResearch({ ...s, modules: new Map([...s.modules, [CR, { checksPassed: null, withinCaps: true, parent: PR }]]) });
+    const plan = planModuleResearch({ ...s, modules: new Map([...s.modules, [CR, { checksPassed: null, withinCaps: true, parent: PR, proposed: true }]]) });
     expect(statusOf(plan)).toMatchObject({ changes: [{ ref: CR, status: "held", reason: expect.stringContaining("undecided with every square settled") }] });
   });
 
-  test("never promoted over the current champion: a candidate made from a former champion is re-screened against the one that stands", () => {
+  /**
+   * `passes` passes over the same runs, each pass's statuses written onto the
+   * row as the registry writes them: the row after each pass, and how many
+   * times each module's square scope changed (screening's, or every square).
+   */
+  function passes(row0: ModuleSuiteRow, played: Played, extra: readonly ModuleDef[], facts: Map<string, ModuleFacts>, n: number, policy: Partial<ModuleResearchPolicy> = {}) {
+    let row = row0;
+    const rows: ModuleSuiteRow[] = [];
+    const scopeChanges = new Map<string, number>();
+    const scope = (r: ModuleSuiteRow, ref: string): string => ((s) => (s === "screening" ? "screen" : s === "validating" || s === "promoted" || r.champion === ref ? "full" : "none"))(r.modules.find((m) => m.ref === ref)?.status);
+    for (let i = 0; i < n; i++) {
+      const plan = planModuleResearch({ ...snapOf({ row, played, extra, policy }), modules: facts });
+      const st = plan.steps.find((x) => x.kind === "status");
+      if (st?.kind === "status") {
+        const next = withModuleStatuses(row, st.changes, { ...(st.champion !== undefined ? { champion: st.champion } : {}), now: 10 + i });
+        if (!next.ok) throw new Error(next.reason);
+        const after = moduleSuiteRowSchema.parse(next.row);
+        for (const m of after.modules) {
+          const a = scope(row, m.ref);
+          const b = scope(after, m.ref);
+          if (a !== "none" && b !== "none" && a !== b) scopeChanges.set(m.ref, (scopeChanges.get(m.ref) ?? 0) + 1);
+        }
+        row = after;
+      }
+      rows.push(row);
+    }
+    return { row, rows, scopeChanges };
+  }
+  const facts = (...more: [string, ModuleFacts][]): Map<string, ModuleFacts> =>
+    new Map([[PR, { checksPassed: true, withinCaps: true, parent: null, proposed: false }], [CR, { checksPassed: true, withinCaps: true, parent: PR, proposed: true }], ...more]);
+
+  test("a candidate made from a champion since replaced is screened again, once, in place, then decided: it never bounces between stages", () => {
     // The champion moved to D after C was made from P.
     const D = moduleDoc("starter", { ...FILES, "main.ts": PLAY_MAIN.replace("1000", "1700") }, { entry: { routine: "play" }, parent: P.hash });
     const DR = refOf(D);
     const row = rowWith("validating", { champion: DR, modules: [{ ref: PR, status: "retired", addedAt: 1 }, { ref: DR, status: "promoted", addedAt: 3 }, { ref: CR, status: "validating", addedAt: 2 }] } as Partial<ModuleSuiteRow>);
-    const s = snapOf({ row: rowWith("validating"), played: validated([2.4, 2.6], [1.2, 1.3]) });
-    const plan = planModuleResearch({ ...s, suite: { ref: "ml@1", row } });
-    expect(statusOf(plan)).toMatchObject({ changes: [{ ref: CR, status: "screening", reason: `re-screened against the champion ${DR} (made from ${PR}, no longer the champion)` }] });
-    expect(statusOf(plan)).not.toHaveProperty("champion");
+    const played = validated([2.4, 2.6], [1.2, 1.3]).play("seeded", DR, "qwen", CELLS, [1.6, 1.8]).play("seeded", DR, "flash", CELLS, [1.6, 1.8]).play("alone", DR, "alone", CELLS, [1.2, 1.3]);
+    const r = passes(row, played, [D], facts([DR, { checksPassed: true, withinCaps: true, parent: PR, proposed: false }]), 5);
+    // Pass 1: screened in place against D, recorded; pass 2: validated against D and promoted over it; then nothing moves.
+    expect(r.rows[0]!.modules.find((m) => m.ref === CR)).toMatchObject({ status: "validating", against: DR, reason: expect.stringContaining(`re-screened (its screen was against ${PR})`) });
+    expect(r.row.champion).toBe(CR);
+    expect(r.row.modules.map((m) => [m.ref, m.status])).toEqual([
+      [PR, "retired"],
+      [DR, "retired"],
+      [CR, "promoted"],
+    ]);
+    expect(r.rows.slice(2)).toEqual([r.row, r.row, r.row]);
+    expect(r.scopeChanges.get(CR) ?? 0).toBe(0);
   });
 
-  test("two promoted in one pass: the first is champion, the second re-screened against it", () => {
+  test("two promoted in one pass: the first is champion; the second is screened against it next pass and decided, never bouncing", () => {
     const E = moduleDoc("starter", { ...FILES, "main.ts": PLAY_MAIN.replace("1000", "1800") }, { entry: { routine: "play" }, parent: P.hash });
     const ER = refOf(E);
     const row = rowWith("validating", { modules: [{ ref: PR, status: "promoted", addedAt: 1 }, { ref: CR, status: "validating", addedAt: 2 }, { ref: ER, status: "validating", addedAt: 3 }] } as Partial<ModuleSuiteRow>);
     const played = validated([2.4, 2.6], [1.2, 1.3]).play("seeded", ER, "qwen", CELLS, [2.4, 2.6]).play("seeded", ER, "flash", CELLS, [2.4, 2.6]).play("alone", ER, "alone", CELLS, [1.2, 1.3]);
-    const s = snapOf({ row: rowWith("validating"), played });
-    const plan = planModuleResearch({ ...s, suite: { ref: "ml@1", row }, modules: new Map([...s.modules, [ER, { checksPassed: true, withinCaps: true, parent: PR }]]) });
-    expect(statusOf(plan)).toMatchObject({
-      champion: CR,
-      changes: [
-        { ref: CR, status: "promoted" },
-        { ref: PR, status: "retired" },
-        { ref: ER, status: "screening", reason: expect.stringContaining(`re-screened against the champion ${CR}`) },
-      ],
-    });
+    const r = passes(row, played, [E], facts([ER, { checksPassed: true, withinCaps: true, parent: PR, proposed: true }]), 6);
+    expect(r.rows[0]!.champion).toBe(CR);
+    expect(r.rows[0]!.modules.find((m) => m.ref === ER)?.status).toBe("validating");
+    // No better than C on the climb: rejected against C, its scope never moved.
+    expect(r.row.modules.find((m) => m.ref === ER)).toMatchObject({ status: "rejected", against: CR });
+    expect(r.rows.at(-1)).toEqual(r.rows.at(-2));
+    expect(r.scopeChanges.get(ER) ?? 0).toBe(0);
+  });
+
+  test("a module the loop did not make is the operator's: measured as its status says, never decided, the champion untouched", () => {
+    const r = passes(rowWith("validating"), validated([2.4, 2.6], [1.2, 1.3]), [], facts([CR, { checksPassed: true, withinCaps: true, parent: PR, proposed: false }]), 3);
+    expect(r.row).toEqual(rowWith("validating"));
+  });
+
+  test("with approve operator, promotion waits for the operator: the verdict and how to act on it, no champion moved", () => {
+    const r = passes(rowWith("validating"), validated([2.4, 2.6], [1.2, 1.3]), [], facts(), 3, { approve: "operator" });
+    expect(r.row.champion).toBe(PR);
+    expect(r.row.modules.find((m) => m.ref === PR)?.status).toBe("promoted");
+    expect(r.row.modules.find((m) => m.ref === CR)).toMatchObject({ status: "held", reason: expect.stringMatching(/^validation: promote: .*waits for the operator to make it the champion: bun wb modules assign ml starter@\w+ --champion --yes$/) });
+  });
+
+  test("the model share is read on its minimum of directed scenarios too", () => {
+    // No alone run of the candidate on c: one of two directed scenarios is comparable for rule 4.
+    const played = baseline().play("seeded", CR, "qwen", CELLS, [2.4, 2.6]).play("seeded", CR, "flash", CELLS, [2.4, 2.6]).play("alone", CR, "alone", ["a", "b", "d"], [1.2, 1.3]);
+    for (let i = 0; i < 6; i++) played.probes.push({ campaign: "climb", version: 1, cell: "c", ref: "alone", arm: "alone", seed: CR, counted: false, live: false });
+    const plan = planModuleResearch(snapOf({ row: rowWith("validating"), played }));
+    expect(statusOf(plan)).toMatchObject({ changes: [{ ref: CR, status: "held", reason: expect.stringContaining("comparable directed scenario(s)") }] });
   });
 
   test("too few comparable scenarios with every square settled: held with the count, never promoted on them", () => {
@@ -320,11 +378,15 @@ describe("proposals: collected, lost, and the next one", () => {
   });
 
   test("a proposal past its age is lost and its pod deleted, live or Pending or not known: it never holds its slot for ever", () => {
-    const old = { n: 1, launch: launch(1, NOW - PROPOSAL_MAX_AGE_MS - 1000), hasResult: false, collected: null };
-    for (const pods of [new Map([[1, { state: "live" as const, name: "wb-proposer-1" }]]), undefined]) {
-      const plan = planModuleResearch(snapOf({ row: rowWith("none"), played: baseline(), proposals: [old], ...(pods !== undefined ? { pods } : {}) }));
-      expect(plan.steps[0]).toMatchObject({ kind: "lost", n: 1, pod: "wb-proposer-1", why: expect.stringContaining("past the") });
-    }
+    const old = { n: 1, launch: { ...launch(1, NOW - PROPOSAL_MAX_AGE_MS - 1000), pod: "name-a-file-claims" }, hasResult: false, collected: null };
+    const listed = planModuleResearch(snapOf({ row: rowWith("none"), played: baseline(), proposals: [old], pods: new Map([[1, { state: "live" as const, name: "wb-proposer-1" }]]) }));
+    expect(listed.steps[0]).toEqual({ kind: "lost", n: 1, pod: "wb-proposer-1", why: expect.stringContaining("past the") });
+    // Pods not known here: lost all the same, and no pod is deleted by a name a file holds.
+    const unknown = planModuleResearch(snapOf({ row: rowWith("none"), played: baseline(), proposals: [old] }));
+    expect(unknown.steps[0]).toEqual({ kind: "lost", n: 1, why: expect.stringContaining("past the") });
+    // Nor a lost one whose pod the list no longer names.
+    const gone = planModuleResearch(snapOf({ row: rowWith("none"), played: baseline(), proposals: [{ ...old, launch: { ...old.launch, startedAt: NOW - 60 * 60_000 } }], pods: new Map() }));
+    expect(gone.steps[0]).toEqual({ kind: "lost", n: 1, why: "its pod ended with no verdict" });
     // The pod's own deadline is under the fleet's age limit.
     expect(PROPOSER_ACTIVE_DEADLINE_MS).toBeLessThan(PROPOSAL_MAX_AGE_MS);
   });
@@ -427,11 +489,14 @@ describe("the caps the tick holds a suite's subjects by", () => {
     expect(r.campaigns[0]!.assignments.map((a) => a.model)).toEqual(["qwen", "alone"]);
   });
 
-  test("no block, or no suite named, holds nothing", () => {
+  test("no block, no suite named, or no cap set holds nothing", () => {
     const fleet = fleetOf(rowWith("validating"));
     const many = Array.from({ length: 99 }, () => fact("qwen", NOW - 1000));
     expect(moduleResearchCaps(fleet.campaigns, undefined, many, NOW).holds).toEqual([]);
     expect(moduleResearchCaps(fleet.campaigns, { ...policy, suite: null }, many, NOW).holds).toEqual([]);
+    // A block with no cap set: a live suite's subjects are never held by its appearing.
+    const spent = [fact("flash", NOW - 1000, { spendByDay: { [today]: 99 } })];
+    expect(moduleResearchCaps(fleet.campaigns, { ...DEFAULT_MODULE_RESEARCH, suite: "ml" }, [...many, ...spent], NOW, { day: today, model: "flash", usd: 99 }).holds).toEqual([]);
   });
 
   test("the tick says the hold and launches the subject nothing new; under the cap it would", () => {
@@ -489,11 +554,17 @@ describe("the proposer's lane", () => {
     expect(proposerPlace(c, { book, gate: ledger(10).gate, holds: [] }, "fable")).toMatchObject({ ok: true, credential: "claude-1" });
   });
 
-  test("no fresh usage reading of the lane, no proposal: the gate cannot hold what it has not read", () => {
-    expect(proposerPlace(config(), ledger(null), "fable")).toMatchObject({ ok: false, why: expect.stringContaining("no usage reading") });
+  test("a lane never read gets one proposal, whose own frames read it; a reading past every window's reset holds it", () => {
+    // Never read, nothing proposed on it yet: one proposal may start.
+    expect(proposerPlace(config(), ledger(null), "fable")).toMatchObject({ ok: true, credential: "claude-1" });
+    // Never read, one already proposed on it: the next waits for a reading.
+    expect(proposerPlace(config(), ledger(null), "fable", { priorOn: (id) => (id === "claude-1" ? 1 : 0) })).toMatchObject({ ok: false, why: expect.stringContaining("no usage reading, though a proposal already ran on it") });
     const c = config();
-    const old = { book: new SlotBook(c.credentials, {}), gate: credentialGate(c.credentials, [{ credential: "claude-1", observedAt: NOW - 7 * 3_600_000, windows: [{ usedPercent: 10, windowMinutes: 300, resetsAt: NOW + 3_600_000 }] }], [], NOW), holds: [] };
-    expect(proposerPlace(c, old, "fable")).toMatchObject({ ok: false, why: expect.stringContaining("420 minutes old") });
+    const gate = (resetsAt: number) => credentialGate(c.credentials, [{ credential: "claude-1", observedAt: NOW - 7 * 3_600_000, windows: [{ usedPercent: 10, windowMinutes: 10_080, resetsAt }] }], [], NOW);
+    // Old, but its week-long window has not reset: it still says something, and the lane is open.
+    expect(proposerPlace(c, { book: new SlotBook(c.credentials, {}), gate: gate(NOW + 3_600_000), holds: [] }, "fable")).toMatchObject({ ok: true });
+    // Every window reset since: it says nothing of now, and the lane waits.
+    expect(proposerPlace(c, { book: new SlotBook(c.credentials, {}), gate: gate(NOW - 3_600_000), holds: [] }, "fable")).toMatchObject({ ok: false, why: expect.stringContaining("past every window's reset") });
   });
 
   test("a held launch names its credential exactly: claude-1's lane is not claude-10's", () => {
@@ -512,6 +583,13 @@ describe("the proposer's lane", () => {
     expect(reading.windows[0]!.usedPercent).toBe(85);
     expect(usageOfLine('{"type":"assistant"}', "claude-1", NOW)).toBeUndefined();
     writeUsage(out, reading);
+    // No launch the fleet recorded: the pod's file is no reading.
+    expect(researchTickRead(data, NOW).usage).toEqual([]);
+    // A launch on another credential than the reading names: none either.
+    mkdirSync(recordDir(data, 1), { recursive: true });
+    writeFileSync(join(recordDir(data, 1), LAUNCH_FILE), JSON.stringify({ n: 1, suite: "ml@1", author: "fable", champion: PR, credential: "claude-2", startedAt: NOW - 60_000, pod: null }));
+    expect(researchTickRead(data, NOW).usage).toEqual([]);
+    writeFileSync(join(recordDir(data, 1), LAUNCH_FILE), JSON.stringify({ n: 1, suite: "ml@1", author: "fable", champion: PR, credential: "claude-1", startedAt: NOW - 60_000, pod: null }));
     const read = researchTickRead(data, NOW);
     expect(read.usage).toEqual([reading]);
     const c = config();
@@ -561,6 +639,13 @@ const TEMPLATE: Pod = {
 };
 
 const PLACED = { ok: true as const, credential: "claude-1", driver: "claude-code" as const, env: "CLAUDE_CODE_OAUTH_TOKEN" };
+
+/** The fleet's record of the proposal whose output is `out` (`…/proposals/<n>`): beside it, outside what its pod mounts. */
+function recordOf(out: string, file: string): string {
+  const dir = recordDir(dirname(dirname(dirname(out))), Number(basename(out)));
+  mkdirSync(dir, { recursive: true });
+  return join(dir, file);
+}
 
 function applyFixture() {
   const dataDir = join(tempDir("wb-research-apply-"), "data");
@@ -629,6 +714,10 @@ describe("a pass's writes", () => {
     expect(text).not.toContain("s-c");
     expect(readProposals(dataDir)).toEqual([{ n: 7, launch: { n: 7, suite: "ml@1", author: "fable", champion: PR, credential: "claude-1", startedAt: NOW, pod: "wrathbench-proposer-x1" }, hasResult: false, collected: null }]);
     expect(created).toHaveLength(1);
+    // The fleet's own record is outside the directory the pod mounts read-write.
+    expect(existsSync(join(dataDir, "module-ladder", "records", "7", LAUNCH_FILE))).toBe(true);
+    expect(existsSync(join(dataDir, "module-ladder", "proposals", "7", LAUNCH_FILE))).toBe(false);
+    expect(created[0]!.spec.containers[0]!.volumeMounts!.some((m) => m.subPath?.includes("records") === true)).toBe(false);
     expect(created[0]!.spec.containers[0]!.args).toEqual(expect.arrayContaining(["--suite", "ml@1", "--author", "fable", "--model", "claude-fable-5-2", "--effort", "high"]));
   });
 
@@ -657,7 +746,7 @@ describe("a pass's writes", () => {
     const out = join(dataDir, "module-ladder", "proposals", "3");
     mkdirSync(out, { recursive: true });
     const files = [{ path: "main.ts", content: "export async function play() {}\n" }];
-    writeFileSync(join(out, LAUNCH_FILE), JSON.stringify({ n: 3, suite: "ml@1", author: "fable", champion: PR, credential: "claude-1", startedAt: NOW - 3_600_000, pod: "p" }));
+    writeFileSync(recordOf(out, LAUNCH_FILE), JSON.stringify({ n: 3, suite: "ml@1", author: "fable", champion: PR, credential: "claude-1", startedAt: NOW - 3_600_000, pod: "p" }));
     writeFileSync(join(out, "result.json"), JSON.stringify({ status: "check-failed", reason: "refused twice: usage", files, hash: seedHash(files), family: "starter", usage: { turns: 2, costUsd: 4.5 } }));
     const snap = snapOf({ row: rowWith("none"), played: baseline(), policy: { enabled: false }, proposals: readProposals(dataDir) });
     const plan = planModuleResearch(snap);
@@ -665,7 +754,7 @@ describe("a pass's writes", () => {
     const lines = await applyResearch(plan, snap, { ok: false, why: "unused" }, io);
     const ref = `starter@${seedHash(files).slice(0, 12)}`;
     expect(lines).toEqual([`proposal 3: check-failed ${ref} — refused twice: usage`]);
-    expect(JSON.parse(readFileSync(join(out, COLLECTED_FILE), "utf8"))).toEqual({ status: "check-failed", ref, reason: "refused twice: usage", costUsd: 4.5, at: NOW });
+    expect(JSON.parse(readFileSync(recordOf(out, COLLECTED_FILE), "utf8"))).toEqual({ status: "check-failed", ref, reason: "refused twice: usage", costUsd: 4.5, at: NOW });
     const s = new ConfigStore(path, { env: {}, readonly: true });
     expect((s.get("module-suites/ml") as ModuleSuiteRow).modules.at(-1)).toEqual({ ref, status: "check-failed", reason: "refused twice: usage", addedAt: NOW });
     expect(s.get(`module-defs/${ref}`)).toBeUndefined();
@@ -676,10 +765,10 @@ describe("a pass's writes", () => {
     const { io, dataDir, deleted } = applyFixture();
     const out = join(dataDir, "module-ladder", "proposals", "4");
     mkdirSync(out, { recursive: true });
-    writeFileSync(join(out, LAUNCH_FILE), JSON.stringify({ n: 4, suite: "ml@1", author: "fable", champion: PR, credential: "claude-1", startedAt: NOW - PROPOSAL_MAX_AGE_MS - 1, pod: "wb-proposer-4" }));
+    writeFileSync(recordOf(out, LAUNCH_FILE), JSON.stringify({ n: 4, suite: "ml@1", author: "fable", champion: PR, credential: "claude-1", startedAt: NOW - PROPOSAL_MAX_AGE_MS - 1, pod: "wb-proposer-4" }));
     // The CLI's running total, per turn: the last is the cost, never their sum.
     writeFileSync(join(out, "transcript.jsonl"), [{ t: "turn_end", turn: 1, ok: true, costUsd: 1.5 }, { t: "turn_end", turn: 2, ok: true, costUsd: 2.25 }].map((r) => JSON.stringify(r)).join("\n") + "\n");
-    const snap = snapOf({ row: rowWith("none"), played: baseline(), policy: { enabled: false }, proposals: readProposals(dataDir) });
+    const snap = snapOf({ row: rowWith("none"), played: baseline(), policy: { enabled: false }, proposals: readProposals(dataDir), pods: new Map([[4, { state: "live" as const, name: "wb-proposer-4" }]]) });
     const plan = planModuleResearch(snap);
     expect(plan.steps).toEqual([{ kind: "lost", n: 4, why: expect.stringContaining("past the"), pod: "wb-proposer-4" }]);
     // The verdict lands between the read and the write: nothing is recorded.
@@ -701,7 +790,7 @@ describe("a pass's writes", () => {
     s0.close();
     const out = join(dataDir, "module-ladder", "proposals", "5");
     mkdirSync(out, { recursive: true });
-    writeFileSync(join(out, LAUNCH_FILE), JSON.stringify({ n: 5, suite: "ml@1", author: "fable", champion: PR, credential: "claude-1", startedAt: NOW - 60_000, pod: "p" }));
+    writeFileSync(recordOf(out, LAUNCH_FILE), JSON.stringify({ n: 5, suite: "ml@1", author: "fable", champion: PR, credential: "claude-1", startedAt: NOW - 60_000, pod: "p" }));
     // The rejected module's own files, refused again by the checks: its status is not overwritten.
     writeFileSync(join(out, "result.json"), JSON.stringify({ status: "check-failed", reason: "refused twice: usage", files: C.files, hash: C.hash, family: "starter" }));
     const snap = snapOf({ row: rowWith("rejected"), played: baseline(), policy: { enabled: false }, proposals: readProposals(dataDir) });
@@ -732,7 +821,7 @@ describe("a pass's writes", () => {
     mkdirSync(join(dataDir, "module-ladder"), { recursive: true });
     const out = join(dataDir, "module-ladder", "proposals", "6");
     mkdirSync(out, { recursive: true });
-    writeFileSync(join(out, LAUNCH_FILE), JSON.stringify({ n: 6, suite: "ml@1", author: "fable", champion: PR, credential: "claude-1", startedAt: NOW - 60_000, pod: "p" }));
+    writeFileSync(recordOf(out, LAUNCH_FILE), JSON.stringify({ n: 6, suite: "ml@1", author: "fable", champion: PR, credential: "claude-1", startedAt: NOW - 60_000, pod: "p" }));
     const files = [{ path: "main.ts", content: "export async function play() { return 6; }\n" }];
     writeFileSync(join(out, "result.json"), JSON.stringify({ status: "check-failed", reason: "refused twice: usage", files, hash: seedHash(files), family: "starter" }));
     expect(io.config.policy.moduleResearch).toBeUndefined();

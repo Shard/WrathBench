@@ -75,15 +75,18 @@ export function moduleResearchCaps(
   const today = utcDay(now);
   const onSuite = runs.filter((f) => f.campaign !== null && names.has(f.campaign));
   const holds: ResearchCapHold[] = [];
-  if (roles.primary !== null) {
+  // A cap holds only once the operator sets it: a block appearing never starts holding a live suite's subjects.
+  if (roles.primary !== null && policy.localRunsPerDay !== null) {
+    const cap = policy.localRunsPerDay;
     const n = onSuite.filter((f) => f.ref === roles.primary).reduce((a, f) => a + (utcDay(f.startedAt) === today ? 1 : 0) + (f.resumesByDay?.[today] ?? 0), 0);
-    if (n >= policy.localRunsPerDay) holds.push({ model: roles.primary, why: `module research: ${n} run(s) of ${roles.primary} on the suite today, at policy.moduleResearch.localRunsPerDay ${policy.localRunsPerDay} — held until 00:00 UTC` });
+    if (n >= cap) holds.push({ model: roles.primary, why: `module research: ${n} run(s) of ${roles.primary} on the suite today, at policy.moduleResearch.localRunsPerDay ${cap} — held until 00:00 UTC` });
   }
-  if (roles.hosted !== null) {
+  if (roles.hosted !== null && policy.hostedUsdPerDay !== null) {
+    const cap = policy.hostedUsdPerDay;
     const charged = onSuite.filter((f) => f.ref === roles.hosted).reduce((a, f) => a + (f.spendByDay?.[today] ?? 0), 0);
     const atList = hostedSpend !== undefined && hostedSpend.day === today && hostedSpend.model === roles.hosted ? hostedSpend.usd : 0;
     const usd = Math.max(charged, atList);
-    if (usd >= policy.hostedUsdPerDay) holds.push({ model: roles.hosted, why: `module research: $${usd.toFixed(2)} spent by ${roles.hosted} on the suite today, at policy.moduleResearch.hostedUsdPerDay $${policy.hostedUsdPerDay} — held until 00:00 UTC` });
+    if (usd >= cap) holds.push({ model: roles.hosted, why: `module research: $${usd.toFixed(2)} spent by ${roles.hosted} on the suite today, at list, at policy.moduleResearch.hostedUsdPerDay $${cap} — held until 00:00 UTC` });
   }
   if (holds.length === 0) return { campaigns: [...campaigns], holds };
   const held = new Set(holds.map((h) => h.model));
@@ -165,22 +168,33 @@ function numbered(dir: string): number[] {
   }
 }
 
-/** Every proposal under the data directory, by number. */
+/**
+ * Where the fleet keeps what it knows of proposal `n`: its launch and what
+ * became of it. Beside the proposal, never in the directory its pod mounts
+ * read-write: nothing a proposer can write is what the fleet decides by.
+ */
+export function recordDir(dataDir: string, n: number): string {
+  return join(dataDir, LADDER_DIR, RECORDS_DIR, String(n));
+}
+const RECORDS_DIR = "records";
+
+/** Every proposal under the data directory, by number: the fleet's records, and whether its pod left a verdict. */
 export function readProposals(dataDir: string): ProposalState[] {
-  return numbered(join(dataDir, LADDER_DIR, "proposals")).map((n) => {
-    const out = join(dataDir, LADDER_DIR, "proposals", String(n));
+  const ns = [...new Set([...numbered(join(dataDir, LADDER_DIR, RECORDS_DIR)), ...numbered(join(dataDir, LADDER_DIR, "proposals"))])].sort((a, b) => a - b);
+  return ns.map((n) => {
+    const record = recordDir(dataDir, n);
     return {
       n,
-      launch: readJson<ProposalLaunch>(join(out, LAUNCH_FILE)),
-      hasResult: existsSync(join(out, "result.json")),
-      collected: readJson<ProposalCollected>(join(out, COLLECTED_FILE)),
+      launch: readJson<ProposalLaunch>(join(record, LAUNCH_FILE)),
+      hasResult: existsSync(join(dataDir, LADDER_DIR, "proposals", String(n), "result.json")),
+      collected: readJson<ProposalCollected>(join(record, COLLECTED_FILE)),
     };
   });
 }
 
-/** The number the next proposal takes: one past every brief and proposal there is. */
+/** The number the next proposal takes: one past every brief, proposal and record there is. */
 export function nextProposalNumber(dataDir: string): number {
-  const all = [...numbered(join(dataDir, LADDER_DIR, "briefs")), ...numbered(join(dataDir, LADDER_DIR, "proposals"))];
+  const all = [...numbered(join(dataDir, LADDER_DIR, "briefs")), ...numbered(join(dataDir, LADDER_DIR, "proposals")), ...numbered(join(dataDir, LADDER_DIR, RECORDS_DIR))];
   return all.length === 0 ? 1 : Math.max(...all) + 1;
 }
 
@@ -199,8 +213,13 @@ const USAGE_PROPOSALS = 20;
  * does. A file that does not read is no reading.
  */
 export function proposerUsageIn(dataDir: string): SubscriptionUsage[] {
-  const ns = numbered(join(dataDir, LADDER_DIR, "proposals")).slice(-USAGE_PROPOSALS);
-  return ns.flatMap((n) => ((u) => (u !== undefined ? [u] : []))(parseSubscriptionUsage(readJson(join(dataDir, LADDER_DIR, "proposals", String(n), PROPOSAL_USAGE_FILE)))));
+  // The pod's word: a reading counts only under the credential the fleet launched it on.
+  return readProposals(dataDir)
+    .slice(-USAGE_PROPOSALS)
+    .flatMap((p) => {
+      const u = parseSubscriptionUsage(readJson(join(dataDir, LADDER_DIR, "proposals", String(p.n), PROPOSAL_USAGE_FILE)));
+      return u !== undefined && p.launch?.credential != null && u.credential === p.launch.credential ? [u] : [];
+    });
 }
 
 /** The hosted subject's spend on the suite today, at list, as the last pass read it (`spend.json`). */
@@ -273,6 +292,8 @@ export interface ModuleFacts {
   withinCaps: boolean | null;
   /** The module it was made from, as a ref; null for a first. */
   parent: string | null;
+  /** Whether the loop made it from a proposal (`provenance.kind` "proposed"): only such a module is the loop's to decide. */
+  proposed: boolean;
 }
 
 /** Where the proposer may start now, or why not, as the gatherer read the fleet's ledger. */
@@ -314,6 +335,8 @@ export interface StatusChange {
   ref: string;
   status: ModuleStatus;
   reason: string;
+  /** The champion its screen was taken against, recorded with a screen's verdict (`SuiteModule.against`). */
+  against?: string;
 }
 
 export type ResearchStep =
@@ -386,8 +409,8 @@ export function planModuleResearch(s: ResearchSnapshot): ResearchPlan {
   const suiteRef = "ref" in s.suite ? s.suite.ref : null;
 
   // 1. Proposals: a verdict is collected; a pod gone with none, or a
-  // proposal past its age whatever its pod says, is lost and its pod
-  // deleted; a collected proposal's pod is deleted.
+  // proposal past its age whatever its pod says, is lost; a pod is deleted
+  // only as the label-selected list names it, never by a name a file holds.
   for (const p of s.proposals) {
     const pod = s.pods?.get(p.n);
     if (p.collected !== null) {
@@ -399,15 +422,14 @@ export function planModuleResearch(s: ResearchSnapshot): ResearchPlan {
       continue;
     }
     if (p.launch === null) continue;
-    const name = pod?.name ?? p.launch.pod ?? undefined;
     const age = s.now - p.launch.startedAt;
     if (age > PROPOSAL_MAX_AGE_MS) {
-      steps.push({ kind: "lost", n: p.n, why: `not collected ${Math.round(age / 60_000)} minutes after it started, past the ${Math.round(PROPOSAL_MAX_AGE_MS / 60_000)}-minute limit${pod?.state === "live" ? "; its pod, still up, is deleted" : ""}`, ...(name !== undefined ? { pod: name } : {}) });
+      steps.push({ kind: "lost", n: p.n, why: `not collected ${Math.round(age / 60_000)} minutes after it started, past the ${Math.round(PROPOSAL_MAX_AGE_MS / 60_000)}-minute limit${pod?.state === "live" ? "; its pod, still up, is deleted" : ""}`, ...(pod !== undefined ? { pod: pod.name } : {}) });
       continue;
     }
     if (s.pods === undefined) continue;
     if (pod?.state === "live" || age < PROPOSAL_LOST_GRACE_MS) continue;
-    steps.push({ kind: "lost", n: p.n, why: `its pod${name !== undefined ? ` ${name}` : ""} ended with no verdict`, ...(name !== undefined ? { pod: name } : {}) });
+    steps.push({ kind: "lost", n: p.n, why: `its pod${pod !== undefined ? ` ${pod.name}` : ""} ended with no verdict`, ...(pod !== undefined ? { pod: pod.name } : {}) });
   }
 
   if (s.blockAbsent === true) return { steps, idle: "the store's policy has no moduleResearch block", waiting };
@@ -417,29 +439,31 @@ export function planModuleResearch(s: ResearchSnapshot): ResearchPlan {
   const hosted = row.subjects[1]?.model ?? null;
   const squares = s.campaigns.flatMap((c) => campaignSquares(c, s.catalog, s.probeRuns));
 
-  // 2. Each candidate's stage, decided once nothing it reads is still coming,
-  // always against the champion as it stands: never over it.
+  // 2. Each candidate the loop made, decided once nothing it reads is still
+  // coming, always against the champion as it stands: never over it. A
+  // module the loop did not make from a proposal is the operator's: measured
+  // as its status says, never decided here.
   const changes: StatusChange[] = [];
   let champion: string | undefined;
   const base = row.champion;
-  const candidates = row.modules.filter((m) => (m.status === "screening" || m.status === "validating") && m.ref !== base);
+  const candidates = row.modules.filter((m) => (m.status === "screening" || m.status === "validating") && m.ref !== base && s.modules.get(m.ref)?.proposed === true);
   for (const m of candidates) {
-    const facts = s.modules.get(m.ref);
+    const facts = s.modules.get(m.ref)!;
     if (base === null) {
       changes.push({ ref: m.ref, status: "held", reason: `${m.status}: the suite has no champion to measure it against` });
-      continue;
-    }
-    const madeFrom = facts?.parent ?? null;
-    const lineage = madeFrom !== null && madeFrom !== base ? ` (made from ${madeFrom}, no longer the champion)` : "";
-    if (m.status === "validating" && lineage !== "") {
-      changes.push({ ref: m.ref, status: "screening", reason: `re-screened against the champion ${base}${lineage}` });
       continue;
     }
     if (s.table === null) {
       waiting.push({ ref: m.ref, status: m.status, why: `the suite's runs were not read: ${s.tableWhy ?? "no table"}` });
       continue;
     }
-    if (m.status === "screening") {
+    // The screen: a screening candidate's, or a validating one's whose screen
+    // was against a champion since replaced. Taken in place, once per change
+    // of champion: its verdict records the champion it was against, and a
+    // validating candidate keeps its status and its squares through it.
+    const against = m.against ?? facts.parent;
+    if (m.status === "screening" || against !== base) {
+      const rescreen = m.status === "validating";
       if (primary === null) {
         changes.push({ ref: m.ref, status: "held", reason: "screening: the suite row names no subject to screen it with" });
         continue;
@@ -456,18 +480,24 @@ export function planModuleResearch(s: ResearchSnapshot): ResearchPlan {
         continue;
       }
       const d = splitLift(s.table, { kind: "seeded", module: m.ref }, { kind: "seeded", module: base }, "climb", [primary]);
-      const read = `δ̄ ${figure(d)} against the champion ${base}${lineage} on the climb split, ${primary}`;
-      const short = evidenceShort(s.table, squares, [{ figure: d, subject: primary, split: "climb" }], [m.ref, base]);
+      const lineage = rescreen ? `re-screened (its screen was against ${against ?? "no champion"}): ` : "";
+      const read = `δ̄ ${figure(d)} against the champion ${base} on the climb split, ${primary}`;
+      const short = evidenceShort(s.table, squares, [{ figure: d, subject: primary, scope: "climb" }], [m.ref, base]);
       if (d.estimate === null || short !== null) {
         const why = short ?? ([...new Set(d.excluded.map((x) => x.why))].join("; ") || "no scenario to read it on");
-        changes.push({ ref: m.ref, status: "held", reason: `screening: ${read} with every square settled (${why})` });
-      } else if (d.estimate < 0) changes.push({ ref: m.ref, status: "rejected", reason: `screening: ${read}, below 0` });
-      else changes.push({ ref: m.ref, status: "validating", reason: `screening: ${read}, at or above 0` });
+        changes.push({ ref: m.ref, status: "held", reason: `screening: ${lineage}${read} with every square settled (${why})`, against: base });
+      } else if (d.estimate < 0) changes.push({ ref: m.ref, status: "rejected", reason: `screening: ${lineage}${read}, below 0`, against: base });
+      else changes.push({ ref: m.ref, status: "validating", reason: `screening: ${lineage}${read}, at or above 0`, against: base });
       continue;
     }
-    // validating
+    // validating, its screen against the champion as it stands
     if (primary === null || hosted === null) {
       changes.push({ ref: m.ref, status: "held", reason: "validation: the promotion rule reads two subjects, a primary and a hosted check; the suite row names fewer" });
+      continue;
+    }
+    if (champion !== undefined) {
+      // Another candidate became the champion this pass: this one is re-screened against it next pass.
+      waiting.push({ ref: m.ref, status: m.status, why: `${champion} became the champion this pass; it is screened against it next pass` });
       continue;
     }
     const reads = squares.filter((q) => q.module === m.ref || q.module === base);
@@ -476,18 +506,21 @@ export function planModuleResearch(s: ResearchSnapshot): ResearchPlan {
       waiting.push({ ref: m.ref, status: m.status, why: `square ${squareText(open)}` });
       continue;
     }
-    const p = promotion(s.table, { candidate: m.ref, parent: base, primary, hosted, checksPassed: facts?.checksPassed ?? null, withinCaps: facts?.withinCaps ?? null });
+    const p = promotion(s.table, { candidate: m.ref, parent: base, primary, hosted, checksPassed: facts.checksPassed, withinCaps: facts.withinCaps });
     const r1 = p.rules.find((r) => r.rule === 1)!.figure!;
     const r2 = p.rules.find((r) => r.rule === 2)!.figures!;
     const r3 = p.rules.find((r) => r.rule === 3)!.figure!;
+    const r4 = p.rules.find((r) => r.rule === 4)!.figure!;
     const short = evidenceShort(
       s.table,
       squares,
       [
-        { figure: r1, subject: primary, split: "climb" },
-        { figure: r3, subject: hosted, split: "climb" },
-        { figure: r2[primary]!, subject: primary, split: "heldout" },
-        { figure: r2[hosted]!, subject: hosted, split: "heldout" },
+        { figure: r1, subject: primary, scope: "climb" },
+        { figure: r3, subject: hosted, scope: "climb" },
+        { figure: r2[primary]!, subject: primary, scope: "heldout" },
+        { figure: r2[hosted]!, subject: hosted, scope: "heldout" },
+        { figure: r4, subject: primary, scope: "directed" },
+        { figure: r4, subject: hosted, scope: "directed" },
       ],
       [m.ref, base],
     );
@@ -496,14 +529,13 @@ export function planModuleResearch(s: ResearchSnapshot): ResearchPlan {
       continue;
     }
     const text = `${VALIDATION_PREFIX} ${p.outcome === "undecided" ? "undecided with every square settled" : p.outcome}: ${promotionText(p)}`;
-    if (p.outcome === "promote" && champion === undefined) {
+    if (p.outcome === "promote" && s.policy.approve === "operator") {
+      // The verdict is the loop's; making a champion is the operator's.
+      changes.push({ ref: m.ref, status: "held", reason: `${text}; waits for the operator to make it the champion: bun wb modules assign ${ref.slice(0, ref.lastIndexOf("@"))} ${m.ref} --champion --yes` });
+    } else if (p.outcome === "promote") {
       changes.push({ ref: m.ref, status: "promoted", reason: text });
       changes.push({ ref: base, status: "retired", reason: `replaced as champion by ${m.ref}` });
       champion = m.ref;
-    } else if (p.outcome === "promote") {
-      // Two candidates promoted in one pass: the first becomes the champion. This one beat the old champion only, so it is
-      // re-screened against the new one, as any candidate whose champion moved is.
-      changes.push({ ref: m.ref, status: "screening", reason: `re-screened against the champion ${champion}: it beat ${base}, which ${champion} replaced in the same pass` });
     } else if (p.outcome === "reject") changes.push({ ref: m.ref, status: "rejected", reason: text });
     else changes.push({ ref: m.ref, status: "held", reason: p.outcome === "hold" ? `${VALIDATION_PREFIX} plays by itself: ${promotionText(p)}` : text });
   }
@@ -518,6 +550,9 @@ export function planModuleResearch(s: ResearchSnapshot): ResearchPlan {
   return { steps, idle: null, waiting };
 }
 
+/** What a figure is read over: a split, or the directed scenarios (the model share). */
+export type EvidenceScope = SuiteSplit | "directed";
+
 /**
  * Why a decision's figures rest on too few scenarios, or null when each has
  * its minimum (`minComparable`): per figure, the scenarios it was read on for
@@ -527,7 +562,7 @@ export function planModuleResearch(s: ResearchSnapshot): ResearchPlan {
 export function evidenceShort(
   table: ModuleTable,
   squares: readonly CampaignSquare[],
-  reads: readonly { figure: Pooled; subject: string; split: SuiteSplit }[],
+  reads: readonly { figure: Pooled; subject: string; scope: EvidenceScope }[],
   modules: readonly string[],
 ): string | null {
   const scenarioOf = new Map(table.scenarios.map((t) => [`${t.scenario.definition}\u0000${t.scenario.cell}`, t.scenario.id]));
@@ -539,11 +574,11 @@ export function evidenceShort(
     );
   const out: string[] = [];
   for (const r of reads) {
-    const total = table.scenarios.filter((t) => t.scenario.split === r.split).length;
+    const total = table.scenarios.filter((t) => (r.scope === "directed" ? t.scenario.family === "directed" : t.scenario.split === r.scope)).length;
     const min = minComparable(total);
     const lost = capped(r.subject);
     const n = (r.figure.scenarios[r.subject] ?? []).filter((id) => !lost.has(id)).length;
-    if (n < min) out.push(`${n} comparable ${r.split} scenario(s) for ${r.subject}, under the minimum of ${min} of ${total} (a scenario with no run on a side, refused, or capped short counts as missing)`);
+    if (n < min) out.push(`${n} comparable ${r.scope} scenario(s) for ${r.subject}, under the minimum of ${min} of ${total} (a scenario with no run on a side, refused, or capped short counts as missing)`);
   }
   return out.length === 0 ? null : out.join("; ");
 }
@@ -603,7 +638,8 @@ function lastHeldOutGate(s: ResearchSnapshot, row: ModuleSuiteRow, primary: stri
 export function researchStatusLines(policy: ModuleResearchPolicy | undefined, proposals: readonly ProposalState[], plan?: ResearchPlan): string[] {
   if (policy === undefined) return ["module research: no policy.moduleResearch block — the loop does nothing"];
   const out = [
-    `module research: ${policy.enabled ? "on" : "off"} · suite ${policy.suite ?? "none"} · proposer ${policy.proposer ?? "none"} · approve ${policy.approve} · caps ${policy.proposalsPerDay}/day, ${policy.inFlight} in flight, ${policy.localRunsPerDay} local runs/day, $${policy.hostedUsdPerDay} hosted/day, $${policy.proposerUsdPerDay} proposer/day`,
+    `module research: ${policy.enabled ? "on" : "off"} · suite ${policy.suite ?? "none"} · proposer ${policy.proposer ?? "none"} · approve ${policy.approve}`,
+    `  caps in effect: proposals ${policy.proposalsPerDay}/day, ${policy.inFlight} in flight, proposer $${policy.proposerUsdPerDay}/day; the suite's runs: primary ${policy.localRunsPerDay === null ? "no cap" : `${policy.localRunsPerDay} runs/day`}, hosted ${policy.hostedUsdPerDay === null ? "no cap" : `$${policy.hostedUsdPerDay}/day at list`}`,
   ];
   for (const p of proposals.slice(-10)) {
     const started = p.launch !== null ? `started ${new Date(p.launch.startedAt).toISOString()}${p.launch.pod !== null ? ` as ${p.launch.pod}` : ""} on ${p.launch.credential ?? "no credential"}` : "staged";

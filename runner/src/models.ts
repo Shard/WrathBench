@@ -343,10 +343,14 @@ export interface ModuleResearchPolicy {
   inFlight: number;
   /** `auto`: a checked proposal screens at once; `operator`: it waits as `proposed` for the operator. */
   approve: "auto" | "operator";
-  /** Runs per UTC day of the suite's primary subject (its first), module work only. */
-  localRunsPerDay: number;
-  /** Spend per UTC day, as the runs record it, of the suite's hosted subject (its second) on the suite. */
-  hostedUsdPerDay: number;
+  /**
+   * Runs per UTC day of the suite's primary subject (its first), module work
+   * only; null (the default): no cap. A cap holds a live suite's subject, so
+   * it holds only once the operator sets it.
+   */
+  localRunsPerDay: number | null;
+  /** Spend per UTC day of the suite's hosted subject (its second) on the suite, at list; null (the default): no cap. */
+  hostedUsdPerDay: number | null;
   /** The proposals' own reported cost per UTC day (as-if-metered on a subscription), on top of the lane's usage gate. */
   proposerUsdPerDay: number;
 }
@@ -358,8 +362,8 @@ export const DEFAULT_MODULE_RESEARCH: ModuleResearchPolicy = {
   proposalsPerDay: 3,
   inFlight: 1,
   approve: "auto",
-  localRunsPerDay: 60,
-  hostedUsdPerDay: 15,
+  localRunsPerDay: null,
+  hostedUsdPerDay: null,
   proposerUsdPerDay: 20,
 };
 
@@ -387,17 +391,26 @@ export function parseModuleResearch(raw: unknown, where = "policy.moduleResearch
   if (out.suite !== null && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(out.suite)) {
     throw new Error(`${where}.suite names the suite's row, its bare id (module-suites/<id>): ${JSON.stringify(out.suite)} is not one — the version is the row's`);
   }
-  for (const k of ["proposalsPerDay", "inFlight", "localRunsPerDay"] as const) {
+  for (const k of ["proposalsPerDay", "inFlight"] as const) {
     const v = o[k];
     if (v === undefined) continue;
     if (typeof v !== "number" || !Number.isInteger(v) || v < 0) throw new Error(`${where}.${k} must be a whole number, 0 or more`);
     out[k] = v;
   }
-  for (const k of ["hostedUsdPerDay", "proposerUsdPerDay"] as const) {
-    const v = o[k];
-    if (v === undefined) continue;
-    if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new Error(`${where}.${k} must be a number of dollars, 0 or more`);
-    out[k] = v;
+  const local = o["localRunsPerDay"];
+  if (local !== undefined && local !== null) {
+    if (typeof local !== "number" || !Number.isInteger(local) || local < 0) throw new Error(`${where}.localRunsPerDay must be a whole number, 0 or more, or null for no cap`);
+    out.localRunsPerDay = local;
+  }
+  const hosted = o["hostedUsdPerDay"];
+  if (hosted !== undefined && hosted !== null) {
+    if (typeof hosted !== "number" || !Number.isFinite(hosted) || hosted < 0) throw new Error(`${where}.hostedUsdPerDay must be a number of dollars, 0 or more, or null for no cap`);
+    out.hostedUsdPerDay = hosted;
+  }
+  const proposerUsd = o["proposerUsdPerDay"];
+  if (proposerUsd !== undefined) {
+    if (typeof proposerUsd !== "number" || !Number.isFinite(proposerUsd) || proposerUsd < 0) throw new Error(`${where}.proposerUsdPerDay must be a number of dollars, 0 or more`);
+    out.proposerUsdPerDay = proposerUsd;
   }
   if (o["approve"] !== undefined) {
     if (o["approve"] !== "auto" && o["approve"] !== "operator") throw new Error(`${where}.approve must be "auto" or "operator"`);

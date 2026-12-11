@@ -228,6 +228,12 @@ export const suiteModuleSchema = z
     status: z.enum(MODULE_STATUSES),
     reason: z.string().min(1).optional(),
     addedAt: z.number().int().nonnegative(),
+    /**
+     * The champion its screen was taken against (the research loop's,
+     * `infra/module-research-plan.ts`): a candidate whose screen was against
+     * a champion since replaced is screened again, once, against the new one.
+     */
+    against: moduleRef.optional(),
   })
   .strict();
 export type SuiteModule = z.infer<typeof suiteModuleSchema>;
@@ -290,7 +296,7 @@ export const SCREEN_RUNS_PER_CELL = 2;
  */
 export function withModuleStatuses(
   raw: unknown,
-  changes: readonly { ref: string; status: ModuleStatus; reason?: string }[],
+  changes: readonly { ref: string; status: ModuleStatus; reason?: string; against?: string }[],
   o: { champion?: string; now: number },
 ): { ok: true; row: Record<string, unknown> } | { ok: false; reason: string } {
   const parsed = moduleSuiteRowSchema.safeParse(raw);
@@ -300,10 +306,12 @@ export function withModuleStatuses(
     if (!MODULE_REF.test(c.ref)) return { ok: false, reason: `${c.ref} is not <id>@<hash12>` };
     const at = modules.findIndex((m) => m.ref === c.ref);
     const reason = c.reason !== undefined && c.reason !== "" ? { reason: c.reason } : {};
+    // The champion a screen was against: set with a screen's verdict, kept otherwise.
+    const against = c.against !== undefined ? { against: c.against } : {};
     if (at >= 0) {
       const { reason: _was, ...rest } = modules[at]!;
-      modules[at] = { ...rest, status: c.status, ...reason };
-    } else modules.push({ ref: c.ref, status: c.status, ...reason, addedAt: o.now });
+      modules[at] = { ...rest, status: c.status, ...reason, ...against };
+    } else modules.push({ ref: c.ref, status: c.status, ...reason, addedAt: o.now, ...against });
   }
   if (o.champion !== undefined && !modules.some((m) => m.ref === o.champion)) return { ok: false, reason: `the champion ${o.champion} is not one of the suite's modules` };
   return { ok: true, row: { ...(raw as Record<string, unknown>), modules, ...(o.champion !== undefined ? { champion: o.champion } : {}) } };

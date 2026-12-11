@@ -794,8 +794,8 @@ describe("the policy block", () => {
       proposalsPerDay: 3,
       inFlight: 1,
       approve: "auto",
-      localRunsPerDay: 60,
-      hostedUsdPerDay: 15,
+      localRunsPerDay: null,
+      hostedUsdPerDay: null,
       proposerUsdPerDay: 20,
     });
     const set = parsePolicyBlock({ moduleResearch: { enabled: true, suite: "ml", proposer: "ml-proposer", approve: "operator", localRunsPerDay: 0, hostedUsdPerDay: 2.5, aKeyFromLater: 1 } }).moduleResearch!;
