@@ -318,6 +318,92 @@ export interface SchedulingPolicy {
    * that would land on the shared world instead.
    */
   worlds: WorldsMode;
+  /**
+   * The module ladder's research loop (`infra/module-research.ts`): whether
+   * it proposes, for which suite and through which proposer, and its budget
+   * caps. Absent when the store's policy has no `moduleResearch` block: the
+   * loop does nothing at all, and no cap applies. Present, the caps hold the
+   * suite's runs whether or not `enabled` is; `enabled` starts and stops the
+   * proposer only.
+   */
+  moduleResearch?: ModuleResearchPolicy;
+}
+
+/** `policy.moduleResearch` over its defaults. */
+export interface ModuleResearchPolicy {
+  /** The admin toggle, "module autoresearch": starts and stops new proposals, nothing else. */
+  enabled: boolean;
+  /** The suite's row name, its bare id (`module-suites/<id>`); its version is the row's. Null: none named, nothing proposed. */
+  suite: string | null;
+  /** The roster entry that proposes: a claude-code entry on a subscription lane. Null: none named, nothing proposed. */
+  proposer: string | null;
+  /** Proposals started per UTC day. */
+  proposalsPerDay: number;
+  /** Proposals not yet collected plus candidates screening or validating, at most. */
+  inFlight: number;
+  /** `auto`: a checked proposal screens at once; `operator`: it waits as `proposed` for the operator. */
+  approve: "auto" | "operator";
+  /** Runs per UTC day of the suite's primary subject (its first), module work only. */
+  localRunsPerDay: number;
+  /** Spend per UTC day, as the runs record it, of the suite's hosted subject (its second) on the suite. */
+  hostedUsdPerDay: number;
+  /** The proposals' own reported cost per UTC day (as-if-metered on a subscription), on top of the lane's usage gate. */
+  proposerUsdPerDay: number;
+}
+
+export const DEFAULT_MODULE_RESEARCH: ModuleResearchPolicy = {
+  enabled: false,
+  suite: null,
+  proposer: null,
+  proposalsPerDay: 3,
+  inFlight: 1,
+  approve: "auto",
+  localRunsPerDay: 60,
+  hostedUsdPerDay: 15,
+  proposerUsdPerDay: 20,
+};
+
+/**
+ * `policy.moduleResearch` over `DEFAULT_MODULE_RESEARCH`. A known key with a
+ * wrong value is refused, as every policy key is; an unknown key is ignored,
+ * so a key a newer build adds never empties an older supervisor's board.
+ */
+export function parseModuleResearch(raw: unknown, where = "policy.moduleResearch"): ModuleResearchPolicy {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new Error(`${where} must be an object like { "enabled": false, "suite": "ml", "proposer": "<roster name>" }`);
+  }
+  const o = raw as Record<string, unknown>;
+  const out: ModuleResearchPolicy = { ...DEFAULT_MODULE_RESEARCH };
+  if (o["enabled"] !== undefined) {
+    if (typeof o["enabled"] !== "boolean") throw new Error(`${where}.enabled must be true or false`);
+    out.enabled = o["enabled"];
+  }
+  for (const k of ["suite", "proposer"] as const) {
+    const v = o[k];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== "string" || v.trim() === "") throw new Error(`${where}.${k} must be a non-empty string, or null`);
+    out[k] = v;
+  }
+  if (out.suite !== null && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(out.suite)) {
+    throw new Error(`${where}.suite names the suite's row, its bare id (module-suites/<id>): ${JSON.stringify(out.suite)} is not one — the version is the row's`);
+  }
+  for (const k of ["proposalsPerDay", "inFlight", "localRunsPerDay"] as const) {
+    const v = o[k];
+    if (v === undefined) continue;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 0) throw new Error(`${where}.${k} must be a whole number, 0 or more`);
+    out[k] = v;
+  }
+  for (const k of ["hostedUsdPerDay", "proposerUsdPerDay"] as const) {
+    const v = o[k];
+    if (v === undefined) continue;
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new Error(`${where}.${k} must be a number of dollars, 0 or more`);
+    out[k] = v;
+  }
+  if (o["approve"] !== undefined) {
+    if (o["approve"] !== "auto" && o["approve"] !== "operator") throw new Error(`${where}.approve must be "auto" or "operator"`);
+    out.approve = o["approve"];
+  }
+  return out;
 }
 
 export const WORLDS_MODES = ["off", "evals"] as const;
@@ -372,11 +458,12 @@ export function parsePolicyBlock(raw: unknown, series: string | null = null): Sc
   const base: SchedulingPolicy = { ...DEFAULT_POLICY, series, maxSessions: {}, rehearsed: [] };
   if (raw === undefined) return base;
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error("fleet config: policy must be an object");
-  const o = raw as { runsPerEpisode?: unknown; maxConcurrent?: unknown; maxSessions?: unknown; paid?: unknown; extras?: unknown; resume?: unknown; subscriptions?: unknown; routing?: unknown; runPods?: unknown; worlds?: unknown; rehearsed?: unknown };
+  const o = raw as { runsPerEpisode?: unknown; maxConcurrent?: unknown; maxSessions?: unknown; paid?: unknown; extras?: unknown; resume?: unknown; subscriptions?: unknown; routing?: unknown; runPods?: unknown; worlds?: unknown; rehearsed?: unknown; moduleResearch?: unknown };
   const out = { ...base };
   out.runPods = parseRunPodsMode(o.runPods, "policy.runPods");
   out.worlds = parseWorldsMode(o.worlds, "policy.worlds");
   out.rehearsed = parseRehearsed(o.rehearsed, "policy.rehearsed");
+  if (o.moduleResearch !== undefined) out.moduleResearch = parseModuleResearch(o.moduleResearch);
   if (o.runsPerEpisode !== undefined) {
     throw new Error(`policy.runsPerEpisode is not a 0.5 key — run counts are a model's tier (${TIERS.join(", ")}); set roster.<name>.tier`);
   }

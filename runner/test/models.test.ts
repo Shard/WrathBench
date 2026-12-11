@@ -6,7 +6,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { countsTowardTarget, DEFAULT_POLICY, LADDER_MS, isCounted, isNoProgress, isStaleRun, isStandingPause, modelStates, nextJobs, planNextJobs, TIER_TABLE, effectiveTier, type SchedulingPolicy, parseModelsSidecar, projectModel, schedulability, schedulableView, wantsIdle, serializeModelsSidecar, type ModelState, outstandingWork, liveCredentials, parsePolicyBlock, entryOwnsRun, matchesRoster, modelSiblings, sameModel } from "../src/models";
+import { countsTowardTarget, DEFAULT_POLICY, LADDER_MS, isCounted, isNoProgress, isStaleRun, isStandingPause, modelStates, nextJobs, planNextJobs, TIER_TABLE, effectiveTier, type SchedulingPolicy, parseModelsSidecar, projectModel, schedulability, schedulableView, wantsIdle, serializeModelsSidecar, type ModelState, outstandingWork, liveCredentials, parsePolicyBlock, DEFAULT_MODULE_RESEARCH, entryOwnsRun, matchesRoster, modelSiblings, sameModel } from "../src/models";
 import { countModelResponses, stillbornOf, readRunFacts, type RunFact } from "../src/run-fact";
 import { type RosterModel, entryOwnsWindow, ownedWindows, rosterWindowKey } from "../src/roster-entry";
 import { billingOf } from "../src/model-cost";
@@ -781,6 +781,32 @@ describe("the policy block", () => {
     expect(() => parsePolicyBlock({ maxConcurrent: { openrouter: 1 } })).toThrow(/credentials\/<id>.slots/);
     expect(() => parsePolicyBlock({ paid: { maxConcurrent: 1 } })).toThrow(/paid credentials/);
     expect(() => parsePolicyBlock({ subscriptions: ["CLAUDE_CODE_OAUTH_TOKEN"] })).toThrow(/each subscription is a credential/);
+  });
+
+  test("moduleResearch: absent is no block at all; present, off by default over the plan's caps; a bad value refused, an unknown key ignored", () => {
+    expect(parsePolicyBlock(undefined).moduleResearch).toBeUndefined();
+    expect(parsePolicyBlock({ runPods: "probes" }).moduleResearch).toBeUndefined();
+    expect(parsePolicyBlock({ moduleResearch: {} }).moduleResearch).toEqual(DEFAULT_MODULE_RESEARCH);
+    expect(DEFAULT_MODULE_RESEARCH).toEqual({
+      enabled: false,
+      suite: null,
+      proposer: null,
+      proposalsPerDay: 3,
+      inFlight: 1,
+      approve: "auto",
+      localRunsPerDay: 60,
+      hostedUsdPerDay: 15,
+      proposerUsdPerDay: 20,
+    });
+    const set = parsePolicyBlock({ moduleResearch: { enabled: true, suite: "ml", proposer: "ml-proposer", approve: "operator", localRunsPerDay: 0, hostedUsdPerDay: 2.5, aKeyFromLater: 1 } }).moduleResearch!;
+    expect(set).toMatchObject({ enabled: true, suite: "ml", proposer: "ml-proposer", approve: "operator", localRunsPerDay: 0, hostedUsdPerDay: 2.5 });
+    expect(Object.keys(set)).not.toContain("aKeyFromLater");
+    expect(() => parsePolicyBlock({ moduleResearch: { suite: "ml@1" } })).toThrow(/bare id/);
+    expect(() => parsePolicyBlock({ moduleResearch: { enabled: "yes" } })).toThrow(/enabled must be true or false/);
+    expect(() => parsePolicyBlock({ moduleResearch: { proposalsPerDay: 1.5 } })).toThrow(/whole number/);
+    expect(() => parsePolicyBlock({ moduleResearch: { proposerUsdPerDay: -1 } })).toThrow(/dollars/);
+    expect(() => parsePolicyBlock({ moduleResearch: { approve: "maybe" } })).toThrow(/auto/);
+    expect(() => parsePolicyBlock({ moduleResearch: true })).toThrow(/must be an object/);
   });
 });
 
