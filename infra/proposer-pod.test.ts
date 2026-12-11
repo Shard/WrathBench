@@ -54,7 +54,7 @@ function template(): Pod {
   };
 }
 
-const OPTS = { n: 4, suite: "ml@1", author: "proposer-entry", model: "a-model", effort: "high", credentialEnv: "CLAUDE_CODE_OAUTH_TOKEN_2", owner: { name: "fleet", uid: "u1" }, graceMs: 90_000 };
+const OPTS = { n: 4, suite: "ml@1", author: "proposer-entry", model: "a-model", effort: "high", driver: "claude-code" as const, credentialEnv: "CLAUDE_CODE_OAUTH_TOKEN_2", owner: { name: "fleet", uid: "u1" }, graceMs: 90_000 };
 
 const secretsOf = (pod: Pod): string[] => (pod.spec.containers[0]!.env ?? []).filter((e) => e.valueFrom !== undefined).map((e) => e.name).sort();
 
@@ -104,6 +104,7 @@ describe("the proposer pod", () => {
 
   test("refused: a token the template does not carry, an ANTHROPIC_* variable, a template with no bundle", async () => {
     expect(() => buildProposerPod(template(), { ...OPTS, credentialEnv: "CLAUDE_CODE_OAUTH_TOKEN_9" })).toThrow("carries no CLAUDE_CODE_OAUTH_TOKEN_9");
+    expect(() => buildProposerPod(template(), { ...OPTS, driver: "codex" })).toThrow("driver codex is not that");
     const anthropic = template();
     anthropic.spec.containers[0]!.env!.push(secretRef("ANTHROPIC_API_KEY"));
     expect(() => buildProposerPod(anthropic, OPTS)).toThrow("ANTHROPIC_API_KEY");

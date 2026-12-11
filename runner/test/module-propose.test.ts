@@ -19,6 +19,7 @@ import {
   propose,
   proposerToolHost,
   RESULT_FILE,
+  TRANSCRIPT_FILE,
   type ModuleRegistry,
   type PublishedModule,
   type SuiteModuleEntry,
@@ -91,9 +92,10 @@ async function run(turns: { name: string; arguments: Record<string, unknown> }[]
     titles: TITLES,
     check: { tickMs: 200 },
     now: () => new Date("2026-12-11T00:00:00Z"),
-    session: (host) =>
+    session: (host, onLine) =>
       claudeProposerSession({
         host,
+        onLine,
         prompt: "PLACEHOLDER INSTRUCTIONS (test).",
         model: "fake-model",
         effort: "high",
@@ -156,6 +158,15 @@ describe("a proposal", () => {
     expect(m.provenance.brief).toMatch(/^[0-9a-f]{64}$/);
     expect(m.checks.passed).toBe(true);
     expect(JSON.parse(readFileSync(join(outDir, RESULT_FILE), "utf8")).status).toBe("proposed");
+    // What it spent, and its transcript: every message, CLI line and tool call, beside the proposal.
+    expect(result.usage).toEqual({ turns: 2, costUsd: 0 });
+    const transcript = readFileSync(join(outDir, TRANSCRIPT_FILE), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { t: string; name?: string });
+    expect(transcript.filter((r) => r.t === "message")).toHaveLength(2);
+    expect(transcript.filter((r) => r.t === "turn_end")).toHaveLength(2);
+    expect(transcript.filter((r) => r.t === "tool_call").map((r) => r.name)).toEqual(["list_files", "read_file", "write_file", "write_file", "write_file", "check", "write_file"]);
+    expect(transcript.some((r) => r.t === "cli")).toBe(true);
+    // The CLI's tools list nothing of it.
+    expect(record.toolResults[0]?.content?.[0]?.text ?? "").not.toContain("transcript");
 
     // The fleet's side: checked again, its report written into the manifest, published, assigned as screening.
     const registry = memoryRegistry();

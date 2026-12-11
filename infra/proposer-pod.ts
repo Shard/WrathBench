@@ -28,7 +28,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { BRIEF_FILES } from "../runner/src/module-brief";
 import { RESULT_FILE } from "../runner/src/module-propose";
-import { DRIVER_POD_VOLUMES } from "../runner/src/drivers";
+import { DEFAULT_CLAUDE_TOKEN_ENV, DRIVER_POD_VOLUMES, entryOf, type RosterDriver } from "../runner/src/drivers";
 import type { K8sClient, Pod } from "./k8s-client";
 import { runPodEnv } from "./run-pod";
 
@@ -52,6 +52,8 @@ export interface ProposerPodOptions {
   author: string;
   model?: string | undefined;
   effort?: string | undefined;
+  /** The proposer's roster entry's driver: its CLI, and which credential its pod may carry. */
+  driver: RosterDriver;
   /** The lane's token variable (its credential's `secretEnv`). */
   credentialEnv: string;
   /** The token as the config store holds it, sealed, when it is stored there. */
@@ -96,6 +98,8 @@ export function buildProposerPod(template: Pod, o: ProposerPodOptions): Pod {
   pod.kind = "Pod";
   const container = pod.spec.containers[0];
   if (container === undefined) throw new Error("run pod template has no container");
+  // The proposer drives the Claude Code CLI (`claudeProposerSession`): an entry whose lane is its token.
+  if (entryOf(o.driver).credential?.defaultEnv !== DEFAULT_CLAUDE_TOKEN_ENV) throw new Error(`a proposer runs the Claude Code CLI on a subscription token; driver ${o.driver} is not that`);
   const mounts = container.volumeMounts ?? [];
   const data = dataRoot(mounts);
   const wiki = mounts.find((m) => m.subPath === "wiki");
@@ -124,8 +128,8 @@ export function buildProposerPod(template: Pod, o: ProposerPodOptions): Pod {
     ...(o.model !== undefined ? ["--model", o.model] : []),
     ...(o.effort !== undefined ? ["--effort", o.effort] : []),
   ];
-  // The run pod's env builder, as for a claude-code episode, less the module secret: a proposer plays no game.
-  const env = runPodEnv(container.env ?? [], { driver: "claude-code", credentialEnv: o.credentialEnv, apiKeyEnv: o.credentialEnv, stamps: {}, ...(o.sealed !== undefined ? { sealed: o.sealed } : {}) });
+  // The run pod's env builder, as for an episode of the proposer's own driver, less the module secret: a proposer plays no game.
+  const env = runPodEnv(container.env ?? [], { driver: o.driver, credentialEnv: o.credentialEnv, apiKeyEnv: o.credentialEnv, stamps: {}, ...(o.sealed !== undefined ? { sealed: o.sealed } : {}) });
   if (o.sealed === undefined && !env.some((e) => e.name === o.credentialEnv && e.valueFrom?.secretKeyRef !== undefined)) throw new Error(`the run pod template carries no ${o.credentialEnv} to bill`);
   container.env = env.filter((e) => e.name !== MODULE_SECRET_ENV && !e.name.startsWith("WRATHBENCH_RUNS"));
   // Its brief read-only and its output in place of the runs mount; no lane volume.

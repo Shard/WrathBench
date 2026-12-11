@@ -255,6 +255,8 @@ describe("one bad module per rule", () => {
     const leak = (code: string, ctx: CheckContext = CTX) => staticRules(withExtra(code), ctx).find((x) => x.rule === "leakage")!;
     expect(leak('export const a = "spoon-hollow";').withheld).toBe(true);
     expect(leak('export const a = "slope-walk";').withheld).toBeUndefined();
+    // A literal carrying a climb's word and a held-out one's is withheld all the same.
+    expect(leak('export const a = "slope-walk by spoon-hollow";').withheld).toBe(true);
     const shared: CheckContext = { ...CTX, scenarios: [...SCENARIOS, { id: "glade-twin", split: "climb", fixture: "spoon-hollow" }] };
     expect(leak('export const a = "spoon-hollow";', shared).withheld).toBeUndefined();
     // Common words of an objective are not distinctive.

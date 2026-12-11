@@ -741,20 +741,22 @@ function leakageRule(files: Lexed[], scenarios: readonly ScenarioWords[]): RuleR
     if (s.fixture !== undefined && s.fixture !== "") marks.push({ needle: s.fixture.toLowerCase(), whole: false, heldOut });
     for (const w of distinctiveWords(s.objective ?? "")) marks.push({ needle: w.toLowerCase(), whole: true, heldOut });
   }
+  // A word a climb scenario has too tells the proposer nothing it was not shown.
+  const shown = new Set(marks.filter((m) => !m.heldOut).map((m) => m.needle));
   const found: Finding[] = [];
-  let heldOutOnly = false;
+  let withheld = false;
   for (const l of literals(files)) {
     const text = l.text.toLowerCase();
     const hits = marks.filter((m) => (m.whole ? new RegExp(`(^|[^\\p{L}])${m.needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}])`, "u").test(text) : text.includes(m.needle)));
     if (hits.length === 0) continue;
     // Never say which scenario: the proposer must learn nothing of one it is not shown.
     found.push({ file: l.file, line: l.line, text: quote(l.text) });
-    // A word only a held-out scenario has: the report itself would tell.
-    if (hits.every((m) => m.heldOut)) heldOutOnly = true;
+    // Any word only a held-out scenario has, whatever else the literal carries: the report itself would tell.
+    if (hits.some((m) => m.heldOut && !shown.has(m.needle))) withheld = true;
   }
   if (found.length === 0) return pass("leakage");
   const r = fail("leakage", `these literals carry a suite scenario's id, its fixture's name or a word of its objective; a module is for every scenario, never one: ${listOf(found)}`, found);
-  return heldOutOnly ? { ...r, withheld: true } : r;
+  return withheld ? { ...r, withheld: true } : r;
 }
 
 /** Keys and members that hold a character's name. */

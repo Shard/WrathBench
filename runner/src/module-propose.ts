@@ -38,7 +38,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
@@ -67,6 +67,8 @@ export const PROPOSAL_RATIONALE = "RATIONALE.md";
 export const RATIONALE_MAX_CHARS = 2_000;
 /** The pod's verdict, beside the proposal. */
 export const RESULT_FILE = "result.json";
+/** Everything the proposal's CLI was sent and wrote, and every tool call, beside the proposal. */
+export const TRANSCRIPT_FILE = "transcript.jsonl";
 
 /** The checked-in campaign definitions a suite's scenarios name. */
 export const CAMPAIGN_DEFINITIONS_DIR = join(import.meta.dir, "..", "campaigns");
@@ -296,7 +298,7 @@ export interface ProposedManifest {
 }
 
 /** The pod's verdict on one proposal (`result.json`). */
-export type ProposalResult =
+export type ProposalResult = (
   | { status: "proposed"; manifest: ProposedManifest; files: { path: string; content: string }[] }
   | {
       status: "check-failed";
@@ -311,7 +313,16 @@ export type ProposalResult =
       hash?: string;
       family?: string;
     }
-  | { status: "failed"; reason: string };
+  | { status: "failed"; reason: string }
+) & {
+  /** What the proposal spent: the CLI's turns, and its cost as the CLI reported it (as-if-metered on a subscription). */
+  usage?: ProposalUsage;
+};
+
+export interface ProposalUsage {
+  turns: number;
+  costUsd: number | null;
+}
 
 // ------------------------------------------------------------------ session
 
@@ -342,6 +353,8 @@ export interface ClaudeProposerOptions {
   turnTimeoutMs?: number | undefined;
   /** The parent environment the CLI's is drawn from (`childEnv`). */
   env?: Record<string, string | undefined>;
+  /** Handed every line the CLI writes to its stdout, for the transcript. */
+  onLine?: (line: string) => void;
   /** Test seam: plain variables added to the CLI's environment. */
   extraEnv?: Record<string, string>;
 }
@@ -434,6 +447,7 @@ export async function claudeProposerSession(o: ClaudeProposerOptions): Promise<P
         for (;;) {
           const line = await nextLine();
           if (line === null) return { ok: false, detail: `the CLI exited mid-turn${stderr.length > 0 ? `: ${stderr.join("").trim().slice(-300)}` : ""}`, costUsd: null };
+          o.onLine?.(line);
           let msg: Record<string, unknown>;
           try {
             msg = JSON.parse(line) as Record<string, unknown>;
@@ -468,8 +482,8 @@ export interface ProposeOptions {
   scenarios: readonly ScenarioWords[];
   /** The reference bundle's titles. */
   titles: TitleIndex | null;
-  /** Starts the CLI with these tools. */
-  session: (host: ToolHost) => Promise<ProposerSession>;
+  /** Starts the CLI with these tools; `onLine` is handed each line the CLI writes, for the transcript. */
+  session: (host: ToolHost, onLine: (line: string) => void) => Promise<ProposerSession>;
   /** Check options a test narrows (`tickMs`). */
   check?: Pick<CheckContext, "tickMs" | "sdk">;
   now?: () => Date;
@@ -499,6 +513,23 @@ function writeResult(outDir: string, result: ProposalResult): ProposalResult {
 }
 
 /**
+ * A wrapper over the tools that writes each call and its result to the
+ * proposal's transcript, beside the proposal and outside both of the CLI's
+ * roots, so it never reads its own record.
+ */
+function recorded(host: ToolHost, log: (rec: Record<string, unknown>) => void): ToolHost {
+  return {
+    ...host,
+    call: async (name, args, origin) => {
+      log({ t: "tool_call", name, args });
+      const result = await host.call(name, args, origin);
+      log({ t: "tool_result", name, isError: result.isError ?? false, text: result.text });
+      return result;
+    },
+  };
+}
+
+/**
  * One proposal, start to verdict, in the proposer pod: the CLI's turn, the
  * checks over the whole suite, one retry with the report, and the verdict in
  * `result.json`.
@@ -515,22 +546,34 @@ export async function propose(o: ProposeOptions): Promise<ProposalResult> {
     if (!read.ok) return { read, report: null };
     return { read, report: await checkModule(read.candidate, { titles: o.titles, scenarios, ...(o.check ?? {}) }) };
   };
+  // Every message, stream line, tool call and turn's end, for the operator: the CLI cannot read it.
+  const transcript = join(o.outDir, TRANSCRIPT_FILE);
+  const log = (rec: Record<string, unknown>): void => appendFileSync(transcript, `${JSON.stringify({ ts: Date.now(), ...rec })}\n`);
+  const usage: ProposalUsage = { turns: 0, costUsd: null };
+  const done = (r: ProposalResult): ProposalResult => writeResult(o.outDir, { ...r, usage });
   // The CLI's own check sees the climb split only: it can never name a held-out scenario.
-  const host = proposerToolHost(area, async () => {
-    const { read, report } = await checkWith(shown);
-    return report === null ? `not checked: ${(read as { reason: string }).reason}` : renderReport(report);
-  });
+  const host = recorded(
+    proposerToolHost(area, async () => {
+      const { read, report } = await checkWith(shown);
+      return report === null ? `not checked: ${(read as { reason: string }).reason}` : renderReport(report);
+    }),
+    log,
+  );
   let session: ProposerSession;
   try {
-    session = await o.session(host);
+    session = await o.session(host, (line) => log({ t: "cli", line }));
   } catch (e) {
-    return writeResult(o.outDir, { status: "failed", reason: `the proposer CLI did not start: ${e instanceof Error ? e.message : String(e)}` });
+    return done({ status: "failed", reason: `the proposer CLI did not start: ${e instanceof Error ? e.message : String(e)}` });
   }
   try {
     let message = firstMessage(o.briefDir);
     for (let attempt = 1; ; attempt++) {
+      log({ t: "message", turn: attempt, text: message });
       const end = await session.turn(message);
-      if (!end.ok) return writeResult(o.outDir, { status: "failed", reason: `the proposer's turn failed: ${end.detail}` });
+      usage.turns++;
+      if (end.costUsd !== null) usage.costUsd = (usage.costUsd ?? 0) + end.costUsd;
+      log({ t: "turn_end", turn: attempt, ...end });
+      if (!end.ok) return done({ status: "failed", reason: `the proposer's turn failed: ${end.detail}` });
       const { read, report } = await checkWith(o.scenarios);
       const files = read.ok ? read.candidate.files : undefined;
       const hash = files !== undefined ? seedHash(files) : undefined;
@@ -547,13 +590,13 @@ export async function propose(o: ProposeOptions): Promise<ProposalResult> {
           provenance: { kind: "proposed", author: o.author, proposerRun: o.proposerRun ?? null, sources: [], brief, rationale: read.rationale, createdAt: (o.now?.() ?? new Date()).toISOString() },
           checks: { version: report.version, passed: true, report },
         };
-        return writeResult(o.outDir, { status: "proposed", manifest, files: c.files });
+        return done({ status: "proposed", manifest, files: c.files });
       }
       const reason = report === null ? (read as { reason: string }).reason : report.rules.filter((r) => !r.ok).map((r) => r.rule).join(", ");
       const keep = { ...(report !== null ? { report } : {}), ...(files !== undefined ? { files, hash: hash!, family: champion.id } : {}) };
       // A word only a held-out scenario has: ended at once, and nothing of it goes back.
-      if (report?.withheld === true) return writeResult(o.outDir, { status: "check-failed", reason: `refused on a held-out scenario's word (${reason}); not returned to the proposer`, withheld: true, ...keep });
-      if (attempt >= 2) return writeResult(o.outDir, { status: "check-failed", reason: `refused twice: ${reason}`, ...keep });
+      if (report?.withheld === true) return done({ status: "check-failed", reason: `refused on a held-out scenario's word (${reason}); not returned to the proposer`, withheld: true, ...keep });
+      if (attempt >= 2) return done({ status: "check-failed", reason: `refused twice: ${reason}`, ...keep });
       message = retryMessage(report, reason);
     }
   } finally {
@@ -711,9 +754,10 @@ async function main(argv: string[]): Promise<number> {
     proposerRun: values["run-id"] ?? null,
     scenarios,
     titles: bundle.titles,
-    session: (host) =>
+    session: (host, onLine) =>
       claudeProposerSession({
         host,
+        onLine,
         prompt: prompt.text,
         model: values.model,
         effort: values.effort,
