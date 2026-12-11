@@ -2782,6 +2782,36 @@ figure. The promotion rule is the derivation's (`promotion`) but is not read
 by the command: it needs the parent, which subject is primary and the
 candidate's manifest, which no run carries.
 
+### Module proposals
+
+A proposal is a strong model's variant of a suite's champion module, screened
+before any run is spent on it (`runner/src/module-propose.ts`):
+
+- **The brief** (`runner/src/module-brief.ts`) is built on the fleet into
+  `data/module-ladder/briefs/<n>/`, once: the champion, the climb split's
+  results and its worst climb runs' excerpts (`runner/src/module-evidence.ts`),
+  the module contract and the SDK reference. Nothing of a held-out scenario is
+  in it but whether the last candidate held up there.
+- **The proposer pod** (`infra/proposer-pod.ts`) is the run-pod template with
+  its brief read-only, its own `data/module-ladder/proposals/<n>/`, the
+  reference bundle and the one lane token its CLI bills; no runs, no module
+  secret. The CLI runs with no built-in tool, reading and writing only through
+  the proposer's tools, and checks its work against the climb split.
+- **The checks** (`runner/src/module-checks.ts`) run again in the pod over the
+  whole suite. A failure goes back to the proposer once with its report, and a
+  second ends it as `check-failed`; a literal carrying a word only a held-out
+  scenario has ends it at once, with no report and no retry. The verdict is
+  `result.json` beside the proposal.
+- **Collecting** (`collectProposal`) on the fleet runs the checks a last time,
+  writes their report into the manifest, publishes the module and assigns it
+  to the suite as `screening`, or records it as `check-failed`, in the store's
+  `module-defs` and `module-suites` (see "Modules").
+- **Private inputs**: the proposer's instructions are the private checkout's
+  `module-proposer/PROMPT.md`, laid at `runner/src/module-proposer/`
+  (gitignored) by `infra/build-images.sh` as the seeds are. Without it, or
+  without the bundle at `data/wiki/bundle.sqlite`, the pod refuses in one line
+  (exit 2) before the CLI starts.
+
 ### Choosing the derived store
 
 The listings, the publisher and `bun wb inspect` read a derived store the
