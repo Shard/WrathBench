@@ -196,6 +196,26 @@ describe("a proposal", () => {
   }, 60_000);
 });
 
+describe("the proposer pod's entry", () => {
+  const ENTRY = join(import.meta.dir, "..", "src", "module-propose.ts");
+  const launch = (args: string[]) => Bun.spawnSync([process.execPath, ENTRY, ...args], { stdout: "pipe", stderr: "pipe", env: { ...process.env, WRATHBENCH_SEALED_SECRET: undefined } });
+
+  test("refuses plainly, before any CLI starts, without its instructions or without the bundle", () => {
+    const briefDir = brief();
+    const out = join(tempDir("wrathbench-propose-main-"), "p");
+    const base = ["--brief", briefDir, "--out", out, "--suite", "ml@1", "--author", "proposer-entry"];
+    const noPrompt = launch([...base, "--prompt", join(out, "absent.md")]);
+    expect(noPrompt.exitCode).toBe(2);
+    expect(noPrompt.stderr.toString()).toContain("the proposer's instructions are a private build input");
+    const promptPath = join(tempDir("wrathbench-propose-prompt-"), "PROMPT.md");
+    writeFileSync(promptPath, "placeholder\n");
+    const noBundle = launch([...base, "--prompt", promptPath, "--wiki-bundle", join(out, "absent.sqlite")]);
+    expect(noBundle.exitCode).toBe(2);
+    expect(noBundle.stderr.toString()).toContain("there is no reference bundle at");
+    expect(existsSync(join(out, RESULT_FILE))).toBe(false);
+  });
+});
+
 describe("the proposer's tools", () => {
   test("the brief is read-only, nothing outside the two roots is reachable, edits are exact", async () => {
     const briefDir = brief();

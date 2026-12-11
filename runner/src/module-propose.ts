@@ -50,6 +50,7 @@ import { checkModule, renderReport, scenarioWordsOf, titleIndexFromBundle, type 
 import { BRIEF_FILES, readProposerPrompt } from "./module-brief";
 import { readModuleSuite } from "./module-suite";
 import { seedEntrySchema, seedHash } from "./seed";
+import { unsealLaunchSecret } from "./store-secrets";
 import { openWikiBundle } from "./wiki";
 
 // ------------------------------------------------------------------ layout
@@ -689,6 +690,12 @@ async function main(argv: string[]): Promise<number> {
     return 2;
   };
   if (values.brief === undefined || values.out === undefined || values.suite === undefined || values.author === undefined) return refuse("--brief, --out, --suite and --author are required");
+  // A lane token the store holds is handed over sealed, as to a run pod; opened here, the store key dropped.
+  try {
+    unsealLaunchSecret(process.env);
+  } catch (e) {
+    return refuse(e instanceof Error ? e.message : String(e));
+  }
   if (!existsSync(join(values.brief, BRIEF_FILES.readme))) return refuse(`${values.brief} holds no brief (no ${BRIEF_FILES.readme})`);
   if (existsSync(join(values.out, RESULT_FILE))) return refuse(`${values.out} already holds a verdict: a proposal is made once`);
   const prompt = readProposerPrompt(values.prompt);

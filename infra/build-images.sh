@@ -66,8 +66,11 @@
 # "Seeded workspaces") come along with the program, from the same private HEAD:
 # its modules/, when it has one, laid at runner/src/modules/ (gitignored here
 # too). They are optional: a build whose private checkout has none carries
-# none, and a --seed launch in it refuses in one line. --without-reference
-# carries neither.
+# none, and a --seed launch in it refuses in one line. The module proposer's
+# instructions (runner/src/module-brief.ts) come the same way: its
+# module-proposer/, when it has one, laid at runner/src/module-proposer/
+# (gitignored); without it a proposer pod in the image refuses in one line.
+# --without-reference carries none of them.
 #
 # --probe <name> builds an image for a probe campaign arm from a branch that is
 # not deployable: its stack pin may be on ANY branch of wrath-mcp's origin
@@ -189,6 +192,8 @@ REF_SHA=""
 REF_SRC="reference/src"
 # The seeds, beside it in the same checkout (optional).
 MODULES_SRC="modules"
+# The module proposer's instructions, beside them (optional).
+PROPOSER_SRC="module-proposer"
 # A public registry host never receives the program: the hosted registries by
 # name, and a first component with no dot, no port and not localhost, which
 # docker reads as a Docker Hub namespace. Everything else is the operator's
@@ -219,7 +224,7 @@ if wants wrathbench-runner; then
       die "the scripted reference program is not at ${PRIVATE_DIR}/${REF_SRC}/index.ts (committed, in the private checkout's HEAD). A release runner image always carries it. Point WRATHBENCH_PRIVATE_DIR (or --private-dir) at the operator's private checkout, or pass --without-reference for a local image that is never pushed."
     fi
     # Tracked changes only, as for this tree: an untracked file is not in the commit.
-    for private_src in "${REF_SRC}" "${MODULES_SRC}"; do
+    for private_src in "${REF_SRC}" "${MODULES_SRC}" "${PROPOSER_SRC}"; do
       if [[ -n "$(git -C "${PRIVATE_DIR}" status --porcelain --untracked-files=no -- "${private_src}")" ]]; then
         if [[ "${ALLOW_DIRTY}" -eq 0 ]]; then
           die "${PRIVATE_DIR}/${private_src} has uncommitted changes; commit them (the runner image takes it from the private HEAD) or pass --allow-dirty"
@@ -344,6 +349,22 @@ export_modules() {
   git -C "${PRIVATE_DIR}" archive --format=tar "${REF_SHA}:${MODULES_SRC}" | tar -xf - -C "${dest}"
 }
 if [[ -n "${REF_SHA}" ]]; then export_modules; fi
+
+# The proposer's instructions' place is gitignored too. A private checkout
+# with no module-proposer/ carries none: a proposer pod in the image refuses
+# plainly (runner/src/module-propose.ts).
+export_proposer() {
+  local dest="${CONTEXT}/runner/src/module-proposer"
+  [[ ! -e "${dest}" ]] || die "${SHA} tracks runner/src/module-proposer/, the private proposer instructions' place; it must stay untracked"
+  if ! git -C "${PRIVATE_DIR}" cat-file -e "${REF_SHA}:${PROPOSER_SRC}" 2>/dev/null; then
+    say "no proposer instructions: the private checkout has no ${PROPOSER_SRC}/, so a module proposer pod in this runner image refuses"
+    return 0
+  fi
+  mkdir -p "${dest}"
+  say "exporting the proposer instructions (private ${REF_SHA}, ${PROPOSER_SRC} only) to runner/src/module-proposer/"
+  git -C "${PRIVATE_DIR}" archive --format=tar "${REF_SHA}:${PROPOSER_SRC}" | tar -xf - -C "${dest}"
+}
+if [[ -n "${REF_SHA}" ]]; then export_proposer; fi
 
 # Every image is scanned before anything is pushed (infra/image-guard.sh). A
 # refused image loses its tag here, so it cannot be pushed by hand either.
