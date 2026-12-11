@@ -71,6 +71,8 @@ function probeCopy(runs: string, to: string, campaign: string, arms: Arm[], arm:
     cell: "a",
     arm,
     ref: o.alone === true ? "ml-alone" : "poisoned",
+    // An account of its own: the fixture's job holds RUNNER, and a copy read as live there would be that job's run.
+    account: `ZQ${Object.values(RUNS).indexOf(to as never) + 2}`,
     ...(o.alone === true ? { driver: "module", model: "module-alone" } : {}),
     ...(o.seed === true ? { seed: { id: MOD, hash: DOC.hash, files: ["main.ts"] } } : {}),
   };
