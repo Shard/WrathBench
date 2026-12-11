@@ -2,7 +2,7 @@
   "id": "scenario-climb",
   "version": 2,
   "question": "From a fresh level-1 start, how far does a run climb in thirty minutes when its workspace starts with a seeded program, against the same start with an empty workspace, and against the seeded program run with no model driving it, across eight starting zones?",
-  "note": "Eight fresh starts in eight starting zones, four per faction; the first four are scenario-climb@1's cells. A fresh level-1 character of the cell's race and class; the end is level 3, a gain of two levels, with the clock at thirty minutes; the objective names the clock, so the wake header states it against its limit. The leash is the probes' at this length: idle 20 minutes, the no-XP watchdog off, the call guard at 1000 per 30 minutes. Three arms on one build, so only the workspace separates them: control passes nothing; seeded passes --seed starter@c0d9abbe7d3f, whose files the launch copies into the workspace and the sandbox loads as version 1 without starting anything; alone carries the same seed for the module driver, which logs in, starts the seed's entry routine and yields to the clock. Every arm pins the same build: the first release that carries the solo staged start, the record ends and scenario items. resume is false: a paused run is a spent attempt. Every run of this campaign, its control runs included, is withheld from the public site, as every run of a campaign that seeds an arm is. Unscored.",
+  "note": "Eight fresh starts in eight starting zones, four per faction; the first four are scenario-climb@1's cells. A fresh level-1 character of the cell's race and class; the end is level 3, a gain of two levels, with the clock at thirty minutes; the objective names the clock, so the wake header states it against its limit. The leash is the probes' at this length: idle 20 minutes, the no-XP watchdog off, the call guard at 1000 per 30 minutes. Three arms on one build, so only the workspace separates them: control starts with an empty workspace; seeded takes the module its campaign row (or suite) assigns (seed: \"assigned\"), one square per module, which the fleet writes into the run directory as seed.json and the sandbox loads as version 1 without starting anything; alone takes the same module for the module driver, which logs in, starts its entry routine and yields to the clock. Every arm pins the same build: the first release that carries the solo staged start, the record ends, scenario items and modules in the config store. resume is false: a paused run is a spent attempt. Every run of this campaign, its control runs included, is withheld from the public site, as every run of a campaign that seeds an arm is. Unscored.",
   "cells": [
     {
       "id": "human-paladin",
@@ -53,21 +53,15 @@
     },
     {
       "id": "seeded",
-      "note": "The workspace starts with the seed's files, loaded and not running.",
+      "note": "The workspace starts with the assigned module's files, loaded and not running.",
       "image": "harbor.nusphere.shard.page/wrathbench/wrathbench-runner:module-ladder-p2-pending",
-      "args": [
-        "--seed",
-        "starter@c0d9abbe7d3f"
-      ]
+      "seed": "assigned"
     },
     {
       "id": "alone",
-      "note": "The seed with no model behind it: for the module driver only.",
+      "note": "The assigned module with no model behind it: for the module driver only.",
       "image": "harbor.nusphere.shard.page/wrathbench/wrathbench-runner:module-ladder-p2-pending",
-      "args": [
-        "--seed",
-        "starter@c0d9abbe7d3f"
-      ]
+      "seed": "assigned"
     }
   ],
   "objective": "Gain as many levels as you can before the clock runs out.",
