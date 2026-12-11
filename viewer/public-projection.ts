@@ -984,7 +984,7 @@ export function projectTools(t: ToolsResponse): ToolsResponse {
 }
 
 /** A campaign whose config names no account: the pin is the lab's, the class the reader's. */
-export type PublicCampaignView = Omit<CampaignView, "config"> & {
+export type PublicCampaignView = Omit<CampaignView, "config" | "seeds"> & {
   config: (Omit<NonNullable<CampaignView["config"]>, "account">) | null;
 };
 export interface PublicCampaignsResponse extends Omit<CampaignsResponse, "campaigns"> {
@@ -1049,12 +1049,14 @@ function projectArmSummary(a: ArmSummary): ArmSummary {
  * the comparison and the refusals (store keys and reasons). Withheld: the
  * pinned account, the objective's text (free prose that can quote the world,
  * as on a run row; `shape.objective` reads null), and the registry host of an
- * arm's image.
+ * arm's image. A campaign whose arms start with a module is left out whole:
+ * modules and their results are private (operator, 2026-12-07), and its runs
+ * are withheld already (`isWithheldSeededRun`).
  */
 export function projectCampaigns(c: CampaignsResponse): PublicCampaignsResponse {
   return scrubPathsValue<PublicCampaignsResponse>({
     now: c.now,
-    campaigns: c.campaigns.map(
+    campaigns: c.campaigns.filter((v) => !v.seeds).map(
       (v: CampaignView): PublicCampaignView => ({
         id: v.id,
         version: v.version,

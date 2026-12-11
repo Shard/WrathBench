@@ -34,12 +34,12 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { MAIN_PATH, MEMORY_PATH } from "@wrathbench/mcp/workspace";
 import { parseSeedRef, type Seed } from "./config";
+import { SEED_FILE } from "./launch-files";
 
 // The seed's record, its ref and its refusal live in config.ts, which the viewer reads without this file.
 export { parseSeedRef, seedRefOf, seedRefusal, seededLaunchRefusal, seedSchema, type Seed } from "./config";
-
-/** The launch file a seeded run's directory holds: one of the `LAUNCH_FILES`. */
-export const SEED_FILE = "seed.json";
+// The launch file a seeded run's directory holds, one of the `LAUNCH_FILES`: dependency-free, so the viewer reads it there.
+export { SEED_FILE } from "./launch-files";
 
 /**
  * The shape a seed may have (what a launch can verify without reading the

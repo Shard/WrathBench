@@ -14,7 +14,10 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-export const LAUNCH_FILES: readonly string[] = ["campaign.json", "image.json", "world.json", "seed.json"];
+/** A seeded run's module, as the fleet writes it beside the run (`seed.ts`). */
+export const SEED_FILE = "seed.json";
+
+export const LAUNCH_FILES: readonly string[] = ["campaign.json", "image.json", "world.json", SEED_FILE];
 
 /** Whether a directory is absent or holds nothing but launch files. */
 export function holdsOnlyLaunchFiles(dir: string): boolean {

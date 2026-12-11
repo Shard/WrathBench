@@ -621,7 +621,8 @@ the run's credential by id and env var *name* (`--credential`, and `--api-key-en
 `--account`, `--effort`, `--compact-window`, the lane's leash
 (`--episode-ms`, `--max-tool-calls`, `--watchdogs-json`), and for a probe
 `--episode probing --campaign-file <runs/id/campaign.json> --ref <name>`
-followed by the arm's own args verbatim; on a resume only `--resume <id>` and
+followed by the arm's own args verbatim, and `--seed <id>@<hash12>` when the
+arm takes an assigned module; on a resume only `--resume <id>` and
 the leash, because identity is the stored run's. `campaign.json` is written
 before the launch and is the whole shape the run follows: campaign, version,
 hash, source, cell, arm and the definition itself (`runner/src/campaign-file.ts`). The environment carries
@@ -646,7 +647,9 @@ the pod env builder refuses to build a pod that would carry one). The run
 directory is on a shared volume; a pod mounts it alone, never the runs
 directory around it (a continuation's predecessor is the one other directory
 it gets, read-only). Before the run starts it holds at most launch
-files — a probe's `campaign.json`, a pod's `image.json`, the pointer to its
+files — a probe's `campaign.json`, a seeded probe's module as `seed.json`
+(read from the config store by the roster, since the pod reads none), a pod's
+`image.json`, the pointer to its
 own world `world.json` (`{ "id" }`, with the world's module URL in
 `WRATHBENCH_MODULE_URL`), which run.ts stamps as `config.world` at a fresh
 launch (`shared` without one) — and a directory

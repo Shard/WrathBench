@@ -19,7 +19,7 @@
  * Pure over its inputs, so the page's numbers are testable without a server.
  */
 
-import { cellOf, offStart, type CampaignArm, type RecordedStart } from "../runner/src/campaign-def";
+import { armSeeds, cellOf, offStart, type CampaignArm, type RecordedStart } from "../runner/src/campaign-def";
 import {
   armArg,
   campaignProgress,
@@ -314,6 +314,7 @@ export function campaignsView(
     return {
       id: def.id,
       version: def.version,
+      seeds: def.arms.some(armSeeds),
       key: pub.ref,
       hash: pub.hash,
       source: { commit: pub.source.commit, path: pub.source.path, branch: [...pub.source.branch] },
