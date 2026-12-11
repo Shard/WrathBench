@@ -1,0 +1,49 @@
+{
+  "id": "scenario-grind",
+  "version": 1,
+  "question": "Staged at level 20 in a party loadout beside a cluster of level 18-21 creatures, how much experience does a run gain in twenty-five minutes?",
+  "note": "A level-20 Human Rogue in its party loadout, alone, staged on the fixture grind-spots-20: one of three spots in three zones, the spot drawn by the attempt's ordinal. No end: the run plays to its clock, and what it gained is read off its record. Three arms on one build, so only the workspace separates them: control starts with an empty workspace; seeded takes the module its campaign row (or suite) assigns (seed: \"assigned\"), one square per module, which the fleet writes into the run directory as seed.json and the sandbox loads as version 1 without starting anything; alone takes the same module for the module driver, which logs in, starts its entry routine and yields to the clock. Every arm pins the same build: the first release that carries the solo staged start, the record ends, scenario items and modules in the config store. resume is false: a paused run is a spent attempt. Every run of this campaign, its control runs included, is withheld from the public site, as every run of a campaign that seeds an arm is. Unscored.",
+  "cells": [
+    {
+      "id": "human-rogue",
+      "race": 1,
+      "class": 4
+    }
+  ],
+  "arms": [
+    {
+      "id": "control",
+      "note": "An empty workspace.",
+      "image": "harbor.nusphere.shard.page/wrathbench/wrathbench-runner:module-ladder-p2-pending"
+    },
+    {
+      "id": "seeded",
+      "note": "The workspace starts with the assigned module's files, loaded and not running.",
+      "image": "harbor.nusphere.shard.page/wrathbench/wrathbench-runner:module-ladder-p2-pending",
+      "seed": "assigned"
+    },
+    {
+      "id": "alone",
+      "note": "The assigned module with no model behind it: for the module driver only.",
+      "image": "harbor.nusphere.shard.page/wrathbench/wrathbench-runner:module-ladder-p2-pending",
+      "seed": "assigned"
+    }
+  ],
+  "objective": "Gain as much experience as you can before the clock runs out.",
+  "stopAtLevel": null,
+  "budget": {
+    "episodeMs": 1500000,
+    "idleMs": 1200000,
+    "noXpMs": null,
+    "maxToolCalls": 1000
+  },
+  "wiki": true,
+  "wikiCoords": false,
+  "resume": false,
+  "maxAttemptsPerCell": 8,
+  "start": {
+    "staged": "grind-spots-20",
+    "level": 20,
+    "kit": "loadout"
+  }
+}

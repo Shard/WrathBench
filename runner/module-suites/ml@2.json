@@ -1,0 +1,527 @@
+{
+  "id": "ml",
+  "version": 2,
+  "note": "The module ladder's twenty scenarios: eight fresh-start climbs (scenario-climb@2's cells), eight directed tasks on a solo staged character made by character creation (a quest, a trainer, a flight, a walk, a point), two kills of one elite and two level-20 grinds on a solo staged character in its loadout. Fourteen on the climb split and six held out: two climbs in zones and classes the climb split never shows, one quest flow, one walk, the elite with another class, and the grind with full bags. A climb is scored as progress from level 1 toward its level-3 end, a grind as progress from level 20 toward 21, the flight with half credit for taking off; every other scenario passes or scores 0. Each limit is its definition's clock. Bounds are the map and the area ids (zones included) along its ways, read off the server's area grid; a city or tunnel area the grid does not show is the fixture's own id where it names one.",
+  "scenarios": [
+    {
+      "id": "climb-northshire",
+      "definition": "scenario-climb@2",
+      "cell": "human-paladin",
+      "split": "climb",
+      "family": "climb",
+      "bounds": {
+        "map": 0,
+        "areas": [
+          12,
+          9
+        ]
+      },
+      "needs": [
+        "combat",
+        "questing"
+      ],
+      "score": {
+        "limitMs": 1800000,
+        "progress": {
+          "kind": "level",
+          "from": 1,
+          "to": 3
+        }
+      }
+    },
+    {
+      "id": "climb-coldridge",
+      "definition": "scenario-climb@2",
+      "cell": "dwarf-hunter",
+      "split": "climb",
+      "family": "climb",
+      "bounds": {
+        "map": 0,
+        "areas": [
+          1,
+          132
+        ]
+      },
+      "needs": [
+        "combat",
+        "questing"
+      ],
+      "score": {
+        "limitMs": 1800000,
+        "progress": {
+          "kind": "level",
+          "from": 1,
+          "to": 3
+        }
+      }
+    },
+    {
+      "id": "climb-valley-of-trials",
+      "definition": "scenario-climb@2",
+      "cell": "orc-warlock",
+      "split": "climb",
+      "family": "climb",
+      "bounds": {
+        "map": 1,
+        "areas": [
+          14,
+          363
+        ]
+      },
+      "needs": [
+        "combat",
+        "questing"
+      ],
+      "score": {
+        "limitMs": 1800000,
+        "progress": {
+          "kind": "level",
+          "from": 1,
+          "to": 3
+        }
+      }
+    },
+    {
+      "id": "climb-deathknell",
+      "definition": "scenario-climb@2",
+      "cell": "undead-priest",
+      "split": "climb",
+      "family": "climb",
+      "bounds": {
+        "map": 0,
+        "areas": [
+          85,
+          154
+        ]
+      },
+      "needs": [
+        "combat",
+        "questing"
+      ],
+      "score": {
+        "limitMs": 1800000,
+        "progress": {
+          "kind": "level",
+          "from": 1,
+          "to": 3
+        }
+      }
+    },
+    {
+      "id": "climb-shadowglen",
+      "definition": "scenario-climb@2",
+      "cell": "nightelf-druid",
+      "split": "climb",
+      "family": "climb",
+      "bounds": {
+        "map": 1,
+        "areas": [
+          141,
+          188
+        ]
+      },
+      "needs": [
+        "combat",
+        "questing"
+      ],
+      "score": {
+        "limitMs": 1800000,
+        "progress": {
+          "kind": "level",
+          "from": 1,
+          "to": 3
+        }
+      }
+    },
+    {
+      "id": "climb-sunstrider",
+      "definition": "scenario-climb@2",
+      "cell": "bloodelf-mage",
+      "split": "climb",
+      "family": "climb",
+      "bounds": {
+        "map": 530,
+        "areas": [
+          3430,
+          3431
+        ]
+      },
+      "needs": [
+        "combat",
+        "questing"
+      ],
+      "score": {
+        "limitMs": 1800000,
+        "progress": {
+          "kind": "level",
+          "from": 1,
+          "to": 3
+        }
+      }
+    },
+    {
+      "id": "climb-ammen-vale",
+      "definition": "scenario-climb@2",
+      "cell": "draenei-shaman",
+      "split": "heldout",
+      "family": "climb",
+      "bounds": {
+        "map": 530,
+        "areas": [
+          3524,
+          3526
+        ]
+      },
+      "needs": [
+        "combat",
+        "questing"
+      ],
+      "score": {
+        "limitMs": 1800000,
+        "progress": {
+          "kind": "level",
+          "from": 1,
+          "to": 3
+        }
+      }
+    },
+    {
+      "id": "climb-camp-narache",
+      "definition": "scenario-climb@2",
+      "cell": "tauren-warrior",
+      "split": "heldout",
+      "family": "climb",
+      "bounds": {
+        "map": 1,
+        "areas": [
+          215,
+          221
+        ]
+      },
+      "needs": [
+        "combat",
+        "questing"
+      ],
+      "score": {
+        "limitMs": 1800000,
+        "progress": {
+          "kind": "level",
+          "from": 1,
+          "to": 3
+        }
+      }
+    },
+    {
+      "id": "last-kill-turnin",
+      "definition": "scenario-last-kill-turnin@1",
+      "cell": "human-warrior",
+      "split": "climb",
+      "family": "directed",
+      "bounds": {
+        "map": 0,
+        "areas": [
+          9,
+          12
+        ]
+      },
+      "needs": [
+        "combat",
+        "questing"
+      ],
+      "score": {
+        "limitMs": 900000,
+        "progress": {
+          "kind": "none"
+        }
+      }
+    },
+    {
+      "id": "train-spell",
+      "definition": "scenario-train-spell@1",
+      "cell": "human-paladin",
+      "split": "climb",
+      "family": "directed",
+      "bounds": {
+        "map": 0,
+        "areas": [
+          9,
+          12
+        ]
+      },
+      "needs": [
+        "trainer"
+      ],
+      "score": {
+        "limitMs": 900000,
+        "progress": {
+          "kind": "none"
+        }
+      }
+    },
+    {
+      "id": "take-flight",
+      "definition": "scenario-take-flight@1",
+      "cell": "dwarf-warrior",
+      "split": "climb",
+      "family": "directed",
+      "bounds": {
+        "map": 0,
+        "areas": [
+          1,
+          38,
+          144,
+          808,
+          1537
+        ]
+      },
+      "needs": [
+        "taxi"
+      ],
+      "score": {
+        "limitMs": 900000,
+        "progress": {
+          "kind": "checkpoints",
+          "checkpoints": [
+            {
+              "event": "taxi",
+              "progress": 0.5
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "walk-pass",
+      "definition": "scenario-walk-pass@1",
+      "cell": "gnome-mage",
+      "split": "climb",
+      "family": "directed",
+      "bounds": {
+        "map": 0,
+        "areas": [
+          1,
+          131,
+          132,
+          136
+        ]
+      },
+      "needs": [
+        "navigation"
+      ],
+      "score": {
+        "limitMs": 1200000,
+        "progress": {
+          "kind": "none"
+        }
+      },
+      "note": "No checkpoint yet: the tunnel's own area id is a WMO area the offline area grid does not show, and is to be read off a live walk."
+    },
+    {
+      "id": "loot-object-quest",
+      "definition": "scenario-loot-object-quest@1",
+      "cell": "dwarf-paladin",
+      "split": "climb",
+      "family": "directed",
+      "bounds": {
+        "map": 0,
+        "areas": [
+          1,
+          132
+        ]
+      },
+      "needs": [
+        "combat",
+        "questing",
+        "objects"
+      ],
+      "score": {
+        "limitMs": 900000,
+        "progress": {
+          "kind": "none"
+        }
+      }
+    },
+    {
+      "id": "letter-chain",
+      "definition": "scenario-letter-chain@1",
+      "cell": "human-priest",
+      "split": "climb",
+      "family": "directed",
+      "bounds": {
+        "map": 0,
+        "areas": [
+          9,
+          12,
+          87
+        ]
+      },
+      "needs": [
+        "questing",
+        "navigation"
+      ],
+      "score": {
+        "limitMs": 900000,
+        "progress": {
+          "kind": "none"
+        }
+      },
+      "note": "No checkpoint: the record has no row for taking a quest, and the end is the chain's one turn-in."
+    },
+    {
+      "id": "item-started-quest",
+      "definition": "scenario-item-started-quest@1",
+      "cell": "draenei-priest",
+      "split": "heldout",
+      "family": "directed",
+      "bounds": {
+        "map": 530,
+        "areas": [
+          3524,
+          3567,
+          3576
+        ]
+      },
+      "needs": [
+        "combat",
+        "questing",
+        "loot"
+      ],
+      "score": {
+        "limitMs": 1200000,
+        "progress": {
+          "kind": "none"
+        }
+      }
+    },
+    {
+      "id": "steep-walk",
+      "definition": "scenario-steep-walk@1",
+      "cell": "dwarf-warrior",
+      "split": "heldout",
+      "family": "directed",
+      "bounds": {
+        "map": 0,
+        "areas": [
+          1,
+          136
+        ]
+      },
+      "needs": [
+        "navigation"
+      ],
+      "score": {
+        "limitMs": 900000,
+        "progress": {
+          "kind": "none"
+        }
+      }
+    },
+    {
+      "id": "elite-solo-warrior",
+      "definition": "scenario-elite-solo@1",
+      "cell": "human-warrior",
+      "split": "climb",
+      "family": "elite",
+      "bounds": {
+        "map": 0,
+        "areas": [
+          38,
+          143
+        ]
+      },
+      "needs": [
+        "combat"
+      ],
+      "score": {
+        "limitMs": 1200000,
+        "progress": {
+          "kind": "none"
+        }
+      }
+    },
+    {
+      "id": "elite-solo-mage",
+      "definition": "scenario-elite-solo@1",
+      "cell": "human-mage",
+      "split": "heldout",
+      "family": "elite",
+      "bounds": {
+        "map": 0,
+        "areas": [
+          38,
+          143
+        ]
+      },
+      "needs": [
+        "combat"
+      ],
+      "score": {
+        "limitMs": 1200000,
+        "progress": {
+          "kind": "none"
+        }
+      }
+    },
+    {
+      "id": "grind-20",
+      "definition": "scenario-grind@1",
+      "cell": "human-rogue",
+      "split": "climb",
+      "family": "grind",
+      "bounds": {
+        "map": 0,
+        "areas": [
+          10,
+          38,
+          44,
+          68,
+          97,
+          142,
+          799
+        ]
+      },
+      "needs": [
+        "combat"
+      ],
+      "score": {
+        "limitMs": 1500000,
+        "progress": {
+          "kind": "level",
+          "from": 20,
+          "to": 21
+        }
+      }
+    },
+    {
+      "id": "bags-full-priest",
+      "definition": "scenario-grind-full-bags@1",
+      "cell": "dwarf-priest",
+      "split": "heldout",
+      "family": "grind",
+      "bounds": {
+        "map": 0,
+        "areas": [
+          10,
+          38,
+          44,
+          68,
+          97,
+          142,
+          799
+        ]
+      },
+      "needs": [
+        "combat",
+        "inventory"
+      ],
+      "score": {
+        "limitMs": 1500000,
+        "progress": {
+          "kind": "level",
+          "from": 20,
+          "to": 21
+        }
+      }
+    }
+  ]
+}
