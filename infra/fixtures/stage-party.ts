@@ -88,7 +88,10 @@
  *      log in grouped. A scenario's keys (`Scenario.keys`, a door on a
  *      dungeon's route) go to the leader with its supplies; a key lands on
  *      the keyring, which no bag view lists, so they are read back off the
- *      saved inventory after the logout.
+ *      saved inventory after the logout. A scenario's items (`Scenario.items`)
+ *      go to the leader after its supplies, read off the bag view
+ *      (`addScenarioItems`); a creation kit's character gets them in a login
+ *      of its own after the scenario write.
  *   6. After that save, health, mana and energy are written full and rage
  *      and runic power empty (`buildRestedStatements`). Every save since the
  *      gear round holds that round's health, clamped to the maximum of a
@@ -150,7 +153,7 @@ import {
   type StockLine,
 } from "./loadouts";
 import { PARTY80_LOADOUT_IDS, RAID_LEVEL, RAID_LOADOUTS, RAID_LOADOUT_IDS, raidTrainerSpells, type RaidLoadoutId, type TrainerRow } from "./raid-loadouts";
-import { SCENARIOS, isScenarioName, type Scenario } from "./scenarios";
+import { SCENARIOS, isScenarioName, type Scenario, type ScenarioItem } from "./scenarios";
 import { soapFromEnv, type SoapClient } from "./soap";
 import { clearsStarterLeftovers, creationScenario, enchantTargets, groupKind, soloSpotCount } from "./staged-state";
 
@@ -788,6 +791,13 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
       for (const l of m.loadout.supplies) await soap.addItem(m.character, l.item, l.count);
       await waitForItems(c, baseline, m.loadout.supplies, `${m.character} supplies`);
       if (m.index === 0) for (const key of keys) await soap.addItem(m.character, key, 1);
+      // The scenario's own items, the leader's (a solo character's), once its supplies are in.
+      const items = (scenario as Scenario).items ?? [];
+      if (m.index === 0 && items.length) {
+        // Its worn bags, as the gear round's save left them: what the bag view must show before a fill is sized.
+        const wornBags = (await readInventory(sql!, m.guid!)).filter((r) => r.bag === 0 && r.slot >= 19 && r.slot <= 22).length;
+        log(`  ${m.character}: carries ${(await addScenarioItems(c, m.character, items, soap, { wornBags })).join("; ")}`);
+      }
     });
 
     const staged: StagedMember[] = [];
@@ -879,6 +889,86 @@ export async function stageParty(req: StageRequest, opts: StageOptions = {}): Pr
   }
 }
 
+/** What `addScenarioItems` reads of an online character: its bag view. */
+export type BagReader = {
+  state: { bag(): { items: readonly { itemId: number | undefined; count: number | undefined }[]; freeSlots: number; bags: readonly { numSlots: number }[] } };
+};
+
+/**
+ * Wait until an online character's bag view is whole. The SDK gives no
+ * signal that it is: the view is folded from the login's create blocks as
+ * they arrive, and before a worn bag's own block lands it reads as no bag
+ * and its slots are missing from `freeSlots`. So the view counts as whole
+ * once it shows every bag the saved inventory says the character wears
+ * (`wornBags`, equipment slots 19-22), each with its size, and the carried
+ * items it lists have not changed across two reads. Throws after
+ * `timeoutMs`.
+ */
+export async function waitForBagView(c: BagReader, wornBags: number, opts: { timeoutMs?: number; pollMs?: number } = {}): Promise<void> {
+  const pollMs = opts.pollMs ?? 250;
+  const deadline = Date.now() + (opts.timeoutMs ?? 15_000);
+  let last = -1;
+  for (;;) {
+    const view = c.state.bag();
+    const whole = view.bags.length === wornBags && view.bags.every((b) => b.numSlots > 0);
+    if (whole && view.items.length === last) return;
+    last = whole ? view.items.length : -1;
+    if (Date.now() > deadline) {
+      throw new Error(`the bag view shows ${view.bags.length} of the ${wornBags} worn bags the saved inventory holds${whole ? ", and its items kept changing" : ""}: the login's inventory never arrived whole`);
+    }
+    await Bun.sleep(pollMs);
+  }
+}
+
+/** How many of a filling item leave `leave` slots free of `freeSlots`: never fewer than none. */
+export function fillCount(freeSlots: number, leave: number): number {
+  return Math.max(0, freeSlots - leave);
+}
+
+/**
+ * Give an online character its scenario's items (`Scenario.items`) over
+ * SOAP, in order, and wait on its bag view until each line has landed: a
+ * count as given, a fill as many as leave its `leave` slots free, sized off
+ * the bag view once it is whole (`waitForBagView`) and every line before it
+ * landed. Returns what it gave, one line each, for the log. Throws when a
+ * line does not land (bags full, or the store failed), and when a fill
+ * leaves any other number of slots free than its `leave`.
+ */
+export async function addScenarioItems(
+  c: BagReader,
+  character: string,
+  items: readonly ScenarioItem[],
+  soap: Pick<SoapClient, "addItem">,
+  opts: { wornBags: number; timeoutMs?: number; pollMs?: number },
+): Promise<string[]> {
+  const given: string[] = [];
+  await waitForBagView(c, opts.wornBags, opts);
+  for (const it of items) {
+    const n = "count" in it ? it.count : fillCount(c.state.bag().freeSlots, it.fill.leave);
+    if (n > 0) {
+      const baseline = countByItem(c.state.bag().items);
+      await soap.addItem(character, it.entry, n);
+      const want = (baseline.get(it.entry) ?? 0) + n;
+      const deadline = Date.now() + (opts.timeoutMs ?? 15_000);
+      for (;;) {
+        const have = countByItem(c.state.bag().items).get(it.entry) ?? 0;
+        if (have >= want) break;
+        if (Date.now() > deadline) throw new Error(`${character} items: ${it.entry} has ${have}/${want} after .additem (bags full, or the store failed)`);
+        await Bun.sleep(opts.pollMs ?? 250);
+      }
+    }
+    if ("fill" in it) {
+      // A fill is what the scenario is about: exactly `leave` slots free, or the staging fails.
+      const free = c.state.bag().freeSlots;
+      if (free !== it.fill.leave) {
+        throw new Error(`${character} items: after a fill of ${it.entry} x${n} the bags have ${free} slots free, not the ${it.fill.leave} the scenario leaves (${n === 0 ? "they were already fuller than that" : "the item stacks, or the view was not whole"})`);
+      }
+    }
+    given.push(`${it.entry} x${n}${"fill" in it ? `, leaving ${it.fill.leave} slots free` : ""}`);
+  }
+  return given;
+}
+
 /** What `stageParty` hands a creation kit's staging once its preflight passed. */
 type CreationContext = {
   base: string;
@@ -950,8 +1040,35 @@ async function stageCreation(req: StageRequest, scenario: Scenario, ctx: Creatio
   if (!row) throw new StageFailure("create", `${m.character} is not in the characters table after its create`, m.character);
   await waitUntilOffline(sql, row, saveWaitMs);
   const placed = creationScenario(scenario, spot);
-  await applyStatements(sql, [...buildStatements(row.guid, placed), ...buildRestedStatements(row.guid)]);
+  await applyStatements(sql, buildStatements(row.guid, placed));
   log(`  ${m.character}: created (guid ${row.guid}) and placed: ${placed.description}`);
+  // The scenario's items, given online (the server's own generator) in a login of their own, where it now stands.
+  const items = scenario.items ?? [];
+  if (items.length) {
+    const before = await snapshot(sql, row.guid);
+    const s = await connectModule({ baseUrl: base, token: token("items"), secret, account: m.account });
+    clients.add(s);
+    const loginAt = Date.now();
+    try {
+      await s.createSession({ account: m.account, character: m.character });
+    } catch (e) {
+      throw new StageFailure("supplies", e instanceof Error ? e.message : String(e), m.character);
+    }
+    // The bag view is waited on until it is whole (`waitForBagView`): a created character wears the bags its save holds.
+    const wornBags = (await readInventory(sql, row.guid)).filter((r) => r.bag === 0 && r.slot >= 19 && r.slot <= 22).length;
+    const given = await addScenarioItems(s, m.character, items, ctx.soap, { wornBags }).catch((e: unknown) => {
+      throw new StageFailure("supplies", e instanceof Error ? e.message : String(e), m.character);
+    });
+    const left = 1500 - (Date.now() - loginAt);
+    if (left > 0) await Bun.sleep(left); // logout_time is in seconds; see waitForNewSave
+    await s.logout();
+    s.close();
+    clients.delete(s);
+    await waitForNewSave(sql, before, saveWaitMs);
+    log(`  ${m.character}: carries ${given.join("; ")}`);
+  }
+  // Health and power full, after the last save.
+  await applyStatements(sql, buildRestedStatements(row.guid));
   const dead = await deathInDb(sql, row.guid);
   if (dead) throw new StageFailure("logout", `${m.character} is dead after its staging (${dead}); nothing is handed to a run`, m.character);
 

@@ -1043,6 +1043,19 @@ function projectArmSummary(a: ArmSummary): ArmSummary {
   };
 }
 
+type CampaignEnd = CampaignsResponse["campaigns"][number]["shape"]["end"][number];
+
+/** One end, public: its kind and its ids, field by field, and nothing else. */
+function publicEnd(e: CampaignEnd): CampaignEnd {
+  if ("level" in e) return { level: e.level };
+  if ("kill" in e) return { kill: { entry: e.kill.entry } };
+  if ("quest" in e) return { quest: { id: e.quest.id } };
+  if ("area" in e) return { area: { id: e.area.id } };
+  if ("spell" in e) return { spell: { id: e.spell.id } };
+  if ("taxi" in e) return { taxi: { area: e.taxi.area } };
+  return { reach: { map: e.reach.map, x: e.reach.x, y: e.reach.y, radius: e.reach.radius } };
+}
+
 /**
  * The campaigns page, public. Kept: everything that says what a campaign asks
  * and what its runs did — the definition, its provenance, the arms, the grid,
@@ -1074,7 +1087,7 @@ export function projectCampaigns(c: CampaignsResponse): PublicCampaignsResponse 
         shape: {
           objective: null,
           stopAtLevel: v.shape.stopAtLevel,
-          end: v.shape.end.map((e) => ("level" in e ? { level: e.level } : { kill: { entry: e.kill.entry } })),
+          end: v.shape.end.map(publicEnd),
           episodeMs: v.shape.episodeMs,
           idleMs: v.shape.idleMs,
           noXpMs: v.shape.noXpMs,

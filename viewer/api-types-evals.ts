@@ -70,9 +70,18 @@ export interface CampaignView {
     /**
      * Every end the definition sets, `stopAtLevel` included as a level end:
      * a `{ level }` ends a run as `level-target`, a `{ kill: { entry } }` as
-     * `kill-target`. Empty when none does.
+     * `kill-target`, and the record ends (`quest`, `area`, `spell`, `taxi`,
+     * `reach`) each as its own `<kind>-target`. Empty when none does.
      */
-    end: ({ level: number } | { kill: { entry: number } })[];
+    end: (
+      | { level: number }
+      | { kill: { entry: number } }
+      | { quest: { id: number } }
+      | { area: { id: number } }
+      | { spell: { id: number } }
+      | { taxi: { area: number } }
+      | { reach: { map: number; x: number; y: number; radius: number } }
+    )[];
     episodeMs: number;
     idleMs: number;
     noXpMs: number | null;
