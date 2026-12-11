@@ -134,7 +134,7 @@ async function coreCommit(): Promise<string> {
 }
 const CORE_COMMIT = await coreCommit();
 // The pin this repository records (`deps/azerothcore`), which the core read must be.
-const PINNED_CORE = "3cafaf4a588fd1f287678fdb37438fdedd1ed85c";
+const PINNED_CORE = "8a76e85da6cf90162bbb6ffc22b6b43000d53b97";
 if (CORE_COMMIT !== PINNED_CORE) throw new Error(`${CORE} is at ${CORE_COMMIT}; the pinned core is ${PINNED_CORE} (infra/PINS.md)`);
 
 // Spell.dbc, by DBCStructure.h's SpellEntry: effects 71-73, die sides 74-76,
