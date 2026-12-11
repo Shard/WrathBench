@@ -36,10 +36,12 @@
 
 import { isEndReason } from "./end-conditions";
 import { z } from "zod";
-import { driverHasCompactWindow, launchLoopOf, moduleAloneLoopRefusal, moduleAloneSeedRefusal, refuseTenantAccount, runsProgramLoop, seededLaunchRefusal, wakeOnResultRefusal } from "./config";
+import { driverHasCompactWindow, launchLoopOf, moduleAloneLoopRefusal, moduleAloneSeedRefusal, parseSeedRef, refuseTenantAccount, runsProgramLoop, seededLaunchRefusal, wakeOnResultRefusal } from "./config";
 import { DEFAULT_DRIVER, entryOf, isDriver } from "./drivers";
 import type { RunPodsMode } from "./models";
 import {
+  armSeeds,
+  armTakesModule,
   CAMPAIGN_NAME,
   campaignDefKey,
   campaignHash,
@@ -123,6 +125,16 @@ export const campaignRowSchema = z
       .array(z.number().int().positive())
       .refine((vs) => new Set(vs).size === vs.length, { message: "concluded lists a version twice" })
       .optional(),
+    /**
+     * The modules (`module-defs`, by `<id>@<hash12>`) an arm that takes an
+     * assigned module (`seed: "assigned"`) runs, one square each; an arm
+     * that takes none is swept once whatever this lists. A module suite's
+     * campaigns carry its measured modules here (`expandModuleSuites`).
+     */
+    modules: z
+      .array(z.string().refine((v) => parseSeedRef(v).ok, { message: "a module is named <id>@<hash12>" }))
+      .refine((vs) => new Set(vs).size === vs.length, { message: "modules lists a module twice" })
+      .optional(),
   })
   .strict();
 
@@ -161,6 +173,13 @@ export interface Campaign {
   excludeUnhealthy: boolean;
   /** The versions of this id the operator declared finished (`campaigns.<id>.concluded`); empty when none. */
   concluded: number[];
+  /**
+   * The modules an arm that takes an assigned module runs, one square each
+   * (`campaigns.<id>.modules`, or a suite's measured ones); empty when none.
+   */
+  modules: string[];
+  /** The module suite (`<id>@<version>`) this campaign is an expansion of, when it is one (`expandModuleSuites`). */
+  suite?: string;
   /** The definition's cells and arms, here because every planner walks them. */
   cells: readonly CampaignCell[];
   arms: readonly CampaignArm[];
@@ -311,7 +330,7 @@ export function campaignPairRefusals(
         if (refusal !== null) reasons.push(`arm ${arm.id} sets --wake-on-result, and ${a.model} runs on the ${d} driver: ${refusal}`);
       }
       // `--seed` as its launch refuses it (`seededLaunchRefusal`): the program loop, one character, a driver of ours.
-      if (armArg(arm, "seed") !== undefined) {
+      if (armSeeds(arm)) {
         const loop = askedLoop === "program" || askedLoop === "snippet" ? askedLoop : undefined;
         const refusal = isDriver(d)
           ? seededLaunchRefusal({
@@ -325,7 +344,7 @@ export function campaignPairRefusals(
       }
       // The module alone plays its arm's seed, on the program loop with `yield`, as its launch refuses otherwise.
       if (isDriver(d) && entryOf(d).moduleAlone === true) {
-        const seedless = moduleAloneSeedRefusal({ driver: d, ...(armArg(arm, "seed") !== undefined ? { seed: true } : {}) });
+        const seedless = moduleAloneSeedRefusal({ driver: d, ...(armSeeds(arm) ? { seed: true } : {}) });
         if (seedless !== null) reasons.push(`arm ${arm.id} sets no --seed, and ${a.model} runs on the ${d} driver: ${seedless}`);
         const loop = askedLoop === "program" || askedLoop === "snippet" ? askedLoop : undefined;
         const resolved = launchLoopOf({ driver: d }, { loop, ...(yieldArg !== undefined ? { yield: yieldArg !== "false" } : {}) });
@@ -395,7 +414,7 @@ export function campaignRowProblem(name: string, spec: unknown): string | null {
   if (!CAMPAIGN_NAME.test(name)) return `campaign ${name}: the id must match ${CAMPAIGN_NAME}`;
   const parsed = campaignRowSchema.safeParse(spec);
   if (parsed.success) return null;
-  return `campaign ${name}: ${issuesOf(parsed.error)} — a row is { version, enabled, assignments [{ model, runsPerCell, arms? }], account?, accounts?, credential?, excludeUnhealthy?, concluded? }`;
+  return `campaign ${name}: ${issuesOf(parsed.error)} — a row is { version, enabled, assignments [{ model, runsPerCell, arms? }], account?, accounts?, credential?, excludeUnhealthy?, concluded?, modules? }`;
 }
 
 /**
@@ -468,6 +487,7 @@ export function parseCampaigns(
       ...(row.credential !== undefined ? { credential: row.credential } : {}),
       excludeUnhealthy: row.excludeUnhealthy,
       concluded: [...(row.concluded ?? [])],
+      modules: [...(row.modules ?? [])],
       cells: def.cells,
       arms: def.arms,
       resume: def.resume,
@@ -573,6 +593,13 @@ export interface ProbeIdentity {
   version: number;
   cell: string;
   arm: string;
+  /** The module the square runs (`<id>@<hash12>`): an arm that takes an assigned module's square only. */
+  module?: string;
+}
+
+/** A module's ref as a job name carries it: `starter@c0d9abbe7d3f` reads `starter-c0d9abbe7d3f`. */
+function moduleSlug(module: string | undefined): string {
+  return module === undefined ? "" : `-${module.replace("@", "-")}`;
 }
 
 /**
@@ -581,13 +608,13 @@ export interface ProbeIdentity {
  * names the whole square; the version is not in it because one row names one
  * version at a time.
  */
-export function pinnedCampaignJobName(campaign: string, cell: string, arm: string): string {
-  return `${campaign}-${cell}-${arm}`;
+export function pinnedCampaignJobName(campaign: string, cell: string, arm: string, module?: string): string {
+  return `${campaign}-${cell}-${arm}${moduleSlug(module)}`;
 }
 
-/** The job a policy pick of a square spawns under: `<ref>-<campaign>-<cell>-<arm>`. */
-export function policyCampaignJobName(ref: string, campaign: string, cell: string, arm: string): string {
-  return `${ref}-${campaign}-${cell}-${arm}`;
+/** The job a policy pick of a square spawns under: `<ref>-<campaign>-<cell>-<arm>`, and its module's ref when it runs one. */
+export function policyCampaignJobName(ref: string, campaign: string, cell: string, arm: string, module?: string): string {
+  return `${ref}-${campaign}-${cell}-${arm}${moduleSlug(module)}`;
 }
 
 /** A probe run on disk, as the tally reads it: its stamps and nothing inferred. */
@@ -599,6 +626,12 @@ export interface ProbeRun {
   ref: string | null;
   /** The arm it ran (`config.arm`). A run with none predates arms and belongs to no square. */
   arm: string | null;
+  /**
+   * The module its workspace started with (`config.seed`, as `<id>@<hash12>`),
+   * or null. Read only for an arm that takes an assigned module, whose
+   * square is its module's.
+   */
+  seed?: string | null;
   /**
    * Whether the run counts toward `runsPerCell` (`isCountedInSquare`). Every campaign
    * run is passed in, counted or not, because a launch that failed is still
@@ -662,6 +695,8 @@ export interface CampaignSquare {
   ref: string;
   arm: CampaignArm;
   cell: CampaignCell;
+  /** The module the square runs, for an arm that takes an assigned module; null on every other arm's. */
+  module: string | null;
   /** The assignment's `runsPerCell`. */
   want: number;
   /** Counted runs, uncapped. */
@@ -680,8 +715,13 @@ export interface CampaignSquare {
   refused: string | null;
 }
 
-function squareKey(campaign: string, version: number, ref: string, arm: string, cell: string): string {
-  return `${campaign}\u0000${version}\u0000${ref}\u0000${arm}\u0000${cell}`;
+function squareKey(campaign: string, version: number, ref: string, arm: string, cell: string, module: string | null): string {
+  return `${campaign}\u0000${version}\u0000${ref}\u0000${arm}\u0000${cell}\u0000${module ?? ""}`;
+}
+
+/** The modules an arm's squares run: one per module the campaign assigns for an arm that takes one, else the one square with none. */
+export function armModules(c: Pick<Campaign, "modules">, arm: CampaignArm): (string | null)[] {
+  return armTakesModule(arm) ? c.modules : [null];
 }
 
 /**
@@ -691,6 +731,11 @@ function squareKey(campaign: string, version: number, ref: string, arm: string, 
  * beside it can never disagree. A run belongs to a square only by its own
  * stamps — campaign, version, roster name, arm and cell — never by matching
  * its model against whatever the roster says today.
+ *
+ * An arm that takes an assigned module (`seed: "assigned"`) has one square
+ * per module the campaign assigns, and a run lands in its module's by its
+ * `seed` stamp; every other arm has one square whatever the modules, so a
+ * control arm's squares are shared by every module a comparison reads.
  *
  * Over every assignment the catalog names, healthy or not: eligibility is a
  * fact about this tick, not about the sweep (`campaignWork` applies it).
@@ -709,7 +754,8 @@ export function campaignSquares(c: Campaign, catalog: readonly string[], probeRu
   const parties = new Map<string, { key: string; members: ProbeRun[] }>();
   for (const r of probeRuns) {
     if (r.campaign !== c.name || r.version !== c.version || r.cell === null || r.ref === null || r.arm === null) continue;
-    const k = squareKey(r.campaign, r.version, r.ref, r.arm, r.cell);
+    const arm = c.arms.find((a) => a.id === r.arm);
+    const k = squareKey(r.campaign, r.version, r.ref, r.arm, r.cell, arm !== undefined && armTakesModule(arm) ? (r.seed ?? null) : null);
     if (r.party == null) {
       bump(k, { live: r.live, counted: r.counted, reached: runReached(r) });
       continue;
@@ -722,8 +768,8 @@ export function campaignSquares(c: Campaign, catalog: readonly string[], probeRu
   const out: CampaignSquare[] = [];
   for (const a of campaignAssignments(c, catalog)) {
     for (const cell of c.cells) {
-      for (const arm of assignmentArms(c, a)) {
-        const t = tally.get(squareKey(c.name, c.version, a.model, arm.id, cell.id)) ?? { done: 0, reached: 0, attempts: 0, live: 0 };
+      for (const arm of assignmentArms(c, a)) for (const module of armModules(c, arm)) {
+        const t = tally.get(squareKey(c.name, c.version, a.model, arm.id, cell.id, module)) ?? { done: 0, reached: 0, attempts: 0, live: 0 };
         const capped = c.maxAttemptsPerCell !== undefined && t.attempts >= c.maxAttemptsPerCell;
         out.push({
           campaign: c.name,
@@ -731,6 +777,7 @@ export function campaignSquares(c: Campaign, catalog: readonly string[], probeRu
           ref: a.model,
           arm,
           cell,
+          module,
           want: a.runsPerCell,
           done: t.done,
           reached: t.reached,
@@ -782,6 +829,8 @@ export interface CampaignWork {
   model: string;
   arm: CampaignArm;
   cell: CampaignCell;
+  /** The module the square runs, for an arm that takes an assigned module. */
+  module?: string;
   /** Counted probe runs already done for this square. */
   done: number;
   /** The assignment's `runsPerCell`: how many are wanted. */
@@ -820,16 +869,19 @@ export function campaignWork(
   probeRuns: readonly ProbeRun[],
   eligible?: (name: string) => boolean,
 ): CampaignWork[] {
-  const out: (CampaignWork & { modelDone: number; armDone: number; aIdx: number; cIdx: number; armIdx: number })[] = [];
+  const out: (CampaignWork & { modelDone: number; armDone: number; moduleDone: number; aIdx: number; cIdx: number; armIdx: number; mIdx: number })[] = [];
   campaigns.forEach((c, order) => {
     if (!c.enabled || isConcluded(c, c.version)) return;
     const healthy = new Set(campaignAssignments(c, catalog, eligible).map((a) => a.model));
     const squares = campaignSquares(c, catalog, probeRuns);
     const modelDone = new Map<string, number>();
     const armDone = new Map<string, number>();
+    const moduleDone = new Map<string, number>();
+    const moduleKey = (s: CampaignSquare): string => `${s.ref}\u0000${s.arm.id}\u0000${s.module ?? ""}`;
     for (const s of squares) {
       modelDone.set(s.ref, (modelDone.get(s.ref) ?? 0) + s.done);
       armDone.set(`${s.ref}\u0000${s.arm.id}`, (armDone.get(`${s.ref}\u0000${s.arm.id}`) ?? 0) + s.done);
+      moduleDone.set(moduleKey(s), (moduleDone.get(moduleKey(s)) ?? 0) + s.done);
     }
     const assignmentIdx = new Map(c.assignments.map((a, i) => [a.model, i]));
     for (const s of squares) {
@@ -843,6 +895,7 @@ export function campaignWork(
         model: s.ref,
         arm: s.arm,
         cell: s.cell,
+        ...(s.module !== null ? { module: s.module } : {}),
         done: s.done,
         want: s.want,
         attempts: s.attempts,
@@ -850,9 +903,11 @@ export function campaignWork(
         order,
         modelDone: modelDone.get(s.ref) ?? 0,
         armDone: armDone.get(`${s.ref}\u0000${s.arm.id}`) ?? 0,
+        moduleDone: moduleDone.get(moduleKey(s)) ?? 0,
         aIdx: assignmentIdx.get(s.ref) ?? 0,
         cIdx: c.cells.indexOf(s.cell),
         armIdx: c.arms.indexOf(s.arm),
+        mIdx: s.module === null ? 0 : c.modules.indexOf(s.module),
       });
     }
   });
@@ -863,8 +918,10 @@ export function campaignWork(
         a.order - b.order ||
         a.aIdx - b.aIdx ||
         a.armDone - b.armDone ||
+        a.moduleDone - b.moduleDone ||
         a.cIdx - b.cIdx ||
-        a.armIdx - b.armIdx,
+        a.armIdx - b.armIdx ||
+        a.mIdx - b.mIdx,
     )
-    .map(({ modelDone: _m, armDone: _a, aIdx: _i, cIdx: _c, armIdx: _r, ...w }) => w);
+    .map(({ modelDone: _m, armDone: _a, moduleDone: _d, aIdx: _i, cIdx: _c, armIdx: _r, mIdx: _x, ...w }) => w);
 }

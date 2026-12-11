@@ -15,47 +15,31 @@
  * the seed is a key of the comparability tuple, so a seeded run never pools
  * with an unseeded one (docs/METHODOLOGY.md, "Scoring").
  *
- * Seeds are a private build input, like the scripted reference program
- * (`reference-program.ts`): the operator's build lays them at a fixed path in
- * the runner image, `runner/src/modules/<id>/<hash12>/`
- * (`infra/build-images.sh`), which is gitignored. A build without the one a
- * launch names refuses it in one plain line, before anything is written.
- *
- * The layout of one:
- *
- *   <id>/<hash12>/module.json   the manifest: { id, hash, memory?, entry?, … }; never copied
- *   <id>/<hash12>/files/…       main.ts and the files it imports
+ * Seeds are private content, kept in the config store (`module-defs`,
+ * `module-store.ts`), which a run pod cannot read. So the module reaches the
+ * run as a launch file: the fleet's roster writes it into the run directory as
+ * `seed.json` (`SEED_FILE`) before the run exists, and the launch reads it
+ * there, checks it against the ref it was given and refuses it in one plain
+ * line when it is absent or does not hash to that ref, before anything is
+ * written. The file holds the module's files, its memory and its entry
+ * routine, and nothing of how it was made.
  *
  * The hash is the identity: sha256 over the files alone (`seedHash`), so the
- * same code is the same seed whoever wrote it, and the manifest's other fields
- * never move it.
+ * same code is the same seed whoever wrote it, and its metadata never moves it.
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { MAIN_PATH, MEMORY_PATH } from "@wrathbench/mcp/workspace";
 import { parseSeedRef, type Seed } from "./config";
+import { SEED_FILE } from "./launch-files";
 
 // The seed's record, its ref and its refusal live in config.ts, which the viewer reads without this file.
 export { parseSeedRef, seedRefOf, seedRefusal, seededLaunchRefusal, seedSchema, type Seed } from "./config";
-
-/** Where the seeds sit in a build that carries them: the runner image's `runner/src/modules/`. */
-export const SEED_MODULES_DIR = join(import.meta.dir, "modules");
-
-/**
- * Test seam only: a launch reads seeds from this directory instead of the
- * fixed one, so a fixture can stand in for them. Nothing in the fleet or the
- * chart sets it.
- */
-export const SEED_MODULES_ENV = "WRATHBENCH_SEED_MODULES";
-
-/** The directory a launch reads seeds from: the fixed one, unless the test seam names another. */
-export function seedModulesDir(env: Readonly<Record<string, string | undefined>> = process.env): string {
-  const override = env[SEED_MODULES_ENV];
-  return override !== undefined && override !== "" ? override : SEED_MODULES_DIR;
-}
+// The launch file a seeded run's directory holds, one of the `LAUNCH_FILES`: dependency-free, so the viewer reads it there.
+export { SEED_FILE } from "./launch-files";
 
 /**
  * The shape a seed may have (what a launch can verify without reading the
@@ -105,13 +89,28 @@ export const seedEntrySchema = z
   .strict();
 export type SeedEntry = z.infer<typeof seedEntrySchema>;
 
-/** What a launch reads of a manifest; the rest of it is the module's own business. */
-const manifestSchema = z.looseObject({
-  id: z.string(),
-  hash: z.string().regex(/^[0-9a-f]{64}$/),
-  memory: z.record(z.string(), z.unknown()).nullable().optional(),
-  entry: seedEntrySchema.optional(),
-});
+/** A seed's file: a workspace-relative path and its text. */
+export const seedFileEntrySchema = z.object({ path: z.string().min(1), content: z.string() }).strict();
+
+/** A seed's memory, when it seeds one: the workspace's `memory.json`. */
+export const seedMemorySchema = z.record(z.string(), z.unknown());
+
+/**
+ * `seed.json`: what a launch reads of a module, and all it reads. Its id and
+ * full hash, its files, its memory when it seeds one, and the routine the
+ * module alone starts. Nothing of where it came from or why: that stays in
+ * the store's row (`module-defs`).
+ */
+export const seedFileSchema = z
+  .object({
+    id: z.string(),
+    hash: z.string().regex(/^[0-9a-f]{64}$/),
+    files: z.array(seedFileEntrySchema).min(1),
+    memory: seedMemorySchema.nullable().optional(),
+    entry: seedEntrySchema.optional(),
+  })
+  .strict();
+export type SeedFile = z.infer<typeof seedFileSchema>;
 
 /** Why a set of files is not a seed's shape, or null when it is. */
 export function seedShapeRefusal(files: readonly { path: string; content: string }[]): string | null {
@@ -148,51 +147,58 @@ export interface LoadedSeed {
 export type SeedLoad = { ok: true; loaded: LoadedSeed } | { ok: false; reason: string };
 
 const ABSENT =
-  "seeds are a private build input, built into the operator's runner image at runner/src/modules/ (docs/RUNBOOK.md, \"Seeded workspaces\"), so this build cannot seed a run";
+  "a module reaches a run only as the seed.json the fleet writes into its directory from the config store (module-defs) for an arm that takes an assigned module (docs/RUNBOOK.md, \"Modules\")";
 
-/** Every file under `dir`, as workspace-relative paths with `/` separators. */
-function filesUnder(dir: string): string[] {
-  const out: string[] = [];
-  const walk = (d: string): void => {
-    for (const name of readdirSync(d).sort()) {
-      const p = join(d, name);
-      if (statSync(p).isDirectory()) walk(p);
-      else out.push(relative(dir, p).split(sep).join("/"));
-    }
-  };
-  walk(dir);
-  return out;
+/**
+ * Check a seed against the ref it is named by: the id is the ref's, its hash
+ * begins with the ref's, its files hash to it, and their shape is a seed's.
+ * The one check every path a seed travels takes, so a run records the same
+ * `Seed` whichever way its files came.
+ */
+export function checkSeed(ref: string, raw: unknown, where: string = SEED_FILE): SeedLoad {
+  const parsed = parseSeedRef(ref);
+  if (!parsed.ok) return parsed;
+  const doc = seedFileSchema.safeParse(raw);
+  if (!doc.success) return { ok: false, reason: `${ref}: its ${where} is not a seed (${doc.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ")})` };
+  const m = doc.data;
+  if (m.id !== parsed.id) return { ok: false, reason: `${ref}: its ${where} names the id ${JSON.stringify(m.id)}` };
+  if (!m.hash.startsWith(parsed.hash12)) return { ok: false, reason: `${ref}: its ${where}'s hash is ${m.hash.slice(0, 12)}…, not ${parsed.hash12}…` };
+  const files = [...m.files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  if (new Set(files.map((f) => f.path)).size !== files.length) return { ok: false, reason: `${ref} is not a seed: it names a file twice` };
+  const shape = seedShapeRefusal(files);
+  if (shape !== null) return { ok: false, reason: `${ref} is not a seed: ${shape}` };
+  const memory = m.memory ?? null;
+  const hash = seedHash(files, memory);
+  if (hash !== m.hash) return { ok: false, reason: `${ref}: its files hash to ${hash.slice(0, 12)}…, not the ${m.hash.slice(0, 12)}… it names — the files changed after it was named` };
+  const written = [...files.map((f) => f.path), ...(memory !== null ? [MEMORY_PATH] : [])].sort();
+  return { ok: true, loaded: { seed: { id: parsed.id, hash, files: written }, files, memory, entry: m.entry ?? null } };
 }
 
 /**
- * Read the seed `ref` names from `dir` and check it: the manifest names the
- * same id, its hash begins with the ref's, the files hash to it, and their
- * shape is a seed's. Absent is an answer, not an error: the reason is the
- * message the launch prints.
+ * Read the seed `ref` names from a run directory's `seed.json` and check it
+ * (`checkSeed`). Absent is an answer, not an error: the reason is the message
+ * the launch prints.
  */
-export function loadSeed(ref: string, dir: string = SEED_MODULES_DIR): SeedLoad {
+export function readSeedFile(runDir: string, ref: string): SeedLoad {
   const parsed = parseSeedRef(ref);
   if (!parsed.ok) return parsed;
-  const root = join(dir, parsed.id, parsed.hash12);
-  const manifestPath = join(root, "module.json");
-  const filesDir = join(root, "files");
-  if (!existsSync(manifestPath) || !existsSync(filesDir)) return { ok: false, reason: `${ABSENT} (no ${ref} under ${dir})` };
-  let manifest: z.infer<typeof manifestSchema>;
+  const path = join(runDir, SEED_FILE);
+  if (!existsSync(path)) return { ok: false, reason: `${ABSENT}, and ${path} is not there` };
+  let raw: unknown;
   try {
-    manifest = manifestSchema.parse(JSON.parse(readFileSync(manifestPath, "utf8")));
+    raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
   } catch (err) {
-    return { ok: false, reason: `${ref}: its module.json is not a manifest (${err instanceof Error ? err.message.split("\n")[0] : String(err)})` };
+    return { ok: false, reason: `${ref}: ${path} does not read (${err instanceof Error ? err.message.split("\n")[0] : String(err)})` };
   }
-  if (manifest.id !== parsed.id) return { ok: false, reason: `${ref}: its manifest names the id ${JSON.stringify(manifest.id)}` };
-  if (!manifest.hash.startsWith(parsed.hash12)) return { ok: false, reason: `${ref}: its manifest's hash is ${manifest.hash.slice(0, 12)}…, not ${parsed.hash12}…` };
-  const files = filesUnder(filesDir).map((path) => ({ path, content: readFileSync(join(filesDir, path), "utf8") }));
-  const shape = seedShapeRefusal(files);
-  if (shape !== null) return { ok: false, reason: `${ref} is not a seed: ${shape}` };
-  const memory = manifest.memory ?? null;
-  const hash = seedHash(files, memory);
-  if (hash !== manifest.hash) return { ok: false, reason: `${ref}: its files hash to ${hash.slice(0, 12)}…, not the manifest's ${manifest.hash.slice(0, 12)}… — the files changed after it was named` };
-  const written = [...files.map((f) => f.path), ...(memory !== null ? [MEMORY_PATH] : [])].sort();
-  return { ok: true, loaded: { seed: { id: parsed.id, hash, files: written }, files, memory, entry: manifest.entry ?? null } };
+  return checkSeed(ref, raw);
+}
+
+/** Write `<runDir>/seed.json`, creating the directory. Returns the path. */
+export function writeSeedFile(runDir: string, file: SeedFile): string {
+  mkdirSync(runDir, { recursive: true });
+  const path = join(runDir, SEED_FILE);
+  writeFileSync(path, `${JSON.stringify(seedFileSchema.parse(file))}\n`);
+  return path;
 }
 
 /**

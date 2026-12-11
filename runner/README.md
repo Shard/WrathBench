@@ -1606,7 +1606,9 @@ control's; the tuple carries `wakeOnResult` as a key.
 
 A probe campaign's arm may also start the workspace seeded (`--seed
 <id>@<hash12>`, `RunConfig.seed`, `seed.ts`; docs/RUNBOOK.md, "Seeded
-workspaces"): a fresh launch copies the seed's files into the workspace
+workspaces"): the fleet writes the module from the config store beside the
+run as `seed.json`, the launch checks it against the ref, and a fresh launch
+copies the seed's files into the workspace
 before the sandbox's first start, as a continuation's carried files are,
 and starts that sandbox before the first request, so the stack loads them as
 version 1 (cause `carried`) and starts nothing. The first turn's harness

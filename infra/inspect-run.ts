@@ -5993,10 +5993,8 @@ export const PROGRAM_MEMORY_PATH = "memory.json";
 /** The program tools that change a file: each one that succeeds keeps the files as a new version (`Workspace.snapshot`). */
 export const PROGRAM_FILE_TOOLS: readonly string[] = ["write_file", "edit_file", "delete_file"];
 const PROGRAM_TOOLS: readonly string[] = [...PROGRAM_FILE_TOOLS, "start_routine"];
-/** runner/src/seed.ts `SEED_MODULES_ENV`: where a launch reads seeds from in place of `runner/src/modules/`. */
-export const SEED_MODULES_ENV = "WRATHBENCH_SEED_MODULES";
-/** runner/src/seed.ts `SEED_MODULES_DIR`, from the repository root (the runner pod's working directory). */
-export const SEED_MODULES_DEFAULT = "runner/src/modules";
+/** runner/src/seed.ts `SEED_FILE`: the module the fleet wrote beside a seeded run before it launched. */
+export const SEED_FILE = "seed.json";
 
 /** A file operation's first result line (wrath-mcp/mcp/src/workspace.ts): what it did, to which path. */
 const SAVED_LINE = /^(created|wrote|edited|deleted) (.+?)(?: \(\d+ replacements?\))?(?: \(\d+ chars\))?$/;
@@ -6040,7 +6038,7 @@ export function seedHashOf(files: readonly { path: string; content: string }[], 
 /** One file of a version, or of the workspace: where it is and which stored content it links to. */
 interface ProgramFile {
   abs: string;
-  /** `dev:ino`: the build's copy of a seed and the run's volume are two filesystems, whose inode numbers can meet. */
+  /** `dev:ino`: two filesystems' inode numbers can meet. */
   id: string;
   ino: number;
   bytes: number;
@@ -6393,10 +6391,10 @@ function textsOf(files: Map<string, ProgramFile>, cache: TextCache): Map<string,
 
 /**
  * The seed's files: the version it loaded as (or, with no carried load on the
- * record, the first version) when they hash to it, else the build's copy of
- * the seed, else that carried version unverified.
+ * record, the first version) when they hash to it, else the `seed.json` the
+ * fleet wrote beside the run, else that carried version unverified.
  */
-function seedBaseOf(seed: { id: string; hash: string; files: string[] }, carried: number | null, first: number | null, deploys: string, modulesDir: string, cache: TextCache): SeedBase {
+function seedBaseOf(seed: { id: string; hash: string; files: string[] }, carried: number | null, first: number | null, deploys: string, runDir: string, cache: TextCache): SeedBase {
   const withMemory = seed.files.includes(PROGRAM_MEMORY_PATH);
   const n = carried ?? first;
   const label = carried !== null ? `v${carried}, the version it loaded as` : `v${first}, the first version`;
@@ -6411,21 +6409,21 @@ function seedBaseOf(seed: { id: string; hash: string; files: string[] }, carried
       why = `v${n} hashes to ${h.slice(0, 12)}…, not the seed: the model saved before it first loaded`;
     }
   }
-  const root = join(modulesDir, seed.id, seed.hash.slice(0, 12));
-  const built = programFiles(join(root, "files"));
-  if (built.size > 0) {
-    let memory: unknown = null;
-    try {
-      memory = obj(JSON.parse(readFileSync(join(root, "module.json"), "utf8")))["memory"] ?? null;
-    } catch {
-      /* no manifest: hashed without memory */
-    }
-    const texts = textsOf(built, cache);
-    if (seedHashOf([...texts].map(([path, content]) => ({ path, content })), memory) === seed.hash) return { files: texts, from: `the build's copy, ${root}`, verified: true, why };
+  const file = join(runDir, SEED_FILE);
+  let launched: { files: { path: string; content: string }[]; memory: unknown } | null = null;
+  try {
+    const doc = obj(JSON.parse(readFileSync(file, "utf8")));
+    const files = Array.isArray(doc["files"]) ? doc["files"].map((f) => obj(f)).filter((f) => typeof f["path"] === "string" && typeof f["content"] === "string") : [];
+    launched = { files: files.map((f) => ({ path: f["path"] as string, content: f["content"] as string })), memory: doc["memory"] ?? null };
+  } catch {
+    /* no seed.json: a run seeded from an older build's image, which kept none beside the run */
+  }
+  if (launched !== null && launched.files.length > 0 && seedHashOf(launched.files, launched.memory) === seed.hash) {
+    return { files: new Map(launched.files.map((f) => [f.path, f.content.replace(/\r\n?/g, "\n")])), from: `the run's ${SEED_FILE}`, verified: true, why };
   }
   // A carried version is the seed's files unless the model's first save came first; the first version is only a candidate.
   if (carried !== null && kept !== null) return { files: kept, from: label, verified: false, why };
-  return { files: null, why: `not here: ${why ?? "no version was kept from it"}; no build of it at ${root}` };
+  return { files: null, why: `not here: ${why ?? "no version was kept from it"}; no ${SEED_FILE} beside the run that hashes to it` };
 }
 
 /** `+12 -3`, `added +30`, `removed -20`, `same`, or a size summary past the diff's limit. */
@@ -6443,7 +6441,6 @@ export interface ProgramOptions extends Ctx {
   version: number | null;
   diffSeed: boolean;
   full: boolean;
-  seedModules: string;
 }
 
 export async function inspectProgram(runId: string, opts: ProgramOptions, out: Out): Promise<number> {
@@ -6534,7 +6531,7 @@ export async function inspectProgram(runId: string, opts: ProgramOptions, out: O
   let base: SeedBase | null = null;
   if (seeded) {
     const s = { id: seed["id"] as string, hash: seed["hash"] as string, files: Array.isArray(seed["files"]) ? seed["files"].map(String) : [] };
-    base = seedBaseOf(s, scan.carried, numbers.length > 0 ? numbers[0]! : null, deploys, opts.seedModules, cache);
+    base = seedBaseOf(s, scan.carried, numbers.length > 0 ? numbers[0]! : null, deploys, dir, cache);
     const ref = `${s.id}@${s.hash.slice(0, 12)}`;
     const files = `${s.files.length} file(s): ${s.files.join(", ")}`;
     say(`seed      ${ref}, ${files}`);
@@ -7018,8 +7015,7 @@ export async function main(
           return 2;
         }
       }
-      const seedModules = env[SEED_MODULES_ENV] !== undefined && env[SEED_MODULES_ENV] !== "" ? env[SEED_MODULES_ENV]! : SEED_MODULES_DEFAULT;
-      return await inspectProgram(runId, { ...base, last: last ?? DEFAULT_LAST, version, diffSeed: flags.has("--diff-seed"), full: flags.has("--full"), seedModules }, out);
+      return await inspectProgram(runId, { ...base, last: last ?? DEFAULT_LAST, version, diffSeed: flags.has("--diff-seed"), full: flags.has("--full") }, out);
     }
     if (command === "messages") return await inspectMessages(runId, { ...base, ...window, last: last ?? DEFAULT_LAST, wakes: flags.has("--wakes"), text: flags.has("--text") }, out);
     if (command === "pad") {

@@ -45,7 +45,9 @@
  * **Published campaign definitions are config, written once**
  * ("Published definitions", below): `campaign-defs/<id>@<version>` rows are
  * rendered and validated with the rest, so every reader sees the same set,
- * but only `publishDefinition` writes one and nothing deletes one.
+ * but only `publishDefinition` writes one and nothing deletes one. Modules
+ * (`module-defs/<id>@<hash12>`, `module-store.ts`) are kept the same way:
+ * only `publishModule` writes one, and a seed keeps them.
  */
 
 import { Database } from "bun:sqlite";
@@ -75,6 +77,7 @@ import {
   type PublishedCampaignDoc,
 } from "./campaign-def";
 import { campaignRowProblem } from "./campaigns";
+import { checkModuleDef, isModuleDefKey, MODULE_DEFS_PREFIX, MODULE_REF, moduleDefKey, SUITE_NAME, suiteRowProblem } from "./module-store";
 import { describeBudget, parseCredentials, rosterProviderRefusal, type Credential } from "./credential-slots";
 import { subscriptionFamilyRefusal } from "./roster-refusal";
 import { parseSiteBlock } from "./site-settings";
@@ -96,6 +99,8 @@ export function isConfigKey(key: string): boolean {
   if (!isCollection(head) || name.length === 0 || name.includes("/")) return false;
   if (head === "queue") return /^\d+$/.test(name);
   if (head === "campaign-defs") return /^[A-Za-z0-9._-]+@[1-9][0-9]*$/.test(name);
+  if (head === "module-defs") return MODULE_REF.test(name);
+  if (head === "module-suites") return SUITE_NAME.test(name);
   return /^[A-Za-z0-9_.:-]+$/.test(name);
 }
 
@@ -127,6 +132,11 @@ export function isPublishedKey(key: string): boolean {
   return key === "campaign-defs" || key.startsWith(CAMPAIGN_DEFS_PREFIX);
 }
 
+/** The rows written once and kept through a seed: published definitions and modules. */
+function isWrittenOnce(key: string): boolean {
+  return isPublishedKey(key) || isModuleDefKey(key);
+}
+
 /** A published definition, checked the way a publish checks it: the schema, and the hash against its definition. */
 function checkedPublication(doc: unknown, where: string): PublishedCampaignDoc {
   const parsed = publishedCampaignSchema.safeParse(doc);
@@ -151,6 +161,22 @@ function refuseUnreadableCampaignRows(block: unknown): void {
   for (const [name, row] of Object.entries(block as Record<string, unknown>)) {
     const problem = campaignRowProblem(name, row);
     if (problem !== null) throw new ConfigRejected(`campaigns: ${problem}`);
+  }
+}
+
+/**
+ * Refuse to write a module suite row that does not read, as a campaign row is
+ * refused (`refuseUnreadableCampaignRows`): the reader would refuse it by key,
+ * and the store's job is not to write one.
+ */
+function refuseUnreadableSuiteRows(block: unknown): void {
+  if (block === undefined) return;
+  if (typeof block !== "object" || block === null || Array.isArray(block)) {
+    throw new ConfigRejected("module-suites must be an object of { <suite>: { version, enabled, subjects, alone?, modules, champion } }");
+  }
+  for (const [name, row] of Object.entries(block as Record<string, unknown>)) {
+    const problem = suiteRowProblem(name, row);
+    if (problem !== null) throw new ConfigRejected(`module-suites: ${problem}`);
   }
 }
 
@@ -486,10 +512,14 @@ export class ConfigStore {
     if (!isConfigKey(key)) {
       throw new ConfigRejected(
         `${key} is not a config key — singletons are ${TOP_LEVEL_KEYS.filter((k) => !isCollection(k)).join(", ")}; ` +
-          `entries are roster/<name>, campaigns/<name> and queue/<n>`,
+          `entries are roster/<name>, campaigns/<name>, module-suites/<suite> and queue/<n>`,
       );
     }
+    if (isModuleDefKey(key)) {
+      throw new ConfigRejected(`${key}: modules are written once, only by bun wb modules publish, and never edited or deleted — a changed module is a new hash`);
+    }
     if (value !== undefined) refuseUnreadableCampaignRows(key === "campaigns" ? value : key.startsWith("campaigns/") ? { [key.slice("campaigns/".length)]: value } : undefined);
+    if (value !== undefined) refuseUnreadableSuiteRows(key === "module-suites" ? value : key.startsWith("module-suites/") ? { [key.slice("module-suites/".length)]: value } : undefined);
   }
 
   /**
@@ -514,6 +544,28 @@ export class ConfigStore {
     }
     this.write(key, pub, opts);
     return { key, status: "published" };
+  }
+
+  /**
+   * Publish a module: the only writer of `module-defs/*` (`module-store.ts`).
+   * Checked as a launch checks a seed — the schema, the id, the hash its
+   * files give, the shape — then written through the same whole-config
+   * validation and audit as any row. Returns `unchanged` when the same module
+   * is already there, whatever its metadata now says; refuses another one
+   * under the same ref. Nothing deletes one.
+   */
+  publishModule(doc: unknown, opts: PutOptions = {}): { key: string; ref: string; status: "published" | "unchanged" } {
+    this.requireWritable();
+    const checked = checkModuleDef(doc);
+    if (!checked.ok) throw new ConfigRejected(`publish: ${checked.reason}`);
+    const key = moduleDefKey(checked.def);
+    const existing = this.get(key);
+    if (existing !== undefined) {
+      if (hashOf(existing) === checked.def.hash) return { key, ref: checked.ref, status: "unchanged" };
+      throw new ConfigRejected(`${key} is already published as ${String(hashOf(existing))}; this module hashes to ${checked.def.hash} — a stored module is never changed`);
+    }
+    this.write(key, checked.def, opts);
+    return { key, ref: checked.ref, status: "published" };
   }
 
   /** Validate the config one row's write would leave, and return what the write needs. Writes nothing. */
@@ -660,26 +712,30 @@ export class ConfigStore {
   seed(doc: unknown, opts: PutOptions & { force?: boolean } = {}): { seeded: boolean; keys: number } {
     this.requireWritable();
     const existing = this.rows();
-    const kept = existing.filter((r) => r.key.startsWith(CAMPAIGN_DEFS_PREFIX));
-    const config = existing.filter((r) => !isPublishedKey(r.key));
+    const kept = existing.filter((r) => r.key.startsWith(CAMPAIGN_DEFS_PREFIX) || r.key.startsWith(MODULE_DEFS_PREFIX));
+    const config = existing.filter((r) => !isWrittenOnce(r.key));
     if (config.length > 0 && opts.force !== true) return { seeded: false, keys: existing.length };
     const split = splitFleet(doc);
-    for (const r of split.filter((x) => x.key.startsWith(CAMPAIGN_DEFS_PREFIX))) {
+    for (const r of split.filter((x) => x.key.startsWith(CAMPAIGN_DEFS_PREFIX) || x.key.startsWith(MODULE_DEFS_PREFIX))) {
       const was = kept.find((k) => k.key === r.key);
+      const module = r.key.startsWith(MODULE_DEFS_PREFIX);
       if (was === undefined) {
         throw new ConfigRejected(
-          `${r.key}: a seed does not publish campaign definitions — publish it with runner/src/campaign-publish.ts, then seed the rest`,
+          module
+            ? `${r.key}: a seed does not publish modules — publish it with bun wb modules publish, then seed the rest`
+            : `${r.key}: a seed does not publish campaign definitions — publish it with runner/src/campaign-publish.ts, then seed the rest`,
         );
       }
       if (canonicalJson(was.value) !== canonicalJson(r.value)) {
-        throw new ConfigRejected(`${r.key} is already published as ${String(hashOf(was.value))}, and the document holds it differently — a published version is never changed`);
+        throw new ConfigRejected(`${r.key} is already published as ${String(hashOf(was.value))}, and the document holds it differently — a published ${module ? "module" : "version"} is never changed`);
       }
     }
-    const rows = split.filter((r) => !isPublishedKey(r.key));
+    const rows = split.filter((r) => !isWrittenOnce(r.key));
     // The document as written (a key the renderer would drop is still
     // refused by name), then the config it leaves behind, definitions kept.
     validateFleet(doc, this.env);
     refuseUnreadableCampaignRows((doc as { campaigns?: unknown }).campaigns);
+    refuseUnreadableSuiteRows((doc as { "module-suites"?: unknown })["module-suites"]);
     const rendered = renderFleet([...rows, ...kept]);
     validateFleet(rendered, this.env);
     for (const r of rows) refuseKeyPairing(r.key, r.value, this.env, rendered);
@@ -687,7 +743,7 @@ export class ConfigStore {
     const actor = opts.actor ?? DEFAULT_ACTOR;
     const note = opts.note ?? (config.length > 0 ? "reseed --force" : "seed");
     const tx = this.db.transaction(() => {
-      this.db.run(`DELETE FROM config WHERE NOT ${DRAFT_ROWS} AND key NOT GLOB '${CAMPAIGN_DEFS_PREFIX}*'`);
+      this.db.run(`DELETE FROM config WHERE NOT ${DRAFT_ROWS} AND key NOT GLOB '${CAMPAIGN_DEFS_PREFIX}*' AND key NOT GLOB '${MODULE_DEFS_PREFIX}*'`);
       for (const r of rows) {
         this.db.run("INSERT INTO config (key, ord, json, updated_at) VALUES (?, ?, ?, ?)", [r.key, r.ord, JSON.stringify(r.value), at]);
         const before = existing.find((e) => e.key === r.key);

@@ -57,7 +57,10 @@ import { bestLevelOf, readRunRow as readRecordedRunRow } from "../runner/src/run
 // runner validating the same shape instead of three hand-rolled copies.
 import { ARCHIVE_DIR } from "../runner/src/archive-dir";
 import { DEFAULT_DRIVER, entryOf, isRosterDriver, ROSTER_DRIVERS, type RosterDriver } from "../runner/src/drivers";
-import { compactWindowDriverRefusal, driverHasCompactWindow, isTokenEnvName, parseEntryCompactWindow, stampedCompactWindow, watchdogOverrideSchema, type TerminationReason, type WatchdogOverride } from "../runner/src/config";
+import { compactWindowDriverRefusal, driverHasCompactWindow, isTokenEnvName, parseEntryCompactWindow, parseSeedRef, stampedCompactWindow, watchdogOverrideSchema, type TerminationReason, type WatchdogOverride } from "../runner/src/config";
+import { armTakesModule } from "../runner/src/campaign-def";
+import { readStoredSeed } from "../runner/src/module-store";
+import { readSeedFile, writeSeedFile, type SeedFile } from "../runner/src/seed";
 import { moduleAuthHeaders } from "@wrathbench/mcp/module-auth";
 import { isOpenRouterBase, parseRouting, resolveRouting, routingLabel, type RoutingSpec } from "../runner/src/routing";
 import { parseServing, parseServingLabels, type ServingLabels, type ServingSpec } from "../runner/src/serving";
@@ -214,6 +217,13 @@ export interface RosterSpec {
    */
   ref?: string;
   /**
+   * The module a square of an arm that takes an assigned module runs
+   * (`<id>@<hash12>`). On a fresh launch the roster reads it from the config
+   * store (`module-defs`), writes it beside the run as `seed.json` and passes
+   * `--seed`; the ref alone travels here, never the module's files.
+   */
+  seed?: string;
+  /**
    * Whether a run of this entry that pauses is resumed. The fleet
    * writes it from the lane: `freeplay` yes, a probe campaign only if it asked
    * (its published definition's `resume`), a scored eval never. Absent falls back to
@@ -301,6 +311,8 @@ export interface Resolved {
   /** Checked against itself (`parseCampaignFile`): the roster file is a boundary. */
   campaignFile: CampaignFile | undefined;
   ref: string | undefined;
+  /** The module the launch passes `--seed` and writes beside the run; only on an arm that takes an assigned module. */
+  seed: string | undefined;
   /** Resolved once here, so no caller has to remember the fallback. */
   resumeOnPause: boolean;
   continueFrom: string | undefined;
@@ -625,6 +637,12 @@ export function resolve(specs: RosterSpec[], stamp: string): Resolved[] {
     // A hand-written roster never went through `parseFleet`: the same refusal.
     const servingWhy = servingRefusal({ ...s, apiBase });
     if (servingWhy !== null) throw new Error(`roster entry ${s.model}: ${servingWhy}`);
+    const campaignFile = s.campaignFile === undefined ? undefined : parseCampaignFile(s.campaignFile, `roster entry ${s.model}: campaignFile`);
+    if (s.seed !== undefined) {
+      const ref = parseSeedRef(s.seed);
+      if (!ref.ok) throw new Error(`roster entry ${s.model}: seed: ${ref.reason}`);
+      if (campaignFile === undefined || !armTakesModule(campaignFile.arm)) throw new Error(`roster entry ${s.model}: seed names a module, and only an arm that takes an assigned module runs one`);
+    }
     out.push({
       model: s.model,
       driver,
@@ -672,8 +690,9 @@ export function resolve(specs: RosterSpec[], stamp: string): Resolved[] {
       wiki: s.wiki !== false,
       extra: s.extra === true,
       episode: s.episode,
-      campaignFile: s.campaignFile === undefined ? undefined : parseCampaignFile(s.campaignFile, `roster entry ${s.model}: campaignFile`),
+      campaignFile,
       ref: s.ref,
+      seed: s.seed,
       resumeOnPause: s.resumeOnPause ?? resumesOnPause(s.episode),
       continueFrom: s.continueFrom,
       keepCharacters: s.keepCharacters ?? [],
@@ -873,7 +892,8 @@ export function episodeFlags(spec: Resolved, resume: boolean): string[] {
     // its campaign file; every other probe's argv is what it was.
     const character = partyCharacterOf(spec);
     if (character !== undefined) argv.push("--character", character);
-    return [...argv, ...(spec.campaignFile.arm.args ?? [])];
+    // An arm that takes an assigned module: the square's module, written beside the run as seed.json.
+    return [...argv, ...(spec.campaignFile.arm.args ?? []), ...(spec.seed !== undefined ? ["--seed", spec.seed] : [])];
   }
   if (spec.objective !== undefined) argv.push("--objective", spec.objective);
   // Explicit value rather than a bare flag, so the runner's argv parser never
@@ -2016,6 +2036,9 @@ export function writeLaunchFailure(runDir: string, spec: Resolved, detail: strin
   // A party member's stub carries the member's own start and the party it was
   // to be part of, so its square tallies it with the rest of the attempt.
   const member = file.party === undefined ? undefined : file.definition.party?.members.find((m) => m.id === file.party!.member);
+  // The seed.json the roster wrote beside it, checked: never a module it did not read.
+  const read = spec.seed === undefined ? null : readSeedFile(runDir, spec.seed);
+  const seed = read?.ok === true ? read.loaded.seed : undefined;
   const config = {
     runId: spec.runId,
     driver: spec.driver,
@@ -2029,6 +2052,10 @@ export function writeLaunchFailure(runDir: string, spec: Resolved, detail: strin
       ? { episode: file.episode }
       : { episode: "probing", campaign: file.campaign, campaignVersion: file.version, campaignHash: file.hash, cell: file.cell.id, arm: file.arm.id }),
     ...(spec.ref !== undefined ? { ref: spec.ref } : {}),
+    // The module it was to run, as the run would have recorded it, so the attempt lands in that module's square.
+    ...(seed !== undefined ? { seed } : {}),
+    // With no seed.json to read it from (the store could not give it): its ref alone, which lands it there all the same.
+    ...(seed === undefined && spec.seed !== undefined ? { seedRef: spec.seed } : {}),
     race: member?.race ?? file.cell.race,
     class: member?.class ?? file.cell.class,
     ...(spec.launch?.image != null ? { image: spec.launch.image } : {}),
@@ -2051,11 +2078,25 @@ export function writeLaunchFailure(runDir: string, spec: Resolved, detail: strin
       episode: file.episode ?? "probing",
       effort: spec.effort ?? null,
       ...(stampedCompactWindow(spec.compactWindow) !== undefined ? { compactWindow: stampedCompactWindow(spec.compactWindow) } : {}),
+      ...(seed !== undefined ? { seed: { id: seed.id, hash: seed.hash } } : {}),
     },
     termination: { reason: "launch-failed", detail },
     endedAt: now,
   };
   writeMetaFile(runDir, meta);
+}
+
+/**
+ * A fresh launch of an assigned module the config store could not give: a
+ * failed attempt of its square, its campaign file and a launch-failed stub
+ * stamped with the module's ref (`writeLaunchFailure`), so the attempt counts
+ * toward the square's cap and the stub is withheld as the square's runs are.
+ * Nothing over a run that wrote its own meta.json.
+ */
+export function recordNoModule(runDir: string, spec: Resolved, detail: string, opts: { harnessVersion: string; now?: number }): void {
+  if (spec.campaignFile === undefined || existsSync(join(runDir, "meta.json"))) return;
+  writeCampaignFile(runDir, spec.campaignFile);
+  writeLaunchFailure(runDir, spec, detail, opts);
 }
 
 /**
@@ -2211,6 +2252,30 @@ async function attemptSpecOn(
   held: { world?: ActiveWorld },
 ): Promise<"done" | "defer" | { resetAt: number; reason: string }> {
   let resume = opts.resume;
+  // A fresh launch of an assigned module reads it from the store before
+  // anything is held. A module the store cannot give is a failed launch of
+  // its square, recorded as one (`writeLaunchFailure`, with the campaign file
+  // so the stub is withheld as the square's runs are), so it counts against
+  // the square's attempt cap rather than being picked again every tick. The
+  // module goes beside the run as seed.json with the campaign file, below.
+  let seedFile: SeedFile | undefined;
+  if (!resume && spec.campaignFile !== undefined && armTakesModule(spec.campaignFile.arm)) {
+    const read = spec.seed === undefined ? ({ ok: false, reason: `arm ${spec.campaignFile.arm.id} takes an assigned module, and the launch names none` } as const) : readStoredSeed(spec.seed);
+    if (!read.ok || read.file === undefined) {
+      const detail = `no module: ${read.ok ? `${spec.seed} could not be read from the config store` : read.reason}`;
+      say(`launch-failed ${spec.runId}: ${detail}`);
+      record({ runId: spec.runId, model: spec.model, outcome: "launch-failed", detail });
+      if (!opts.dryRun) {
+        try {
+          recordNoModule(join(REPO_ROOT, RUNS_DIR, spec.runId), spec, detail, { harnessVersion: launchStamp(spec) });
+        } catch (e) {
+          say(`launch-failed ${spec.runId}: could not record the attempt — ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      return "done";
+    }
+    seedFile = read.file;
+  }
   // run-episode.sh's driver preflight does not run on the in-container path, and
   // its one load-bearing check is this: without the token every claude episode
   // burns a session setup to fail at the first turn.
@@ -2317,6 +2382,8 @@ async function attemptSpecOn(
     // the runner reads its whole shape from it, and a run pod needs no store.
     // A resume keeps the file the run launched with.
     if (!resume && campaignFile !== undefined && !opts.dryRun) writeCampaignFile(join(REPO_ROOT, RUNS_DIR, spec.runId), campaignFile);
+    // And its module, when it runs one: the run checks it against --seed, and a run pod reads no store.
+    if (!resume && seedFile !== undefined && !opts.dryRun) writeSeedFile(join(REPO_ROOT, RUNS_DIR, spec.runId), seedFile);
     const exit = await runEpisode(spec, resume, held.world);
     // The namespace had no room for the pod (`isQuotaRefusal`): nothing ran, so
     // this is no attempt — no stub, no ladder, the run left as it was. The

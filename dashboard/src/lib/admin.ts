@@ -173,7 +173,7 @@ export function sectionOfKey(key: string): ConfigSectionId {
   const head = key.split("/")[0]!;
   if (head === "site") return "site";
   if (head === "credentials") return "providers";
-  if (head === "campaigns" || head === "campaign-defs") return "campaigns";
+  if (head === "campaigns" || head === "campaign-defs" || head === "module-defs" || head === "module-suites") return "campaigns";
   if (head === "queue") return "queue";
   if (head === "roster") return "roster";
   return "policy";

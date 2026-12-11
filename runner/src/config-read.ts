@@ -24,11 +24,14 @@ export const CONFIG_DB_BUSY_TIMEOUT_MS = 5000;
  * A top-level key outside this list is not carried: `parseFleet` ignores
  * unknown top-level keys, and silently round-tripping something nothing reads
  * would make the store a place to hide config that does nothing.
+ *
+ * The module collections come last (`module-store.ts`): private, and the
+ * reason an older build reads a store holding them as if they were not there.
  */
-export const TOP_LEVEL_KEYS = ["_notes", "preflight", "accounts", "credentials", "roster", "policy", "site", "campaign-defs", "campaigns", "queue"] as const;
+export const TOP_LEVEL_KEYS = ["_notes", "preflight", "accounts", "credentials", "roster", "policy", "site", "campaign-defs", "campaigns", "queue", "module-defs", "module-suites"] as const;
 
 /** The keys whose entries get a row each. Everything else is a singleton row. */
-export const COLLECTION_KEYS = ["credentials", "roster", "campaign-defs", "campaigns", "queue"] as const;
+export const COLLECTION_KEYS = ["credentials", "roster", "campaign-defs", "campaigns", "queue", "module-defs", "module-suites"] as const;
 export type CollectionKey = (typeof COLLECTION_KEYS)[number];
 
 export function isCollection(k: string): k is CollectionKey {

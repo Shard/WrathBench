@@ -3,7 +3,7 @@
  * with program files it did not write.
  *
  * The load-bearing claims: a seed is named by the hash of its files and
- * nothing else; a build's copy that changed, or is not a seed's shape, is
+ * nothing else; a seed.json that changed, or is not a seed's shape, is
  * refused; only a probe on the program loop, one character, may carry one,
  * so a scored eval refuses it; a seeded run copies the files before the
  * sandbox's first start, which loads them and starts nothing, stamps `seed`
@@ -13,7 +13,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Workspace } from "@wrathbench/mcp/workspace";
 import { comparabilityOf } from "../src/comparability";
@@ -21,16 +21,18 @@ import { sameComparability } from "../src/comparability-tuple";
 import { loadRunConfig } from "../src/config";
 import { workspaceFilesNote } from "../src/prompt";
 import { configFromArgs } from "../src/run";
-import { loadSeed, SEED_LIMITS, SEED_MODULES_ENV, SeedLaunchError, seedHash, seedRefusal } from "../src/seed";
+import { readSeedFile, SEED_LIMITS, SeedLaunchError, seedHash, seedRefusal } from "../src/seed";
+import { holdsOnlyLaunchFiles } from "../src/launch-files";
 import { readMeta, readTrajectory } from "../src/trajectory";
 import { PROGRAM_DIR } from "../src/wake";
 import { ARM_RESERVED_FLAGS, parseRunArgs } from "../src/run-flags";
 import { armArg, campaignPairRefusals, campaignSquares, parseCampaignBlocks } from "../src/campaigns";
 import { parseSeedRef } from "../src/config";
-import { checkedIn, defsBlock, definition } from "./fixtures/campaigns";
+import { checkedIn, defsBlock, definition, joined } from "./fixtures/campaigns";
+import { campaignFileOf, writeCampaignFile } from "../src/campaign-file";
 import { conditionKey, conditionOf } from "../../viewer/condition";
 import { goldenLaunches } from "./fixtures/seed-golden";
-import { PLAY_MAIN, WAIT_LIB, writeSeed } from "./fixtures/seed-modules";
+import { PLAY_MAIN, WAIT_LIB, writeSeed, type SeedOptions } from "./fixtures/seed-modules";
 import { noticesOf, stubLaunch } from "./fixtures/stub-launch";
 import { tempDirs } from "./fixtures/temp-dirs";
 
@@ -38,9 +40,17 @@ const tempDir = tempDirs();
 
 const FILES = { "main.ts": PLAY_MAIN, "lib/wait.ts": WAIT_LIB };
 
-/** A probe square's argv, as the golden launches it, on the openai driver. */
-function probeArgs(): string[] {
-  return ["--driver", "openai", "--model", "m", "--run-id", "seed-run", "--runs-dir", tempDir("wb-seed-runs-"), ...goldenLaunches(tempDir("wb-seed-probe-"))["probe-program"]!];
+/** A probe square's argv, as the golden launches it, on the openai driver, and the run directory it launches into. */
+function probe(): { args: string[]; runDir: string } {
+  const runsDir = tempDir("wb-seed-runs-");
+  return { args: ["--driver", "openai", "--model", "m", "--run-id", "seed-run", "--runs-dir", runsDir, ...goldenLaunches(tempDir("wb-seed-probe-"))["probe-program"]!], runDir: join(runsDir, "seed-run") };
+}
+
+/** A probe square's argv with seed `id` written beside it as the fleet writes it. */
+function seededProbe(id: string, files: Record<string, string>, o: SeedOptions = {}): { args: string[]; runDir: string; ref: string; hash: string } {
+  const p = probe();
+  const s = writeSeed(p.runDir, id, files, o);
+  return { ...p, ref: s.ref, hash: s.hash, args: [...p.args, "--seed", s.ref] };
 }
 
 describe("a seed's identity", () => {
@@ -62,14 +72,12 @@ describe("a seed's identity", () => {
   });
 
   test("two seeds with different file contents get different hashes, refs and conditions", () => {
-    const mods = tempDir("wb-seed-mods-");
-    const one = writeSeed(mods, "starter", FILES);
-    const two = writeSeed(mods, "starter", { ...FILES, "main.ts": PLAY_MAIN.replace("1000", "2000") });
+    const one = seededProbe("starter", FILES);
+    const two = seededProbe("starter", { ...FILES, "main.ts": PLAY_MAIN.replace("1000", "2000") });
     expect(one.hash).not.toBe(two.hash);
     expect(one.ref).not.toBe(two.ref);
-    const env = { [SEED_MODULES_ENV]: mods };
-    const c1 = configFromArgs([...probeArgs(), "--seed", one.ref], env);
-    const c2 = configFromArgs([...probeArgs(), "--seed", two.ref], env);
+    const c1 = configFromArgs(one.args, {});
+    const c2 = configFromArgs(two.args, {});
     const t1 = comparabilityOf(c1, "0.6.0");
     const t2 = comparabilityOf(c2, "0.6.0");
     expect(t1.seed).toEqual({ id: "starter", hash: one.hash });
@@ -81,45 +89,48 @@ describe("a seed's identity", () => {
   });
 });
 
-describe("loadSeed: what a launch reads", () => {
-  test("a seed as the build lays it out loads, its paths sorted, memory among them when it seeds one", () => {
-    const mods = tempDir("wb-seed-mods-");
-    const s = writeSeed(mods, "starter", FILES);
-    const load = loadSeed(s.ref, mods);
+describe("readSeedFile: what a launch reads", () => {
+  test("a run directory's seed.json loads, its paths sorted, memory among them when it seeds one", () => {
+    const dir = tempDir("wb-seed-file-");
+    const s = writeSeed(dir, "starter", FILES);
+    const load = readSeedFile(dir, s.ref);
     expect(load.ok).toBe(true);
     if (!load.ok) return;
     expect(load.loaded.seed).toEqual({ id: "starter", hash: s.hash, files: ["lib/wait.ts", "main.ts"] });
-    const m = writeSeed(mods, "remembers", FILES, { memory: { phase: "start" } });
-    const withMemory = loadSeed(m.ref, mods);
+    const other = tempDir("wb-seed-file-");
+    const m = writeSeed(other, "remembers", FILES, { memory: { phase: "start" } });
+    const withMemory = readSeedFile(other, m.ref);
     expect(withMemory.ok && withMemory.loaded.seed.files).toEqual(["lib/wait.ts", "main.ts", "memory.json"]);
   });
 
-  test("refuses, in one line each: absent, a bad ref, changed files, another id, and a shape no seed has", () => {
-    const mods = tempDir("wb-seed-mods-");
-    const reason = (ref: string): string => {
-      const l = loadSeed(ref, mods);
+  test("refuses, in one line each: absent, a bad ref, changed files, another id, another ref, and a shape no seed has", () => {
+    const reason = (write: (dir: string) => string | undefined, ref?: string): string => {
+      const dir = tempDir("wb-seed-file-");
+      const named = write(dir) ?? ref!;
+      const l = readSeedFile(dir, ref ?? named);
       expect(l.ok).toBe(false);
       return l.ok ? "" : l.reason;
     };
-    expect(reason("starter@0123456789ab")).toContain("private build input");
-    expect(reason("Starter@0123")).toContain("<id>@<hash12>");
-    // The manifest names a hash the files no longer have: an edit after it was named.
+    expect(reason(() => undefined, "starter@0123456789ab")).toContain("seed.json the fleet writes");
+    expect(reason(() => undefined, "Starter@0123")).toContain("<id>@<hash12>");
+    // The file names a hash its files do not have: an edit after it was named.
     const real = seedHash(Object.entries(FILES).map(([path, content]) => ({ path, content })));
     const stale = `${real.slice(0, 12)}${"0".repeat(52)}`;
-    expect(reason(writeSeed(mods, "edited", FILES, { manifestHash: stale }).ref)).toContain("the files changed after it was named");
-    expect(reason(writeSeed(mods, "renamed", FILES, { manifestId: "other" }).ref)).toContain('names the id "other"');
-    expect(reason(writeSeed(mods, "nomain", { "lib/wait.ts": WAIT_LIB }).ref)).toContain("no main.ts");
+    expect(reason((d) => writeSeed(d, "edited", FILES, { fileHash: stale }).ref)).toContain("the files changed after it was named");
+    expect(reason((d) => writeSeed(d, "renamed", FILES, { fileId: "other" }).ref)).toContain('names the id "other"');
+    // A launch named one module, and the directory holds another.
+    expect(reason((d) => void writeSeed(d, "starter", FILES), "starter@0123456789ab")).toContain("not 0123456789ab");
+    expect(reason((d) => writeSeed(d, "nomain", { "lib/wait.ts": WAIT_LIB }).ref)).toContain("no main.ts");
     const many = Object.fromEntries([["main.ts", PLAY_MAIN], ...Array.from({ length: SEED_LIMITS.files }, (_, i) => [`lib/f${i}.ts`, "export {};\n"])]);
-    expect(reason(writeSeed(mods, "many", many).ref)).toContain(`more than ${SEED_LIMITS.files}`);
-    expect(reason(writeSeed(mods, "big", { ...FILES, "lib/big.ts": `// ${"x".repeat(SEED_LIMITS.fileChars)}\n` }).ref)).toContain(`more than ${SEED_LIMITS.fileChars}`);
-    expect(reason(writeSeed(mods, "notts", { ...FILES, "lib/data.json": "{}" }).ref)).toContain("not a TypeScript file");
+    expect(reason((d) => writeSeed(d, "many", many).ref)).toContain(`more than ${SEED_LIMITS.files}`);
+    expect(reason((d) => writeSeed(d, "big", { ...FILES, "lib/big.ts": `// ${"x".repeat(SEED_LIMITS.fileChars)}\n` }).ref)).toContain(`more than ${SEED_LIMITS.fileChars}`);
+    expect(reason((d) => writeSeed(d, "notts", { ...FILES, "lib/data.json": "{}" }).ref)).toContain("not a TypeScript file");
   });
 });
 
 describe("only a probe on the program loop, one character, may carry a seed", () => {
-  const mods = tempDir("wb-seed-mods-");
-  const s = writeSeed(mods, "starter", FILES);
-  const env = { [SEED_MODULES_ENV]: mods };
+  const s = seededProbe("starter", FILES);
+  const env = {};
   const seed = { id: "starter", hash: s.hash, files: ["lib/wait.ts", "main.ts"] };
 
   test("a scored eval refuses a seed, at launch and in a stored config", () => {
@@ -142,14 +153,14 @@ describe("only a probe on the program loop, one character, may carry a seed", ()
     expect(seedRefusal({ ...base, continuedFrom: "run-1" })).toContain("continuation");
     expect(seedRefusal({ ...base, driver: "external" })).toContain("external");
     expect(seedRefusal({ ...base, seed: undefined, episode: "e90" })).toBeNull();
-    const snippet = probeArgs().map((a, i, all) => (all[i - 1] === "--loop" ? "snippet" : a));
-    expect(() => configFromArgs([...snippet, "--seed", s.ref], env)).toThrow("--loop program");
+    const snippet = s.args.map((a, i, all) => (all[i - 1] === "--loop" ? "snippet" : a));
+    expect(() => configFromArgs(snippet, env)).toThrow("--loop program");
   });
 
   test("a probe on the program loop is stamped with it, and the system prompt does not move", () => {
-    const c = configFromArgs([...probeArgs(), "--seed", s.ref], env);
+    const c = configFromArgs(s.args, env);
     expect(c.seed).toEqual(seed);
-    const plain = configFromArgs(probeArgs(), env);
+    const plain = configFromArgs(probe().args, env);
     expect(plain.seed).toBeUndefined();
     const seeded = comparabilityOf(c, "0.6.0");
     const unseeded = comparabilityOf(plain, "0.6.0");
@@ -163,8 +174,8 @@ describe("only a probe on the program loop, one character, may carry a seed", ()
     expect(loadRunConfig(JSON.parse(JSON.stringify(c))).seed).toEqual(seed);
   });
 
-  test("a build without the seed refuses the launch in one plain line", () => {
-    expect(() => configFromArgs([...probeArgs(), "--seed", "absent@0123456789ab"], env)).toThrow("private build input");
+  test("a launch whose directory holds no seed.json for it refuses in one plain line", () => {
+    expect(() => configFromArgs([...probe().args, "--seed", "absent@0123456789ab"], env)).toThrow("seed.json the fleet writes");
   });
 });
 
@@ -182,10 +193,10 @@ describe("the first turn's line", () => {
 
 describe("a seeded launch, end to end (run.ts, the stub driver)", () => {
   const launch = async (files: Record<string, string>, extra: string[] = []) => {
-    const mods = tempDir("wb-seed-mods-");
-    const s = writeSeed(mods, "starter", files);
+    const runsDir = tempDir("wb-seed-run-");
+    const s = writeSeed(join(runsDir, "run-x"), "starter", files);
     const probe = goldenLaunches(tempDir("wb-seed-probe-"))["probe-program"]!;
-    const run = await stubLaunch(tempDir("wb-seed-run-"), [...probe, "--seed", s.ref, ...extra], { [SEED_MODULES_ENV]: mods });
+    const run = await stubLaunch(runsDir, [...probe, "--seed", s.ref, ...extra]);
     return { ...run, seed: s };
   };
 
@@ -226,20 +237,15 @@ describe("a seeded launch, end to end (run.ts, the stub driver)", () => {
     expect(line).toEndWith(". Nothing is running. They are yours to read, change or delete.");
   }, 30_000);
 
-  test("the runner copies, the confined child reads only the copy: its workspace's version is readable, the seed's source is not", async () => {
-    // A release image lays seeds under runner/src/modules/, which the snippet
-    // sandbox grants nothing of (sandbox-fs.test.ts); here the seam's directory
-    // stands in for it, so no test plants files in the checkout.
-    const mods = tempDir("wb-seed-mods-");
-    const s = writeSeed(mods, "starter", FILES);
+  test("the runner copies, the confined child reads only the copy: its workspace's version is readable, the seed.json beside the run is not", async () => {
     const runsDir = tempDir("wb-seed-run-");
     const runDir = join(runsDir, "run-x");
+    const s = writeSeed(runDir, "starter", FILES);
     const version1 = join(runDir, PROGRAM_DIR, "deploys", "1", "main.ts");
-    const source = join(s.root, "files", "main.ts");
     const read = (p: string): string => `(() => { try { fs.readFileSync(${JSON.stringify(p)}, "utf8"); return "READ"; } catch (e) { return e.code ?? String(e); } })()`;
-    const code = `const fs = await import("node:fs"); return ["workspace " + ${read(version1)}, "source " + ${read(source)}, "sourceDir " + ${read(join(mods, "starter"))}].join(", ");`;
+    const code = `const fs = await import("node:fs"); return ["workspace " + ${read(version1)}, "source " + ${read(s.path)}].join(", ");`;
     const probe = goldenLaunches(tempDir("wb-seed-probe-"))["probe-program"]!;
-    const run = await stubLaunch(runsDir, [...probe, "--seed", s.ref], { [SEED_MODULES_ENV]: mods }, undefined, [
+    const run = await stubLaunch(runsDir, [...probe, "--seed", s.ref], {}, undefined, [
       { content: null, toolCalls: [{ name: "run_snippet", arguments: { code } }] },
     ]);
     expect(run.code).toBe(0);
@@ -248,21 +254,51 @@ describe("a seeded launch, end to end (run.ts, the stub driver)", () => {
     const records = readTrajectory(runDir);
     expect(records.filter((r) => r.t === "deploy")).toEqual([expect.objectContaining({ ok: true, by: "carried", deploy: 1, routines: ["play"] })]);
     const text = String(records.find((r) => r.t === "snippet_result")?.["text"]);
-    expect(text).toContain('=> "workspace READ, source EACCES, sourceDir EACCES"');
+    expect(text).toContain('=> "workspace READ, source EACCES"');
   }, 30_000);
 
   test("a scored episode's launch exits 2 before anything is written; so does --seed on a resume", async () => {
-    const mods = tempDir("wb-seed-mods-");
-    const s = writeSeed(mods, "starter", FILES);
     const runsDir = tempDir("wb-seed-run-");
-    const e90 = await stubLaunch(runsDir, ["--episode", "e90", "--race", "1", "--class", "2", "--loop", "program", "--seed", s.ref], { [SEED_MODULES_ENV]: mods });
+    const s = writeSeed(join(runsDir, "run-x"), "starter", FILES);
+    const e90 = await stubLaunch(runsDir, ["--episode", "e90", "--race", "1", "--class", "2", "--loop", "program", "--seed", s.ref]);
     expect(e90.code).toBe(2);
     expect(e90.stderr).toContain("probe campaign's");
-    expect(existsSync(e90.runDir)).toBe(false);
-    const resumed = await stubLaunch(runsDir, ["--resume", "run-x", "--seed", s.ref], { [SEED_MODULES_ENV]: mods });
+    expect(holdsOnlyLaunchFiles(e90.runDir)).toBe(true);
+    const resumed = await stubLaunch(runsDir, ["--resume", "run-x", "--seed", s.ref]);
     expect(resumed.code).toBe(2);
     expect(resumed.stderr).toContain("a resumed run keeps");
   }, 30_000);
+
+  test("a seed.json whose files do not hash to the ref the launch names exits 2, and nothing is written", async () => {
+    const runsDir = tempDir("wb-seed-run-");
+    const runDir = join(runsDir, "run-x");
+    const s = writeSeed(runDir, "starter", FILES);
+    // The fleet wrote the module, then a byte of it changed before the launch read it.
+    const doc = JSON.parse(readFileSync(s.path, "utf8")) as { files: { path: string; content: string }[] };
+    doc.files[0]!.content += "// changed\n";
+    writeFileSync(s.path, JSON.stringify(doc));
+    const probe = goldenLaunches(tempDir("wb-seed-probe-"))["probe-program"]!;
+    const run = await stubLaunch(runsDir, [...probe, "--seed", s.ref]);
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain("--seed refused");
+    expect(run.stderr).toContain("the files changed after it was named");
+    expect(holdsOnlyLaunchFiles(runDir)).toBe(true);
+    expect(existsSync(join(runDir, "program"))).toBe(false);
+    // And a launch that names another module than the one beside it is refused the same way.
+    const other = await stubLaunch(runsDir, [...probe, "--seed", "starter@0123456789ab"]);
+    expect(other.code).toBe(2);
+    expect(other.stderr).toContain("not 0123456789ab");
+  }, 30_000);
+
+  test("an arm that takes an assigned module refuses a launch that names none", () => {
+    const def = definition({ id: "assigned", cells: [{ id: "a", race: 3, class: 2 }], arms: [{ id: "seeded", seed: "assigned" }] });
+    const file = writeCampaignFile(tempDir("wb-seed-probe-"), campaignFileOf(joined([def], {}).definitions[0]!, "a", "seeded"));
+    const p = probe();
+    const args = p.args.map((a, i, all) => (all[i - 1] === "--campaign-file" ? file : a));
+    expect(() => configFromArgs(args, {})).toThrow("takes an assigned module: launch it with --seed");
+    const s = writeSeed(p.runDir, "starter", FILES);
+    expect(configFromArgs([...args, "--seed", s.ref], {}).seed?.hash).toBe(s.hash);
+  });
 });
 
 describe("the flag, from a campaign arm's args to the launch", () => {
@@ -272,8 +308,17 @@ describe("the flag, from a campaign arm's args to the launch", () => {
   });
 
   test("a definition refuses an arm whose seed is no ref", () => {
-    expect(() => definition({ arms: [{ id: "seeded", args: ["--seed", "starter"] }] })).toThrow("<id>@<hash12>");
-    expect(definition({ arms: [{ id: "seeded", args: ["--seed", "starter@0123456789ab"] }] }).arms[0]!.args).toEqual(["--seed", "starter@0123456789ab"]);
+    const image = "registry.example/wb/runner:v1-t1";
+    expect(() => definition({ arms: [{ id: "seeded", image, args: ["--seed", "starter"] }] })).toThrow("<id>@<hash12>");
+    expect(definition({ arms: [{ id: "seeded", image, args: ["--seed", "starter@0123456789ab"] }] }).arms[0]!.args).toEqual(["--seed", "starter@0123456789ab"]);
+  });
+
+  test("a static --seed is an older pinned build's: the release image takes a module only as an assigned one, never both at once", () => {
+    expect(() => definition({ arms: [{ id: "seeded", args: ["--seed", "starter@0123456789ab"] }] })).toThrow("which takes a module only as an assigned one");
+    const image = "registry.example/wb/runner:v1-t1";
+    expect(() => definition({ arms: [{ id: "seeded", image, seed: "assigned", args: ["--seed", "starter@0123456789ab"] }] })).toThrow("one or the other");
+    expect(definition({ arms: [{ id: "control", image }, { id: "seeded", image, seed: "assigned" }] }).arms[1]!.seed).toBe("assigned");
+    expect(definition({ arms: [{ id: "seeded", seed: "assigned" }] }).arms[0]!.seed).toBe("assigned");
   });
 
   test("a pair the launch would refuse is refused before it launches: the snippet loop, a one-agent arm, a driver not ours", () => {

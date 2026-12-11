@@ -128,7 +128,8 @@ describe("sandbox filesystem confinement", () => {
  * The runner's side of the grant. The child reads its runner modules from the
  * host's copy (`childMirror`), so nothing under `runner/` is the child's: not
  * the runner's own source, and not the private build inputs a release image
- * lays in `runner/src/reference/` and `runner/src/modules/`, both gitignored:
+ * lays in `runner/src/reference/`, nor `runner/src/modules/`, where private
+ * modules once lay; both gitignored:
  * a probe file is planted in each, and only what was planted is removed.
  */
 describe("the runner's grant: the child's own modules and nothing else of runner/", () => {
