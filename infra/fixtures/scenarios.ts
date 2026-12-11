@@ -163,7 +163,21 @@ export type Scenario = {
    * character's staging ignores them.
    */
   keys?: number[];
+  /**
+   * What the staged character carries in its bags beyond its kit, in order:
+   * a fixed count of an item, or one item added until only `leave` bag slots
+   * are free (a full bag a scenario starts with: give it an item that does
+   * not stack, so each one takes a slot). The stager gives them over SOAP
+   * (`.additem`, the server's own generator, as it gives gear), while the
+   * character is online, and reads the bag view until each has landed: a
+   * solo staged character's, or a party's leader's. The offline fixture tool
+   * (`apply.ts`) writes no items and ignores them.
+   */
+  items?: ScenarioItem[];
 };
+
+/** One line of `Scenario.items`: a count of an item, or the item until `leave` bag slots are free. */
+export type ScenarioItem = { entry: number; count: number } | { entry: number; fill: { leave: number } };
 
 /** One quest-log row with its kill counts standing (`Scenario.quests.counted`). */
 export type QuestProgress = {
@@ -1113,7 +1127,16 @@ export function validateScenario(scenario: Scenario): void {
   assert(scenario.skills === undefined || (isIdList(scenario.skills) && new Set(scenario.skills).size === scenario.skills.length), "skills must be distinct positive SkillLine.dbc ids");
   assert(scenario.riding === undefined || [75, 150, 225, 300].includes(scenario.riding), "riding must be a trained rank's value: 75, 150, 225 or 300");
   assert(scenario.keys === undefined || (isIdList(scenario.keys) && new Set(scenario.keys).size === scenario.keys.length), "keys must be distinct positive item ids");
+  for (const it of scenario.items ?? []) {
+    assert(Number.isInteger(it.entry) && it.entry > 0, "items[].entry must be a positive item id");
+    if ("count" in it) assert(Number.isInteger(it.count) && it.count >= 1 && it.count <= 1000, "items[].count must be 1..1000");
+    else assert(Number.isInteger(it.fill.leave) && it.fill.leave >= 0 && it.fill.leave <= MAX_BAG_SLOTS, `items[].fill.leave must be 0..${MAX_BAG_SLOTS}`);
+  }
+  assert((scenario.items ?? []).every((it, i, all) => !("fill" in it) || i === all.length - 1), "a fill is the last of items: nothing after it could land");
 }
+
+/** The most bag slots a character can carry: the backpack's 16 and four 36-slot bags. */
+export const MAX_BAG_SLOTS = 16 + 4 * 36;
 
 /** `MAX_GLYPH_SLOT_INDEX`: a spec's glyph slots, `character_glyphs` glyph1..glyph6. */
 export const GLYPH_SLOTS = 6;
