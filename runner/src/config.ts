@@ -22,7 +22,7 @@ import { PARTY_PAUSE, STALL_PAUSE, SUBSCRIPTION_PAUSE } from "./lapse";
 import { routingSchema } from "./routing";
 import { agentSchema, servingLabelsSchema, servingSchema } from "./serving";
 import { CHARACTER_NAME_RULE, isValidCharacterName } from "./character-name";
-import { partyConfigSchema } from "./party";
+import { partyConfigSchema, startLabelSchema } from "./party";
 import { endConditionSchema } from "./end-conditions";
 import { tenantAccountRefusal } from "../../infra/tenant-accounts";
 import { MIN_TOKEN_LENGTH } from "./session-token";
@@ -752,6 +752,13 @@ export const runConfigSchema = z.object({
    * unscored, and what a party key would mean is the promotion's to decide.
    */
   party: partyConfigSchema.optional(),
+  /**
+   * How a solo staged start was staged (`party.ts`, "solo staged"): the scenario, the
+   * kit, the drawn start spot and the staging's hash. Labels, never in the
+   * comparability tuple: a reader groups by them, and a suite refuses to
+   * compare across two staging hashes. Absent on every other run.
+   */
+  start: startLabelSchema.optional(),
   /**
    * Fan-out (Shard/wrath-mcp#29): this run's one agent may have up to
    * `characters` characters in the world at once, on `accounts` (one live

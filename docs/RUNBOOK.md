@@ -645,7 +645,9 @@ campaigns   probe campaigns (docs/EPISODES.md, `probing`): the DYNAMIC half only
               `"evals"`: each attempt draws its members' accounts from the eval pool (`EVAL01`…,
               "The account pool") and plays on a world of its own, so party campaigns run side
               by side. Held, with the reason, while `policy.worlds` is off or the pool is short;
-              a paused one resumes on the accounts it drew.
+              a paused one resumes on the accounts it drew. A solo staged definition
+              (`start.kit`, no party; docs/EPISODES.md) takes `"evals"` and nothing else:
+              each attempt draws one account, which the stager stages its character on.
             `credential` — a PINNED campaign's credential, by id: every launch of the campaign
               takes it, overriding the assignments' own placement for those runs only. One that
               cannot carry every assignment refuses the campaign.

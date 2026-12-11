@@ -22,7 +22,7 @@
 import { dungeonByStaged } from "../../runner/src/dungeons";
 import { buildRestedStatements, buildStatements, renderStatement } from "./apply";
 import { isBracketLoadout } from "./bracket-loadouts";
-import { partyScenario, type Loadout } from "./loadouts";
+import { partyScenario, partySpot, type Loadout } from "./loadouts";
 import { isRaidLoadout, itemEnchantments } from "./raid-loadouts";
 import type { Scenario } from "./scenarios";
 import type { EnchantTarget } from "./apply";
@@ -96,4 +96,20 @@ export function stagedState(staged: string, scenario: Scenario, level: number, l
       keys: i === 0 ? (scenario.keys ?? []) : [],
     })),
   };
+}
+
+/** How many start spots a solo staged character may draw on a scenario: its spots, or its one position. */
+export function soloSpotCount(scenario: Pick<Scenario, "partySpots">): number {
+  return Math.max(1, scenario.partySpots?.length ?? 0);
+}
+
+/**
+ * A creation kit's scenario at its drawn spot: the fixture as written,
+ * standing on that spot, with every level-ranged skill at the level's cap as
+ * a character of the level has it. Nothing else of a loadout: no gear, no
+ * trainer spells, no talents. Throws for a spot the scenario does not have.
+ */
+export function creationScenario(base: Scenario, spot: number): Scenario {
+  const { partySpots: _spots, keys: _keys, ...rest } = base;
+  return { ...rest, position: partySpot(base, spot), maxSkills: true };
 }

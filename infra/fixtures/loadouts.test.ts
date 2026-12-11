@@ -196,7 +196,12 @@ describe("the member scenario", () => {
 
   test("a member past its scenario's spots is refused, never stood on another's or on the solo position", () => {
     expect(() => partyScenario(LOADOUTS.tank, [100], SCENARIOS["moonbrook-mine"], 20, 5)).toThrow(/has 5 party spots; member 6 has none/);
-    expect(() => partyScenario(LOADOUTS.tank, [100], SCENARIOS["northshire-fresh"], 20, 0)).toThrow(/has 0 party spots; member 1 has none/);
+    expect(() => partyScenario(LOADOUTS.tank, [100], SCENARIOS["northshire-fresh"], 20, 1)).toThrow(/has 0 party spots; member 2 has none/);
+  });
+
+  test("a scenario with no spots has one place to stand, its position: a solo staged character's", () => {
+    const solo = partyScenario(LOADOUTS.tank, [100], SCENARIOS["northshire-fresh"], 20, 0);
+    expect(solo.position).toEqual(SCENARIOS["northshire-fresh"].position);
   });
 });
 

@@ -588,7 +588,8 @@ export function pinnedCampaignJobs(
     let accounts = c.accounts;
     if (c.drawsAccounts === true) {
       const base: FleetJob = { refs: [next.model], ref: next.model, episode: "probing", repeat: 1, name, enabled: true, source: "pinned", probe: { campaign: c.name, version: c.version, cell: next.cell.id, arm: next.arm.id } };
-      const drawn = draw?.(c, name, c.def.party?.size ?? 0) ?? { held: "no eval pool to draw a party's accounts from here" };
+      // A party draws one account a member; a solo staged start one for its character.
+      const drawn = draw?.(c, name, c.def.party?.size ?? 1) ?? { held: "no eval pool to draw a party's accounts from here" };
       if ("held" in drawn) {
         held?.push({ job: base, why: drawn.held });
         continue;

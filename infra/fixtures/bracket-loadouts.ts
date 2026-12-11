@@ -196,7 +196,7 @@ export function isBracketLoadout(l: Pick<Loadout, "level">): boolean {
  * keyed by class (one of each in the party), the race and role word the
  * level-20 party's, and a spec, when the member names one, the build's own.
  */
-export function bracketLoadoutFor(member: { race: number; class: number; role: string; spec?: string }, level: BracketLevel): BracketLoadout | string {
+export function bracketLoadoutFor(member: { race: number; class: number; role?: string | undefined; spec?: string | undefined }, level: BracketLevel): BracketLoadout | string {
   const l = Object.values(BRACKET_LOADOUTS[level]).find((x) => x.class === member.class);
   if (!l) return `no level ${level} loadout for class ${member.class}; the brackets stage ${Object.values(BRACKET_LOADOUTS[level]).map((x) => `${x.label} (race ${x.race}, class ${x.class})`).join(", ")}`;
   if (l.race !== member.race) return `the level ${level} class ${member.class} loadout is a ${l.label} (race ${l.race}); the member is race ${member.race}`;

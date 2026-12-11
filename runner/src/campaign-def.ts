@@ -22,9 +22,10 @@
 import { z } from "zod";
 import { parseCompactWindow, parseSeedRef } from "./config";
 import { ARM_RESERVED_FLAGS, RUN_FLAGS, flagsOf } from "./run-flags";
-import { PARTY_MAX, partyDefinitionSchema, type PartyMember } from "./party";
+import { PARTY_MAX, STAGED_KITS, partyDefinitionSchema, type PartyMember, type StagedKit } from "./party";
 import { dungeonByStaged } from "./dungeons";
 import { endConditionSchema, type EndCondition } from "./end-conditions";
+import { createsRaceClass, factionOfRace } from "./characters";
 
 /** Names a campaign id, a cell id and an arm id must all survive: safe in a run id and a path. */
 export const CAMPAIGN_NAME = /^[A-Za-z0-9._-]+$/;
@@ -109,6 +110,10 @@ const armSchema = z
  * 2026-10-19) — which the run is launched on by name (`--character`) and
  * keeps through hygiene. `level` is the level the scenario stages, stated so
  * the launch note can say it rather than assume it.
+ *
+ * A staged start with no party is one character's, and says what it is
+ * staged in (`kit`, `party.ts`): the fleet draws one eval-pool account
+ * per attempt, names the character and has the stager make it alone.
  */
 const startSchema = z.union([
   z.literal("fresh"),
@@ -117,10 +122,23 @@ const startSchema = z.union([
       /** The fixture scenario the stager applies (infra/fixtures/scenarios.ts). */
       staged: nameSchema,
       level: z.number().int().min(1).max(80),
+      /**
+       * A solo staged start's kit; a party's members wear their loadouts and
+       * name none. Optional with no default, so a definition written before
+       * it hashes as it always did.
+       */
+      kit: z.enum(STAGED_KITS).optional(),
     })
     .strict(),
 ]);
 export type CampaignStart = z.infer<typeof startSchema>;
+
+/** A definition's solo staged start (`start.kit`, no party), or null for any other start. */
+export function soloStartOf(def: Pick<CampaignDefinition, "start" | "party">): { staged: string; level: number; kit: StagedKit } | null {
+  const s = def.start;
+  if (def.party !== undefined || s === undefined || s === "fresh" || s.kit === undefined) return null;
+  return { staged: s.staged, level: s.level, kit: s.kit };
+}
 
 /** A campaign definition, as `runner/campaigns/<id>@<version>.json` holds it. */
 export const campaignDefinitionSchema = z
@@ -192,11 +210,23 @@ export const campaignDefinitionSchema = z
       ctx.addIssue({ code: "custom", path: ["end"], message: "a level end is stopAtLevel or a { level } in end, not both" });
     }
     if (d.wikiCoords && !d.wiki) ctx.addIssue({ code: "custom", path: ["wikiCoords"], message: "wikiCoords needs the reference wiki, and wiki is false" });
-    // The fleet launches a staged run on a character the definition names,
-    // and only a party names its characters; a single staged start would be
-    // a launch with nothing to launch on.
+    // A staged start is a party's, whose block names its characters, or one
+    // character's, which says what it is staged in and is named by the fleet.
     if (d.party === undefined && d.start !== undefined && d.start !== "fresh") {
-      ctx.addIssue({ code: "custom", path: ["start"], message: "a staged start names its characters in a party block; give party, or start fresh" });
+      const kit = d.start.kit;
+      if (kit === undefined) {
+        ctx.addIssue({ code: "custom", path: ["start"], message: `a staged start with no party is one character's: give start.kit (${STAGED_KITS.join(" or ")}), a party block, or start fresh` });
+      } else if (kit === "creation") {
+        // As character creation makes it: any pair the client creates, all of one side, since one scenario stands them all in one place.
+        d.cells.forEach((c, i) => {
+          if (!createsRaceClass(c.race, c.class)) ctx.addIssue({ code: "custom", path: ["cells", i], message: `cell ${c.id}: the client creates no race ${c.race}, class ${c.class}` });
+        });
+        const sides = new Set(d.cells.map((c) => factionOfRace(c.race)));
+        if (sides.size > 1) ctx.addIssue({ code: "custom", path: ["cells"], message: "a creation kit's cells are all of one side: its scenario stands every one of them in the same place" });
+      }
+    }
+    if (d.party !== undefined && d.start !== undefined && d.start !== "fresh" && d.start.kit !== undefined) {
+      ctx.addIssue({ code: "custom", path: ["start", "kit"], message: "kit is a solo staged start's; a party's members wear their loadouts" });
     }
     if (d.party !== undefined) {
       // Characters the model did not create: they are the stager's.
