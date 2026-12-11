@@ -124,7 +124,7 @@ describe("the run's session record holds the party records, and the host hands t
 
 // ------------------------------------------------------------ the loop
 
-function fakeSandbox(queue: PartySignal[][]): SandboxHost {
+function fakeSandbox(queue: PartySignal[][], extra: Record<string, unknown> = {}): SandboxHost {
   const fake = {
     evalSnippet: () => Promise.resolve({ ok: true, value: "", logs: [], durationMs: 1 }),
     recentEvents: () => Promise.resolve([]),
@@ -134,11 +134,12 @@ function fakeSandbox(queue: PartySignal[][]): SandboxHost {
     consecutiveRestarts: 0,
     drainNotices: () => [],
     stop: () => Promise.resolve(),
+    ...extra,
   };
   return fake as unknown as SandboxHost;
 }
 
-function builder(queue: PartySignal[][], o: { watchdogs?: Watchdogs } = {}) {
+function builder(queue: PartySignal[][], o: { watchdogs?: Watchdogs; sandbox?: Record<string, unknown> } = {}) {
   const dir = tempDir("wrathbench-party-loop-");
   let clock = 1_000_000;
   const config = { ...loadRunConfig({ driver: "stub", stateIntervalMs: 60_000 }), runId: "run-test", token: "run-test" };
@@ -146,7 +147,7 @@ function builder(queue: PartySignal[][], o: { watchdogs?: Watchdogs } = {}) {
   trajectory.writeMeta({ runId: "run-test", harnessVersion: "t", startedAt: Date.now(), config });
   const ctx = new ContextBuilder({
     config,
-    sandbox: fakeSandbox(queue),
+    sandbox: fakeSandbox(queue, o.sandbox),
     scratchpad: new Scratchpad(join(dir, "scratchpad.md")),
     trajectory,
     watchdogs: o.watchdogs ?? new Watchdogs(config.watchdogs),
@@ -248,5 +249,73 @@ describe("a fan-out run's kill end", () => {
     const b = builder([kills], { watchdogs });
     await b.sample();
     expect(watchdogs.check()).toEqual({ reason: "kill-target", detail: "entry 639 killed (killer this character)" });
+  });
+});
+
+// ------------------------------------------------------- the record's ends
+
+describe("a record end costs no drain of its own", () => {
+  /** A real host on its own session record, with its record drains counted. */
+  function countedHost(): { host: SandboxHost; signals: RecordSignals; drains: () => number; writer: ReturnType<typeof openSessionRecord>["writer"] } {
+    const runsDir = tempDir("wrathbench-record-end-");
+    const session = openSessionRecord({ runDir: join(runsDir, "run-ends"), runsDir, token: "test-token", scrub: (t) => t });
+    const host = new SandboxHost({ moduleUrl: "http://worldserver:8086", token: "test-token", scratchpad: new Scratchpad(join(runsDir, "scratchpad.md")), snippetTimeoutMs: 5_000, pingGraceMs: 1_000, session });
+    hosts.push(host);
+    let n = 0;
+    const drain = host.recordDrain.bind(host);
+    host.recordDrain = async () => {
+      n++;
+      return drain();
+    };
+    return { host, signals: session.signals, drains: () => n, writer: session.writer };
+  }
+
+  test("a run with no record end: one drain a tick, the kills', and the end read touches nothing", async () => {
+    const { host, drains } = countedHost();
+    for (let tick = 1; tick <= 3; tick++) {
+      await host.partySignals();
+      expect(host.recordEnd()).toBeNull();
+      expect(drains()).toBe(tick);
+    }
+  });
+
+  test("a run with one: the end the kills' drain wrote is read without a second drain, and handed over once", async () => {
+    const { host, signals, drains, writer } = countedHost();
+    signals.watchEnds([{ quest: { id: 7 } }]);
+    await host.partySignals();
+    expect(host.recordEnd()).toBeNull();
+    writer.ingest(recordDrain({ events: [{ ts: Date.now(), kind: "quest", id: 7 } as never] }));
+    await host.partySignals();
+    expect(host.recordEnd()).toMatchObject({ reason: "quest-target" });
+    expect(host.recordEnd()).toBeNull();
+    expect(drains()).toBe(2);
+  });
+
+  test("the loop's tick drains once whatever the run's ends, and hands a met end to the watchdogs", async () => {
+    const config = loadRunConfig({ driver: "stub" });
+    const signals = new RecordSignals();
+    let partyDrains = 0;
+    const sandbox = {
+      partySignals: () => {
+        partyDrains++;
+        return Promise.resolve([]);
+      },
+      // The host's own reading, over these signals: never a drain.
+      recordEnd: SandboxHost.prototype.recordEnd.bind({ signals } as unknown as SandboxHost),
+    };
+    const none = builder([], { sandbox });
+    await none.sample();
+    await none.sampleAfter(5_000);
+    expect(partyDrains).toBe(2);
+
+    const watchdogs = new Watchdogs(config.watchdogs, Date.now, 0, { end: [{ area: { id: 131 } }] });
+    signals.watchEnds([{ area: { id: 131 } }]);
+    const b = builder([], { watchdogs, sandbox });
+    await b.sample();
+    expect(watchdogs.check()).toBeNull();
+    signals.onRows("events", [{ ts: 1, kind: "area", to: 132 } as never, { ts: 2, kind: "area", from: 132, to: 131 } as never]);
+    await b.sampleAfter(5_000);
+    expect(watchdogs.check()).toEqual({ reason: "area-target", detail: "area 131 entered" });
+    expect(partyDrains).toBe(4);
   });
 });

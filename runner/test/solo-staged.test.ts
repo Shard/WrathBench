@@ -76,6 +76,7 @@ describe("what a solo staged definition may say", () => {
   });
 
   test("an arm may seed a solo staged character's workspace", () => {
+    // An assigned module: the release image takes no static --seed (seed.ts).
     expect(issues({ arms: [{ id: "seeded", seed: "assigned" }] })).toBe("");
   });
 

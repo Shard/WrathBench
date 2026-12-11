@@ -109,6 +109,15 @@ export const TERMINATION_REASONS = [
   // (`end-conditions.ts`). A verdict like `level-target`, and the reason a
   // party's other members inherit when one member's run ends on it.
   "kill-target",
+  // A probe campaign's record ends (`end-conditions.ts`): a quest the server
+  // confirmed turned in, an area entered, a spell learned, a flight landed in
+  // an area, a point reached, each read off the session record's own rows.
+  // Verdicts like `level-target`, inherited by a party's other members alike.
+  "quest-target",
+  "area-target",
+  "spell-target",
+  "taxi-target",
+  "reach-target",
   "snippet-runaway", // watchdog: sandbox kept getting killed for blocking
   "turn-limit", // config maxTurns reached (smoke/dev runs)
   "tool-call-limit", // config maxToolCallsPerEpisode reached (bounds an external scaffold's inner loop)
