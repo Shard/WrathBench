@@ -2810,7 +2810,9 @@ before any run is spent on it (`runner/src/module-propose.ts`):
   second ends it as `check-failed`; a literal carrying a word only a held-out
   scenario has ends it at once, with no report and no retry. The verdict is
   `result.json` beside the proposal.
-- **Collecting** (`collectProposal`) on the fleet runs the checks a last time,
+- **Collecting** (`collectProposal`) on the fleet runs the static checks a last
+  time and takes the load from the pod's own report (the fleet never runs a
+  proposed module),
   writes their report into the manifest, publishes the module (its ordinal in
   its provenance) and assigns it to the suite as `screening` (`proposed` with
   `approve: "operator"`), or lists it as `check-failed` with its reason and
@@ -2826,51 +2828,79 @@ before any run is spent on it (`runner/src/module-propose.ts`):
 ### Module research
 
 The loop that climbs the module ladder (`infra/module-research.ts`,
-decisions in `infra/module-research-plan.ts`). While the store's policy has a
-`moduleResearch` block ("Config reference"), the supervisor runs a pass every
-ten minutes, after its tick, on the cluster, not while paused:
+decisions in `infra/module-research-plan.ts`). The supervisor runs a pass
+every ten minutes, after its tick, on the cluster, not while paused, while
+the store's policy has a `moduleResearch` block ("Config reference") or a
+proposal is still in flight:
 
-1. **Collect** each proposal whose pod left a verdict; a pod gone with none is
-   recorded as failed.
+1. **Collect** each proposal whose pod left a verdict. The fleet runs every
+   static check again and takes the load from the pod's own report, so it
+   never executes a proposed module. A proposal of a module the suite row
+   already lists (the champion's files, a rejected or retired one) records
+   nothing. A pod gone with no verdict, or a proposal not collected 2½ hours
+   after it started (its pod's own deadline is 2¼), is recorded as failed
+   with its last known cost and its pod deleted; a collected proposal's pod
+   is deleted too.
 2. **Screen** each `screening` candidate: its squares are the primary
    subject's (the suite row's first) on the climb split, two runs each. Once
-   they and its parent's there are settled with nothing live, its climb lift
-   against its parent decides: below 0 `rejected`, else `validating`;
-   unreadable `held`.
+   they and the champion's there are settled with nothing live, its climb
+   lift against the champion decides: below 0 `rejected`, else `validating`;
+   unreadable, or read on too few scenarios, `held`.
 3. **Validate** each `validating` candidate: every square, every subject and
    alone. Once settled, the six promotion rules decide: `promoted` (the new
    champion, the old one `retired`), `held` (rule 4 alone fails: it plays by
-   itself; or a rule still unreadable), or `rejected`. Every status is written
-   with its reason.
+   itself; or a rule still unreadable), or `rejected`. Every figure must rest
+   on at least half its split's scenarios for its subject, and never fewer
+   than two; a scenario with no run on a side, refused, or whose square ran
+   out of launches counts as missing, and below that the candidate is `held`.
+   A candidate is always measured against the champion as it stands: one
+   made from a champion since replaced goes back to `screening` against the
+   new one. Every status is written with its reason.
 4. **Propose** when `enabled`, the suite row is enabled with a champion that
    has counted climb runs and two subjects, fewer than `inFlight` proposals and
-   candidates are in flight, the day's `proposalsPerDay` and
-   `proposerUsdPerDay` are open (a cost the CLI did not report counts 0), and
-   the proposer's entry has a Claude credential slot the tick left free, under
-   its usage gate at both thresholds, with no held launch waiting on it.
+   candidates are in flight, and the day's `proposalsPerDay` and
+   `proposerUsdPerDay` are open (the proposal's cost is the CLI's running
+   total for its session). The proposer's entry needs a Claude credential
+   slot the tick left free, with no held launch waiting on it, under both
+   usage thresholds, and a usage reading of that lane from the last six
+   hours: the pods report theirs (`usage.json`) and the tick's gate reads
+   them with the runs'.
 
 With `approve: "operator"` a checked proposal waits as `proposed`; the
 operator screens it with `bun wb modules assign <suite> <ref> --status
 screening --yes` (`--yes` because the row is enabled) or sets it `rejected`
-with `--reason`. The loop's own status writes go through the registry, not
-that prompt, and always leave the row a champion, so the suite never reads
-as measuring nothing.
+with `--reason`. A plain `modules assign` puts a module on every square
+(`validating`) and says so; only `--status screening` asks for the screen.
+The loop's own status writes go through the registry, not that prompt, and
+always leave the row a champion, so the suite never reads as measuring
+nothing.
 
 A proposal in flight holds its credential's slot on every tick until it is
-collected. The tick holds the suite's primary subject for the rest of the UTC
-day at `localRunsPerDay` runs on the suite, and the hosted subject (its second)
-at `hostedUsdPerDay`; nothing live is touched. `enabled` off stops new
-proposals only: a proposal in flight is still collected, a candidate still
-decided, and its squares still run while the suite row is enabled. A proposer
-pod is owned by the fleet pod, so a fleet restart ends one mid-proposal; it is
-then recorded as failed.
+collected, whatever the policy says: deleting the block stops new proposals
+and decisions, and the one in flight is still collected (as `proposed`). The
+tick holds the suite's primary subject for the rest of the UTC day at
+`localRunsPerDay` runs on the suite, and the hosted subject (its second) at
+`hostedUsdPerDay` of its runs' cost at list, as-if-metered, as the last pass
+read it. Nothing live is touched. `enabled` off stops new proposals only: a
+proposal in flight is still collected, a candidate still decided, and its
+squares still run while the suite row is enabled. A proposer pod is owned by
+the fleet pod, so a fleet restart ends one mid-proposal; it is then recorded
+as failed.
 
-Briefs and proposals are kept in `data/module-ladder/{briefs,proposals}/<n>/`
-beside the runs, never under them: nothing the viewer or the publisher reads
-reaches them, and the supervisor's lines name refs and statuses only.
+Briefs and proposals live in `data/module-ladder/{briefs,proposals}/<n>/`,
+the fleet pod's mount of the data volume's `module-ladder` subPath, beside
+the runs and never under them; a pass refuses, whole and in its log, when
+that directory is not there, not writable, or not on the runs' volume.
+Nothing the viewer or the publisher reads reaches it, the supervisor's lines
+name refs and statuses only, and a public handle lists no campaign-only
+roster entry (a subject, the module alone, the proposer) without a public
+run. A proposer pod has a NetworkPolicy of its own ("Network policy").
+
+The hand commands run in the fleet pod, which holds the directory, the
+Kubernetes token and the run-pod template:
 
 ```
-bun wb modules status                 # the switch, the caps, each proposal and what it cost
+bun wb modules research               # the switch, the caps, each proposal and its cost, what each candidate waits for
 bun wb modules propose --dry-run      # one pass: what it would collect, decide and start, and why not
 bun wb modules propose                # one pass by hand; proposes though enabled is off
 ```
@@ -2881,14 +2911,17 @@ bun wb modules propose                # one pass by hand; proposes though enable
    `bun wb config set roster/ml-proposer '{"model":"<model>","driver":"claude-code","effort":"high","tier":"t0","campaignOnly":true}'`.
 2. The suite row enabled with its champion and at least two subjects (`bun wb
    modules status ml` shows it), the champion's baseline counted.
-3. The block, switch off: `bun wb config patch policy
-   '{"moduleResearch":{"enabled":false,"suite":"ml","proposer":"ml-proposer"}}'`
+3. The block, switch off, one proposal a day, each waiting for you:
+   `bun wb config patch policy '{"moduleResearch":{"enabled":false,"suite":"ml","proposer":"ml-proposer","approve":"operator","proposalsPerDay":1,"inFlight":1}}'`
    (the patch replaces the whole `moduleResearch` block; `runPods` and the
    rest of `policy` stay).
 4. `bun wb modules propose --dry-run`, then `bun wb modules propose`: one
-   proposer pod. `bun wb modules status` follows it; the supervisor collects
-   it and screens the candidate with no further step.
-5. To let it run on its own, the admin "module autoresearch" button on the
+   proposer pod. `bun wb modules research` follows it; the supervisor
+   collects it as `proposed`.
+5. Read it (`bun wb modules export <dir> <ref>`), then screen it: `bun wb
+   modules assign ml <ref> --status screening --yes`. The supervisor screens,
+   validates and decides it with no further step.
+6. To let it run on its own, the admin "module autoresearch" button on the
    campaigns section (or `enabled: true` in the block).
 
 ### Choosing the derived store
@@ -3797,7 +3830,8 @@ viewer, publisher, collector and the log-retention CronJob get egress
 allow-lists too; log-retention's is DNS and the module on 8086, for the
 `/health` its pass reads. The switch is
 `networkPolicy.enabled`, off by default. `templates/networkpolicy.yaml`
-says what each policy admits and why. In short, the fleet and run pods may
+says what each policy admits and why. A module proposer pod gets its own: DNS
+and the TCP 443 rule below, and nothing else. In short, the fleet and run pods may
 reach:
 
 - the module on 8086;
@@ -3833,7 +3867,7 @@ the policies on with the fleet quiet, and check the result before resuming:
 
 ```
 bun wb fleet drain                   # switch set, every run parked, fleet at 0
-#  ...the values commit lands; `kubectl -n wrathbench get networkpolicy` lists six (one more each with staging and worlds on)
+#  ...the values commit lands; `kubectl -n wrathbench get networkpolicy` lists seven (one more each with staging and worlds on)
 kubectl -n wrathbench scale deploy/wrathbench-fleet --replicas=1   # if the upgrade has not; it comes up paused
 kubectl -n wrathbench exec deploy/wrathbench-fleet -- bun -e '
 for (const u of ["http://worldserver:8086/health", "https://openrouter.ai/api/v1/models",

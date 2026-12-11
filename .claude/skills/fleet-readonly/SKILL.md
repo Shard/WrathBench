@@ -26,7 +26,7 @@ A run is live when it has neither a termination nor a pause (skill
 - `bun wb fleet status|dry-run|state`, and `--dry-run` on `fleet graceful`,
   `release run` and `release viewer`, which print the plan and change nothing
 - `bun wb config get [key]`, `config audit [n]`, `config export` with no file
-  argument; `bun wb modules status`, `modules propose --dry-run`, and `modules export`, which writes the
+  argument; `bun wb modules status`, `modules research`, `modules propose --dry-run`, and `modules export`, which writes the
   modules it reads only onto this machine
 - `bun wb server health`; `bun wb server log-retention` without `--apply`
 - `bun wb site verify`, which reads the public bucket back
