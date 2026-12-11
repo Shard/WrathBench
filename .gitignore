@@ -41,3 +41,8 @@ infra/fleet.json
 # (docs/RUNBOOK.md, "Seeded workspaces"): the operator's build lays them here.
 # Never committed.
 /runner/src/modules/
+
+# The module proposer's instructions are private operator content, laid here
+# by the operator's build like the seeds (runner/src/module-brief.ts). Never
+# committed.
+/runner/src/module-proposer/
