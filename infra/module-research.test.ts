@@ -287,7 +287,8 @@ describe("proposals: collected, lost, and the next one", () => {
     expect(idle({ ...base, policy: { enabled: false } })).toBe("policy.moduleResearch.enabled is off");
     expect(idle({ ...base, policy: { proposer: null } })).toContain("names no roster entry");
     expect(idle({ ...base, row: rowWith("none", { enabled: false }) })).toContain("is disabled");
-    expect(idle({ ...base, row: rowWith("none", { champion: null, modules: [] }) })).toContain("no champion");
+    const noChampion = snapOf(base);
+    expect(planModuleResearch({ ...noChampion, suite: { ref: "ml@1", row: rowWith("none", { champion: null, modules: [] }) } }).idle).toContain("no champion");
     // In flight: an uncollected proposal, a screening candidate, one waiting for the operator.
     expect(idle({ ...base, proposals: [{ n: 1, launch: launch(1), hasResult: false, collected: null }] })).toContain("1 in flight (1 proposal(s)");
     expect(idle({ ...base, row: rowWith("screening"), played: baseline().play("seeded", CR, "qwen", ["a"], [1.9]) })).toContain("1 candidate(s) screening or validating");
