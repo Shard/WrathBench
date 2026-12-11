@@ -184,7 +184,10 @@ export function createModulesApi(ctx: ApiContext, o: ModulesApiOptions = {}) {
         status: m?.status ?? null,
         reason: m?.reason ?? null,
         addedAt: m?.addedAt ?? null,
+        against: m?.against ?? null,
         champion: row.champion === ref,
+        // Only what the loop proposed is its candidate; a module the checks refused was a proposal, and is never stored.
+        proposed: obj(obj(obj(b.doc?.[MODULE_DEFS])[ref])["provenance"])["kind"] === "proposed" || m?.status === "check-failed",
         parent: parentOf(ref),
         depth: chainOf(ref, parentOf, stored).length - 1,
         stored: stored(ref),

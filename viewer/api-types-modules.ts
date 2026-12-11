@@ -96,7 +96,11 @@ export interface ModuleEntryView {
   status: ModuleStatusView | null;
   reason: string | null;
   addedAt: number | null;
+  /** The champion its screen was taken against, as the research loop recorded it; null when none was. */
+  against: string | null;
   champion: boolean;
+  /** Whether the research loop proposed it (`provenance.kind` "proposed"): only those are its candidates. */
+  proposed: boolean;
   /** Its parent's ref, where the store holds the parent; else the parent's hash head; null for a first. */
   parent: string | null;
   /** Steps from its first ancestor the store holds: 0 for a module with no parent. */
@@ -162,8 +166,10 @@ export interface ModuleResearchView {
     approve: "auto" | "operator";
     proposalsPerDay: number;
     inFlight: number;
-    localRunsPerDay: number;
-    hostedUsdPerDay: number;
+    /** Null: no cap. */
+    localRunsPerDay: number | null;
+    /** Null: no cap. */
+    hostedUsdPerDay: number | null;
     proposerUsdPerDay: number;
   } | null;
   /** The research caps holding a subject for the rest of the UTC day (`moduleResearchCaps`). */
