@@ -74,6 +74,17 @@ export function groupsEnvValue(g: Groups): string {
 export const CONFIG_API_PREFIX = "/api/config";
 export const ADMIN_API_PREFIX = "/api/admin";
 
+/**
+ * The module ladder's routes (`api-modules.ts`): `/api/modules` and
+ * `/api/modules/<ref>`. The evals group's, and private: a public handle
+ * withholds both, whatever the groups say.
+ */
+export const MODULES_API_PREFIX = "/api/modules";
+
+export function isModulesApiPath(path: string): boolean {
+  return path === MODULES_API_PREFIX || path.startsWith(`${MODULES_API_PREFIX}/`);
+}
+
 /** Whether the admin switch is on: `WRATHBENCH_ADMIN=1` and nothing else. */
 export function adminFromEnv(env: Record<string, string | undefined>): boolean {
   return env[ADMIN_ENV] === "1";
@@ -86,8 +97,9 @@ export function adminFromEnv(env: Record<string, string | undefined>): boolean {
  * - runner: the supervisor's state (`/api/fleet`), its scheduling verdict
  *   per roster entry (`/api/models`), and the tools the runner's harness
  *   gives a model (`/api/tools`).
- * - evals: the ladder, the dungeon board, the campaigns, and the episodes and
- *   tiers the about page reads (`/api/episodes`).
+ * - evals: the ladder, the dungeon board, the campaigns, the episodes and
+ *   tiers the about page reads (`/api/episodes`), and the module ladder
+ *   (`/api/modules`, `/api/modules/<ref>`), which is private as well.
  *
  * `/api/results` stays the viewer's: it is the runs index and the run,
  * character and party pages' listing, not the ladder (which is
@@ -106,7 +118,7 @@ export function groupOfApiPath(path: string): Group | null {
     case "/api/dungeons":
       return "evals";
     default:
-      return null;
+      return isModulesApiPath(path) ? "evals" : null;
   }
 }
 
@@ -126,6 +138,7 @@ export function groupOfPage(pathname: string): Group | null {
     case "/campaigns":
     case "/about":
     case "/episodes":
+    case "/modules":
       return "evals";
     default:
       return null;
@@ -143,6 +156,16 @@ export function isAdminPage(pathname: string): boolean {
 }
 
 /**
+ * Whether a page exists only where a private viewer serves a private build:
+ * `/modules`, the module ladder, whose modules, statuses and scores are
+ * private. Never on a public handle or the public build, whatever the groups
+ * and the admin switch say.
+ */
+export function isPrivatePage(pathname: string): boolean {
+  return `/${pathname.split("/")[1] ?? ""}` === "/modules";
+}
+
+/**
  * What the store's `site` block changes about which pages exist: an about
  * page of the deployment's own (`site.about`, `runner/src/site-settings.ts`)
  * is mounted whatever the evals group says, since it no longer reads the
@@ -153,12 +176,14 @@ export interface PageSite {
 }
 
 /**
- * Whether a page is mounted for these groups and this admin switch. The
- * viewer's own pages always are; the dashboard reaches none of this before
- * `/api/info` says what the deployment is.
+ * Whether a page is mounted for these groups and this admin switch, and
+ * whether this is a private build talking to a private viewer (`privateSite`;
+ * false until `/api/info` says so). The viewer's own pages always are; the
+ * dashboard reaches none of this before `/api/info` says what the deployment is.
  */
-export function pageMounted(pathname: string, groups: Groups, admin: boolean, site: PageSite = {}): boolean {
+export function pageMounted(pathname: string, groups: Groups, admin: boolean, site: PageSite = {}, privateSite = false): boolean {
   if (isAdminPage(pathname)) return admin;
+  if (isPrivatePage(pathname)) return privateSite && groups.evals;
   if (site.about === true && `/${pathname.split("/")[1] ?? ""}` === "/about") return true;
   const g = groupOfPage(pathname);
   return g === null || groups[g];
