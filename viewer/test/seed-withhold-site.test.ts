@@ -75,6 +75,9 @@ const PROPOSER = "zqproposer";
 /** The ladder's two subjects: campaign-only entries. */
 const SUBJECT = "zqsubject";
 const HOSTED = "zqhosted";
+/** A campaign-only entry of the scored entry's model (`test/model`), and a scored entry of the proposer's model and effort. */
+const SHADOW = "zqshadow";
+const SCORED_TWIN = "scored-twin";
 /** The checked-in suite the row names, and its definitions, published in the fixture's store. */
 const SUITE_DEFINITIONS = [...new Set((JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "runner", "module-suites", "ml@2.json"), "utf8")) as { scenarios: { definition: string }[] }).scenarios.map((s) => s.definition))];
 const PROPOSER_POD = "zq-proposer-pod-1";
@@ -89,6 +92,7 @@ const SENTINELS = [
   CANDIDATE_JOB,
   PROPOSER,
   SUBJECT,
+  SHADOW,
   HOSTED,
   "ml-alone",
   ...SUITE_DEFINITIONS.map((d) => d.slice(0, d.lastIndexOf("@"))),
@@ -201,6 +205,9 @@ function deployment(): { runs: string; db: string; data: string } {
       [SUBJECT]: { tier: "t1", model: "z-ai/glm-5.2:free", campaignOnly: true },
       [HOSTED]: { tier: "t1", model: "z-ai/glm-5.1:free", campaignOnly: true },
       [PROPOSER]: { tier: "t0", model: "claude-fable-5-2", driver: "claude-code", effort: "high", campaignOnly: true },
+      // A scored entry of the proposer's model and effort, and a campaign-only entry of a scored entry's model: each owns the other's runs by identity.
+      [SCORED_TWIN]: { tier: "t1", model: "claude-fable-5-2", driver: "claude-code", effort: "high" },
+      [SHADOW]: { tier: "t1", model: "test/model", campaignOnly: true },
     },
     queue: [],
   });
@@ -292,10 +299,17 @@ describe("the published site carries nothing of a campaign that seeds a workspac
     const poisoned = pub.models.find((m) => m.name === "poisoned")!;
     expect(poisoned.runs.map((r) => r.runId)).toEqual([PLAIN]);
     // The campaign-only entries are listed privately and not publicly: none has a run the public handle shows.
-    for (const name of ["ml-alone", SUBJECT, HOSTED, PROPOSER]) {
+    for (const name of ["ml-alone", SUBJECT, HOSTED, PROPOSER, SHADOW]) {
       expect([name, models.models.some((m) => m.name === name)]).toEqual([name, true]);
       expect([name, pub.models.some((m) => m.name === name)]).toEqual([name, false]);
     }
+    // A campaign-only entry of a scored entry's model owns that entry's public runs by identity, and is hidden all the same;
+    // no public row names a hidden entry among its siblings.
+    expect(models.models.find((m) => m.name === SHADOW)?.runs.map((r) => r.runId)).toContain(PLAIN);
+    const siblings = (pub.models as { name: string; siblings?: string[] }[]).flatMap((m) => m.siblings ?? []);
+    for (const name of [SHADOW, PROPOSER]) expect([name, siblings.includes(name)]).toEqual([name, false]);
+    expect(pub.models.some((m) => m.name === SCORED_TWIN)).toBe(true);
+    expect((models.models as { name: string; siblings?: string[] }[]).find((m) => m.name === SCORED_TWIN)?.siblings).toContain(PROPOSER);
     const pubFleet = (await (await handle(true)(new Request("http://x/api/fleet"))).json()) as { jobs: { name: string }[]; accounts: { job: string | null }[] };
     expect(pubFleet.jobs.map((j) => j.name)).toEqual(["job-a"]);
     expect(pubFleet.accounts.filter((a) => a.job !== null).map((a) => a.job)).toEqual(["job-a"]);
