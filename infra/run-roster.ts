@@ -2051,6 +2051,8 @@ export function writeLaunchFailure(runDir: string, spec: Resolved, detail: strin
     ...(spec.ref !== undefined ? { ref: spec.ref } : {}),
     // The module it was to run, as the run would have recorded it, so the attempt lands in that module's square.
     ...(seed !== undefined ? { seed } : {}),
+    // With no seed.json to read it from (the store could not give it): its ref alone, which lands it there all the same.
+    ...(seed === undefined && spec.seed !== undefined ? { seedRef: spec.seed } : {}),
     race: member?.race ?? file.cell.race,
     class: member?.class ?? file.cell.class,
     ...(spec.launch?.image != null ? { image: spec.launch.image } : {}),
@@ -2077,6 +2079,19 @@ export function writeLaunchFailure(runDir: string, spec: Resolved, detail: strin
     endedAt: now,
   };
   writeMetaFile(runDir, meta);
+}
+
+/**
+ * A fresh launch of an assigned module the config store could not give: a
+ * failed attempt of its square, its campaign file and a launch-failed stub
+ * stamped with the module's ref (`writeLaunchFailure`), so the attempt counts
+ * toward the square's cap and the stub is withheld as the square's runs are.
+ * Nothing over a run that wrote its own meta.json.
+ */
+export function recordNoModule(runDir: string, spec: Resolved, detail: string, opts: { harnessVersion: string; now?: number }): void {
+  if (spec.campaignFile === undefined || existsSync(join(runDir, "meta.json"))) return;
+  writeCampaignFile(runDir, spec.campaignFile);
+  writeLaunchFailure(runDir, spec, detail, opts);
 }
 
 /**
@@ -2233,16 +2248,25 @@ async function attemptSpecOn(
 ): Promise<"done" | "defer" | { resetAt: number; reason: string }> {
   let resume = opts.resume;
   // A fresh launch of an assigned module reads it from the store before
-  // anything is held: a module the store cannot give now is no attempt, and
-  // the square is picked again. The module goes beside the run as seed.json
-  // with the campaign file, below.
+  // anything is held. A module the store cannot give is a failed launch of
+  // its square, recorded as one (`writeLaunchFailure`, with the campaign file
+  // so the stub is withheld as the square's runs are), so it counts against
+  // the square's attempt cap rather than being picked again every tick. The
+  // module goes beside the run as seed.json with the campaign file, below.
   let seedFile: SeedFile | undefined;
   if (!resume && spec.campaignFile !== undefined && armTakesModule(spec.campaignFile.arm)) {
     const read = spec.seed === undefined ? ({ ok: false, reason: `arm ${spec.campaignFile.arm.id} takes an assigned module, and the launch names none` } as const) : readStoredSeed(spec.seed);
     if (!read.ok || read.file === undefined) {
-      const detail = read.ok ? `${spec.seed} could not be read from the config store` : read.reason;
-      say(`no module for ${spec.runId}: ${detail} — not an attempt, nothing recorded`);
-      record({ runId: spec.runId, model: spec.model, outcome: "no-capacity", detail: `no module: ${detail}` });
+      const detail = `no module: ${read.ok ? `${spec.seed} could not be read from the config store` : read.reason}`;
+      say(`launch-failed ${spec.runId}: ${detail}`);
+      record({ runId: spec.runId, model: spec.model, outcome: "launch-failed", detail });
+      if (!opts.dryRun) {
+        try {
+          recordNoModule(join(REPO_ROOT, RUNS_DIR, spec.runId), spec, detail, { harnessVersion: launchStamp(spec) });
+        } catch (e) {
+          say(`launch-failed ${spec.runId}: could not record the attempt — ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
       return "done";
     }
     seedFile = read.file;

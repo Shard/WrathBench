@@ -9,6 +9,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeCampaignFile } from "../runner/src/campaign-file";
 import { ConfigStore } from "../runner/src/config-store";
@@ -20,7 +21,11 @@ import { moduleDoc } from "../runner/test/fixtures/module-store";
 import { PLAY_MAIN, WAIT_LIB } from "../runner/test/fixtures/seed-modules";
 import { parseFleet } from "./run-fleet-config";
 import { jobSpawn } from "./run-fleet-plan";
-import { episodeFlags, resolve } from "./run-roster";
+import { episodeFlags, recordNoModule, resolve, writeLaunchFailure } from "./run-roster";
+import { probeRunsOf } from "./run-fleet-config";
+import { campaignSquares } from "../runner/src/campaigns";
+import { readRunFacts } from "../runner/src/run-fact";
+import { isWithheldSeededRun } from "../viewer/runs-source";
 import { tempDirs } from "./temp-dirs";
 
 const tempDir = tempDirs();
@@ -62,5 +67,38 @@ describe("the module alone, from its roster entry to run.ts", () => {
     expect(config.apiBase).toBeUndefined();
     expect(config.credential).toBeUndefined();
     store.close();
+  });
+
+  test("a module the store cannot give, and a stub with no seed.json, each count as an attempt of the module's square, withheld like its runs", () => {
+    const doc = moduleDoc("starter", { "main.ts": PLAY_MAIN, "lib/wait.ts": WAIT_LIB }, { entry: { routine: "play" } });
+    const ref = `starter@${doc.hash.slice(0, 12)}`;
+    const def = definition({ id: "ladder", version: 1, cells: [{ id: "a", race: 1, class: 2 }], arms: [{ id: "alone", seed: "assigned" }], maxAttemptsPerCell: 2 });
+    const { campaigns } = joined([def], { ladder: { version: 1, assignments: [{ model: "ml-module-alone", runsPerCell: 1 }], modules: [ref] } }, { "ml-module-alone": { driver: "module" } });
+    const runsDir = tempDir("wb-module-nostore-");
+    const specFor = (attempt: number) => {
+      const job = { ref: "ml-module-alone", refs: ["ml-module-alone"], episode: "probing" as const, repeat: 1, name: "ml-module-alone-probing", enabled: true, source: "policy" as const, attempt, probe: { campaign: "ladder", version: 1, cell: "a", arm: "alone", module: ref } };
+      return resolve(jobSpawn(job, { "ml-module-alone": ENTRY } as never, "RUNNER1", STAMP, () => true, campaigns).entries, STAMP)[0]!;
+    };
+    // The store had no such row: the roster records the failed attempt, campaign file and all.
+    const first = specFor(1);
+    recordNoModule(join(runsDir, first.runId), first, `no module: ${ref} is not in the config store`, { harnessVersion: "harness-1.0-1-gabc1234" });
+    // run.ts refused the launch and its seed.json is gone: the stub still names the module by its ref.
+    const second = specFor(2);
+    writeCampaignFile(join(runsDir, second.runId), second.campaignFile!);
+    writeLaunchFailure(join(runsDir, second.runId), second, "exit 2", { harnessVersion: "harness-1.0-1-gabc1234" });
+    const facts = readRunFacts(runsDir, Date.now(), { includeArchived: true });
+    expect(facts.map((f) => [f.terminationReason, f.seed])).toEqual([
+      ["launch-failed", ref],
+      ["launch-failed", ref],
+    ]);
+    const [square] = campaignSquares(campaigns[0]!, ["ml-module-alone"], probeRunsOf(facts));
+    expect(square).toMatchObject({ module: ref, attempts: 2, done: 0, settled: "capped" });
+    for (const id of [first.runId, second.runId]) expect(`${id} ${isWithheldSeededRun(runsDir, id, "ladder")}`).toBe(`${id} true`);
+    // A stub beside a seed.json is stamped from it, the full hash and all.
+    const third = specFor(3);
+    writeSeedFile(join(runsDir, third.runId), { id: doc.id, hash: doc.hash, files: doc.files });
+    writeLaunchFailure(join(runsDir, third.runId), third, "exit 2", { harnessVersion: "harness-1.0-1-gabc1234" });
+    const meta = JSON.parse(readFileSync(join(runsDir, third.runId, "meta.json"), "utf8")) as { config: { seed?: { hash: string }; seedRef?: string } };
+    expect([meta.config.seed?.hash, meta.config.seedRef]).toEqual([doc.hash, undefined]);
   });
 });
