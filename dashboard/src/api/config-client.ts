@@ -131,6 +131,8 @@ export function createConfigClient(opts: ConfigClientOptions = {}) {
     admin: (): Promise<AdminResponse> => send<AdminResponse>(f, at("/api/admin"), { method: "GET" }),
     audit: (limit = 50): Promise<ConfigAuditResponse> =>
       send<ConfigAuditResponse>(f, at(`/api/config/audit?limit=${String(limit)}`), { method: "GET" }),
+    /** One row, read fresh: what a write that rebuilds the row from its current value reads first. */
+    row: (key: string): Promise<ConfigWriteResponse> => send<ConfigWriteResponse>(f, rowUrl(key), { method: "GET" }),
     /** Shallow-merge into one row. Cannot remove a key — see `lib/config.ts`. */
     patch: (key: string, body: unknown): Promise<ConfigWriteResponse> =>
       send<ConfigWriteResponse>(f, rowUrl(key), { method: "PATCH", body: JSON.stringify(body) }),

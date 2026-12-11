@@ -77,6 +77,43 @@ describe("nothing a public reader clicks needs the live viewer", () => {
     expect(callers.map((p) => p.slice(SRC.length + 1))).toEqual(["pages/Config.tsx"]);
   });
 
+  /*
+   * The module ladder is private (viewer/api-modules.ts): the public build
+   * has no route to it, no nav item for it, and a client that refuses its
+   * reads. The server side is pinned in viewer/test/viewer-modules.test.ts,
+   * viewer-public-mode.test.ts and seed-withhold-site.test.ts.
+   */
+  test("the public build has no module ladder: no route, no nav item, a client that refuses it", async () => {
+    // The route is registered only in the private build.
+    const main = read("main.tsx");
+    expect(main).toMatch(/const Modules = SNAPSHOT_MODE \? null : lazy\(\(\) => import\("\.\/pages\/Modules"\)\);/);
+    expect(main).toContain('{Modules !== null && <Route path="/modules/:ref?" component={Modules} />}');
+    expect(main.match(/pages\/Modules/g)?.length).toBe(1);
+    // Only the live client spells its routes; the snapshot client asks the bucket for nothing of it.
+    const spelled = sources().filter((p) => readFileSync(p, "utf8").includes("/api/modules"));
+    expect(spelled.map((p) => p.slice(SRC.length + 1))).toEqual(["api/client.ts"]);
+    const snapshot = read("api/snapshot-client.ts");
+    expect(snapshot).not.toMatch(/snap<Module/);
+    // And refuses both reads with the 403 a public viewer gives.
+    const { createSnapshotClient } = await import("../src/api/snapshot-client");
+    const fetched: string[] = [];
+    const client = createSnapshotClient("https://bucket.example", { fetch: (async (u: string) => {
+      fetched.push(String(u));
+      return new Response("{}", { status: 404 });
+    }) as unknown as typeof fetch });
+    await expect(client.modules()).rejects.toMatchObject({ status: 403 });
+    await expect(client.module("x@0123456789ab")).rejects.toMatchObject({ status: 403 });
+    expect(fetched).toEqual([]);
+    // The nav item is there only on a private site: the snapshot build never is one.
+    const { navItems, privateSite } = await import("../src/lib/nav");
+    expect(privateSite(true, { publicMode: false })).toBe(false);
+    expect(privateSite(false, { publicMode: true })).toBe(false);
+    expect(privateSite(false, undefined)).toBe(false);
+    expect(navItems({ admin: false, privateSite: false }).some((n) => n.href === "/modules")).toBe(false);
+    expect(navItems({ admin: true, privateSite: false }).some((n) => n.href === "/modules")).toBe(false);
+    expect(navItems({ admin: false, privateSite: true }).some((n) => n.href === "/modules")).toBe(true);
+  });
+
   test("no page links at the API, opens a window, or offers a download", () => {
     for (const path of sources()) {
       const src = readFileSync(path, "utf8");

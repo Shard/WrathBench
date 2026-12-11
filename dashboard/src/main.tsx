@@ -44,6 +44,11 @@ const Ladder = lazy(() => import("./pages/Ladder"));
 const About = lazy(() => import("./pages/About"));
 const Models = lazy(() => import("./pages/Models"));
 const Campaigns = lazy(() => import("./pages/Campaigns"));
+/*
+ * The module ladder: private, so the public build has no route to it at all,
+ * and the shell mounts it only against a private viewer (`isPrivatePage`).
+ */
+const Modules = SNAPSHOT_MODE ? null : lazy(() => import("./pages/Modules"));
 /* Operator-only; the page itself withholds on the public build. */
 const Admin = lazy(() => import("./pages/Config"));
 const NotFound = lazy(() => import("./pages/NotFound"));
@@ -105,6 +110,7 @@ render(
       <Route path="/campaigns" component={Campaigns} preload={preload.campaigns} />
       {/* One campaign version: the index row's own page. */}
       <Route path="/campaigns/:id/:version" component={Campaigns} preload={preload.campaigns} />
+      {Modules !== null && <Route path="/modules/:ref?" component={Modules} />}
       <Route path="/admin/:section?" component={Admin} />
       {/* The config page became the admin page; old links land on the same section. Admin-gated alike (`isAdminPage`). */}
       <Route path="/config/:section?" component={ConfigRedirect} />
