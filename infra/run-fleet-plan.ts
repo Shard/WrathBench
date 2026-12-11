@@ -77,7 +77,8 @@ import type { SubscriptionUsage } from "../runner/src/subscription-usage";
 import type { ResumeHoldCode } from "../runner/src/credential-health";
 import type { Credential } from "../runner/src/credential-slots";
 import { byNewestStart, entryOwnsRun, type HeldPick, inSeries, lastActivityOf, type ModelState, newestStarted, type NextJob, planNextJobs, type SchedulingPolicy, staleForMs, ineligibleWhy, liveCredentials, type ModelsSidecar, modelSiblings, modelStates, sameModel, TIER_TABLE } from "../runner/src/models";
-import { accountsOfRun, type RunFact, type UnstampedRun } from "../runner/src/run-fact";
+import { accountsOfRun, utcDay, type RunFact, type UnstampedRun } from "../runner/src/run-fact";
+import { moduleResearchCaps, type ResearchSpend } from "./module-research-plan";
 import { rosterWindowKey } from "../runner/src/roster-entry";
 
 export const TICK_MS = 60_000;
@@ -3292,6 +3293,14 @@ export interface TickSnapshot {
   failed?: { ends?: ReadonlySet<string>; campaignFiles?: ReadonlySet<string> };
   /** The bytes free on the data volume (`volumeFreeBytes` of the runs dir); absent when it could not be read, which holds nothing. */
   dataFreeBytes?: number;
+  /**
+   * The module proposals in flight (`proposerSessionsIn`, infra/module-research.ts),
+   * each on its credential's slots until it is collected: a proposer pod is
+   * no run, so nothing else puts it on the book.
+   */
+  proposerSessions?: readonly { credential: string }[];
+  /** Today's hosted spend on the research suite, at list, as the last research pass read it (`researchSpendIn`). */
+  researchSpend?: ResearchSpend;
 }
 
 /**
@@ -3414,10 +3423,18 @@ export function planTick(snap: TickSnapshot): TickPlan {
   const now = snap.now;
   // With the evals group off, every campaign and scored or probing job reads
   // as disabled, and the policy below picks none (`withoutEvals`).
-  const cfg = snap.evals ? read : withoutEvals(read);
+  const evalsCfg = snap.evals ? read : withoutEvals(read);
+  // The module research loop's daily caps take a suite's subject off its
+  // campaigns for the rest of the day (`moduleResearchCaps`); nothing live is touched.
+  const researchCaps = moduleResearchCaps(evalsCfg.campaigns, evalsCfg.policy.moduleResearch, snap.facts, snap.now, snap.researchSpend);
+  const cfg = researchCaps.holds.length > 0 ? { ...evalsCfg, campaigns: researchCaps.campaigns } : evalsCfg;
   const out: JobSpawn[] = [];
   const steps: TickStep[] = [];
   const holds: TickHold[] = [];
+  for (const h of researchCaps.holds) {
+    holds.push({ name: `${h.model} (module research)`, refs: [h.model], episode: "probing", why: h.why, by: "policy" });
+    steps.push({ kind: "say", key: `research-cap:${utcDay(snap.now)}:${h.model}`, line: `hold ${h.model}: ${h.why}`, record: { job: h.model, event: "research-cap", detail: h.why } });
+  }
   const drainReasons = new Map<string, string>();
   const scoredGate = snap.scoredWait ?? undefined;
   const pending = new Map<string, FleetJob>();
@@ -3495,6 +3512,8 @@ export function planTick(snap: TickSnapshot): TickPlan {
   const billed = [...runs, ...snap.unstamped];
   const credGate = credentialGate(cfg.credentials, [...billed.map((f) => f.credentialUsage), ...snap.usage], billed, now, snap.readHolds);
   const book = new SlotBook(cfg.credentials, cfg.policy.maxSessions, snap.runPods, snap.worlds);
+  // A module proposal in flight holds its lane's slot as a run would.
+  for (const p of snap.proposerSessions ?? []) book.add([credentialKey(p.credential)]);
   const byName = new Map(cfg.jobs.map((j) => [j.name, j]));
   const runningRefs = new Set<string>();
   /**

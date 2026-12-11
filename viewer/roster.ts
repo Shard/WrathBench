@@ -56,6 +56,8 @@ const rosterEntrySchema = z
     // below rather than rowed with a tier nobody wrote.
     tier: z.enum(TIERS).optional(),
     idle: z.enum(IDLE_MODES).optional(),
+    /** Held from the scored lane, as the supervisor reads it (`FleetRosterEntry.campaignOnly`): a public handle lists it only through its public runs. */
+    campaignOnly: z.literal(true).optional(),
   })
   .loose();
 
@@ -194,6 +196,7 @@ export function rosterBaseOf(read: FleetRead): RosterBase {
       ...(e.billing !== undefined ? { billing: e.billing } : {}),
       tier: e.tier,
       ...(e.idle !== undefined ? { idle: e.idle } : {}),
+      ...(e.campaignOnly === true ? { campaignOnly: true as const } : {}),
     });
   }
   /* The exclusion, from the supervisor's own predicate, over the queue. */

@@ -40,12 +40,15 @@ import {
   MODULE_SUITES_PREFIX,
   moduleRefOf,
   moduleSuiteRowSchema,
+  withModuleStatuses,
   parseCampaignConfig,
   type ModuleDef,
   type ModuleStatus,
   type SuiteReader,
 } from "./module-store";
 import { seedHash } from "./seed";
+import { parsePolicyBlock, type SchedulingPolicy } from "./models";
+import { MODULE_LADDER_DIR, readProposals, researchStatusLines } from "../../infra/module-research-plan";
 import { campaignSquares, type CampaignSquare } from "./campaigns";
 
 /** A module refused before anything is written. The message is the operator's whole notice. */
@@ -125,17 +128,18 @@ export function writeModuleDir(dir: string, m: ModuleDef): string {
 }
 
 /** A suite row with `ref` added (or its status changed), and made champion when asked. */
-export function assignToSuite(row: unknown, suite: string, ref: string, o: { status?: ModuleStatus; champion?: boolean; now?: number }): unknown {
+export function assignToSuite(row: unknown, suite: string, ref: string, o: { status?: ModuleStatus; reason?: string; champion?: boolean; now?: number }): unknown {
   if (row === undefined) throw new ModuleRefused(`there is no ${MODULE_SUITES_PREFIX}${suite} row — set it first with bun wb config set ${MODULE_SUITES_PREFIX}${suite} '{"version":…,"subjects":[…]}'`);
   const parsed = moduleSuiteRowSchema.safeParse(row);
   if (!parsed.success) throw new ModuleRefused(`${MODULE_SUITES_PREFIX}${suite} does not read; fix it with bun wb config set first`);
-  const raw = row as Record<string, unknown>;
-  const modules = parsed.data.modules.map((m) => ({ ...m }));
-  const at = modules.findIndex((m) => m.ref === ref);
-  const status: ModuleStatus = o.status ?? (at >= 0 ? modules[at]!.status : o.champion === true ? "promoted" : "screening");
-  if (at >= 0) modules[at] = { ...modules[at]!, status };
-  else modules.push({ ref, status, addedAt: o.now ?? Date.now() });
-  return { ...raw, modules, ...(o.champion === true ? { champion: ref } : {}) };
+  const was = parsed.data.modules.find((m) => m.ref === ref);
+  // A plain hand assign measures a module on every square (`validating`); only `--status screening` asks for the screen's narrower scope.
+  const status: ModuleStatus = o.status ?? (was !== undefined ? was.status : o.champion === true ? "promoted" : "validating");
+  // A status set by hand keeps the reason it had unless it names another.
+  const reason = o.reason ?? (was !== undefined && was.status === status ? was.reason : undefined);
+  const next = withModuleStatuses(row, [{ ref, status, ...(reason !== undefined ? { reason } : {}) }], { ...(o.champion === true ? { champion: ref } : {}), now: o.now ?? Date.now() });
+  if (!next.ok) throw new ModuleRefused(`${MODULE_SUITES_PREFIX}${suite}: ${next.reason}`);
+  return next.row;
 }
 
 /** A campaign row with `ref` among its modules. */
@@ -187,6 +191,19 @@ export function launchPlan(before: Record<string, unknown>, after: Record<string
   return { squares: added.length, lines };
 }
 
+/** What a module's status on a suite row measures, and who moves it next: printed with every suite assign. */
+export function statusScopeLine(row: unknown, ref: string): string {
+  const r = moduleSuiteRowSchema.safeParse(row);
+  const m = r.success ? r.data.modules.find((x) => x.ref === ref) : undefined;
+  if (m === undefined) return `${ref}: not on the row`;
+  const scope: Record<string, string> = {
+    screening: `screened: only the primary subject (${r.success ? (r.data.subjects[0]?.model ?? "none") : "?"}) on the climb split, 2 runs a square; with a moduleResearch block the loop then moves it to validating or rejects it`,
+    validating: "measured on every square, every subject and alone; with a moduleResearch block the loop then promotes, holds or rejects it",
+    promoted: "measured on every square",
+  };
+  return `${ref}: ${m.status} — ${r.success && r.data.champion === ref ? "the champion, measured on every square" : (scope[m.status] ?? "not measured")}`;
+}
+
 /** `status`'s lines: refs, rows and refusals, never a file. */
 export function statusLines(doc: Record<string, unknown>, suite?: string, readSuite?: SuiteReader): string[] {
   const out: string[] = [];
@@ -219,6 +236,24 @@ export function statusLines(doc: Record<string, unknown>, suite?: string, readSu
   return out;
 }
 
+/**
+ * The research loop's switch and proposals (`infra/module-research.ts`), as
+ * `status` prints them: refs, statuses and reasons, never a brief or a file.
+ * What each candidate waits for and why no proposal starts is the loop's own
+ * pass, `bun wb modules propose --dry-run`.
+ */
+export function researchLines(doc: Record<string, unknown>, dataDir: string): string[] {
+  let policy: SchedulingPolicy["moduleResearch"];
+  try {
+    policy = parsePolicyBlock(doc["policy"]).moduleResearch;
+  } catch (e) {
+    return [`module research: the policy block does not read (${e instanceof Error ? e.message : String(e)})`];
+  }
+  // The runner pod does not mount the loop's directory: the fleet pod holds the proposals.
+  if (!existsSync(join(dataDir, MODULE_LADDER_DIR))) return [...researchStatusLines(policy, []).slice(0, 2), "  proposals: read in the fleet pod, which holds them — bun wb modules research"];
+  return researchStatusLines(policy, readProposals(dataDir));
+}
+
 /** The modules `export` writes with no ref named: each a suite has promoted or made its champion. */
 export function promotedRefs(doc: Record<string, unknown>): string[] {
   const out = new Set<string>();
@@ -235,7 +270,7 @@ const USAGE = `usage: bun runner/src/modules.ts <command> [options]
 
   publish <dir> [--dry-run]       a module directory (module.json, files/) into the store, once
   publish -                       a checked module row read from stdin (what publish --k8s pipes in)
-  assign <suite> <ref> [--status ${MODULE_STATUSES.join("|")}] [--champion] [--dry-run] [--yes]
+  assign <suite> <ref> [--status ${MODULE_STATUSES.join("|")}] [--reason <text>] [--champion] [--dry-run] [--yes]
   assign --campaign <id> <ref>    a module onto a suite row, or a campaign row's modules; prints the
                                   squares it adds, and on an enabled row writes only with --yes
   status [<suite>]                the modules, the suites and what they expand to; refs only
@@ -243,6 +278,7 @@ const USAGE = `usage: bun runner/src/modules.ts <command> [options]
   get [<ref>…]                    the module rows as JSON (what export --k8s reads)
 
   --db <path>        the store (default $WRATHBENCH_CONFIG_DB, else $WRATHBENCH_DATA/config.sqlite)
+  --data-dir <path>  status: where the research loop keeps its proposals (default the checkout's data/)
   --k8s              publish and export: the runner Deployment's store (kubectl exec)
   --namespace <ns>   with --k8s (default $WRATHBENCH_K8S_NAMESPACE, else wrathbench)
   --release <name>   with --k8s (default $WRATHBENCH_K8S_RELEASE, else wrathbench)
@@ -266,11 +302,13 @@ export async function main(argv: string[], io: { out: (s: string) => void; err: 
     return true;
   };
   const db = opt("--db") ?? configDbPath();
+  const dataDir = opt("--data-dir") ?? join(import.meta.dir, "..", "..", "data");
   const k8s = has("--k8s");
   const dryRun = has("--dry-run");
   const champion = has("--champion");
   const yes = has("--yes");
   const status = opt("--status");
+  const reason = opt("--reason");
   const campaign = opt("--campaign");
   const namespace = opt("--namespace") ?? process.env["WRATHBENCH_K8S_NAMESPACE"] ?? "wrathbench";
   const release = opt("--release") ?? process.env["WRATHBENCH_K8S_RELEASE"] ?? "wrathbench";
@@ -323,17 +361,18 @@ export async function main(argv: string[], io: { out: (s: string) => void; err: 
         const store = new ConfigStore(db);
         try {
           if (store.get(`${MODULE_DEFS_PREFIX}${ref}`) === undefined) throw new ModuleRefused(`${ref} is not in the store — publish it first with bun wb modules publish`);
-          if (campaign !== undefined && (status !== undefined || champion)) throw new ModuleRefused("a campaign row lists its modules; --status and --champion are a suite's");
+          if (campaign !== undefined && (status !== undefined || reason !== undefined || champion)) throw new ModuleRefused("a campaign row lists its modules; --status, --reason and --champion are a suite's");
           const key = campaign !== undefined ? `campaigns/${campaign}` : `${MODULE_SUITES_PREFIX}${target}`;
           const before = store.get(key);
           const next =
             campaign !== undefined
               ? assignToCampaign(before, campaign, ref)
-              : assignToSuite(before, target, ref, { ...(status !== undefined ? { status: status as ModuleStatus } : {}), champion });
+              : assignToSuite(before, target, ref, { ...(status !== undefined ? { status: status as ModuleStatus } : {}), ...(reason !== undefined ? { reason } : {}), champion });
           // What the write starts: the squares it adds, and whether the row is on.
           const doc = store.render();
           const plan = launchPlan(doc, withRow(doc, key, next), ref);
           for (const line of plan.lines) io.out(line);
+          if (campaign === undefined) io.out(statusScopeLine(next, ref));
           const enabled = isEnabled(next, campaign !== undefined);
           if (dryRun) {
             io.err(`${key}: dry run, nothing written${enabled ? " (the row is enabled: this would launch at once)" : ""}`);
@@ -354,7 +393,9 @@ export async function main(argv: string[], io: { out: (s: string) => void; err: 
         if (args.length > 1) break;
         const store = new ConfigStore(db, { readonly: true });
         try {
-          for (const line of statusLines(store.render(), args[0])) io.out(line);
+          const doc = store.render();
+          for (const line of statusLines(doc, args[0])) io.out(line);
+          if (args[0] === undefined) for (const line of researchLines(doc, dataDir)) io.out(line);
           return 0;
         } finally {
           store.close();

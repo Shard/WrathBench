@@ -23,6 +23,17 @@ import { isArchiveDir } from "../runner/src/archive-dir";
 import type { ApiContext } from "./api-context";
 import { armSeeds } from "../runner/src/campaign-def";
 import type { RosterRead } from "./models";
+import { driverEntry } from "../runner/src/drivers";
+import type { RosterModel } from "../runner/src/roster-entry";
+
+/**
+ * An entry that only ever runs as a campaign's assignment: `campaignOnly`, or
+ * the module alone's (driver `module`). A public handle lists one only
+ * through the runs it publishes.
+ */
+export function isCampaignOnlyEntry(m: Pick<RosterModel, "campaignOnly" | "driver">): boolean {
+  return m.campaignOnly === true || (m.driver !== undefined && driverEntry(m.driver)?.moduleAlone === true);
+}
 
 /**
  * How stale a run's files may be and still be read as holding its account.
@@ -536,6 +547,24 @@ export function createFleetApi(ctx: ApiContext): (url: URL, path: string) => Pro
         row.resolvedModels = [
           ...new Set(row.runs.map((r) => r.resolvedModel).filter((m): m is string => typeof m === "string")),
         ].sort();
+      }
+      // A public handle lists no campaign-only entry (a module ladder's
+      // subject, the module alone, a module proposer) that has no run it
+      // publishes: the entry is the private work's, and its name says so.
+      if (publicMode) {
+        // Public only by a public run launched under the entry itself: a
+        // scored run of the same model belongs to its row by identity, and
+        // must not carry a campaign-only entry's name out with it.
+        const launchedBy = new Set(runs.flatMap((f) => (f.ref != null ? [f.ref] : [])));
+        const hidden = new Set(roster.models.filter((m) => isCampaignOnlyEntry(m) && !launchedBy.has(m.name)).map((m) => m.name));
+        body.models = body.models.filter((r) => !hidden.has(r.name));
+        for (const row of body.models) {
+          if (row.siblings === undefined) continue;
+          const kept = row.siblings.filter((n) => !hidden.has(n));
+          if (kept.length > 0) row.siblings = kept;
+          else delete row.siblings;
+        }
+        body.roster = { ...body.roster, count: body.roster.count - hidden.size, excluded: body.roster.excluded.filter((e) => !hidden.has(e.name)) };
       }
       return pub(body, projectModels);
     }

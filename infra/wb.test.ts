@@ -241,3 +241,15 @@ describe("bun wb, for real", () => {
     expect(runWb(["--local", "release", "run"])).toMatchObject({ code: 2, calls: [] });
   });
 });
+
+describe("the fleet pod's commands", () => {
+  test("the research loop's hand step and readout run in the fleet pod, which holds the token, the template and the loop's directory; no --local form", () => {
+    for (const command of ["propose", "research"]) {
+      const e = ENTRIES.find((x) => x.group === "modules" && x.command === command)!;
+      const p = plan(e, CLUSTER, ["--dry-run"]) as Plan;
+      expect(p.argv.slice(0, 8)).toEqual(["kubectl", "-n", "wrathbench", "exec", "-i", "deploy/wrathbench-fleet", "-c", "fleet"]);
+      expect(p.argv).toContain("infra/module-research.ts");
+      expect(plan(e, { ...CLUSTER, target: "local" }, [])).toMatchObject({ refused: expect.stringContaining("no --local form") });
+    }
+  });
+});

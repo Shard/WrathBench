@@ -180,6 +180,20 @@ export interface Campaign {
   modules: string[];
   /** The module suite (`<id>@<version>`) this campaign is an expansion of, when it is one (`expandModuleSuites`). */
   suite?: string;
+  /**
+   * A suite's screening scope: the modules it is screening run only for
+   * `model` (its primary subject), on `cells` (its climb split's), at
+   * `runsPerCell` a square, and have no square for any other assignment or
+   * cell. Every other module's squares are whole. Absent: no module screens.
+   */
+  screening?: { modules: string[]; model: string; cells: string[]; runsPerCell: number };
+  /**
+   * A suite's subjects by role, for an expansion of one: the primary (its
+   * first subject, the climb target) and the hosted check (its second), as
+   * the promotion rule and the research loop's caps read them; null where
+   * the row names none.
+   */
+  roles?: { primary: string | null; hosted: string | null };
   /** The definition's cells and arms, here because every planner walks them. */
   cells: readonly CampaignCell[];
   arms: readonly CampaignArm[];
@@ -769,6 +783,10 @@ export function campaignSquares(c: Campaign, catalog: readonly string[], probeRu
   for (const a of campaignAssignments(c, catalog)) {
     for (const cell of c.cells) {
       for (const arm of assignmentArms(c, a)) for (const module of armModules(c, arm)) {
+        // A screening module has squares only for the primary subject on the climb split.
+        const screen = module !== null && c.screening?.modules.includes(module) === true ? c.screening : undefined;
+        if (screen !== undefined && (a.model !== screen.model || !screen.cells.includes(cell.id))) continue;
+        const want = screen !== undefined ? screen.runsPerCell : a.runsPerCell;
         const t = tally.get(squareKey(c.name, c.version, a.model, arm.id, cell.id, module)) ?? { done: 0, reached: 0, attempts: 0, live: 0 };
         const capped = c.maxAttemptsPerCell !== undefined && t.attempts >= c.maxAttemptsPerCell;
         out.push({
@@ -778,12 +796,12 @@ export function campaignSquares(c: Campaign, catalog: readonly string[], probeRu
           arm,
           cell,
           module,
-          want: a.runsPerCell,
+          want,
           done: t.done,
           reached: t.reached,
           attempts: t.attempts,
           live: t.live,
-          settled: t.done >= a.runsPerCell ? "done" : capped && t.live === 0 ? "capped" : null,
+          settled: t.done >= want ? "done" : capped && t.live === 0 ? "capped" : null,
           refused: c.refusedPairs.find((p) => p.ref === a.model && p.arm === arm.id)?.reason ?? null,
         });
       }

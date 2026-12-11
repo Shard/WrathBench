@@ -1621,7 +1621,7 @@ describe("projectModels", () => {
         count: 2,
         excluded: [smuggle({ name: "probe-x", reason: "pinned job holds it" })],
       }),
-      policy: smuggle<ModelsResponse["policy"]>({
+      policy: smuggle<ModelsResponse["policy"] & { moduleResearch?: unknown }>({
         promoteAtLevel: 5,
         series: "0.5",
         tiers: {
@@ -1632,6 +1632,8 @@ describe("projectModels", () => {
         },
         maxSessions: { "claude-code": 3 },
         credentials: [{ id: "claude-max20", provider: "claude", billing: "paid", slots: 1, enabled: true }],
+        // The module ladder's research loop is the operator's own: never projected.
+        moduleResearch: { enabled: true, suite: "ml", proposer: "proposer-entry", proposalsPerDay: 3 },
       }),
       ladderMs: [60_000, 300_000],
       harness: "all",

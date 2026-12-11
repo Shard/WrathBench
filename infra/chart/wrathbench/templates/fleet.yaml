@@ -125,6 +125,13 @@ spec:
             - name: data
               mountPath: /wrathbench/data/config
               subPath: config
+            # The module ladder's research loop (infra/module-research.ts):
+            # its briefs and its proposals' output, beside the runs and never
+            # under them. A proposer pod mounts its own brief and output from
+            # the same subPath of the same volume (infra/proposer-pod.ts).
+            - name: data
+              mountPath: /wrathbench/data/module-ladder
+              subPath: module-ladder
             {{- if include "wrathbench.on.worlds" $ }}
             # A world per eval's own record, `<id>/world.json`, and the
             # console log saved at its teardown (values.yaml `worlds`).

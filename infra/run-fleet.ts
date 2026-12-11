@@ -167,6 +167,7 @@ import { printDryRun, printLiveRuns, printStatus } from "./run-fleet-status";
 import { preflightAccountRefusal, resolveSmoke } from "./preflight-smoke";
 import { smokeEnv } from "./preflight-smoke-run";
 import { effectiveJobs as effectiveTick, type TickIO, type TickMemory } from "./run-fleet-tick";
+import { inFlightProposals, MODULE_RESEARCH_EVERY_MS, readProposals, researchTickRead } from "./module-research-plan";
 import { accountHolders, drainMarkerPath, releaseRunSession } from "./run-roster";
 import { readModelListsSidecar } from "../runner/src/model-lists";
 import { K8sClient } from "./k8s-client";
@@ -338,6 +339,19 @@ function worldsState(now: number = Date.now()): { worlds?: FleetWorldView[]; wor
   } catch {
     return {};
   }
+}
+
+/**
+ * One pass of the module research loop (infra/module-research.ts) over this
+ * tick's config and runs and the ledger its plan left: only refs and
+ * statuses are said, never a module's files or a brief.
+ */
+async function runResearchPass(config: FleetConfig, mem: TickMemory, facts: readonly RunFact[], say: (s: string) => void): Promise<void> {
+  const { researchIOHere, researchPass } = await import("./module-research");
+  // The ledger as the newest tick left it, asked at each use: the tick runs on while the pass reads.
+  const ledger = () => (mem.lastCredentials !== undefined ? { book: mem.lastCredentials.book, gate: mem.lastCredentials.gate, holds: mem.lastHolds ?? [] } : undefined);
+  const r = await researchPass(await researchIOHere({ config, facts, runsDir: RUNS_DIR, now: Date.now(), ledger }));
+  for (const line of r?.lines ?? []) say(`module research: ${line}`);
 }
 
 /** One reconcile of the worlds, said only when it did or found something. */
@@ -1027,6 +1041,8 @@ async function main(): Promise<void> {
   let codexPrunedAt = 0;
   let worldsReconciledAt = 0;
   let worldsReconciling = false;
+  let researchedAt = 0;
+  let researching = false;
   let cameraEnsuredAt = 0;
   let cameraEnsuring = false;
   // Job bookkeeping: which job holds which account, the job itself
@@ -1140,6 +1156,7 @@ async function main(): Promise<void> {
     sweepNames: (sweeps, s) => sweepNames(sweeps, s),
     say,
     record,
+    research: () => researchTickRead(dirname(RUNS_DIR), Date.now()),
   };
   const effectiveJobs = (read: FleetConfig): JobSpawn[] => {
     const spawns = effectiveTick(mem, tickIO, read);
@@ -1705,6 +1722,21 @@ async function main(): Promise<void> {
           cameraEnsuring = false;
         });
       }
+    }
+    // The module ladder's research loop (infra/module-research.ts), while the
+    // store's policy has a moduleResearch block: every few minutes, in the
+    // background and never two at once, after this tick's own placements, so
+    // a proposer only ever takes a slot the tick left free. Not while paused
+    // or with the evals group off: nothing new starts then.
+    if (!stopping && !researching && parseOpts.onCluster && GROUPS.evals && pauseSwitch === undefined && (config.policy.moduleResearch !== undefined || inFlightProposals(readProposals(dirname(RUNS_DIR))).length > 0) && Date.now() - researchedAt >= MODULE_RESEARCH_EVERY_MS) {
+      researchedAt = Date.now();
+      researching = true;
+      const cfg = config;
+      void runResearchPass(cfg, mem, readFacts().facts, say)
+        .catch((e: unknown) => say(`module research: the pass failed — ${e instanceof Error ? e.message : String(e)}`))
+        .finally(() => {
+          researching = false;
+        });
     }
     const toStart =
       diffJobs(applyPause(effectiveJobs(config), pauseSwitch !== undefined), sets).start.length +

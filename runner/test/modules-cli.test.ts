@@ -73,6 +73,12 @@ describe("bun wb modules", () => {
     const s = new ConfigStore(db, { env: {} });
     s.put("module-suites/ml", { version: 1, subjects: [{ model: "glm", runsPerCell: 2 }] });
     s.close();
+    // A plain hand assign measures the module on every square, and says so; the screen's scope only when asked for.
+    const plain = await run(["assign", "ml", ref, "--db", db]);
+    expect(plain.code).toBe(0);
+    expect(plain.out.join("\n")).toContain(`${ref}: validating — measured on every square`);
+    const screen = await run(["assign", "ml", ref, "--status", "screening", "--db", db]);
+    expect(screen.out.join("\n")).toContain(`${ref}: screening — screened: only the primary subject (glm) on the climb split`);
     expect((await run(["assign", "ml", ref, "--champion", "--db", db, "--actor", "op"])).code).toBe(0);
     expect((await run(["assign", "ml", ref, "--status", "held", "--db", db])).code).toBe(0);
     expect((await run(["assign", "ml", ref, "--status", "nonsense", "--db", db])).code).toBe(2);

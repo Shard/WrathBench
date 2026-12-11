@@ -46,6 +46,7 @@ import {
   healthTone,
   jobDoc,
   loginInFlight,
+  moduleResearchToggle,
   nextQueueKey,
   publishedDefs,
   queueRows,
@@ -611,6 +612,11 @@ export function CampaignsSection(props: { config: Record<string, unknown>; write
   const toggle = (name: string, enabled: boolean): Promise<void> =>
     r.run(props.write(() => configApi.patch(`campaigns/${name}`, { enabled: !enabled })), `${name} ${enabled ? "disabled" : "enabled"}`);
   const remove = (name: string): Promise<void> => r.run(props.write(() => configApi.remove(`campaigns/${name}`)), `${name} removed`);
+  const research = createMemo(() => moduleResearchToggle(props.config["policy"]));
+  const toggleResearch = (): Promise<void> => {
+    const t = research();
+    return r.run(props.write(() => configApi.patch("policy", t.patch)), `module autoresearch ${t.enabled ? "off" : "on"}`);
+  };
   const add = (): void => {
     const doc = campaignDoc({ def: def(), models: models(), runsPerCell: runs() });
     if (typeof doc === "string") {
@@ -624,6 +630,16 @@ export function CampaignsSection(props: { config: Record<string, unknown>; write
       <h3 class="section" title="probe campaigns: a published definition (bun wb campaign publish) and who runs it; the policy schedules an enabled one between the evals and the idle work">
         campaigns
       </h3>
+      <div class="configbar">
+        <button
+          type="button"
+          class={research().enabled ? "on" : ""}
+          title="policy.moduleResearch.enabled: starts and stops new module proposals only; a candidate in flight is still decided, and its runs are its suite row's (docs/RUNBOOK.md, Module research)"
+          onClick={() => void toggleResearch()}
+        >
+          module autoresearch {research().enabled ? "on" : "off"}
+        </button>
+      </div>
       <div class="scroller">
         <table class="configtable">
           <thead>

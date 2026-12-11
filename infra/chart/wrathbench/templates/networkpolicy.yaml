@@ -221,6 +221,24 @@ spec:
     {{- end }}
     {{- include "wrathbench.np.internet" . | nindent 4 }}
     {{- with include "wrathbench.np.localModels" . | trim }}{{ . | nindent 4 }}{{ end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "wrathbench.fullname" . }}-module-proposer
+  labels:
+    {{- include "wrathbench.labels" . | nindent 4 }}
+    app.kubernetes.io/component: module-proposer
+spec:
+  # A module proposer pod (infra/proposer-pod.ts), built from the run-pod
+  # template with its own component label. It runs model-driven code on a
+  # subscription lane and plays no game: DNS and the internet rule, no
+  # module port, no world, no ingress.
+  podSelector: {{- include "wrathbench.np.matchLabels" (dict "ctx" . "component" "module-proposer") | nindent 4 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "wrathbench.np.dns" . | nindent 4 }}
+    {{- include "wrathbench.np.internet" . | nindent 4 }}
 {{- end }}
 {{- /* Egress only from here on: the viewer is reached through the Ingress,
        and the publisher, collector and log-retention listen on nothing. */}}

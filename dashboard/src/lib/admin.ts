@@ -226,6 +226,20 @@ export function campaignRows(campaigns: unknown): CampaignRow[] {
   }));
 }
 
+/**
+ * The module autoresearch switch (`policy.moduleResearch.enabled`) and the
+ * patch that flips it. The store's patch of the `policy` row is shallow, so
+ * the patch carries the whole `moduleResearch` block with `enabled` flipped:
+ * the suite, the proposer and the caps the operator set stay as they were.
+ */
+export function moduleResearchToggle(policy: unknown): { enabled: boolean; patch: { moduleResearch: Record<string, unknown> } } {
+  const p = typeof policy === "object" && policy !== null && !Array.isArray(policy) ? (policy as Record<string, unknown>) : {};
+  const raw = p["moduleResearch"];
+  const block = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const enabled = block["enabled"] === true;
+  return { enabled, patch: { moduleResearch: { ...block, enabled: !enabled } } };
+}
+
 /** A published definition, as its store key names it: `<id>@<version>`. */
 export interface PublishedDef {
   id: string;
