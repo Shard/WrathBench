@@ -1,6 +1,6 @@
 ---
 name: run-forensics
-description: Answer any question about a WrathBench run, live or past, with `bun wb inspect` — is it live, paused or ownerless, its level and xp (per character on a fan-out run), what it cost, what each request cost and how often it woke (a probe readout), snippets and errors, tool calls by name, a v1 run's events and calls, the scratchpad over time or at a moment, its program's versions, loads and routine starts and the diff from its seed, whether it is stuck, a probe campaign version's result read whole (per cell, assignment and arm, each arm against a baseline), the module audit log, what the publisher last did, the worlds per eval. Use whenever a task needs run data, and always before writing a script that reads a run's session record, trajectory.jsonl, meta.json, a 0.5 run.sqlite, audit files or the publisher's state.
+description: Answer any question about a WrathBench run, live or past, with `bun wb inspect` — is it live, paused or ownerless, its level and xp (per character on a fan-out run), what it cost, what each request cost and how often it woke (a probe readout), snippets and errors, tool calls by name, a v1 run's events and calls, the scratchpad over time or at a moment, its program's versions, loads and routine starts and the diff from its seed, whether it is stuck, a probe campaign version's result read whole (per cell, assignment and arm, each arm against a baseline), a module suite scored against its control, the module audit log, what the publisher last did, the worlds per eval. Use whenever a task needs run data, and always before writing a script that reads a run's session record, trajectory.jsonl, meta.json, a 0.5 run.sqlite, audit files or the publisher's state.
 ---
 
 # Run forensics
@@ -47,6 +47,7 @@ bun wb inspect worlds [--all]                         # the worlds per eval: sta
 bun wb inspect campaign <id>@<version>                # a probe campaign version whole: a row per cell × assignment × arm, each arm against control; `start` names counted runs whose character (its session record) is not the pinned race/class
 bun wb inspect campaign <id>@<version> --baseline auto --within 15 --arm 100k --runs   # another baseline, another seed window, one arm, the run ids
 bun wb inspect campaign <id>@<version> --json         # the aggregates as one object for a script
+bun wb inspect modules [--suite ml@1] [--module <id>@<hash12>] [--runs] [--json]   # a module suite scored off its runs: per module the ladder number, climb lift, alone and model share; per scenario each arm's mean and the lift with its SE
 ```
 
 `--since`, `--until` and `--at` take `90s`, `30m`, `2h`, `1d`, epoch ms or an
@@ -246,6 +247,22 @@ not), and a load is `unknown` when the record shows none. The `vs` line is a
 difference with Welch's standard error, `SE undefined` below two attempts a
 side: it states the numbers, never a verdict, and rows are never ranked.
 
+## What `modules` can say
+
+It scores a module suite's counted runs with the module ladder's derivation
+(score version on the first line; `docs/RUNBOOK.md`, "Module suites"). Which
+runs count is `campaign`'s tally. An arm is what a run carries, never its
+arm's name: no seed is control, a seed driven by a model is seeded, the
+module driver is `alone:<module>`, one per scenario for every subject. A
+scenario's `Δ` has Welch's SE (undefined below two runs a side); the module
+lines (ladder, climb, alone, share) are pooled over scenarios with a seeded
+bootstrap SE, so a rerun prints the same. `vs control refused` means the
+scenario's runs are on two images or staging hashes: it is out of every pooled
+figure and the line names them. `L –` on a suite with no held-out scenario,
+and `share –` on one with no directed scenario, are the suite's shape, not
+missing data. `not the pinned start` is counted, not excluded. The promotion
+rule is not read here.
+
 ## When the checkout is ahead of the deployed image
 
 `live`, `run`, `trajectory`, `tools`, `pad`, `stuck`, `session`, `requests`,
@@ -254,7 +271,8 @@ its copy of `infra/inspect-worlds.ts` and `encounters` its copy of
 `infra/inspect-encounters.ts` (which imports the viewer's derivation, so it
 cannot be run from stdin into an older image: copy the ended run out and use
 `--runs-dir`), and `campaign` its copy of `infra/inspect-campaign.ts` (which
-imports the runner's campaign tally, the same way); `audit` and `publisher` run this
+imports the runner's campaign tally, the same way), `modules` its copy of
+`infra/inspect-modules.ts` (likewise); `audit` and `publisher` run this
 checkout's code. If `bun wb` says the file is not in the
 runner pod, or the pod's copy answers `unknown command` or refuses a flag, run
 this checkout's copy in the pod from stdin, the command and its flags after
@@ -273,6 +291,7 @@ bun infra/inspect-run.ts requests <run-id> --at-level 5 --runs-dir <dir>
 bun infra/inspect-audit.ts <run-id> --audit-dir <dir> --runs-dir <dir>
 bun infra/inspect-publisher.ts --state <file>
 bun infra/inspect-campaign.ts <id>@<version> --runs-dir <dir>   # the checkout's definition when no config store is there: owed unknown
+bun infra/inspect-modules.ts --suite ml@1 --runs-dir <dir>     # likewise
 ```
 
 With no `CLICKHOUSE_URL` in the shell these read the copy's files, and the
