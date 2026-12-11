@@ -97,8 +97,26 @@ const armSchema = z
      * written before it hashes as it always did.
      */
     agents: z.literal(1).optional(),
+    /**
+     * The arm's workspace starts with a module the campaign row assigns
+     * (`modules`, or a suite's), one square per module: the fleet passes the
+     * run `--seed <id>@<hash12>` and writes the module beside it as
+     * `seed.json` (`seed.ts`). Optional with no default, so an arm written
+     * before it hashes as it always did; never beside a `--seed` of its own.
+     */
+    seed: z.literal("assigned").optional(),
   })
   .strict();
+
+/** Whether an arm's runs start with a module: a static `--seed` in its args, or one the row assigns. */
+export function armSeeds(arm: Pick<CampaignArm, "args" | "seed">): boolean {
+  return arm.seed === "assigned" || (arm.args ?? []).includes("--seed");
+}
+
+/** Whether an arm takes its module from the campaign row (`seed: "assigned"`): one square per module. */
+export function armTakesModule(arm: Pick<CampaignArm, "seed">): boolean {
+  return arm.seed === "assigned";
+}
 
 /**
  * Where a run of the definition starts. `fresh` (the default, and what a
@@ -298,6 +316,15 @@ export const campaignDefinitionSchema = z
         const ref = parseSeedRef(args[si + 1]);
         if (!ref.ok) ctx.addIssue({ code: "custom", path: ["arms", i, "args"], message: `arm ${a.id}: ${ref.reason}` });
         if (d.party !== undefined) ctx.addIssue({ code: "custom", path: ["arms", i, "args"], message: `arm ${a.id}: --seed is one character's workspace; a party has no seed yet` });
+        if (a.seed !== undefined) ctx.addIssue({ code: "custom", path: ["arms", i, "args"], message: `arm ${a.id}: takes an assigned module (seed: "assigned") and names one with --seed too — one or the other` });
+        // The release image reads a module only from the seed.json the fleet
+        // writes for an assigned arm; a static --seed is a pinned older build's.
+        if (a.image === undefined && a.command === undefined) {
+          ctx.addIssue({ code: "custom", path: ["arms", i, "args"], message: `arm ${a.id} runs the release image, which takes a module only as an assigned one (seed: "assigned") — a static --seed is an older pinned build's` });
+        }
+      }
+      if (a.seed !== undefined && d.party !== undefined) {
+        ctx.addIssue({ code: "custom", path: ["arms", i, "seed"], message: `arm ${a.id}: a module is one character's workspace; a party has no seed yet` });
       }
       // An arm on the release image runs this checkout's run.ts, so its args
       // can be checked here rather than at the first launch. An arm with its

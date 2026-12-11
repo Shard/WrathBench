@@ -13,7 +13,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { MEMORY_PATH, Workspace } from "@wrathbench/mcp/workspace";
 import { loadRunConfig, type RunConfig } from "../runner/src/config";
-import { seedHash, SEED_MODULES_DIR, SEED_MODULES_ENV as RUNNER_SEED_ENV, seedProgramFiles } from "../runner/src/seed";
+import { seedHash, SEED_FILE as RUNNER_SEED_FILE, seedProgramFiles, writeSeedFile } from "../runner/src/seed";
 import { Trajectory } from "../runner/src/trajectory";
 import { factRecord, PROGRAM_DIR as RUNNER_PROGRAM_DIR } from "../runner/src/wake";
 import {
@@ -26,8 +26,7 @@ import {
   PROGRAM_FILE_LINES,
   PROGRAM_MEMORY_PATH,
   REDACTED,
-  SEED_MODULES_DEFAULT,
-  SEED_MODULES_ENV,
+  SEED_FILE,
   seedHashOf,
   type InspectStore,
 } from "./inspect-run";
@@ -116,17 +115,6 @@ class ProgramRun {
 }
 
 const RUNS = tmp("inspect-program-");
-const MODULES = tmp("inspect-program-modules-");
-
-/** The seed, laid out as a build lays it (`runner/src/modules/<id>/<hash12>/`). */
-{
-  const root = join(MODULES, SEED.id, SEED_HASH.slice(0, 12));
-  for (const f of SEED_FILES) {
-    mkdirSync(join(root, "files", ...f.path.split("/").slice(0, -1)), { recursive: true });
-    writeFileSync(join(root, "files", ...f.path.split("/")), f.content);
-  }
-  writeFileSync(join(root, "module.json"), JSON.stringify({ id: SEED.id, hash: SEED_HASH }));
-}
 
 const marks: Record<string, number> = {};
 
@@ -240,11 +228,10 @@ const versionRows = (out: string[], n: number): string[] => {
 };
 
 describe("the constants it shares with the runner and the stack", () => {
-  test("the workspace's directory, the memory file, the seed's hash and where a build keeps seeds", () => {
+  test("the workspace's directory, the memory file, the seed's hash and the seed's launch file", () => {
     expect(PROGRAM_DIR).toBe(RUNNER_PROGRAM_DIR);
     expect(PROGRAM_MEMORY_PATH).toBe(MEMORY_PATH);
-    expect(SEED_MODULES_ENV).toBe(RUNNER_SEED_ENV);
-    expect(SEED_MODULES_DEFAULT).toBe(relative(REPO, SEED_MODULES_DIR));
+    expect(SEED_FILE).toBe(RUNNER_SEED_FILE);
     const files = [{ path: "b.ts", content: "b\r\n" }, ...SEED_FILES];
     expect(seedHashOf(files)).toBe(seedHash(files));
     expect(seedHashOf(files, { b: [1, { d: 2, c: 3 }], a: "x" })).toBe(seedHash(files, { b: [1, { d: 2, c: 3 }], a: "x" }));
@@ -398,15 +385,17 @@ describe("inspect program", () => {
     expect(r.out.some((l) => l.startsWith("diff") || l.startsWith("---"))).toBe(false);
   });
 
-  test("a seed the model edited before it loaded: v1 is not the seed, so the build's copy is read, or the view says it has none", async () => {
+  test("a seed the model edited before it loaded: v1 is not the seed, so the run's seed.json is read, or the view says it has none", async () => {
     const without = await inspect(["program", "run-early", "--diff-seed"]);
     expect(without.code).toBe(1);
     expect(seedLines(without.out)[1]).toMatch(
-      /^ {10}not here: v1 hashes to [0-9a-f]{12}…, not the seed: the model saved before it first loaded; no build of it at runner\/src\/modules\/starter\/[0-9a-f]{12}$/,
+      /^ {10}not here: v1 hashes to [0-9a-f]{12}…, not the seed: the model saved before it first loaded; no seed\.json beside the run that hashes to it$/,
     );
-    const built = await inspect(["program", "run-early", "--diff-seed"], { env: { [SEED_MODULES_ENV]: MODULES } });
+    // The fleet's launch file, beside the run: a seed from an older build's image left none.
+    writeSeedFile(join(RUNS, "run-early"), { id: SEED.id, hash: SEED_HASH, files: SEED_FILES });
+    const built = await inspect(["program", "run-early", "--diff-seed"]);
     expect(built.code).toBe(0);
-    expect(seedLines(built.out)[1]).toBe(`          read from the build's copy, ${join(MODULES, SEED.id, SEED_HASH.slice(0, 12))}: its files hash to the seed`);
+    expect(seedLines(built.out)[1]).toBe(`          read from the run's seed.json: its files hash to the seed`);
     expect(seedLines(built.out)[2]).toContain("v1 hashes to");
     expect(line(built.out, "  lib/step.ts")).toMatch(/\+1 -1$/);
     expect(built.out).toContain("+  await new Promise((r) => setTimeout(r, 500));");

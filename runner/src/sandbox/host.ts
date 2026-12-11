@@ -120,8 +120,8 @@ function packageDir(name: string): string {
  * child could only load its modules in place with `runner/` itself readable,
  * and a Landlock grant on a directory is a grant on everything beneath it:
  * the runner's own source, its campaign and episode definitions, and in the
- * release image the build inputs that are not public (`runner/src/reference/`,
- * `runner/src/modules/`). With the copy, the child's grant is this directory,
+ * release image the build input that is not public (`runner/src/reference/`).
+ * With the copy, the child's grant is this directory,
  * and none of `runner/` is readable from a snippet.
  */
 export function childMirror(dir: string): string {

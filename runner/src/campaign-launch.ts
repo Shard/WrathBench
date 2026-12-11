@@ -29,7 +29,7 @@
  */
 
 import { readCampaignFile, CampaignFileError, type CampaignFile } from "./campaign-file";
-import { campaignRef, cellDimensions, isOneAgentArm } from "./campaign-def";
+import { armTakesModule, campaignRef, cellDimensions, isOneAgentArm } from "./campaign-def";
 import { fanoutConfigOf, partyConfigOf, type PartyMember } from "./party";
 import { isTaskEpisode } from "./episodes";
 import { PROBE_SHAPE_FLAGS } from "./run-flags";
@@ -117,6 +117,11 @@ export function campaignLaunch(
     throw new CampaignLaunchError(
       `arm ${file.arm.id} of ${ref} pins image ${file.arm.image}, and this process was not launched in it ($${RUN_IMAGE_ENV} is unset) — a pinned arm runs in a run pod`,
     );
+  }
+  // An arm that takes an assigned module runs one only: the fleet names it
+  // with --seed and writes it beside the run as seed.json (`seed.ts`).
+  if (armTakesModule(file.arm) && args["seed"] === undefined) {
+    throw new CampaignLaunchError(`arm ${file.arm.id} of ${ref} takes an assigned module: launch it with --seed <id>@<hash12>, its module written beside the run as seed.json`);
   }
   const def = file.definition;
   const staged = def.start !== undefined && def.start !== "fresh";
