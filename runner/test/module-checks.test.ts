@@ -251,6 +251,12 @@ describe("one bad module per rule", () => {
     const r = reasonOf(withExtra("export const a = `to Brindlewick now`;"), "leakage");
     expect(r).toContain('"to Brindlewick now"');
     expect(r).not.toContain("glade-run");
+    // A hit on a held-out scenario's word only is withheld from the proposer; a climb's is not.
+    const leak = (code: string, ctx: CheckContext = CTX) => staticRules(withExtra(code), ctx).find((x) => x.rule === "leakage")!;
+    expect(leak('export const a = "spoon-hollow";').withheld).toBe(true);
+    expect(leak('export const a = "slope-walk";').withheld).toBeUndefined();
+    const shared: CheckContext = { ...CTX, scenarios: [...SCENARIOS, { id: "glade-twin", split: "climb", fixture: "spoon-hollow" }] };
+    expect(leak('export const a = "spoon-hollow";', shared).withheld).toBeUndefined();
     // Common words of an objective are not distinctive.
     expect(failing(withExtra('export const a = "gain levels before the clock";'))).toEqual([]);
     expect(distinctiveWords("Carry the spoon to Brindlewick. Then Rest at Oldmere Inn.")).toEqual(["Brindlewick", "Rest", "Oldmere"]);

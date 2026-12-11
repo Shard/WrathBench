@@ -114,11 +114,20 @@ export interface RuleResult {
   reason: string | null;
   /** What it counted or refused, where it found it. */
   findings: Finding[];
+  /**
+   * The failure touches a scenario its proposer is never shown (a literal
+   * carrying a word only a held-out scenario has): a report of it would tell
+   * the proposer that word belongs to a scenario it cannot see, so it is
+   * never sent back.
+   */
+  withheld?: true;
 }
 
 export interface ModuleCheckReport {
   version: number;
   passed: boolean;
+  /** A rule failed on something the proposer is never shown (`RuleResult.withheld`): the report is the operator's only. */
+  withheld?: true;
   rules: RuleResult[];
   /** What the caps measure. */
   measures: { files: number; chars: number; idLiterals: number; nameMatches: number };
@@ -724,28 +733,28 @@ export function distinctiveWords(objective: string): string[] {
   return [...out];
 }
 
-function leakageRule(files: Lexed[], scenarios: readonly Omit<ScenarioWords, "split">[]): RuleResult {
-  const marks: { needle: string; whole: boolean }[] = [];
+function leakageRule(files: Lexed[], scenarios: readonly ScenarioWords[]): RuleResult {
+  const marks: { needle: string; whole: boolean; heldOut: boolean }[] = [];
   for (const s of scenarios) {
-    marks.push({ needle: s.id.toLowerCase(), whole: false });
-    if (s.fixture !== undefined && s.fixture !== "") marks.push({ needle: s.fixture.toLowerCase(), whole: false });
-    for (const w of distinctiveWords(s.objective ?? "")) marks.push({ needle: w.toLowerCase(), whole: true });
+    const heldOut = s.split === "heldout";
+    marks.push({ needle: s.id.toLowerCase(), whole: false, heldOut });
+    if (s.fixture !== undefined && s.fixture !== "") marks.push({ needle: s.fixture.toLowerCase(), whole: false, heldOut });
+    for (const w of distinctiveWords(s.objective ?? "")) marks.push({ needle: w.toLowerCase(), whole: true, heldOut });
   }
   const found: Finding[] = [];
+  let heldOutOnly = false;
   for (const l of literals(files)) {
     const text = l.text.toLowerCase();
-    for (const m of marks) {
-      const hit = m.whole ? new RegExp(`(^|[^\\p{L}])${m.needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}])`, "u").test(text) : text.includes(m.needle);
-      if (hit) {
-        // Never say which scenario: the proposer must learn nothing of one it is not shown.
-        found.push({ file: l.file, line: l.line, text: quote(l.text) });
-        break;
-      }
-    }
+    const hits = marks.filter((m) => (m.whole ? new RegExp(`(^|[^\\p{L}])${m.needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}])`, "u").test(text) : text.includes(m.needle)));
+    if (hits.length === 0) continue;
+    // Never say which scenario: the proposer must learn nothing of one it is not shown.
+    found.push({ file: l.file, line: l.line, text: quote(l.text) });
+    // A word only a held-out scenario has: the report itself would tell.
+    if (hits.every((m) => m.heldOut)) heldOutOnly = true;
   }
-  return found.length === 0
-    ? pass("leakage")
-    : fail("leakage", `these literals carry a suite scenario's id, its fixture's name or a word of its objective; a module is for every scenario, never one: ${listOf(found)}`, found);
+  if (found.length === 0) return pass("leakage");
+  const r = fail("leakage", `these literals carry a suite scenario's id, its fixture's name or a word of its objective; a module is for every scenario, never one: ${listOf(found)}`, found);
+  return heldOutOnly ? { ...r, withheld: true } : r;
 }
 
 /** Keys and members that hold a character's name. */
@@ -907,6 +916,7 @@ export async function checkModule(c: ModuleCandidate, ctx: CheckContext): Promis
   return {
     version: MODULE_CHECKS_VERSION,
     passed: rules.every((r) => r.ok),
+    ...(rules.some((r) => r.withheld === true) ? { withheld: true as const } : {}),
     rules,
     measures: {
       files: c.files.length,
