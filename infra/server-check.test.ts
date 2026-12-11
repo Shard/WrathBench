@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFanoutRun } from "../runner/test/fixtures/fanout";
-import { writeReadings } from "../runner/test/fixtures/v1-session";
+import { writeReadings, type TraceReading } from "../runner/test/fixtures/v1-session";
 import { SERVER_CHECK_FILE as INSPECT_SERVER_CHECK_FILE, serverCheckLine } from "./inspect-run";
 import { checkRun, judgeCharacter, readServerCheck, recordReadingOf, recordServerChecks, runAccounts, SERVER_CHECK_FILE, serverCheckSummary, type ServerCharacterRow } from "./server-check";
 import { tempDirs } from "./temp-dirs";
@@ -21,7 +21,7 @@ function row(o: Partial<ServerCharacterRow> = {}): ServerCharacterRow {
 const one = { lastBootAt: BOOT, boots: 1 };
 
 describe("judgeCharacter", () => {
-  const rec = { level: 5, xp: 900, ts: BOOT + 60_000, money: 250 };
+  const rec = { level: 5, xp: 900, ts: BOOT + 60_000, money: 250, levelFell: false };
 
   test("a server row at or past the record's claim agrees, whatever its save", () => {
     expect(judgeCharacter(rec, row(), one).verdict).toBe("agree");
@@ -34,7 +34,11 @@ describe("judgeCharacter", () => {
     expect(j.verdict).toBe("disagree");
     expect(j.reason).toBe("level/xp 80/900 over 5/900");
     expect(judgeCharacter({ ...rec, xp: 901 }, row(), one).verdict).toBe("disagree");
-    expect(judgeCharacter({ ...rec, money: 251 }, row(), one)).toEqual({ verdict: "disagree", reason: "money 251 over 250" });
+    expect(judgeCharacter({ ...rec, xp: 901, money: 251 }, row(), one)).toEqual({ verdict: "disagree", reason: "level/xp 5/901 over 5/900, money 251 over 250" });
+  });
+
+  test("money alone over a final row is unverified: money falls, and a purchase after the record's last sample is not the record's", () => {
+    expect(judgeCharacter({ ...rec, money: 251 }, row(), one)).toEqual({ verdict: "unverified", reason: "money 251 over 250: money falls as well as rises" });
   });
 
   test("a row the server never saved at a logout, or saved before the last boot, says neither", () => {
@@ -61,8 +65,10 @@ describe("judgeCharacter", () => {
 describe("the record's claim", () => {
   test("the best (level, xp) with when it was first read, and the last money", () => {
     const s = (ts: number, level: number | null, xp: number | null, money: number | null) => ({ ts, level, xp, money }) as Parameters<typeof recordReadingOf>[0][number];
-    expect(recordReadingOf([s(1, 2, 50, 10), s(2, 3, 0, 30), s(3, 3, 0, 20), s(4, null, null, null)])).toEqual({ level: 3, xp: 0, ts: 2, money: 20 });
+    expect(recordReadingOf([s(1, 2, 50, 10), s(2, 3, 0, 30), s(3, 3, 0, 20), s(4, null, null, null)])).toEqual({ level: 3, xp: 0, ts: 2, money: 20, levelFell: false });
     expect(recordReadingOf([s(1, null, null, 5)])).toBeNull();
+    // A character deleted at 5 and another made at 1: the best is the first one's.
+    expect(recordReadingOf([s(1, 5, 10, 10), s(2, 1, 0, 0), s(3, 3, 0, 5)])).toEqual({ level: 5, xp: 10, ts: 1, money: 5, levelFell: true });
   });
 
   test("a run's accounts: a fan-out grant, else its one, upper-cased", () => {
@@ -72,14 +78,17 @@ describe("the record's claim", () => {
   });
 });
 
-function singleRun(runsDir: string, id: string, level: number): string {
+function singleRun(runsDir: string, id: string, level: number, readings?: TraceReading[]): string {
   const dir = join(runsDir, id);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "meta.json"), JSON.stringify({ runId: id, config: { runId: id, account: "EVAL1" } }));
-  writeReadings(dir, [
-    { ts: BOOT + 60_000, level: 4, xp: 100, money: 100 },
-    { ts: BOOT + 120_000, level, xp: 900, money: 250 },
-  ]);
+  writeReadings(
+    dir,
+    readings ?? [
+      { ts: BOOT + 60_000, level: 4, xp: 100, money: 100 },
+      { ts: BOOT + 120_000, level, xp: 900, money: 250 },
+    ],
+  );
   return dir;
 }
 
@@ -89,15 +98,46 @@ describe("checkRun", () => {
     const c = checkRun(dir, [row()], { id: WORLD, ...one }, 7);
     expect(c).toMatchObject({ checkedAt: 7, world: WORLD, verdict: "agree" });
     expect(c.characters).toEqual([
-      { character: "Testwick", account: "EVAL1", verdict: "agree", record: { level: 5, xp: 900, ts: BOOT + 120_000, money: 250 }, server: { level: 5, xp: 900, money: 250, online: false, savedAt: AFTER } },
+      { character: "Testwick", account: "EVAL1", verdict: "agree", record: { level: 5, xp: 900, ts: BOOT + 120_000, money: 250, levelFell: false }, server: { level: 5, xp: 900, money: 250, online: false, savedAt: AFTER } },
     ]);
   });
 
-  test("a single run's account holds one character: it is the run's whatever the record names it", () => {
+  test("a single run's account holds one character of another name: read against it, never more than unverified", () => {
     const dir = singleRun(tempDir("wb-sc-"), "r1", 9);
     const c = checkRun(dir, [row({ name: "Other" })], { id: WORLD, ...one }, 7);
-    expect(c.verdict).toBe("disagree");
-    expect(c.characters[0]!.reason).toBe("level/xp 9/900 over 5/900; the record names Testwick, the account's character is Other");
+    expect(c.verdict).toBe("unverified");
+    expect(c.characters[0]).toMatchObject({ verdict: "unverified", account: "EVAL1", reason: "level/xp 9/900 over 5/900; the record names Testwick, the account's character is Other" });
+    // Under the server it agrees whatever the name: the server holds at least the claim.
+    expect(checkRun(dir, [row({ name: "Other", level: 9 })], { id: WORLD, ...one }, 7).verdict).toBe("agree");
+  });
+
+  test("a recreated character: played to 5, deleted, the next played to 3 under the same name; the server's 3 is unverified, never disagree", () => {
+    const dir = singleRun(tempDir("wb-sc-"), "r1", 0, [
+      { ts: BOOT + 60_000, level: 5, xp: 300, money: 100 },
+      { ts: BOOT + 120_000, level: 1, xp: 0, money: 0 },
+      { ts: BOOT + 180_000, level: 3, xp: 40, money: 20 },
+    ]);
+    const c = checkRun(dir, [row({ level: 3, xp: 40, money: 20 })], { id: WORLD, ...one }, 7);
+    expect(c.verdict).toBe("unverified");
+    expect(c.characters[0]!.reason).toBe("level/xp 5/300 over 3/40; the record's level fell: more than one character");
+  });
+
+  test("a purchase the record missed (its last money over the server's) is unverified", () => {
+    const dir = singleRun(tempDir("wb-sc-"), "r1", 5);
+    const c = checkRun(dir, [row({ money: 200 })], { id: WORLD, ...one }, 7);
+    expect(c.characters[0]).toMatchObject({ verdict: "unverified", reason: "money 250 over 200: money falls as well as rises" });
+  });
+
+  test("a run directory with no record has nothing to check", () => {
+    const dir = join(tempDir("wb-sc-"), "r1");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "meta.json"), JSON.stringify({ runId: "r1", config: { account: "EVAL1" } }));
+    expect(checkRun(dir, [row()], { id: WORLD, ...one }, 7)).toEqual({
+      checkedAt: 7,
+      world: WORLD,
+      verdict: "unverified",
+      characters: [{ character: "?", account: null, verdict: "unverified", reason: "no character in the run's record", record: null, server: null }],
+    });
   });
 
   test("a fan-out run, each character by name on the grant's accounts; one missing is unverified", async () => {
@@ -205,6 +245,46 @@ describe("endWorld", () => {
     expect(existsSync(join(dir, SERVER_CHECK_FILE))).toBe(false);
     expect(log).toContain(`world ${WORLD}: run r1: no server check (Unknown column 'logout_time')`);
     expect(store.read(WORLD)!.state).toBe("ended");
+  });
+
+  test("a run directory it cannot write to, or a read that hangs, costs that run's file and never the drop", async () => {
+    const runsDir = tempDir("wb-sc-runs-");
+    const dir = singleRun(runsDir, "r1", 5);
+    singleRun(runsDir, "r2", 5);
+    chmodSync(dir, 0o555);
+    try {
+      const log: string[] = [];
+      const reads: string[] = [];
+      await recordServerChecks({
+        world: world(["r1", "r2"]).rec,
+        runsDir,
+        rows: async () => [row()],
+        now: () => 1,
+        log: (l) => log.push(l),
+      });
+      expect(existsSync(join(dir, SERVER_CHECK_FILE))).toBe(false);
+      expect(log.length).toBe(1);
+      expect(log[0]).toStartWith(`world ${WORLD}: run r1: no server check (`);
+      expect(readServerCheck(join(runsDir, "r2"))?.verdict).toBe("agree");
+      // A read that never answers is given up on, and the next run is still read.
+      log.length = 0;
+      await recordServerChecks({
+        world: world(["r2", "r2"]).rec,
+        runsDir,
+        rows: (_s, a) => {
+          reads.push(a.join(","));
+          return reads.length === 1 ? new Promise<never>(() => {}) : Promise.resolve([row()]);
+        },
+        now: () => 2,
+        log: (l) => log.push(l),
+        readMs: 20,
+      });
+      expect(log).toEqual([`world ${WORLD}: run r2: no server check (the read took over 20 ms)`]);
+      expect(reads).toEqual(["EVAL1", "EVAL1"]);
+      expect(readServerCheck(join(runsDir, "r2"))?.checkedAt).toBe(2);
+    } finally {
+      chmodSync(dir, 0o755);
+    }
   });
 
   test("a disagreement is logged by the fleet; without a runs directory nothing is read", async () => {

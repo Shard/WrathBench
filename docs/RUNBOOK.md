@@ -2438,9 +2438,11 @@ ever gets the fleet's `WRATHBENCH_WORLDS_MODULE_SECRET` variable itself.
   the fleet reads each run's characters in the world's characters database
   and writes `server-check.json` beside the run's record: `agree` when the
   server holds at least the (level, xp) and money the record reached,
-  `disagree` when the record shows more than a row the server saved at a
-  logout, `unverified` when the row cannot say (never saved at a logout, or
-  no such character). It is an annotation: `bun wb inspect run` prints it as
+  `disagree` when the record's (level, xp) is over a row the server saved at
+  a logout and the record is of that one character, `unverified` otherwise
+  (a row never saved at a logout, no such character, a record whose name or
+  falling level says it held another, or money alone over the server's). The
+  read is bounded and never holds up the drop. It is an annotation: `bun wb inspect run` prints it as
   its `server` line, and nothing counts, orders or ends a run on it. A world's
   runs are the only ones it covers; freeplay on the shared world is not read.
 - a run may resume: the world is parked. The pod is deleted with its full

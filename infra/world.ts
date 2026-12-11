@@ -455,7 +455,7 @@ export async function mysqlWorldDb(env: Record<string, string | undefined> = pro
       checkWorldSchema(schema);
       if (accounts.length === 0) return [];
       const rows = (await sql.unsafe(
-        `SELECT a.username AS account, c.name, c.level, c.xp, c.money, c.online, c.logout_time FROM \`${schema}\`.characters c JOIN account a ON a.id = c.account WHERE a.username IN (${accounts.map(() => "?").join(", ")})`,
+        `SELECT /*+ MAX_EXECUTION_TIME(10000) */ a.username AS account, c.name, c.level, c.xp, c.money, c.online, c.logout_time FROM \`${schema}\`.characters c JOIN account a ON a.id = c.account WHERE a.username IN (${accounts.map(() => "?").join(", ")})`,
         [...accounts],
       )) as { account: string; name: string; level: unknown; xp: unknown; money: unknown; online: unknown; logout_time: unknown }[];
       return rows.map((r) => ({ account: String(r.account), name: String(r.name), level: Number(r.level), xp: Number(r.xp), money: Number(r.money), online: Number(r.online) !== 0, savedAt: Number(r.logout_time) }));
