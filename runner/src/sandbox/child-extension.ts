@@ -4,7 +4,9 @@
  * child, latched as events arrive and drained by the runner's host
  * (`host.ts`): the spell combat-log marks, the snippet delta, the turn's
  * event window and the HUD's fields on the state snapshot. Context only: a
- * snippet reaches none of it. What the session leaves on the record (the
+ * snippet reaches none of it, with one exception, the pinned start's guard
+ * on `createSession` (`pinned-start.ts`), installed only on a run whose host
+ * laid a pin beside this module. What the session leaves on the record (the
  * trace, the units around it, deaths, flights, the party records) is the
  * stack's own recorder, which this child runs ahead of this extension.
  *
@@ -13,6 +15,8 @@
  * state fold, so each reads a cache that already holds the event.
  */
 
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { StreamEvent } from "@wrathbench/sdk";
 import type { EventSummary, SandboxChildApi, SandboxChildExtension } from "@wrathbench/mcp/sandbox-child";
 import { toJsonSafe } from "@wrathbench/mcp/jsonsafe";
@@ -28,8 +32,23 @@ import {
 } from "../context";
 import type { ContextEvents } from "./signals";
 import { SnippetDeltaRecorder } from "./snippet-delta";
+import { guardCreateSession, parsePinnedStart, PINNED_START_FILE, type PinnedStart } from "./pinned-start";
+
+/**
+ * The run's pinned start, when the runner's host laid one beside this module
+ * (`PINNED_START_FILE`): read once, as the child starts, before any snippet
+ * or routine can call anything.
+ */
+function readPinnedStart(): PinnedStart | undefined {
+  const path = join(import.meta.dir, PINNED_START_FILE);
+  return existsSync(path) ? parsePinnedStart(readFileSync(path, "utf8")) : undefined;
+}
 
 export function benchmarkChildExtension({ client, summarize, forwardClientCache }: SandboxChildApi): SandboxChildExtension {
+  // The one thing here a snippet meets: on a run with a pinned start and no
+  // character yet, a createSession off the pin is refused (`pinned-start.ts`).
+  const pin = readPinnedStart();
+  if (pin !== undefined) guardCreateSession(client, pin);
   // The stack's client-cache forward, here in the listener order, ahead of
   // the spell marks, where the child has always registered it.
   forwardClientCache();

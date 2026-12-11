@@ -80,7 +80,8 @@ import { episodeOverrideOf, launchCompactWindow, assertNoTenantAccount, launchLo
 import { MIN_TOKEN_LENGTH } from "./session-token";
 import { STALL_PAUSE, SUBSCRIPTION_PAUSE } from "./lapse";
 import { runLoop, type StopRequest } from "./loop";
-import { chooseCharacterNote, continuedSessionNote, freshCharacterNote, invalidStartNote, resumeSessionNote, stagedCharacterNote, workspaceFilesNote } from "./prompt";
+import { chooseCharacterNote, continuedSessionNote, freshCharacterNote, invalidStartNote, pinnedStartSentence, resumeSessionNote, stagedCharacterNote, workspaceFilesNote } from "./prompt";
+import { PINNED_START_FAILURE } from "./sandbox/pinned-start";
 import { CLIENT_CACHE_FILE, ClientCacheStore } from "@wrathbench/mcp/client-cache";
 import { SandboxHost } from "./sandbox/host";
 import { Workspace } from "@wrathbench/mcp/workspace";
@@ -399,6 +400,43 @@ function seedFromArgs(v: string | boolean | undefined, c: RunConfig, env: Readon
 export function chosenStartNote(res: Pick<SnippetResult, "error" | "value" | "logs">): string | undefined {
   const text = [res.error ?? "", res.value ?? "", ...res.logs.map((l) => l.text)].join("\n");
   return INVALID_START_FAILURE.test(text) ? invalidStartNote() : undefined;
+}
+
+/**
+ * The runner's note on a snippet whose createSession was refused for naming
+ * another race and class than the run's pinned start (`pinned-start.ts`):
+ * the pin's sentence, said with the failure, read from everything the
+ * snippet returned as `chosenStartNote` reads it. `sentence` is the run's
+ * `pinnedStartSentence`.
+ */
+export function pinnedStartNote(res: Pick<SnippetResult, "error" | "value" | "logs">, sentence: string): string | undefined {
+  const text = [res.error ?? "", res.value ?? "", ...res.logs.map((l) => l.text)].join("\n");
+  return PINNED_START_FAILURE.test(text) ? sentence : undefined;
+}
+
+/**
+ * The run's pinned start, or undefined when it has none: its race and class
+ * are the episode's and its launch note is the fresh character note, so the
+ * runs and only the runs `main` gives `freshCharacterNote` — a fresh launch,
+ * and a resume that has no character yet. Never fan-out, a staged character,
+ * a continuation that found its character, or a model that chooses its start.
+ *
+ * A continuation whose predecessor's character is gone has been made fresh by
+ * then (`continuation` undefined, `character` cleared), but it keeps the
+ * predecessor's race and class, and a `chooseStart` the continuation cleared
+ * is not restored: it is pinned to the predecessor's start, which is what its
+ * fresh launch note already tells it.
+ */
+export function pinnedStartOf(o: {
+  config: Pick<RunConfig, "fanout" | "chooseStart" | "character" | "race" | "class">;
+  resumed: boolean;
+  staged: string | undefined;
+  continuation: unknown;
+}): { race: number; class: number } | undefined {
+  const { config } = o;
+  if (config.fanout !== undefined || o.continuation !== undefined || o.staged !== undefined || config.chooseStart === true) return undefined;
+  if (o.resumed && config.character !== undefined) return undefined;
+  return { race: config.race, class: config.class };
 }
 
 /**
@@ -1116,6 +1154,12 @@ async function main(): Promise<void> {
   if (programWake !== undefined && session !== undefined) session.signals.onDeath = (ts) => programWake.onDeath(ts);
   // A fan-out run's characters share one drain, and any one's death wakes, by name.
   if (programWake !== undefined && fanoutSignals !== undefined) fanoutSignals.onDeath = (ts, character) => programWake.onDeath(ts, character);
+  /**
+   * The pinned start's sentence (`pinnedStartSentence`), on a run whose launch
+   * note is the fresh character note: set beside that note, below, once a
+   * continuation that fell through is known, and before the child first starts.
+   */
+  let pinnedStart: string | undefined;
   const sandbox = new SandboxHost({
     moduleUrl: config.moduleUrl,
     token: config.token,
@@ -1146,8 +1190,11 @@ async function main(): Promise<void> {
     clientCache,
     ...(session !== undefined ? { session } : {}),
     ...(config.fanout !== undefined ? { fanout: { maxCharacters: config.fanout.characters }, signals: fanoutSignals } : {}),
-    // A run whose model chooses its start is told the pairs again whenever a createSession names one no character can have.
-    ...(config.chooseStart === true ? { resultNote: chosenStartNote } : {}),
+    // A run whose model chooses its start is told the pairs again whenever a createSession names one no character can have;
+    // a run with a pinned start is told the pin again whenever a createSession off it is refused (`pinnedStart`, set below).
+    ...(config.chooseStart === true
+      ? { resultNote: chosenStartNote }
+      : { resultNote: (res: SnippetResult) => (pinnedStart === undefined || !sandbox.pinHeld ? undefined : pinnedStartNote(res, pinnedStart)) }),
   });
   // A death wake says what killed the character, from the child's latch, at fan-out each seat's (`wake.ts`, `deathLine`, `fanoutDeathLine`).
   if (programWake !== undefined) programWake.useDeathCause((character) => sandbox.deathCause(character));
@@ -1545,6 +1592,17 @@ async function main(): Promise<void> {
   };
 
   /*
+   * A pinned start (`pinnedStartOf`), set before any child starts, so the
+   * first one already refuses a createSession off the pin; the fixed loop
+   * also repeats the sentence until a character exists.
+   */
+  const pin = pinnedStartOf({ config, resumed, staged, continuation });
+  if (pin !== undefined) {
+    pinnedStart = pinnedStartSentence({ race: pin.race, class: pin.class, raceName: raceName(pin.race), className: className(pin.class) });
+    sandbox.pinStart(pin);
+  }
+
+  /*
    * A seeded workspace is loaded before the first request, so the first turn
    * can say what it holds and whether it loaded: the sandbox's first start
    * loads it (`loadCarried`) and starts nothing, as a resume's start does its
@@ -1679,6 +1737,8 @@ async function main(): Promise<void> {
           onObservationStalled,
           usage: goUsageGaugeFor(config, trajectory),
           ...(programWake !== undefined ? { programWake } : {}),
+          // The fixed loop alone keeps no earlier turn: the CLI drivers hold the launch note in their own conversation.
+          ...(pinnedStart !== undefined ? { pinnedStart } : {}),
         })
   ).finally(stopEndWatch);
   let outcome: Awaited<typeof episode>;

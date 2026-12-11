@@ -531,14 +531,10 @@ export function buildSystemPrompt(
  */
 export function freshCharacterNote(o: { race: number; class: number; taken?: readonly string[]; raceName?: string | null; className?: string | null }): string {
   const taken = o.taken ?? [];
-  // The names when known (a Human Paladin), so what the character is never rests on an example.
-  const named = o.raceName != null && o.className != null ? `numeric ids: a ${o.raceName} ${o.className}` : "numeric ids; e.g. race 1 = Human, class 2 = Paladin";
   return (
     `name your character: 2-12 letters, no spaces, no three identical letters in a row — ` +
     `pick something you like and be creative, it is yours for the episode. ` +
-    `Your race and class are not yours to choose: ` +
-    `race ${o.race}, class ${o.class} (${named}) are ` +
-    `this episode's fixed dimensions and every run is compared on them. Create the character with ` +
+    `${pinnedStartSentence(o)} Create the character with ` +
     `\`await sdk.createSession({ character: "<your name>", race: ${o.race}, class: ${o.class} })\` ` +
     `after \`await connect()\` — the name is required, so supply one. If the server answers ` +
     `\`char_create_failed_code_50\` the name is already in use: pick a different one and call ` +
@@ -548,6 +544,27 @@ export function freshCharacterNote(o: { race: number; class: number; taken?: rea
       : "") +
     ` The game account is assigned and bound for you by the harness — do not pass an account; ` +
     `createSession is issued on the correct one automatically.`
+  );
+}
+
+/**
+ * The launch note's sentence about a pinned start, on its own: that the race
+ * and class are not the model's, by id and, when known, by name. The fixed
+ * loop keeps no earlier turn's message, so a run that has not created its
+ * character by the end of its first turn is told this again on every later
+ * turn until a character exists (`ContextBuilderOptions.pinnedStart`), and a
+ * createSession that names another start is refused with it
+ * (`PINNED_START_FAILURE`, `pinnedStartNote`). The words are the launch
+ * note's own, so the model reads one sentence for one fact wherever it is
+ * told.
+ */
+export function pinnedStartSentence(o: { race: number; class: number; raceName?: string | null; className?: string | null }): string {
+  // The names when known (a Human Paladin), so what the character is never rests on an example.
+  const named = o.raceName != null && o.className != null ? `numeric ids: a ${o.raceName} ${o.className}` : "numeric ids; e.g. race 1 = Human, class 2 = Paladin";
+  return (
+    `Your race and class are not yours to choose: ` +
+    `race ${o.race}, class ${o.class} (${named}) are ` +
+    `this episode's fixed dimensions and every run is compared on them.`
   );
 }
 

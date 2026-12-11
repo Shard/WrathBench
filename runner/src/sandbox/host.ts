@@ -13,7 +13,7 @@
  * (`../session-record.ts`), in the shapes the loop has always drained.
  */
 
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -31,6 +31,7 @@ import type { SnapshotLike } from "../context";
 import type { RecordSignals, SessionRecord } from "../session-record";
 import type { ContextEvents } from "./signals";
 import type { DeathCause, SnippetDelta } from "./snippet-delta";
+import { PINNED_START_FILE, type PinnedStart } from "./pinned-start";
 
 export { SANDBOX_FORWARDED_ENV, sandboxChildEnv, STATE_LOSS_RECOVERY } from "@wrathbench/mcp";
 export type { ActionsFlush, EvalLink, SandboxHostOptions, SnippetResult } from "@wrathbench/mcp";
@@ -78,6 +79,7 @@ export const SANDBOX_CHILD_MODULES: readonly string[] = [
   "sandbox/entry.ts",
   "sandbox/child-extension.ts",
   "sandbox/snippet-delta.ts",
+  "sandbox/pinned-start.ts",
   "context.ts",
   "characters.ts",
   "ambient-events.ts",
@@ -195,6 +197,9 @@ export class SandboxHost extends StackSandboxHost {
   private readonly resultNote: RunnerSandboxHostOptions["resultNote"];
   /** This host's copy of the child's runner modules (`childMirror`), and the one runner path its child may read. */
   private readonly mirror: string;
+  /** The pin a child start finds in the mirror (`pinStart`), until a character exists (`releasePin`). */
+  private pin: PinnedStart | undefined;
+  private pinReleased = false;
 
   constructor(opts: RunnerSandboxHostOptions) {
     const { session, recordTickMs, signals, resultNote, ...stack } = opts;
@@ -218,12 +223,63 @@ export class SandboxHost extends StackSandboxHost {
 
   /**
    * Every child start, a respawn included, finds the mirror whole: a run
-   * lasts days, and something may clear the temp directory under it.
+   * lasts days, and something may clear the temp directory under it. The
+   * pin is laid again, or left out once released.
    */
   override async start(): Promise<void> {
     if (!childMirrorWhole(this.mirror)) childMirror(this.mirror);
     liveMirrors.add(this.mirror);
+    this.layPin();
     return super.start();
+  }
+
+  /**
+   * The run's pinned race and class, on a run that has one and no character
+   * yet, set before the child first starts (`run.ts`, beside the launch
+   * note): laid beside the child's extension (`PINNED_START_FILE`), which
+   * refuses a createSession off it (`pinned-start.ts`). Until `releasePin`,
+   * every child start finds it there. A host never pinned wraps nothing.
+   */
+  pinStart(pin: PinnedStart): void {
+    if (this.pinReleased) return;
+    this.pin = { race: pin.race, class: pin.class };
+    this.layPin();
+  }
+
+  /** Whether this host still holds a pin (`pinStart`, until `releasePin`): the refusal's note is said only while it does. */
+  get pinHeld(): boolean {
+    return this.pin !== undefined;
+  }
+
+  /**
+   * The run's character exists: a child started from now on carries no
+   * pinned-start guard, so a later login is exactly today's. The child
+   * running now stood its own guard down when the creation went through.
+   */
+  releasePin(): void {
+    this.pinReleased = true;
+    if (this.pin === undefined) return;
+    this.pin = undefined;
+    this.layPin();
+  }
+
+  /**
+   * The mirror's pin file as it should be. `start()` runs on nearly every
+   * sandbox call, so it is written only when it is missing or differs, and
+   * through a rename, so a child starting at that moment reads the whole
+   * file or none of it, never a torn one it would take for no pin.
+   */
+  private layPin(): void {
+    const path = join(this.mirror, "sandbox", PINNED_START_FILE);
+    if (this.pin === undefined) {
+      if (existsSync(path)) rmSync(path, { force: true });
+      return;
+    }
+    const text = `${JSON.stringify({ race: this.pin.race, class: this.pin.class })}\n`;
+    if (existsSync(path) && readFileSync(path, "utf8") === text) return;
+    const tmp = `${path}.${process.pid}.tmp`;
+    writeFileSync(tmp, text);
+    renameSync(tmp, path);
   }
 
   override async stop(): Promise<void> {
