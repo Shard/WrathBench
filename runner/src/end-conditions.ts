@@ -28,12 +28,15 @@
  *                         events `quest` row (`quest-target`).
  *   { area: { id } }      the character entering that AreaTable id, a zone
  *                         or a subzone: an events `zone` or `area` row's `to`
- *                         (`area-target`). A recorder's first reading (no
- *                         `from`) is where the character stood when the
- *                         record began, not an entry, and is not read.
+ *                         (`area-target`). The run's very first zone and
+ *                         area readings (no `from`) are where the character
+ *                         stood when the record began, not an entry, and are
+ *                         not read; a later reading with no `from`, a
+ *                         restarted recorder's, is.
  *   { spell: { id } }     that spell appearing in the character's spellbook
- *                         after the login's: an events `spell` row
- *                         (`spell-target`).
+ *                         after the run's first login list: an events
+ *                         `spell` row, or a restarted recorder's
+ *                         `spells_at_login` holding it (`spell-target`).
  *   { taxi: { area } }    a flight landing in that AreaTable id, zone or
  *                         subzone: a `taxi_landed` row's own ids, or the
  *                         first zone or area reading within
@@ -177,9 +180,11 @@ export const TAXI_AREA_WINDOW_MS = 30_000;
 /** A session-record row as the record ends read it: one kind of fact, with the row's own time. */
 export type RecordEndSignal =
   | { kind: "quest"; id: number; ts: number }
-  /** A zone or area reading; `first` is a recorder's first, which is no entry. */
-  | { kind: "area"; id: number; first: boolean; ts: number }
+  /** A zone or area reading (`level`); `first` is a recorder's first, with no `from`. */
+  | { kind: "area"; level: "zone" | "area"; id: number; first: boolean; ts: number }
   | { kind: "spell"; id: number; ts: number }
+  /** A recorder's login spellbook. */
+  | { kind: "spells_at_login"; ids: number[]; ts: number }
   | { kind: "taxi"; ts: number }
   | { kind: "taxi_landed"; zone?: number | undefined; area?: number | undefined; ts: number }
   | { kind: "pos"; map: number; x: number; y: number; ts: number };
@@ -195,7 +200,7 @@ const num = (v: unknown): v is number => typeof v === "number" && Number.isFinit
 
 /**
  * The record end signal a session-record row carries, or null: an events
- * `quest`, `zone`, `area`, `spell`, `taxi` or `taxi_landed` row, or a trace
+ * `quest`, `zone`, `area`, `spell`, `spells_at_login`, `taxi` or `taxi_landed` row, or a trace
  * `key` or `pos` row with a position. Every other row, and every other
  * stream, carries none.
  */
@@ -213,9 +218,11 @@ export function recordEndSignal(stream: string, row: unknown): RecordEndSignal |
       return num(r["id"]) ? { kind: "quest", id: r["id"], ts } : null;
     case "spell":
       return num(r["id"]) ? { kind: "spell", id: r["id"], ts } : null;
+    case "spells_at_login":
+      return Array.isArray(r["ids"]) ? { kind: "spells_at_login", ids: (r["ids"] as unknown[]).filter(num), ts } : null;
     case "zone":
     case "area":
-      return num(r["to"]) ? { kind: "area", id: r["to"], first: r["from"] === undefined, ts } : null;
+      return num(r["to"]) ? { kind: "area", level: r["kind"], id: r["to"], first: r["from"] === undefined, ts } : null;
     case "taxi":
       return { kind: "taxi", ts };
     case "taxi_landed":
@@ -254,11 +261,38 @@ export class RecordEndReader {
     return this.met;
   }
 
+  /** Which of zone and area the run has had a reading of: only the run's very first of each is where it stood. */
+  private readLevels = new Set<"zone" | "area">();
+  /** The spellbook as the run's first login list gave it and every learn since; null before the first list. */
+  private known: Set<number> | null = null;
+
   private meet(s: RecordEndSignal): Omit<EndMet, "observedTs"> | null {
+    // What this row newly says: an area entered, spells learned.
+    let entered: number | null = null;
+    const learned: number[] = [];
+    if (s.kind === "area") {
+      // The run's very first zone (or area) reading is where the character
+      // stood when the record began. A later one with no `from` is a
+      // restarted recorder's, and the character may have entered meanwhile.
+      const runFirst = s.first && !this.readLevels.has(s.level);
+      this.readLevels.add(s.level);
+      if (!runFirst) entered = s.id;
+    } else if (s.kind === "spells_at_login") {
+      // The first list is the baseline; a later one (a restarted recorder's)
+      // holds what was learned while no recorder was watching.
+      if (this.known === null) this.known = new Set(s.ids);
+      else for (const id of s.ids) if (!this.known.has(id)) {
+        this.known.add(id);
+        learned.push(id);
+      }
+    } else if (s.kind === "spell") {
+      this.known?.add(s.id);
+      learned.push(s.id);
+    }
     for (const e of this.ends) {
       if ("quest" in e && s.kind === "quest" && s.id === e.quest.id) return { reason: "quest-target", detail: `quest ${s.id} turned in` };
-      if ("spell" in e && s.kind === "spell" && s.id === e.spell.id) return { reason: "spell-target", detail: `spell ${s.id} learned` };
-      if ("area" in e && s.kind === "area" && !s.first && s.id === e.area.id) return { reason: "area-target", detail: `area ${s.id} entered` };
+      if ("spell" in e && learned.includes(e.spell.id)) return { reason: "spell-target", detail: `spell ${e.spell.id} learned` };
+      if ("area" in e && entered === e.area.id) return { reason: "area-target", detail: `area ${e.area.id} entered` };
       if ("taxi" in e) {
         if (s.kind === "taxi_landed" && (s.area === e.taxi.area || s.zone === e.taxi.area)) return { reason: "taxi-target", detail: `a flight landed in area ${e.taxi.area}` };
         if (s.kind === "area" && this.landedAt !== null && s.ts - this.landedAt <= TAXI_AREA_WINDOW_MS && s.id === e.taxi.area) {

@@ -342,12 +342,14 @@ export class SandboxHost extends StackSandboxHost {
   }
 
   /**
-   * The record end the session record met (`RecordSignals.watchEnds`), once,
-   * after the same drain as the kills. Destructive: the loop hands it to the
-   * watchdogs.
+   * The record end the session record met (`RecordSignals.watchEnds`), once.
+   * Never drains: the rows the last drain wrote (the kills' drain, on the
+   * same tick) were folded as they were written, so the end is already there
+   * or not. Nothing at all for a host whose run watches no record end.
+   * Destructive: the loop hands it to the watchdogs.
    */
-  async recordEnd(): Promise<EndMet | null> {
-    return (await this.recorded()).drainEnd();
+  recordEnd(): EndMet | null {
+    return this.signals?.watchingEnds === true ? this.signals.drainEnd() : null;
   }
 
   /**

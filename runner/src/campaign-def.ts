@@ -24,7 +24,7 @@ import { parseCompactWindow, parseSeedRef } from "./config";
 import { ARM_RESERVED_FLAGS, RUN_FLAGS, flagsOf } from "./run-flags";
 import { PARTY_MAX, STAGED_KITS, partyDefinitionSchema, type PartyMember, type StagedKit } from "./party";
 import { dungeonByStaged } from "./dungeons";
-import { endConditionSchema, type EndCondition } from "./end-conditions";
+import { endConditionSchema, hasRecordEnds, type EndCondition } from "./end-conditions";
 import { createsRaceClass, factionOfRace } from "./characters";
 
 /** Names a campaign id, a cell id and an arm id must all survive: safe in a run id and a path. */
@@ -275,6 +275,17 @@ export const campaignDefinitionSchema = z
             message: `a party's cell carries its leader's start (race ${leader.race}, class ${leader.class}), not race ${c.race}, class ${c.class}`,
           });
         }
+      });
+    }
+    // A record end (a quest, an area, a spell, a landing, a point) is read off
+    // one character's record. A fan-out run is every member's character on
+    // one run, whose one reading would end the whole run on any seat's row.
+    const fanoutArm = d.arms.find((a) => a.agents === 1);
+    if (fanoutArm !== undefined && hasRecordEnds(d.end ?? [])) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["end"],
+        message: `arm ${fanoutArm.id} is one agent driving every member on one run, and a quest, area, spell, taxi or reach end is one character's: give such an end only to a definition with no one-agent arm`,
       });
     }
     // Fan-out drives a party's staged characters; a definition with no party

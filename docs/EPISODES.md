@@ -672,11 +672,15 @@ fleet can launch in a run pod.
       confirmed (`quest-target`). A kill quest's scenario ends on the quest,
       since a rank-0 kill is never recorded.
     - `{ "area": { "id": N } }`: an events `zone` or `area` row whose `to` is
-      that AreaTable id, a zone or a subzone (`area-target`). A recorder's
-      first reading, which has no `from`, is where the character stood when
-      the record began and is not read.
+      that AreaTable id, a zone or a subzone (`area-target`). The run's very
+      first zone and area readings, which have no `from`, are where the
+      character stood when the record began and are not read; a later
+      reading with no `from` (a restarted recorder's) is.
     - `{ "spell": { "id": N } }`: an events `spell` row, that spell joining
-      the spellbook after the login's (`spell-target`).
+      the spellbook after the run's first login list, or a restarted
+      recorder's login list holding it (`spell-target`).
+  - A record end is one character's: a definition whose arm drives a whole
+    party on one run (`agents: 1`) names none.
     - `{ "taxi": { "area": N } }`: a flight landing there: a `taxi_landed` row
       whose zone or area is that id, or the first zone or area reading within
       thirty seconds after one (`taxi-target`).
