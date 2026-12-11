@@ -76,7 +76,8 @@ describe("what a solo staged definition may say", () => {
   });
 
   test("an arm may seed a solo staged character's workspace", () => {
-    expect(issues({ arms: [{ id: "seeded", args: ["--seed", "starter@c0d9abbe7d3f"] }] })).toBe("");
+    // An assigned module: the release image takes no static --seed (seed.ts).
+    expect(issues({ arms: [{ id: "seeded", seed: "assigned" }] })).toBe("");
   });
 
   test("the client's pairs and sides", () => {
