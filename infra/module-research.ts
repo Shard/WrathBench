@@ -41,6 +41,7 @@ import { storeModuleRegistry, writeSuiteStatuses } from "../runner/src/module-re
 import { MODULE_DEFS_PREFIX, MODULE_SUITES_PREFIX, moduleSuiteRowSchema } from "../runner/src/module-store";
 import { suiteRef } from "../runner/src/module-suite";
 import { utcDay, type RunFact } from "../runner/src/run-fact";
+import { liveWindows } from "../runner/src/subscription-usage";
 import { launchSecret } from "../runner/src/store-secrets";
 import type { ModuleTable } from "../viewer/module-ladder";
 import type { K8sClient, Pod } from "./k8s-client";
@@ -54,6 +55,7 @@ import {
   LAUNCH_FILE,
   nextProposalNumber,
   readProposals,
+  recordDir,
   researchStatusLines,
   planModuleResearch,
   type ModuleFacts,
@@ -127,14 +129,6 @@ export interface ResearchIO {
   check?: { tickMs?: number };
 }
 
-/**
- * How old the lane's newest usage reading may be for a proposer to start on
- * it: the CLI reports its windows as it plays (`rate_limit_event`, the runs'
- * and the proposals' own), and a gate with nothing recent to read holds
- * nothing.
- */
-export const PROPOSER_READING_MAX_AGE_MS = 6 * 60 * 60_000;
-
 /** Whether a hold's sentence names credential `id` itself, not one whose id merely starts with it (`claude-1`, `claude-10`). */
 export function namesCredential(why: string, id: string): boolean {
   const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -142,7 +136,13 @@ export function namesCredential(why: string, id: string): boolean {
 }
 
 /** Where the proposer may start now, on the tick's book and gate, or why not. */
-export function proposerPlace(config: FleetConfig, ledger: ResearchLedger | undefined, name: string | null): ProposerPlace & { driver?: RosterDriver; env?: string } {
+export function proposerPlace(
+  config: FleetConfig,
+  ledger: ResearchLedger | undefined,
+  name: string | null,
+  /** How many proposals have already started on a credential, by id. */
+  o: { priorOn?: (credential: string) => number } = {},
+): ProposerPlace & { driver?: RosterDriver; env?: string } {
   if (name === null) return { ok: false, why: "no roster entry named" };
   const entry = config.roster[name];
   if (entry === undefined) return { ok: false, why: "not in the roster" };
@@ -163,10 +163,16 @@ export function proposerPlace(config: FleetConfig, ledger: ResearchLedger | unde
       whys.push(held);
       continue;
     }
-    // The gate can only hold what it has read: no fresh reading of the lane, no proposal.
+    // The gate can only hold what it has read. A lane never read gets one
+    // proposal, whose own CLI frames then read it; a reading every window of
+    // which has since reset says nothing of now, and holds the lane.
     const reading = ledger.gate.usage.get(c.id);
-    if (reading === undefined || ledger.gate.now - reading.observedAt > PROPOSER_READING_MAX_AGE_MS) {
-      whys.push(`credential ${c.id}: ${reading === undefined ? "no usage reading" : `its last usage reading is ${Math.round((ledger.gate.now - reading.observedAt) / 60_000)} minutes old`}, and a proposer starts only on a lane read in the last ${PROPOSER_READING_MAX_AGE_MS / 3_600_000} hours`);
+    if (reading === undefined && (o.priorOn?.(c.id) ?? 0) > 0) {
+      whys.push(`credential ${c.id}: no usage reading, though a proposal already ran on it; the next waits for a reading the gate can hold by`);
+      continue;
+    }
+    if (reading !== undefined && reading.windows.length > 0 && liveWindows(reading, ledger.gate.now).length === 0) {
+      whys.push(`credential ${c.id}: its last usage reading is past every window's reset; the next waits for a fresh one`);
       continue;
     }
     const full = ledger.book.fullKey([credentialKey(c.id)]);
@@ -185,14 +191,16 @@ export function proposerPlace(config: FleetConfig, ledger: ResearchLedger | unde
 }
 
 /** A stored module's facts the rules read: the checks' verdict, the size caps, its parent. */
-function factsOf(def: unknown): ModuleFacts {
-  const d = (def ?? {}) as { id?: unknown; parent?: unknown; checks?: { passed?: unknown; report?: { rules?: { rule?: unknown; ok?: unknown }[] } } };
+export function factsOf(def: unknown): ModuleFacts {
+  const d = (def ?? {}) as { id?: unknown; parent?: unknown; provenance?: { kind?: unknown }; checks?: { passed?: unknown; report?: { rules?: { rule?: unknown; ok?: unknown }[] } } };
   const passed = typeof d.checks?.passed === "boolean" ? d.checks.passed : null;
   const files = d.checks?.report?.rules?.find((r) => r.rule === "files");
   return {
     checksPassed: passed,
     withinCaps: typeof files?.ok === "boolean" ? files.ok : null,
     parent: typeof d.parent === "string" && typeof d.id === "string" ? `${d.id}@${d.parent.slice(0, 12)}` : null,
+    // Made by the loop from a proposal (`moduleDefOfProposal`): only such a module is the loop's to decide.
+    proposed: d.provenance?.kind === "proposed",
   };
 }
 
@@ -253,7 +261,8 @@ export async function gatherResearch(io: ResearchIO, o: { manual?: boolean } = {
       pods = undefined;
     }
   }
-  const proposer = proposerPlace(io.config, io.ledger(), policy.proposer);
+  const priorOn = (id: string): number => proposals.filter((p) => p.launch?.credential === id).length;
+  const proposer = proposerPlace(io.config, io.ledger(), policy.proposer, { priorOn });
   let launchWhy: string | null = null;
   if (io.cluster === null) launchWhy = `a proposer runs as a pod on the cluster, and there is none here${io.clusterWhy !== undefined ? ` (${io.clusterWhy})` : ""}`;
   else {
@@ -338,7 +347,7 @@ export async function applyResearch(plan: ResearchPlan, snap: ResearchSnapshot, 
         }
         const ref = outcome.status === "failed" ? null : outcome.ref;
         const reason = outcome.status === "check-failed" || outcome.status === "failed" ? outcome.reason : null;
-        writeJson(join(dirs.out, COLLECTED_FILE), { status: outcome.status, ref, reason, costUsd: outcome.usage?.costUsd ?? lastKnownCost(dirs.out), at: io.now } satisfies ProposalCollected);
+        writeJson(join(recordDir(io.dataDir, step.n), COLLECTED_FILE), { status: outcome.status, ref, reason, costUsd: outcome.usage?.costUsd ?? lastKnownCost(dirs.out), at: io.now } satisfies ProposalCollected);
         lines.push(`proposal ${step.n}: ${outcome.status}${ref !== null ? ` ${ref}` : ""}${reason !== null ? ` — ${reason}` : ""}`);
         break;
       }
@@ -349,7 +358,7 @@ export async function applyResearch(plan: ResearchPlan, snap: ResearchSnapshot, 
           lines.push(`proposal ${step.n}: its verdict arrived during the pass; the next pass collects it`);
           break;
         }
-        writeJson(join(out, COLLECTED_FILE), { status: "failed", ref: null, reason: step.why, costUsd: lastKnownCost(out), at: io.now } satisfies ProposalCollected);
+        writeJson(join(recordDir(io.dataDir, step.n), COLLECTED_FILE), { status: "failed", ref: null, reason: step.why, costUsd: lastKnownCost(out), at: io.now } satisfies ProposalCollected);
         lines.push(`proposal ${step.n}: failed — ${step.why}`);
         if (step.pod !== undefined) lines.push(await deleteProposerPod(io, step.n, step.pod));
         break;
@@ -387,7 +396,7 @@ async function startProposal(step: Extract<ResearchPlan["steps"][number], { kind
   // The tick goes on placing runs while a pass reads: the lane is asked
   // again now, before anything is written, and once more before the pod.
   const placeNow = (): { ok: true; credential: string; driver: RosterDriver; env: string } | { ok: false; why: string } => {
-    const p = proposerPlace(io.config, io.ledger(), name);
+    const p = proposerPlace(io.config, io.ledger(), name, { priorOn: (id) => readProposals(io.dataDir).filter((x) => x.launch?.credential === id).length });
     if (!p.ok) return p;
     if (p.credential === null || p.driver === undefined || p.env === undefined) return { ok: false, why: "no Claude credential serves it" };
     return { ok: true, credential: p.credential, driver: p.driver, env: p.env };
@@ -421,11 +430,11 @@ async function startProposal(step: Extract<ResearchPlan["steps"][number], { kind
   if (!placed.ok) return `proposal ${n}: not started — the proposer ${name}: ${placed.why}`;
   const staged = stageProposal(io.dataDir, n);
   if ("refused" in staged) return `proposal ${n}: not started — ${staged.refused}`;
-  const launchPath = join(staged.out, LAUNCH_FILE);
+  const launchPath = join(recordDir(io.dataDir, n), LAUNCH_FILE);
   const launch: ProposalLaunch = { n, suite: step.suite, author: name, champion: step.champion, credential: placed.credential, startedAt: io.now, pod: null };
   writeJson(launchPath, launch);
   const fail = (why: string): string => {
-    writeJson(join(staged.out, COLLECTED_FILE), { status: "failed", ref: null, reason: why, costUsd: null, at: io.now } satisfies ProposalCollected);
+    writeJson(join(recordDir(io.dataDir, n), COLLECTED_FILE), { status: "failed", ref: null, reason: why, costUsd: null, at: io.now } satisfies ProposalCollected);
     return `proposal ${n}: failed — ${why}`;
   };
   const stored = io.secret(placed.env);

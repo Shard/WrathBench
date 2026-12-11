@@ -552,8 +552,18 @@ export function createFleetApi(ctx: ApiContext): (url: URL, path: string) => Pro
       // subject, the module alone, a module proposer) that has no run it
       // publishes: the entry is the private work's, and its name says so.
       if (publicMode) {
-        const hidden = new Set(roster.models.filter((m) => isCampaignOnlyEntry(m) && !body.models.some((r) => r.name === m.name && r.runs.length > 0)).map((m) => m.name));
+        // Public only by a public run launched under the entry itself: a
+        // scored run of the same model belongs to its row by identity, and
+        // must not carry a campaign-only entry's name out with it.
+        const launchedBy = new Set(runs.flatMap((f) => (f.ref != null ? [f.ref] : [])));
+        const hidden = new Set(roster.models.filter((m) => isCampaignOnlyEntry(m) && !launchedBy.has(m.name)).map((m) => m.name));
         body.models = body.models.filter((r) => !hidden.has(r.name));
+        for (const row of body.models) {
+          if (row.siblings === undefined) continue;
+          const kept = row.siblings.filter((n) => !hidden.has(n));
+          if (kept.length > 0) row.siblings = kept;
+          else delete row.siblings;
+        }
         body.roster = { ...body.roster, count: body.roster.count - hidden.size, excluded: body.roster.excluded.filter((e) => !hidden.has(e.name)) };
       }
       return pub(body, projectModels);

@@ -250,7 +250,7 @@ export function researchLines(doc: Record<string, unknown>, dataDir: string): st
     return [`module research: the policy block does not read (${e instanceof Error ? e.message : String(e)})`];
   }
   // The runner pod does not mount the loop's directory: the fleet pod holds the proposals.
-  if (!existsSync(join(dataDir, MODULE_LADDER_DIR))) return [...researchStatusLines(policy, []).slice(0, 1), "  proposals: read in the fleet pod, which holds them — bun wb modules research"];
+  if (!existsSync(join(dataDir, MODULE_LADDER_DIR))) return [...researchStatusLines(policy, []).slice(0, 2), "  proposals: read in the fleet pod, which holds them — bun wb modules research"];
   return researchStatusLines(policy, readProposals(dataDir));
 }
 

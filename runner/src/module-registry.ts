@@ -72,7 +72,7 @@ export function suiteRowKey(suite: string): { key: string; id: string; version: 
 export function writeSuiteStatuses(
   store: ConfigStore,
   suite: string,
-  changes: readonly { ref: string; status: ModuleStatus; reason: string }[],
+  changes: readonly { ref: string; status: ModuleStatus; reason: string; against?: string }[],
   o: { champion?: string; now: number; actor?: string },
 ): { ok: true } | { ok: false; reason: string } {
   const k = suiteRowKey(suite);
