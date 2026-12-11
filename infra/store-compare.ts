@@ -4,8 +4,8 @@
  * viewer's own API. For each route it builds the body twice, once off
  * ClickHouse and once off the sqlite file, with a fresh `createApi` handle on
  * each, and says whether the bytes are the same (`viewer/body-compare.ts`
- * sets aside what each request stamps for itself), and where they first part
- * when they are not.
+ * sets aside what each request stamps for itself), and when they are not,
+ * walks both bodies whole and names the first real difference.
  *
  *   bun infra/store-compare.ts [--store FILE] [--runs ID[,ID…]] [--sample N]
  *                              [--no-listings] [--no-runs] [--retries N]
@@ -25,18 +25,25 @@
  * What a line says:
  *
  * - `same`: the same bytes, and something to compare.
- * - `empty`: the same bytes with nothing in them (every list empty: a route
- *   whose roster or fleet state this pod cannot read, say). Not evidence.
- * - `files`: the same bytes, but a run page built at least partly from the
- *   run's files rather than a store, because a store holds none of one of its
- *   series (the viewer falls back to the files then). Not evidence either.
+ * - `floats`: the same apart from N numbers a few units in the last place
+ *   apart, ClickHouse's float parsing (`viewer/body-compare.ts`); the rest of
+ *   both bodies was walked and agrees. Evidence, as `same` is.
+ * - `empty`: the same bytes (or floats) with nothing in them (every list
+ *   empty: a route whose roster or fleet state this pod cannot read, say).
+ *   Not evidence.
+ * - `files`: the same bytes (or floats), but a run page built at least partly
+ *   from the run's files rather than a store, because a store holds none of
+ *   one of its series (the viewer falls back to the files then). Not evidence
+ *   either.
  * - `counts`: a run's series row counts (states, inventory samples, moves)
  *   in each store; `DIFFERENT` when they are not equal.
  * - `moving`: the body changed between two builds of the same store.
  * - `failed`: a store did not answer 200 (the statuses, each side's): never
  *   `same`, even when both sides failed alike, since two errors agreeing
  *   compares nothing.
- * - `DIFFERENT`: the first path where the bodies part.
+ * - `DIFFERENT`: a real difference, one that is not a last-digit float: the
+ *   first one's path and both values, how many more, and how many last-digit
+ *   floats beside them.
  * - `skipped`: a picked run whose track would not fit in what the pod has
  *   left (its larger store's rows at `BUILD_BYTES_PER_ROW`); name it in --runs
  *   to build it anyway.
@@ -52,7 +59,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { storeReadiness } from "../collector/src/sqlite-store";
-import { firstTextDifference, normalizeBody } from "../viewer/body-compare";
+import { type Comparison, compareTexts, type Difference, normalizeBody } from "../viewer/body-compare";
 import { createApi } from "../viewer/api";
 import { clickhouseConfigFromEnv, clickhouseStore, type RunStore, type RunTableRow } from "../viewer/clickhouse";
 import { fanoutSessions } from "../viewer/runs-source";
@@ -95,14 +102,15 @@ export interface CompareOptions {
 
 export type RouteOutcome =
   | { route: string; kind: "same"; bytes: number; ms: [number, number] }
-  | { route: string; kind: "empty"; bytes: number }
-  | { route: string; kind: "files"; bytes: number; why: string }
+  | { route: string; kind: "floats"; bytes: number; ms: [number, number]; lastDigits: number; sample: Difference }
+  | { route: string; kind: "empty"; bytes: number; lastDigits: number }
+  | { route: string; kind: "files"; bytes: number; why: string; lastDigits: number }
   | { route: string; kind: "moving"; detail: string }
   | { route: string; kind: "failed"; status: [number, number]; a: string; b: string }
-  | { route: string; kind: "different"; status: [number, number]; path: string; a: string; b: string; lastDigit?: true };
+  | { route: string; kind: "different"; status: [number, number]; path: string; a: string; b: string; real: number; lastDigits: number };
 
 export type Tally = Record<RouteOutcome["kind"], number>;
-const emptyTally = (): Tally => ({ same: 0, empty: 0, files: 0, moving: 0, different: 0, failed: 0 });
+const emptyTally = (): Tally => ({ same: 0, floats: 0, empty: 0, files: 0, moving: 0, different: 0, failed: 0 });
 
 /** The routes a run's pages are built from: its page, its track (each character's on a fan-out run), its character page. */
 export function runRoutes(runsDir: string, runId: string): string[] {
@@ -175,12 +183,14 @@ export async function compareRoutes(o: CompareOptions): Promise<Tally> {
       return { status: 0, text: e instanceof Error ? e.message : String(e), ms: performance.now() - t0 };
     }
   };
-  const same = (route: string, text: string, ms: [number, number]): RouteOutcome =>
-    isEmptyBody(text)
-      ? { route, kind: "empty", bytes: text.length }
-      : o.fromFiles != null
-        ? { route, kind: "files", bytes: text.length, why: o.fromFiles }
-        : { route, kind: "same", bytes: text.length, ms };
+  /** Two bodies that agree, byte for byte or apart from last-digit floats (`c`): evidence only when there is something in them and it came from the stores. */
+  const same = (route: string, text: string, ms: [number, number], c: Comparison | null = null): RouteOutcome => {
+    const lastDigits = c?.lastDigits ?? 0;
+    if (isEmptyBody(text)) return { route, kind: "empty", bytes: text.length, lastDigits };
+    if (o.fromFiles != null) return { route, kind: "files", bytes: text.length, why: o.fromFiles, lastDigits };
+    if (c !== null && c.firstLastDigit !== null) return { route, kind: "floats", bytes: text.length, ms, lastDigits, sample: c.firstLastDigit };
+    return { route, kind: "same", bytes: text.length, ms };
+  };
   const tally = emptyTally();
   try {
     for (const route of o.routes) {
@@ -199,18 +209,24 @@ export async function compareRoutes(o: CompareOptions): Promise<Tally> {
           outcome = same(route, a.text, [a.ms, b.ms]);
           break;
         }
+        // Only last-digit floats apart: not retried, since a lane a pass behind shows as a real difference.
+        const c = compareTexts(a.text, b.text);
+        if (c.first === null) {
+          outcome = same(route, b.text, [a.ms, b.ms], c);
+          break;
+        }
         // Built again off the first store: if that moved, the stores were compared at two different moments.
         const again = await body(handleOf(o.a), route);
-        if (ok(again) && again.text === b.text) {
-          outcome = same(route, b.text, [again.ms, b.ms]);
-          break;
+        if (ok(again)) {
+          const c2 = again.text === b.text ? null : compareTexts(again.text, b.text);
+          if (c2 === null || c2.first === null) {
+            outcome = same(route, b.text, [again.ms, b.ms], c2);
+            break;
+          }
         }
         if (attempt >= o.retries) {
           if (again.text !== a.text) outcome = { route, kind: "moving", detail: `${o.names[0]} changed between two builds ${Math.round(again.ms + a.ms + b.ms)} ms apart` };
-          else {
-            const d = firstTextDifference(a.text, b.text);
-            outcome = { route, kind: "different", status: [a.status, b.status], path: d?.path ?? "(status)", a: d?.a ?? "", b: d?.b ?? "", ...(d?.lastDigit === true ? { lastDigit: true as const } : {}) };
-          }
+          else outcome = { route, kind: "different", status: [a.status, b.status], path: c.first.path, a: c.first.a, b: c.first.b, real: c.real, lastDigits: c.lastDigits };
           break;
         }
         await new Promise((r) => setTimeout(r, o.waitMs));
@@ -346,12 +362,16 @@ async function main(argv: string[]): Promise<number> {
     const rss = process.memoryUsage().rss;
     peak = Math.max(peak, rss);
     const kib = (n: number): string => `${(n / 1024).toFixed(0)} KiB`;
+    const floats = (n: number): string => `${n} last-digit float${n === 1 ? "" : "s"}`;
+    const apart = (n: number): string => (n === 0 ? "" : `, apart from ${floats(n)}`);
     if (r.kind === "same") console.log(`same       ${r.route}  ${kib(r.bytes)}, ${r.ms.map((m) => Math.round(m)).join(" / ")} ms, RSS ${mib(rss)} MiB`);
-    else if (r.kind === "empty") console.log(`empty      ${r.route}  nothing to compare in either body (${kib(r.bytes)})`);
-    else if (r.kind === "files") console.log(`files      ${r.route}  the same bytes, built partly from the run's files: ${r.why}`);
+    else if (r.kind === "floats")
+      console.log(`floats     ${r.route}  the same apart from ${floats(r.lastDigits)} (first at ${r.sample.path}: clickhouse ${r.sample.a} · sqlite ${r.sample.b}), ${kib(r.bytes)}, ${r.ms.map((m) => Math.round(m)).join(" / ")} ms, RSS ${mib(rss)} MiB`);
+    else if (r.kind === "empty") console.log(`empty      ${r.route}  nothing to compare in either body (${kib(r.bytes)}${apart(r.lastDigits)})`);
+    else if (r.kind === "files") console.log(`files      ${r.route}  the same bytes${apart(r.lastDigits)}, built partly from the run's files: ${r.why}`);
     else if (r.kind === "moving") console.log(`moving     ${r.route}  ${r.detail}`);
     else if (r.kind === "failed") console.log(`FAILED     ${r.route}  status clickhouse ${r.status[0]} · sqlite ${r.status[1]}${r.a !== "" ? `; clickhouse: ${r.a}` : ""}${r.b !== "" ? `; sqlite: ${r.b}` : ""}`);
-    else console.log(`DIFFERENT  ${r.route}  status ${r.status.join(" / ")}, first at ${r.path}: clickhouse ${r.a} · sqlite ${r.b}${r.lastDigit === true ? " (last digit: ClickHouse parses floats approximately)" : ""}`);
+    else console.log(`DIFFERENT  ${r.route}  status ${r.status.join(" / ")}, first at ${r.path}: clickhouse ${r.a} · sqlite ${r.b}; ${r.real - 1} more real difference${r.real === 2 ? "" : "s"} and ${floats(r.lastDigits)} in the body`);
   };
   const add = (t: Tally): void => {
     for (const k of Object.keys(t) as (keyof Tally)[]) tally[k] += t[k];
@@ -380,7 +400,7 @@ async function main(argv: string[]): Promise<number> {
     }
   }
   console.log(
-    `${tally.same} same, ${tally.empty} empty, ${tally.files} from the files, ${tally.different} different, ${tally.failed} failed, ${countsDifferent} series counts different, ${tally.moving} moving; ` +
+    `${tally.same} same, ${tally.floats} floats, ${tally.empty} empty, ${tally.files} from the files, ${tally.different} different, ${tally.failed} failed, ${countsDifferent} series counts different, ${tally.moving} moving; ` +
       `${((performance.now() - t0) / 1000).toFixed(1)} s, peak RSS ${mib(peak)} MiB`,
   );
   return tally.different > 0 || tally.failed > 0 || countsDifferent > 0 ? 1 : 0;

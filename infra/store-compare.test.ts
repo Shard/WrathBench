@@ -1,8 +1,8 @@
 /**
  * `bun wb store compare` (infra/store-compare.ts): two stores that hold the
  * same rows give the same bytes on every route it builds; a store that holds
- * a different row is named at the first path where the bodies part; a store
- * that moves between builds is reported as moving, not as different; and the
+ * a different row is named at its first real difference, past any last-digit
+ * floats, which are tolerated and counted; a store that moves between builds is reported as moving, not as different; and the
  * runs it picks include the longest single run and the newest fan-out run.
  */
 
@@ -19,7 +19,7 @@ import { ConfigStore } from "../runner/src/config-store";
 import { Trajectory } from "../runner/src/trajectory";
 import { FANOUT_RUN, writeFanoutRun } from "../runner/test/fixtures/fanout";
 import { recordDrain, recordedMove, writeReadings } from "../runner/test/fixtures/v1-session";
-import { firstDifference, firstTextDifference, normalizeBody } from "../viewer/body-compare";
+import { compareTexts, compareValues, lastDigitApart, normalizeBody } from "../viewer/body-compare";
 import { clickhouseStore, localRunStore, type RunStore, type RunTableRow } from "../viewer/clickhouse";
 import { sqliteRunStore } from "../viewer/sqlite-store";
 import { comparePod, RUN_LABEL, type CollectorDeployment } from "./store-compare-pod";
@@ -90,6 +90,26 @@ describe("the comparison", () => {
     const [r] = await compare(localRunStore(RUNS), off, ["/api/run/cmp-long/track"]);
     expect(r).toMatchObject({ kind: "different", status: [200, 200] });
     expect(r?.kind === "different" && r.path).toMatch(/^\$\.points\[1\]/);
+  });
+
+  test("last-digit floats are `floats`, not retried; a real difference past them is still DIFFERENT, naming it", async () => {
+    const real = sqliteRunStore(SQL);
+    // One unit in the last place, as ClickHouse's float parser is off by.
+    const ulp = (x: number): number => x + Math.abs(x) * Number.EPSILON;
+    const near: RunStore = { ...real, stateRows: async (id) => (await real.stateRows(id)).map((r) => ({ ...r, x: r.x === null ? null : ulp(r.x) })) };
+    let builds = 0;
+    const counted: RunStore = { ...near, stateRows: async (id) => (builds++, near.stateRows(id)) };
+    const [f] = await compare(localRunStore(RUNS), counted, ["/api/run/cmp-long/track"], 2);
+    expect(f?.kind).toBe("floats");
+    expect(f?.kind === "floats" && f.lastDigits).toBeGreaterThan(0);
+    expect(f?.kind === "floats" && f.sample.path).toMatch(/^\$\.points\[\d+\]/);
+    expect(builds).toBe(1);
+    // A float off in the last place early, a level off later: the level is named, the floats counted.
+    const both: RunStore = { ...near, stateRows: async (id) => (await near.stateRows(id)).map((r, i) => (i === 4 ? { ...r, level: 99 } : r)) };
+    const [d] = await compare(localRunStore(RUNS), both, ["/api/run/cmp-long/track"]);
+    expect(d).toMatchObject({ kind: "different", status: [200, 200], b: "99" });
+    expect(d?.kind === "different" && d.path).toMatch(/^\$\.points\[4\]/);
+    expect(d?.kind === "different" && d.lastDigits).toBeGreaterThan(0);
   });
 
   test("a store that moves between two builds is moving, not different", async () => {
@@ -268,11 +288,13 @@ describe("the comparison's own pod", () => {
         spec: {
           securityContext: { runAsUser: 1000 },
           priorityClassName: "wrathbench-high",
+          imagePullSecrets: [{ name: "registry-pull" }],
           volumes: [{ name: "data", persistentVolumeClaim: { claimName: "wrathbench-data" } }],
           containers: [
             {
               name: "collector",
               image: "reg/wrathbench-runner:t",
+              imagePullPolicy: "IfNotPresent",
               env: [
                 { name: "CLICKHOUSE_URL", value: "http://wrathbench-clickhouse:8123" },
                 { name: "CLICKHOUSE_PASSWORD", valueFrom: { secretKeyRef: { name: "wrathbench-env", key: "CLICKHOUSE_PASSWORD" } } },
@@ -301,7 +323,8 @@ describe("the comparison's own pod", () => {
         activeDeadlineSeconds: number;
         affinity: { nodeAffinity: { requiredDuringSchedulingIgnoredDuringExecution: { nodeSelectorTerms: { matchFields: { key: string; operator: string; values: string[] }[] }[] } } };
         restartPolicy: string;
-        containers: { image: string; command: string[]; env: { name: string }[]; resources: { requests: Record<string, string>; limits: Record<string, string> }; volumeMounts: { subPath: string; readOnly?: boolean }[] }[];
+        imagePullSecrets?: unknown[];
+        containers: { image: string; imagePullPolicy?: string; command: string[]; env: { name: string }[]; resources: { requests: Record<string, string>; limits: Record<string, string> }; volumeMounts: { subPath: string; readOnly?: boolean }[] }[];
       };
     };
     expect(pod.metadata.labels["app.kubernetes.io/component"]).toBe("store-compare");
@@ -317,6 +340,9 @@ describe("the comparison's own pod", () => {
     expect(pod.spec.activeDeadlineSeconds).toBe(7200);
     const c = pod.spec.containers[0]!;
     expect(c.image).toBe("reg/wrathbench-runner:t");
+    // A private registry: the collector's pull secrets and pull policy come with its image.
+    expect(pod.spec.imagePullSecrets).toEqual([{ name: "registry-pull" }]);
+    expect(c.imagePullPolicy).toBe("IfNotPresent");
     expect(c.command).toEqual(["bun", "infra/store-compare.ts", "--sample", "2"]);
     expect(c.resources).toEqual({ requests: { cpu: "1", memory: "4Gi" }, limits: { cpu: "1", memory: "4Gi" } });
     expect(c.env.map((e) => e.name)).toEqual(["CLICKHOUSE_URL", "CLICKHOUSE_PASSWORD", "WRATHBENCH_STORE_TEE_DB", "WRATHBENCH_RUNS_DIR", "WRATHBENCH_CONFIG_DB"]);
@@ -426,15 +452,91 @@ describe("the body comparison", () => {
     expect(normalizeBody('{"now":123,"playtimeMs":5,"server":{"state":"up","since":7},"level":3}')).toBe('{"now":0,"playtimeMs":0,"server":{"state":"up","since":0},"level":3}');
   });
 
-  test("the first difference, depth first; key order and length are differences too", () => {
-    expect(firstDifference({ a: [1, { b: 2 }] }, { a: [1, { b: 3 }] })).toEqual({ path: "$.a[1].b", a: "2", b: "3" });
-    expect(firstDifference([1, 2], [1, 2, 3])).toEqual({ path: "$.length", a: "2", b: "3" });
-    expect(firstDifference({ x: 1, y: 2 }, { y: 2, x: 1 })?.path).toBe("$ (key order)");
-    expect(firstDifference({ x: 1 }, { x: 1, y: 2 })).toEqual({ path: "$.y", a: "(absent)", b: "2" });
-    expect(firstDifference({ x: 1 }, { x: 1 })).toBeNull();
-    // ClickHouse's approximate float parsing, as measured against a real server: said, and still a difference.
-    expect(firstDifference({ z: 83.91159999999999 }, { z: 83.9116 })).toEqual({ path: "$.z", a: "83.91159999999999", b: "83.9116", lastDigit: true });
-    expect(firstDifference({ z: 83.9 }, { z: 83.9116 })?.lastDigit).toBeUndefined();
-    expect(firstTextDifference("not json a", "not json b")?.path).toBe("@9");
+  const first = (a: unknown, b: unknown) => compareValues(a, b).first;
+
+  test("the first real difference, depth first; key order, length, a missing key and a type are real differences", () => {
+    expect(first({ a: [1, { b: 2 }] }, { a: [1, { b: 3 }] })).toEqual({ path: "$.a[1].b", a: "2", b: "3" });
+    expect(first([1, 2], [1, 2, 3])).toEqual({ path: "$.length", a: "2", b: "3" });
+    expect(first({ x: 1, y: 2 }, { y: 2, x: 1 })?.path).toBe("$ (key order)");
+    expect(first({ x: 1 }, { x: 1, y: 2 })).toEqual({ path: "$.y", a: "(absent)", b: "2" });
+    expect(first({ x: 1, y: 2 }, { x: 1 })).toEqual({ path: "$.y", a: "2", b: "(absent)" });
+    expect(first({ x: [1] }, { x: { 0: 1 } })?.path).toBe("$.x");
+    expect(first({ x: 1 }, { x: 1 })).toBeNull();
+    expect(compareTexts("not json a", "not json b").first?.path).toBe("@9");
+  });
+
+  // ClickHouse's approximate float parsing, as measured against a real server.
+  const CH = 14.994299999999999;
+  const FILE = 14.9943;
+
+  test("identical bodies: nothing", () => {
+    const body = JSON.stringify({ a: [1, 2.5, { b: "x" }], c: null });
+    expect(compareTexts(body, body)).toEqual({ first: null, real: 0, lastDigits: 0, firstLastDigit: null });
+  });
+
+  test("only last-digit floats: no real difference, each counted, the first kept as a sample", () => {
+    const c = compareTexts(JSON.stringify({ z: CH, p: [{ x: 83.91159999999999 }, { x: 1 }] }), JSON.stringify({ z: FILE, p: [{ x: 83.9116 }, { x: 1 }] }));
+    expect(c).toEqual({ first: null, real: 0, lastDigits: 2, firstLastDigit: { path: "$.z", a: "14.994299999999999", b: "14.9943" } });
+  });
+
+  test("a last-digit float, then a real difference: the real one is named, the float counted", () => {
+    const c = compareValues({ z: CH, level: 3 }, { z: FILE, level: 4 });
+    expect(c.first).toEqual({ path: "$.level", a: "3", b: "4" });
+    expect(c.real).toBe(1);
+    expect(c.lastDigits).toBe(1);
+  });
+
+  test("a real difference, then last-digit floats: the real one named, the floats after it still counted", () => {
+    const c = compareValues({ level: 3, p: [CH, CH] }, { level: 4, p: [FILE, FILE] });
+    expect(c.first).toEqual({ path: "$.level", a: "3", b: "4" });
+    expect(c.real).toBe(1);
+    expect(c.lastDigits).toBe(2);
+  });
+
+  test("an array of another length after a last-digit float is real", () => {
+    const c = compareValues({ p: [CH, 1] }, { p: [FILE, 1, 2] });
+    expect(c.first).toEqual({ path: "$.p.length", a: "2", b: "3" });
+    expect(c.lastDigits).toBe(1);
+  });
+
+  test("nested objects: the path runs through every level, floats tolerated at any depth, several real ones counted", () => {
+    const a = { run: { chars: [{ pos: { x: CH, y: 2 }, bag: { slots: [{ id: 7 }] } }, { pos: { x: 1.5 } }] } };
+    const b = { run: { chars: [{ pos: { x: FILE, y: 2 }, bag: { slots: [{ id: 8 }] } }, { pos: { x: 1.5, z: 0 } }] } };
+    const c = compareValues(a, b);
+    expect(c.first).toEqual({ path: "$.run.chars[0].bag.slots[0].id", a: "7", b: "8" });
+    expect(c.real).toBe(2);
+    expect(c.lastDigits).toBe(1);
+    expect(c.firstLastDigit?.path).toBe("$.run.chars[0].pos.x");
+  });
+
+  test("text that parses alike with no float between is real (spelling); text that is not JSON is real", () => {
+    expect(compareTexts('{"a":1}', '{ "a": 1 }').first?.path).toBe("(whitespace or number spelling)");
+    expect(compareTexts('{"a":1}', '{"a":1').real).toBe(1);
+  });
+
+  test("last digit: two finite non-integer numbers a few units in the last place apart, nothing else", () => {
+    expect(lastDigitApart(CH, FILE)).toBe(true);
+    expect(lastDigitApart(0.1 + 0.2, 0.3)).toBe(true);
+    expect(lastDigitApart(83.9, 83.9116)).toBe(false);
+    expect(lastDigitApart(1.0, 1.1)).toBe(false);
+    expect(lastDigitApart(1, 1)).toBe(false);
+    expect(lastDigitApart("14.9943", FILE)).toBe(false);
+    expect(lastDigitApart(true, 1)).toBe(false);
+    expect(lastDigitApart(null, 0)).toBe(false);
+    expect(lastDigitApart(0, 5e-324)).toBe(false);
+    expect(lastDigitApart(-FILE, FILE)).toBe(false);
+    // Non-finite: the relative bound alone took Infinity against any large number.
+    expect(lastDigitApart(Infinity, 1e308)).toBe(false);
+    expect(lastDigitApart(Number.MAX_VALUE, Infinity)).toBe(false);
+    expect(lastDigitApart(NaN, 1)).toBe(false);
+    // Two different integers are two counts, however close relatively.
+    expect(lastDigitApart(2 ** 52, 2 ** 52 + 1)).toBe(false);
+    // Eight units in the last place is the bound's far edge; a hundred is well past it.
+    let x = FILE;
+    for (let i = 0; i < 100; i++) x = x + Math.abs(x) * Number.EPSILON;
+    expect(lastDigitApart(x, FILE)).toBe(false);
+    // Through the walker: a number against a string or a boolean is real.
+    expect(compareValues({ z: "14.9943" }, { z: FILE }).real).toBe(1);
+    expect(compareValues({ z: Infinity }, { z: 1e308 })).toMatchObject({ real: 1, lastDigits: 0 });
   });
 });

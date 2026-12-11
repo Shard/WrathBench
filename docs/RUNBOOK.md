@@ -2778,16 +2778,24 @@ samples against a local ClickHouse), and an OOM there would take ingestion
 down with it. It builds each route off both stores and prints, per route:
 
 - `same`: the same bytes, with something in them;
-- `empty`: the same bytes with every list empty, nothing to compare;
-- `files`: the same bytes, but a run page built partly from the run's files,
-  because a store holds none of one of its series (the viewer falls back to
-  the files then), so the agreement proves nothing about that store;
+- `floats … the same apart from N last-digit floats (first at <path>: …)`:
+  both bodies walked whole, and the only differences are numbers a few units
+  in the last place apart (below);
+- `empty`: the same bytes (or floats) with every list empty, nothing to
+  compare;
+- `files`: the same bytes (or floats), but a run page built partly from the
+  run's files, because a store holds none of one of its series (the viewer
+  falls back to the files then), so the agreement proves nothing about that
+  store;
 - `moving`: a body that changed between two builds (a live run a pass ahead
   in one store);
 - `FAILED … status clickhouse N · sqlite N`: a store did not answer 200
   (status 0 is a store read that threw, with its message). Never `same`, even
   when both sides fail alike;
-- `DIFFERENT … first at <path>: clickhouse … · sqlite …`.
+- `DIFFERENT … first at <path>: clickhouse … · sqlite …; N more real
+  differences and M last-digit floats in the body`: the first difference
+  that is not a last-digit float. An array of another length, a missing key,
+  another type or another key order is real.
 
 Before a run's pages it prints a `counts` line per series (states, inventory
 samples, moves in each store), `DIFFERENT` when they are not equal. A picked
@@ -2802,9 +2810,13 @@ tables whose writer lease is free; a tee path that is the collector's offsets
 file or the config store is refused at startup.
 
 One difference it finds is ClickHouse's own and stays: a float a few units in
-the last place off (`(last digit: …)`; ClickHouse's default float parser is
-not correctly rounded, so `83.9116` in the files is stored as
-`83.91159999999999`). Switching the readers changes those bytes.
+the last place off (ClickHouse's default float parser is not correctly
+rounded, so `83.9116` in the files is stored as `83.91159999999999`).
+Switching the readers changes those bytes. The comparison tolerates and
+counts them and walks on, so one never hides a real difference later in the
+same body: two finite numbers, not both integers, within a few units in the
+last place, never a number against a string or an infinity. The tally
+counts such routes as `floats`, and they do not set the exit code.
 
 **A side-by-side trial on a real deployment.** The steps, in order, for
 filling the tee beside a live ClickHouse and comparing the two. Every step
@@ -2821,19 +2833,22 @@ volume can be touched:
 NODE=$(kubectl -n <ns> get pod -l app.kubernetes.io/component=collector -o jsonpath='{.items[0].spec.nodeName}')
 IMAGE=$(kubectl -n <ns> get deploy/<release>-collector -o jsonpath='{.spec.template.spec.containers[0].image}')
 SC=$(kubectl -n <ns> get deploy/<release>-collector -o jsonpath='{.spec.template.spec.securityContext}'); SC=${SC:-'{}'}
+PULL=$(kubectl -n <ns> get deploy/<release>-collector -o jsonpath='{.spec.template.spec.imagePullSecrets}'); PULL=${PULL:-'[]'}
 store_pod() {  # store_pod <name> '<shell command>': runs it with data/store/ at /store, then the pod is gone
   kubectl -n <ns> run "tee-$1" --rm -i --restart=Never --image="$IMAGE" --overrides="$(cat <<EOF
 {"spec": {"affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchFields": [{"key": "metadata.name", "operator": "In", "values": ["$NODE"]}]}]}}},
-  "securityContext": $SC, "automountServiceAccountToken": false,
+  "securityContext": $SC, "imagePullSecrets": $PULL, "automountServiceAccountToken": false,
   "volumes": [{"name": "data", "persistentVolumeClaim": {"claimName": "<release>-data"}}],
-  "containers": [{"name": "tee-$1", "image": "$IMAGE", "command": ["sh", "-c", "$2"],
+  "containers": [{"name": "tee-$1", "image": "$IMAGE", "imagePullPolicy": "IfNotPresent", "command": ["sh", "-c", "$2"],
     "volumeMounts": [{"name": "data", "mountPath": "/store", "subPath": "store"}]}]}}
 EOF
 )"
 }
 ```
 
-With network policies on, it needs no network.
+It carries the collector's pull secrets, so a private registry pulls the
+same image, already on that node. With network policies on, it needs no
+network.
 
 1. **Release the build** that carries the tee, with the tee still off. The
    chart changed, so it is a full release (skill `release`), timed around
@@ -2910,19 +2925,21 @@ With network policies on, it needs no network.
    first, or it waits in Pending.
 6. **Read the output.** Per route, a line:
    - `same`: the evidence the trial is for;
+   - `floats`: evidence too: the whole body agrees apart from last-digit
+     floats, ClickHouse's float parsing, known and staying;
    - `empty` and `files`: nothing compared, never evidence;
    - `moving`: a live run a pass ahead in one store; run again at a quieter
      moment;
-   - `DIFFERENT … (last digit: …)`: ClickHouse's float parsing, known and
-     staying;
-   - any other `DIFFERENT` or a `counts` line marked `DIFFERENT`: a real
-     difference; keep the output and stop the trial there;
+   - `DIFFERENT` or a `counts` line marked `DIFFERENT`: a real difference
+     (last-digit floats never make one; the line counts those beside it);
+     keep the output and stop the trial there;
    - `FAILED`: a store did not answer; the status and message say which;
    - `skipped`: a run that would not fit the pod; name it in `--runs` with
      a larger `--memory`.
 
-   The last line is the tally, and the exit code is 1 on any `DIFFERENT` or
-   `FAILED`.
+   The last line is the tally (`N same, N floats, N empty, N from the files,
+   N different, N failed, N series counts different, N moving`), and the exit
+   code is 1 on any `DIFFERENT` or `FAILED`, never on `floats`.
 7. **Switch it off**: `sqliteStore.tee: false` and `sqliteStore.teeMemoryLimit`
    back to empty, in one full release. Then wait for the collector's rollout
    to finish, so no collector still has the file open, and for no comparison
