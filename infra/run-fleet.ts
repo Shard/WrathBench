@@ -167,7 +167,7 @@ import { printDryRun, printLiveRuns, printStatus } from "./run-fleet-status";
 import { preflightAccountRefusal, resolveSmoke } from "./preflight-smoke";
 import { smokeEnv } from "./preflight-smoke-run";
 import { effectiveJobs as effectiveTick, type TickIO, type TickMemory } from "./run-fleet-tick";
-import { MODULE_RESEARCH_EVERY_MS, proposerSessionsIn } from "./module-research-plan";
+import { inFlightProposals, MODULE_RESEARCH_EVERY_MS, readProposals, researchTickRead } from "./module-research-plan";
 import { accountHolders, drainMarkerPath, releaseRunSession } from "./run-roster";
 import { readModelListsSidecar } from "../runner/src/model-lists";
 import { K8sClient } from "./k8s-client";
@@ -1156,7 +1156,7 @@ async function main(): Promise<void> {
     sweepNames: (sweeps, s) => sweepNames(sweeps, s),
     say,
     record,
-    proposerSessions: () => proposerSessionsIn(dirname(RUNS_DIR)),
+    research: () => researchTickRead(dirname(RUNS_DIR), Date.now()),
   };
   const effectiveJobs = (read: FleetConfig): JobSpawn[] => {
     const spawns = effectiveTick(mem, tickIO, read);
@@ -1728,7 +1728,7 @@ async function main(): Promise<void> {
     // background and never two at once, after this tick's own placements, so
     // a proposer only ever takes a slot the tick left free. Not while paused
     // or with the evals group off: nothing new starts then.
-    if (!stopping && !researching && parseOpts.onCluster && GROUPS.evals && pauseSwitch === undefined && config.policy.moduleResearch !== undefined && Date.now() - researchedAt >= MODULE_RESEARCH_EVERY_MS) {
+    if (!stopping && !researching && parseOpts.onCluster && GROUPS.evals && pauseSwitch === undefined && (config.policy.moduleResearch !== undefined || inFlightProposals(readProposals(dirname(RUNS_DIR))).length > 0) && Date.now() - researchedAt >= MODULE_RESEARCH_EVERY_MS) {
       researchedAt = Date.now();
       researching = true;
       const cfg = config;

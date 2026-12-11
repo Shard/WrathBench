@@ -179,6 +179,28 @@ describe("a proposal", () => {
     expect(published.manifest.checks.report.rules.map((r) => r.rule)).toContain("load");
     expect(published.files).toEqual(result.files);
     expect(registry.rows.get("tsuite")).toEqual([{ ref, status: "screening", reason: expect.stringContaining("screening on the climb split") }]);
+
+    // The fleet's way: the static rules here, the load from the pod's own report; the fleet never runs the module.
+    const fleet = memoryRegistry();
+    const podLoad = await collectProposal({ outDir, suite: "tsuite", registry: fleet, scenarios: SCENARIOS, titles: TITLES, load: "pod" });
+    expect(podLoad.status).toBe("screening");
+    expect(fleet.modules.get(ref)!.manifest.checks.report.rules.find((r) => r.rule === "load")?.ok).toBe(true);
+    // A pod report with no load is refused, and nothing is published.
+    const verdict = JSON.parse(readFileSync(join(outDir, RESULT_FILE), "utf8")) as { manifest: { checks: { report: { rules: { rule: string }[] } } } };
+    verdict.manifest.checks.report.rules = verdict.manifest.checks.report.rules.filter((r) => r.rule !== "load");
+    const noLoadDir = join(tempDir("wrathbench-propose-noload-"), "p");
+    mkdirSync(noLoadDir, { recursive: true });
+    writeFileSync(join(noLoadDir, RESULT_FILE), JSON.stringify(verdict));
+    const bare = memoryRegistry();
+    expect(await collectProposal({ outDir: noLoadDir, suite: "tsuite", registry: bare, scenarios: SCENARIOS, titles: TITLES, load: "pod" })).toMatchObject({ status: "check-failed", reason: expect.stringContaining("load") });
+    expect(bare.modules.size).toBe(0);
+    // A module the suite row already lists (here, as its champion): nothing recorded, no status touched.
+    const listed = memoryRegistry();
+    expect(await collectProposal({ outDir, suite: "tsuite", registry: listed, scenarios: SCENARIOS, titles: TITLES, load: "pod", listed: (r) => (r === ref ? "the champion" : undefined) })).toMatchObject({
+      status: "failed",
+      reason: `${ref} is already the champion on tsuite: the same files, nothing recorded`,
+    });
+    expect([listed.modules.size, listed.rows.size]).toEqual([0, 0]);
   }, 60_000);
 
   test("a held-out scenario's word ends it at once: no report and no retry", async () => {
@@ -205,6 +227,19 @@ describe("a proposal", () => {
     expect((await collectProposal({ outDir, suite: "tsuite", registry, scenarios: SCENARIOS, titles: TITLES })).status).toBe("check-failed");
     expect(registry.modules.size).toBe(0);
   }, 60_000);
+});
+
+describe("closing the CLI", () => {
+  test("a CLI that ignores SIGTERM is killed after the grace: a close never waits on it for ever", async () => {
+    const bin = join(tempDir("wrathbench-propose-stubborn-"), "claude");
+    writeFileSync(bin, "#!/bin/sh\ntrap '' TERM\nwhile true; do sleep 1; done\n");
+    chmodSync(bin, 0o755);
+    const host = proposerToolHost({ briefDir: brief(), proposalDir: tempDir("wrathbench-propose-p-") }, async () => "");
+    const session = await claudeProposerSession({ host, prompt: "x", claudeBin: bin, env: { PATH: process.env["PATH"] }, killGraceMs: 300 });
+    const t0 = Date.now();
+    await session.close();
+    expect(Date.now() - t0).toBeLessThan(5_000);
+  }, 20_000);
 });
 
 describe("the proposer pod's entry", () => {

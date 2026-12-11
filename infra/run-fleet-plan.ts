@@ -78,7 +78,7 @@ import type { ResumeHoldCode } from "../runner/src/credential-health";
 import type { Credential } from "../runner/src/credential-slots";
 import { byNewestStart, entryOwnsRun, type HeldPick, inSeries, lastActivityOf, type ModelState, newestStarted, type NextJob, planNextJobs, type SchedulingPolicy, staleForMs, ineligibleWhy, liveCredentials, type ModelsSidecar, modelSiblings, modelStates, sameModel, TIER_TABLE } from "../runner/src/models";
 import { accountsOfRun, utcDay, type RunFact, type UnstampedRun } from "../runner/src/run-fact";
-import { moduleResearchCaps } from "./module-research-plan";
+import { moduleResearchCaps, type ResearchSpend } from "./module-research-plan";
 import { rosterWindowKey } from "../runner/src/roster-entry";
 
 export const TICK_MS = 60_000;
@@ -3299,6 +3299,8 @@ export interface TickSnapshot {
    * no run, so nothing else puts it on the book.
    */
   proposerSessions?: readonly { credential: string }[];
+  /** Today's hosted spend on the research suite, at list, as the last research pass read it (`researchSpendIn`). */
+  researchSpend?: ResearchSpend;
 }
 
 /**
@@ -3424,7 +3426,7 @@ export function planTick(snap: TickSnapshot): TickPlan {
   const evalsCfg = snap.evals ? read : withoutEvals(read);
   // The module research loop's daily caps take a suite's subject off its
   // campaigns for the rest of the day (`moduleResearchCaps`); nothing live is touched.
-  const researchCaps = moduleResearchCaps(evalsCfg.campaigns, evalsCfg.policy.moduleResearch, snap.facts, snap.now);
+  const researchCaps = moduleResearchCaps(evalsCfg.campaigns, evalsCfg.policy.moduleResearch, snap.facts, snap.now, snap.researchSpend);
   const cfg = researchCaps.holds.length > 0 ? { ...evalsCfg, campaigns: researchCaps.campaigns } : evalsCfg;
   const out: JobSpawn[] = [];
   const steps: TickStep[] = [];

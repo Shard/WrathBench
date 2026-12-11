@@ -49,7 +49,12 @@ export const REPO_ROOT = resolve(import.meta.dir, "..");
 const COMPOSE_FILE = "infra/compose.yml";
 
 /** Where a command's argv is executed. */
-export type Place = "runner" | "host";
+/**
+ * Where a form runs: here (`host`), in the runner (the operator's shell pod, or
+ * compose's `runner`), or in the fleet pod (`fleet`), the one that holds the
+ * Kubernetes token, the run-pod template and the research loop's directory.
+ */
+export type Place = "runner" | "host" | "fleet";
 
 /** One way to run a command: a fixed argv, then the operator's arguments. */
 export interface Form {
@@ -100,6 +105,15 @@ export const GROUPS: Readonly<Record<string, string>> = {
 function inRunner(...argv: string[]): Pick<Entry, "cluster" | "local"> {
   const form: Form = { place: "runner", argv };
   return { cluster: form, local: form };
+}
+
+/**
+ * Runs in the fleet pod, on a cluster only: what needs the supervisor's
+ * mounts and token (the research loop's proposals, a proposer pod). Compose
+ * runs no pods, so there is no --local form.
+ */
+function inFleet(...argv: string[]): Pick<Entry, "cluster" | "local"> {
+  return { cluster: { place: "fleet", argv }, local: null };
 }
 
 /** Runs here, the same way on either target. */
@@ -241,8 +255,15 @@ export const ENTRIES: readonly Entry[] = [
     group: "modules",
     command: "propose",
     takes: "[--dry-run]",
-    summary: "one pass of the module research loop by hand: collect, decide each candidate's stage, start a proposal if allowed; --dry-run writes nothing",
-    ...inRunner("bun", "infra/module-research.ts", "propose"),
+    summary: "one pass of the module research loop by hand, in the fleet pod: collect, decide each candidate's stage, start a proposal if allowed; --dry-run writes nothing",
+    ...inFleet("bun", "infra/module-research.ts", "propose"),
+  },
+  {
+    group: "modules",
+    command: "research",
+    takes: "",
+    summary: "the research loop's switch, its proposals and what each candidate waits for, read in the fleet pod; refs, never files",
+    ...inFleet("bun", "infra/module-research.ts", "status"),
   },
   {
     group: "modules",
@@ -589,6 +610,11 @@ export function runnerPod(opts: Options): string {
   return `deploy/${opts.release}-runner`;
 }
 
+/** The fleet pod, as kubectl names it. */
+export function fleetPod(opts: Options): string {
+  return `deploy/${opts.release}-fleet`;
+}
+
 /** The argv a form runs on a target, with the operator's arguments appended untouched. */
 export function argvFor(form: Form, opts: Options, args: readonly string[]): string[] {
   if (form.place === "host") return [...form.argv, ...args];
@@ -596,7 +622,8 @@ export function argvFor(form: Form, opts: Options, args: readonly string[]): str
   if (opts.target === "cluster") {
     // kubectl exec has no flag for the command's environment: `env` sets it in the pod.
     const prefix = env.length ? ["env", ...env.map(([k, v]) => `${k}=${v}`)] : [];
-    return ["kubectl", "-n", opts.namespace, "exec", "-i", runnerPod(opts), "--", ...prefix, ...form.argv, ...args];
+    const pod = form.place === "fleet" ? [fleetPod(opts), "-c", "fleet"] : [runnerPod(opts)];
+    return ["kubectl", "-n", opts.namespace, "exec", "-i", ...pod, "--", ...prefix, ...form.argv, ...args];
   }
   return ["docker", "compose", "-f", COMPOSE_FILE, "exec", "-T", ...env.flatMap(([k, v]) => ["-e", `${k}=${v}`]), "runner", ...form.argv, ...args];
 }

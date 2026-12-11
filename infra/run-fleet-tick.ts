@@ -17,6 +17,7 @@ import type { Credential } from "../runner/src/credential-slots";
 import type { ModelsSidecar } from "../runner/src/models";
 import type { RunFact, UnstampedRun } from "../runner/src/run-fact";
 import type { ModelListsSidecar } from "../runner/src/model-lists";
+import type { ResearchTickRead } from "./module-research-plan";
 
 /** The supervisor's memory the tick reads and writes; `main()` owns it. */
 export interface TickMemory {
@@ -81,8 +82,8 @@ export interface TickIO {
   sweepNames: (sweeps: readonly NameSweep[], say: (s: string) => void) => Promise<void>;
   say: (line: string) => void;
   record: (entry: { job: string; event: string; detail?: string }) => void;
-  /** The module proposals in flight on a credential (`proposerSessionsIn`); absent, none. */
-  proposerSessions?: () => readonly { credential: string }[];
+  /** The module research loop's proposals in flight, the lanes' usage they read, today's hosted spend (`researchTickRead`); absent, none. */
+  research?: () => ResearchTickRead;
 }
 
 /** What the supervisor's memory says of its own jobs, as the planner reads it. */
@@ -110,6 +111,8 @@ export function tickSnapshot(mem: TickMemory, io: TickIO, read: FleetConfig): Ti
   io.goUsage.noteOverages([...onDisk.facts, ...onDisk.unstamped]);
   // The reads only a run without a verdict can need: a resume's campaign file and image record.
   const open = onDisk.facts.filter((f) => f.terminationReason === null);
+  // The research loop's proposals, read every tick: a block deleted with one in flight still holds its slot.
+  const research = io.research?.();
   return {
     config: read,
     evals: io.evals,
@@ -122,7 +125,7 @@ export function tickSnapshot(mem: TickMemory, io: TickIO, read: FleetConfig): Ti
     unstamped: onDisk.unstamped,
     modelsSidecar: io.readModelsSidecar(),
     modelLists: io.readModelLists(),
-    usage: io.goUsage.observations(),
+    usage: [...io.goUsage.observations(), ...(research?.usage ?? [])],
     readHolds: io.goUsage.readHolds(read.credentials),
     runPods: runPodsOf(read.policy.runPods, io.onCluster, io.maxRunPods()),
     worlds: io.worldsSetting(read.policy.worlds),
@@ -130,7 +133,7 @@ export function tickSnapshot(mem: TickMemory, io: TickIO, read: FleetConfig): Ti
     cooling: new Map(poolJobs(read).flatMap((j) => ((why) => (why !== undefined ? [[j.name, why] as const] : []))(io.jobCooling(j)))),
     campaignFiles: new Map(open.map((f) => [f.runId, io.runCampaignFile(join(io.runsDir, f.runId))])),
     imageRecords: new Set(open.filter((f) => io.hasImageRecord(f.runId)).map((f) => f.runId)),
-    ...(read.policy.moduleResearch !== undefined && io.proposerSessions !== undefined ? { proposerSessions: io.proposerSessions() } : {}),
+    ...(research !== undefined ? { proposerSessions: research.sessions, ...(research.spend !== undefined ? { researchSpend: research.spend } : {}) } : {}),
     supervisor: supervisorOf(mem),
   };
 }

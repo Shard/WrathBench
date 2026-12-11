@@ -48,7 +48,7 @@ import {
 } from "./module-store";
 import { seedHash } from "./seed";
 import { parsePolicyBlock, type SchedulingPolicy } from "./models";
-import { readProposals, researchStatusLines } from "../../infra/module-research-plan";
+import { MODULE_LADDER_DIR, readProposals, researchStatusLines } from "../../infra/module-research-plan";
 import { campaignSquares, type CampaignSquare } from "./campaigns";
 
 /** A module refused before anything is written. The message is the operator's whole notice. */
@@ -133,7 +133,8 @@ export function assignToSuite(row: unknown, suite: string, ref: string, o: { sta
   const parsed = moduleSuiteRowSchema.safeParse(row);
   if (!parsed.success) throw new ModuleRefused(`${MODULE_SUITES_PREFIX}${suite} does not read; fix it with bun wb config set first`);
   const was = parsed.data.modules.find((m) => m.ref === ref);
-  const status: ModuleStatus = o.status ?? (was !== undefined ? was.status : o.champion === true ? "promoted" : "screening");
+  // A plain hand assign measures a module on every square (`validating`); only `--status screening` asks for the screen's narrower scope.
+  const status: ModuleStatus = o.status ?? (was !== undefined ? was.status : o.champion === true ? "promoted" : "validating");
   // A status set by hand keeps the reason it had unless it names another.
   const reason = o.reason ?? (was !== undefined && was.status === status ? was.reason : undefined);
   const next = withModuleStatuses(row, [{ ref, status, ...(reason !== undefined ? { reason } : {}) }], { ...(o.champion === true ? { champion: ref } : {}), now: o.now ?? Date.now() });
@@ -190,6 +191,19 @@ export function launchPlan(before: Record<string, unknown>, after: Record<string
   return { squares: added.length, lines };
 }
 
+/** What a module's status on a suite row measures, and who moves it next: printed with every suite assign. */
+export function statusScopeLine(row: unknown, ref: string): string {
+  const r = moduleSuiteRowSchema.safeParse(row);
+  const m = r.success ? r.data.modules.find((x) => x.ref === ref) : undefined;
+  if (m === undefined) return `${ref}: not on the row`;
+  const scope: Record<string, string> = {
+    screening: `screened: only the primary subject (${r.success ? (r.data.subjects[0]?.model ?? "none") : "?"}) on the climb split, 2 runs a square; with a moduleResearch block the loop then moves it to validating or rejects it`,
+    validating: "measured on every square, every subject and alone; with a moduleResearch block the loop then promotes, holds or rejects it",
+    promoted: "measured on every square",
+  };
+  return `${ref}: ${m.status} — ${r.success && r.data.champion === ref ? "the champion, measured on every square" : (scope[m.status] ?? "not measured")}`;
+}
+
 /** `status`'s lines: refs, rows and refusals, never a file. */
 export function statusLines(doc: Record<string, unknown>, suite?: string, readSuite?: SuiteReader): string[] {
   const out: string[] = [];
@@ -235,6 +249,8 @@ export function researchLines(doc: Record<string, unknown>, dataDir: string): st
   } catch (e) {
     return [`module research: the policy block does not read (${e instanceof Error ? e.message : String(e)})`];
   }
+  // The runner pod does not mount the loop's directory: the fleet pod holds the proposals.
+  if (!existsSync(join(dataDir, MODULE_LADDER_DIR))) return [...researchStatusLines(policy, []).slice(0, 1), "  proposals: read in the fleet pod, which holds them — bun wb modules research"];
   return researchStatusLines(policy, readProposals(dataDir));
 }
 
@@ -356,6 +372,7 @@ export async function main(argv: string[], io: { out: (s: string) => void; err: 
           const doc = store.render();
           const plan = launchPlan(doc, withRow(doc, key, next), ref);
           for (const line of plan.lines) io.out(line);
+          if (campaign === undefined) io.out(statusScopeLine(next, ref));
           const enabled = isEnabled(next, campaign !== undefined);
           if (dryRun) {
             io.err(`${key}: dry run, nothing written${enabled ? " (the row is enabled: this would launch at once)" : ""}`);

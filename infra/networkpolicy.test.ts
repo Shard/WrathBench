@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { EPISODE_TERM_GRACE_MS } from "./episode-launcher";
 import type { Pod } from "./k8s-client";
 import { buildRunPod } from "./run-pod";
+import { buildProposerPod } from "./proposer-pod";
 
 const chart = join(import.meta.dir, "chart", "wrathbench");
 const helm = Bun.which("helm");
@@ -132,7 +133,7 @@ describe.skipIf(helm === null)("the chart's NetworkPolicies", () => {
   test("select the pods they are about: each workload's pod template, and a run pod whatever image or command its arm names", () => {
     const { code, docs } = render(ON);
     expect(code).toBe(0);
-    expect(policies(docs).map((p) => p.metadata.name).sort()).toEqual(["wrathbench-collector", "wrathbench-fleet", "wrathbench-log-retention", "wrathbench-publisher", "wrathbench-run", "wrathbench-viewer"]);
+    expect(policies(docs).map((p) => p.metadata.name).sort()).toEqual(["wrathbench-collector", "wrathbench-fleet", "wrathbench-log-retention", "wrathbench-module-proposer", "wrathbench-publisher", "wrathbench-run", "wrathbench-viewer"]);
     for (const name of ["fleet", "viewer", "publisher", "collector"]) {
       const dep = docs.find((d) => d?.kind === "Deployment" && d.metadata?.name === `wrathbench-${name}`);
       const labels = dep!.spec!.template!.metadata!.labels!;
@@ -155,6 +156,22 @@ describe.skipIf(helm === null)("the chart's NetworkPolicies", () => {
       graceMs: EPISODE_TERM_GRACE_MS,
     });
     for (const [k, v] of Object.entries(policy(docs, "run").spec.podSelector.matchLabels)) expect([k, pod.metadata.labels![k]]).toEqual([k, v]);
+  }, HELM_TEST_MS);
+
+  test("a module proposer pod is selected by its own policy: DNS and TCP 443 off the LAN, no module, nothing in the cluster, no ingress", () => {
+    const { docs } = render(ON);
+    const cm = docs.find((d) => d?.kind === "ConfigMap" && d.metadata?.name === "wrathbench-run-pod-template");
+    const tpl = JSON.parse(cm!.data!["pod.json"]!) as Pod;
+    const pod = buildProposerPod(tpl, { n: 1, suite: "ml@1", author: "proposer", driver: "claude-code", credentialEnv: "CLAUDE_CODE_OAUTH_TOKEN", credential: "claude-1", owner: undefined, graceMs: 90_000 });
+    const p = policy(docs, "module-proposer");
+    for (const [k, v] of Object.entries(p.spec.podSelector.matchLabels)) expect([k, pod.metadata.labels![k]]).toEqual([k, v]);
+    // The run pods' policy does not select it: one policy each.
+    expect(Object.entries(policy(docs, "run").spec.podSelector.matchLabels).every(([k, v]) => pod.metadata.labels![k] === v)).toBe(false);
+    expect(p.spec.policyTypes).toEqual(["Ingress", "Egress"]);
+    expect(p.spec.ingress ?? []).toEqual([]);
+    expect([admits(p, { ...DNS, protocol: "UDP" }), admits(p, { ip: PUBLIC, port: 443 })]).toEqual([true, true]);
+    for (const d of [...IN_CLUSTER_SERVICES, { component: "worldserver", port: 8086 }, { component: "db", port: 3306 }]) expect([d.component, d.port, admits(p, d)]).toEqual([d.component, d.port, false]);
+    for (const ip of PRIVATE_443) expect([ip, admits(p, { ip, port: 443 })]).toEqual([ip, false]);
   }, HELM_TEST_MS);
 
   test("give the fleet and run pods no ingress, and leave the viewer reachable through its Ingress", () => {
@@ -261,7 +278,7 @@ describe.skipIf(helm === null)("the chart's NetworkPolicies", () => {
     }
     // The egress half: the fleet may dial SOAP, a run pod and the rest may not.
     const { docs } = render([...ON, ...STAGING]);
-    expect(policies(docs).map((p) => p.metadata.name).sort()).toEqual(["wrathbench-collector", "wrathbench-fleet", "wrathbench-log-retention", "wrathbench-publisher", "wrathbench-run", "wrathbench-viewer", "wrathbench-worldserver"]);
+    expect(policies(docs).map((p) => p.metadata.name).sort()).toEqual(["wrathbench-collector", "wrathbench-fleet", "wrathbench-log-retention", "wrathbench-module-proposer", "wrathbench-publisher", "wrathbench-run", "wrathbench-viewer", "wrathbench-worldserver"]);
     expect(admits(policy(docs, "fleet"), { component: "worldserver", port: 7878 })).toBe(true);
     for (const name of ["run", "viewer", "publisher", "collector", "log-retention"]) {
       expect([name, admits(policy(docs, name), { component: "worldserver", port: 7878 })]).toEqual([name, false]);

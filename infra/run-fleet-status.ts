@@ -67,7 +67,7 @@ import {
   outsideRuns,
 } from "./run-fleet-plan";
 import { fmtAge } from "./inspect-run";
-import { proposerSessionsIn } from "./module-research-plan";
+import { researchTickRead } from "./module-research-plan";
 import { SCORED_EPISODES_WAIT } from "../runner/src/config";
 import { CONTAINER, type FleetState, foreignRosters, jobArgv, rosterResumes, jobCoolingOf, jobDefers, jobJsonlPath, jobLogPath, jobsByAccount, lastLaunchedRunId, liveJobsFromState, loadConfigForRead, runHasImageRecord, pidAlive, readPauseSidecar, readReportRuns, type ReportRuns, resolveStatePath, runProgress, liveRunStuck, RUNS_DIR, STATE_PATH, type StateJob, unarchived, volumeFreeBytes, volumeUsage, credentialIdsOf } from "./run-fleet-state";
 import { resolveSmoke } from "./preflight-smoke";
@@ -1487,6 +1487,8 @@ export function readerSnapshot(o: {
   const open = o.runs.facts.filter((f) => f.terminationReason === null);
   // The defer sidecars are the supervisor's epoch's, under its stamp.
   const coolingStamp = state?.stamp ?? o.stamp;
+  // The research loop's proposals in flight, their lanes' usage and today's hosted spend, as the tick reads them.
+  const research = researchTickRead(dirname(RUNS_DIR), now);
   return {
     config,
     evals: o.evals,
@@ -1499,14 +1501,15 @@ export function readerSnapshot(o: {
     unstamped: o.runs.unstamped,
     modelsSidecar: readModelsSidecar(RUNS_DIR),
     modelLists: readModelListsSidecar(RUNS_DIR),
-    ...((r) => ({ usage: r.usage, readHolds: r.readHolds }))(readerCredentialReads(config.credentials, state?.credentials)),
+    ...((r) => ({ usage: [...r.usage, ...research.usage], readHolds: r.readHolds }))(readerCredentialReads(config.credentials, state?.credentials)),
     runPods: runPodsHere(config.policy.runPods),
     worlds: worldsHere(config.policy.worlds),
     holders: accountHolders(),
     cooling: new Map(poolJobs(config).flatMap((j) => ((why) => (why !== undefined ? [[j.name, why] as const] : []))(jobCoolingOf(j, coolingStamp, now)))),
     campaignFiles: new Map(open.map((f) => [f.runId, runCampaignFile(join(RUNS_DIR, f.runId))])),
     imageRecords: new Set(open.filter((f) => runHasImageRecord(f.runId)).map((f) => f.runId)),
-    proposerSessions: config.policy.moduleResearch !== undefined ? proposerSessionsIn(dirname(RUNS_DIR)) : [],
+    proposerSessions: research.sessions,
+    ...(research.spend !== undefined ? { researchSpend: research.spend } : {}),
     supervisor: supervisorFromState({
       jobs: o.jobs,
       config,

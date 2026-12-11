@@ -29,24 +29,28 @@
  *   bun infra/module-research.ts status
  */
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { accessSync, constants as fsConstants, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ConfigStore } from "../runner/src/config-store";
 import { configDbPath } from "../runner/src/config-read";
 import { DEFAULT_CLAUDE_TOKEN_ENV, entryOf, isRosterDriver, type RosterDriver } from "../runner/src/drivers";
 import { briefDir, buildBrief, readProposerPrompt, writeBrief } from "../runner/src/module-brief";
 import type { ScenarioWords, TitleIndex } from "../runner/src/module-checks";
-import { bundleTitles, collectProposal, suiteWords } from "../runner/src/module-propose";
+import { bundleTitles, collectProposal, lastKnownCost, RESULT_FILE, suiteWords } from "../runner/src/module-propose";
 import { storeModuleRegistry, writeSuiteStatuses } from "../runner/src/module-registry";
 import { MODULE_DEFS_PREFIX, MODULE_SUITES_PREFIX, moduleSuiteRowSchema } from "../runner/src/module-store";
 import { suiteRef } from "../runner/src/module-suite";
-import type { RunFact } from "../runner/src/run-fact";
+import { utcDay, type RunFact } from "../runner/src/run-fact";
 import { launchSecret } from "../runner/src/store-secrets";
 import type { ModuleTable } from "../viewer/module-ladder";
 import type { K8sClient, Pod } from "./k8s-client";
 import { briefMaterialOf, runDirIn } from "./module-brief-input";
 import {
   COLLECTED_FILE,
+  MODULE_LADDER_DIR,
+  SPEND_FILE,
+  type ResearchSpend,
+  inFlightProposals,
   LAUNCH_FILE,
   nextProposalNumber,
   readProposals,
@@ -64,6 +68,7 @@ import { PROPOSAL_ANNOTATION, PROPOSER_POD_COMPONENT, proposalDirs, stageProposa
 import { credentialKey, type CredentialGate, type SlotBook } from "./run-fleet-credentials";
 import { credentialCandidates } from "../runner/src/credential-slots";
 import { probeRunsOf, type FleetConfig } from "./run-fleet-config";
+import { DEFAULT_MODULE_RESEARCH } from "../runner/src/models";
 
 /** How long a proposer pod is given to stop once told to. */
 const PROPOSER_GRACE_MS = 90_000;
@@ -101,7 +106,13 @@ export interface ResearchIO {
    */
   ledger: () => ResearchLedger | undefined;
   /** The in-cluster client and the run-pod template; null off the cluster. */
-  cluster: { client: Pick<K8sClient, "createPod" | "listPods">; template: Pod; owner: { name: string; uid: string } | undefined } | null;
+  cluster: { client: Pick<K8sClient, "createPod" | "listPods" | "deletePod">; template: Pod; owner: { name: string; uid: string } | undefined } | null;
+  /**
+   * The runs' cost at list, as-if-metered (`runFigures`, what `inspect run`
+   * prints): the hosted subject's spend cap reads it, since a subscription
+   * endpoint reports no charge of its own. Absent: no figure, the cap reads 0.
+   */
+  costAtList?: (runs: readonly RunFact[]) => Promise<number>;
   /** Why there is no cluster here, when `cluster` is null. */
   clusterWhy?: string;
   readTable: (suite: string) => Promise<{ table: ModuleTable } | { error: string }>;
@@ -114,6 +125,20 @@ export interface ResearchIO {
   secret: (name: string) => ReturnType<typeof launchSecret>;
   /** For the module checks the collect runs: a test narrows the load. */
   check?: { tickMs?: number };
+}
+
+/**
+ * How old the lane's newest usage reading may be for a proposer to start on
+ * it: the CLI reports its windows as it plays (`rate_limit_event`, the runs'
+ * and the proposals' own), and a gate with nothing recent to read holds
+ * nothing.
+ */
+export const PROPOSER_READING_MAX_AGE_MS = 6 * 60 * 60_000;
+
+/** Whether a hold's sentence names credential `id` itself, not one whose id merely starts with it (`claude-1`, `claude-10`). */
+export function namesCredential(why: string, id: string): boolean {
+  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`credential ${escaped}(?![A-Za-z0-9._-])`).test(why);
 }
 
 /** Where the proposer may start now, on the tick's book and gate, or why not. */
@@ -138,12 +163,18 @@ export function proposerPlace(config: FleetConfig, ledger: ResearchLedger | unde
       whys.push(held);
       continue;
     }
+    // The gate can only hold what it has read: no fresh reading of the lane, no proposal.
+    const reading = ledger.gate.usage.get(c.id);
+    if (reading === undefined || ledger.gate.now - reading.observedAt > PROPOSER_READING_MAX_AGE_MS) {
+      whys.push(`credential ${c.id}: ${reading === undefined ? "no usage reading" : `its last usage reading is ${Math.round((ledger.gate.now - reading.observedAt) / 60_000)} minutes old`}, and a proposer starts only on a lane read in the last ${PROPOSER_READING_MAX_AGE_MS / 3_600_000} hours`);
+      continue;
+    }
     const full = ledger.book.fullKey([credentialKey(c.id)]);
     if (full !== undefined) {
       whys.push(`cap: ${ledger.book.describe(full)}`);
       continue;
     }
-    const waiting = ledger.holds.find((h) => h.why.includes(`credential ${c.id}`));
+    const waiting = ledger.holds.find((h) => namesCredential(h.why, c.id));
     if (waiting !== undefined) {
       whys.push(`a launch this tick held waits on credential ${c.id} (${waiting.why}); the proposer never takes its slot`);
       continue;
@@ -167,9 +198,11 @@ function factsOf(def: unknown): ModuleFacts {
 
 /** One pass's snapshot, or null when the store's policy has no `moduleResearch` block (nothing to do). */
 export async function gatherResearch(io: ResearchIO, o: { manual?: boolean } = {}): Promise<{ snap: ResearchSnapshot; proposer: ReturnType<typeof proposerPlace> } | null> {
-  const policy = io.config.policy.moduleResearch;
-  if (policy === undefined) return null;
   const proposals = readProposals(io.dataDir);
+  const block = io.config.policy.moduleResearch;
+  // The block deleted with a proposal in flight: the proposal is still collected (as one waiting for the operator), its slot still held.
+  if (block === undefined && inFlightProposals(proposals).length === 0) return null;
+  const policy = block ?? { ...DEFAULT_MODULE_RESEARCH, approve: "operator" as const };
   let suite: ResearchSnapshot["suite"] = { why: "policy.moduleResearch.suite names no suite" };
   const modules = new Map<string, ModuleFacts>();
   if (policy.suite !== null) {
@@ -202,16 +235,19 @@ export async function gatherResearch(io: ResearchIO, o: { manual?: boolean } = {
       tableWhy = undefined;
     } else tableWhy = t.error;
   }
-  let pods: Map<number, "live" | "ended"> | undefined;
+  let pods: Map<number, { state: "live" | "ended"; name: string }> | undefined;
   if (io.cluster !== null) {
     try {
       const listed = await io.cluster.client.listPods(`app.kubernetes.io/component=${PROPOSER_POD_COMPONENT}`);
       pods = new Map();
       for (const p of listed) {
         const n = Number(p.metadata.annotations?.[PROPOSAL_ANNOTATION]);
-        if (!Number.isInteger(n)) continue;
-        const live = p.metadata.deletionTimestamp === undefined && (p.status?.phase === "Pending" || p.status?.phase === "Running" || p.status?.phase === undefined);
-        if (live || !pods.has(n)) pods.set(n, live ? "live" : "ended");
+        const name = p.metadata.name;
+        if (!Number.isInteger(n) || name === undefined) continue;
+        // A pod already being deleted is gone as far as the loop is concerned.
+        if (p.metadata.deletionTimestamp !== undefined) continue;
+        const live = p.status?.phase === "Pending" || p.status?.phase === "Running" || p.status?.phase === undefined;
+        if (live || !pods.has(n)) pods.set(n, { state: live ? "live" : "ended", name });
       }
     } catch {
       pods = undefined;
@@ -238,6 +274,7 @@ export async function gatherResearch(io: ResearchIO, o: { manual?: boolean } = {
       modules,
       proposals,
       ...(pods !== undefined ? { pods } : {}),
+      ...(block === undefined ? { blockAbsent: true } : {}),
       proposer: proposer.ok ? { ok: true, credential: proposer.credential } : proposer,
       launchWhy,
       nextN: nextProposalNumber(io.dataDir),
@@ -247,6 +284,17 @@ export async function gatherResearch(io: ResearchIO, o: { manual?: boolean } = {
 }
 
 // ------------------------------------------------------------------ apply
+
+/** Delete proposal `n`'s pod; a pod already gone is no error. */
+async function deleteProposerPod(io: ResearchIO, n: number, pod: string): Promise<string> {
+  if (io.cluster === null) return `proposal ${n}: its pod ${pod} is left (no cluster here)`;
+  try {
+    await io.cluster.client.deletePod(pod, 0);
+    return `proposal ${n}: deleted its pod ${pod}`;
+  } catch (e) {
+    return `proposal ${n}: its pod ${pod} could not be deleted — ${e instanceof Error ? e.message : String(e)}`;
+  }
+}
 
 /** Make one pass's writes, in its order; each line says what was done, or why not. */
 export async function applyResearch(plan: ResearchPlan, snap: ResearchSnapshot, proposer: ReturnType<typeof proposerPlace>, io: ResearchIO): Promise<string[]> {
@@ -265,21 +313,50 @@ export async function applyResearch(plan: ResearchPlan, snap: ResearchSnapshot, 
         const store = io.openStore();
         let outcome: Awaited<ReturnType<typeof collectProposal>>;
         try {
-          outcome = await collectProposal({ outDir: dirs.out, suite: step.suite, registry: storeModuleRegistry(store, { now: () => io.now }), scenarios, titles: titles.titles, approve: policy.approve, ...(io.check !== undefined ? { check: io.check } : {}) });
+          // What the suite row lists now, read at the collect: a proposal of a module it already holds records nothing.
+          const listed = (ref: string): string | undefined => {
+            const id = step.suite.slice(0, step.suite.lastIndexOf("@"));
+            const row = moduleSuiteRowSchema.safeParse(store.get(`${MODULE_SUITES_PREFIX}${id}`));
+            if (!row.success) return undefined;
+            if (row.data.champion === ref) return "the champion";
+            return row.data.modules.find((m) => m.ref === ref)?.status;
+          };
+          // The load ran in the pod's sandbox; the fleet never executes a proposed module (`load: "pod"`).
+          outcome = await collectProposal({
+            outDir: dirs.out,
+            suite: step.suite,
+            registry: storeModuleRegistry(store, { now: () => io.now }),
+            scenarios,
+            titles: titles.titles,
+            approve: policy.approve,
+            listed,
+            load: "pod",
+            ...(io.check !== undefined ? { check: io.check } : {}),
+          });
         } finally {
           store.close();
         }
         const ref = outcome.status === "failed" ? null : outcome.ref;
         const reason = outcome.status === "check-failed" || outcome.status === "failed" ? outcome.reason : null;
-        writeJson(join(dirs.out, COLLECTED_FILE), { status: outcome.status, ref, reason, costUsd: outcome.usage?.costUsd ?? null, at: io.now } satisfies ProposalCollected);
+        writeJson(join(dirs.out, COLLECTED_FILE), { status: outcome.status, ref, reason, costUsd: outcome.usage?.costUsd ?? lastKnownCost(dirs.out), at: io.now } satisfies ProposalCollected);
         lines.push(`proposal ${step.n}: ${outcome.status}${ref !== null ? ` ${ref}` : ""}${reason !== null ? ` — ${reason}` : ""}`);
         break;
       }
       case "lost": {
-        writeJson(join(proposalDirs(io.dataDir, step.n).out, COLLECTED_FILE), { status: "failed", ref: null, reason: step.why, costUsd: null, at: io.now } satisfies ProposalCollected);
+        const out = proposalDirs(io.dataDir, step.n).out;
+        // The verdict may have landed since the pass read the directory: then it is collected, not lost.
+        if (existsSync(join(out, RESULT_FILE))) {
+          lines.push(`proposal ${step.n}: its verdict arrived during the pass; the next pass collects it`);
+          break;
+        }
+        writeJson(join(out, COLLECTED_FILE), { status: "failed", ref: null, reason: step.why, costUsd: lastKnownCost(out), at: io.now } satisfies ProposalCollected);
         lines.push(`proposal ${step.n}: failed — ${step.why}`);
+        if (step.pod !== undefined) lines.push(await deleteProposerPod(io, step.n, step.pod));
         break;
       }
+      case "reap":
+        lines.push(await deleteProposerPod(io, step.n, step.pod));
+        break;
       case "status": {
         const store = io.openStore();
         try {
@@ -361,6 +438,7 @@ async function startProposal(step: Extract<ResearchPlan["steps"][number], { kind
     effort: entry.effort,
     driver: placed.driver,
     credentialEnv: placed.env,
+    credential: placed.credential,
     ...(stored.source === "store" ? { sealed: { name: placed.env, sealed: stored.sealed } } : {}),
     owner: io.cluster.owner,
     graceMs: PROPOSER_GRACE_MS,
@@ -372,11 +450,60 @@ async function startProposal(step: Extract<ResearchPlan["steps"][number], { kind
 
 /** One pass: gather, plan, apply. Null when the policy has no block; the plan's lines otherwise. */
 export async function researchPass(io: ResearchIO, o: { manual?: boolean; dryRun?: boolean } = {}): Promise<{ plan: ResearchPlan; lines: string[] } | null> {
+  if (io.config.policy.moduleResearch === undefined && inFlightProposals(readProposals(io.dataDir)).length === 0) return null;
+  // Refused whole, loudly, when the loop's directory is not the volume's: a brief or a verdict written to the container would vanish with it.
+  const problem = ladderDirProblem(io.dataDir, io.runsDir);
+  if (problem !== null) return { plan: { steps: [], idle: problem, waiting: [] }, lines: [`refused: ${problem}`] };
   const got = await gatherResearch(io, o);
   if (got === null) return null;
   const plan = planModuleResearch(got.snap);
-  const lines = o.dryRun === true ? plan.steps.map(stepText) : await applyResearch(plan, got.snap, got.proposer, io);
-  return { plan, lines };
+  if (o.dryRun === true) return { plan, lines: plan.steps.map(stepText) };
+  const spend = await writeResearchSpend(io, got.snap);
+  const lines = await applyResearch(plan, got.snap, got.proposer, io);
+  return { plan, lines: spend !== null ? [spend, ...lines] : lines };
+}
+
+/**
+ * Why the loop's directory (`<data>/module-ladder`) cannot hold its records,
+ * or null when it can: it must be there, writable, and on the same volume
+ * as the runs directory (the fleet pod mounts both as subPaths of the data
+ * volume; a directory made in the container's own filesystem is not).
+ */
+export function ladderDirProblem(dataDir: string, runsDir: string): string | null {
+  const dir = join(dataDir, MODULE_LADDER_DIR);
+  if (!existsSync(dir)) return `${dir} is not there: the fleet pod mounts it from the data volume (subPath ${MODULE_LADDER_DIR}); a chart older than the loop has no such mount`;
+  try {
+    accessSync(dir, fsConstants.W_OK);
+  } catch {
+    return `${dir} is not writable by this process`;
+  }
+  try {
+    if (statSync(dir).dev !== statSync(runsDir).dev) return `${dir} is not on the runs directory's volume: a brief or a verdict there would not outlive the pod`;
+  } catch (e) {
+    return `${dir} or ${runsDir} could not be read (${e instanceof Error ? e.message : String(e)})`;
+  }
+  return null;
+}
+
+/**
+ * The hosted subject's spend on the suite today, at list, written beside the
+ * proposals for the tick's cap to read (`researchSpendIn`); a line when it
+ * wrote one. Runs started today count whole.
+ */
+async function writeResearchSpend(io: ResearchIO, snap: ResearchSnapshot): Promise<string | null> {
+  const hosted = snap.campaigns[0]?.roles?.hosted ?? null;
+  if (hosted === null || io.costAtList === undefined) return null;
+  const names = new Set(snap.campaigns.map((c) => c.name));
+  const day = utcDay(io.now);
+  const runs = io.facts.filter((f) => f.campaign !== null && names.has(f.campaign) && f.ref === hosted && utcDay(f.startedAt) === day);
+  let usd: number;
+  try {
+    usd = await io.costAtList(runs);
+  } catch (e) {
+    return `module research: the hosted subject's spend could not be read — ${e instanceof Error ? e.message : String(e)}`;
+  }
+  writeJson(join(io.dataDir, MODULE_LADDER_DIR, SPEND_FILE), { day, model: hosted, usd } satisfies ResearchSpend);
+  return null;
 }
 
 /** A planned step in words, for a dry run. */
@@ -385,7 +512,9 @@ export function stepText(s: ResearchPlan["steps"][number]): string {
     case "collect":
       return `would collect proposal ${s.n} into ${s.suite}`;
     case "lost":
-      return `would record proposal ${s.n} as failed — ${s.why}`;
+      return `would record proposal ${s.n} as failed — ${s.why}${s.pod !== undefined ? `, and delete its pod ${s.pod}` : ""}`;
+    case "reap":
+      return `would delete proposal ${s.n}'s pod ${s.pod}, collected`;
     case "status":
       return s.changes.map((c) => `would set ${c.ref} ${c.status} — ${c.reason}`).join("\n") + (s.champion !== undefined ? `\nwould make ${s.champion} the champion` : "");
     case "propose":
@@ -403,7 +532,7 @@ export function stepText(s: ResearchPlan["steps"][number]): string {
 export async function researchIOHere(o: { config: FleetConfig; facts: readonly RunFact[]; runsDir: string; now: number; ledger: () => ResearchLedger | undefined; env?: Record<string, string | undefined> }): Promise<ResearchIO> {
   const env = o.env ?? process.env;
   const { K8sClient } = await import("./k8s-client");
-  const { readSuiteTable } = await import("./inspect-modules");
+  const { costAtListOf, readSuiteTable } = await import("./inspect-modules");
   const client = K8sClient.inCluster(undefined, env);
   const templatePath = env["WRATHBENCH_RUN_POD_TEMPLATE"] ?? "/etc/wrathbench/run-pod/pod.json";
   let cluster: ResearchIO["cluster"] = null;
@@ -430,7 +559,12 @@ export async function researchIOHere(o: { config: FleetConfig; facts: readonly R
     }
     return readSuiteTable(ref, { ...x, deps: { store: derivedStore.store } });
   };
-  return researchIO({ ...o, cluster, ...(clusterWhy !== undefined ? { clusterWhy } : {}), readSuiteTable: read });
+  const costAtList = async (runs: readonly RunFact[]): Promise<number> => {
+    derivedStore ??= storeOf(false, env, {});
+    const store = "error" in derivedStore ? null : derivedStore.store;
+    return costAtListOf(runs, { runsDir: o.runsDir, env, now: o.now, deps: { store } });
+  };
+  return researchIO({ ...o, cluster, ...(clusterWhy !== undefined ? { clusterWhy } : {}), readSuiteTable: read, costAtList });
 }
 
 /** The derived store this process's passes read a suite's figures from (`researchIOHere`). */
@@ -461,6 +595,7 @@ export function researchIO(o: {
   cluster: ResearchIO["cluster"];
   clusterWhy?: string;
   readSuiteTable: (ref: string, x: { runsDir: string; env: Readonly<Record<string, string | undefined>>; now: number }) => Promise<{ table: ModuleTable } | { error: string }>;
+  costAtList?: (runs: readonly RunFact[]) => Promise<number>;
 }): ResearchIO {
   const dataDir = dirname(o.runsDir);
   return {
@@ -475,6 +610,7 @@ export function researchIO(o: {
     cluster: o.cluster,
     ...(o.clusterWhy !== undefined ? { clusterWhy: o.clusterWhy } : {}),
     readTable: (ref) => o.readSuiteTable(ref, { runsDir: o.runsDir, env: process.env, now: o.now }),
+    ...(o.costAtList !== undefined ? { costAtList: o.costAtList } : {}),
     prompt: () => readProposerPrompt(),
     titles: () => bundleTitles(join(dataDir, "wiki", "bundle.sqlite")),
     scenarios: (ref) => suiteWords(ref),

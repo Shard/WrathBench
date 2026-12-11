@@ -31,6 +31,7 @@ import { RESULT_FILE } from "../runner/src/module-propose";
 import { DEFAULT_CLAUDE_TOKEN_ENV, DRIVER_POD_VOLUMES, entryOf, type RosterDriver } from "../runner/src/drivers";
 import type { K8sClient, Pod } from "./k8s-client";
 import { runPodEnv } from "./run-pod";
+import { MODULE_LADDER_DIR, PROPOSER_ACTIVE_DEADLINE_MS } from "./module-research-plan";
 
 /** The pods a proposal runs in: `app.kubernetes.io/component=module-proposer`. */
 export const PROPOSER_POD_COMPONENT = "module-proposer";
@@ -39,7 +40,7 @@ export const PROPOSAL_ANNOTATION = "wrathbench.shard.page/proposal";
 /** The proposer's entry, after the template's entrypoint prefix. */
 export const PROPOSER_COMMAND = ["bun", "runner/src/module-propose.ts"];
 /** Where a proposal's brief and output live under the data volume. */
-export const MODULE_LADDER_SUBPATH = "module-ladder";
+export const MODULE_LADDER_SUBPATH = MODULE_LADDER_DIR;
 const MODULE_SECRET_ENV = "WRATHBENCH_MODULE_SECRET";
 
 type VolumeMount = NonNullable<Pod["spec"]["containers"][number]["volumeMounts"]>[number];
@@ -57,6 +58,8 @@ export interface ProposerPodOptions {
   driver: RosterDriver;
   /** The lane's token variable (its credential's `secretEnv`). */
   credentialEnv: string;
+  /** The credential's id, under which the pod writes the lane's usage readings for the fleet's gate. */
+  credential?: string;
   /** The token as the config store holds it, sealed, when it is stored there. */
   sealed?: { name: string; sealed: string };
   /** The image; the template's (the release's) by default. */
@@ -111,6 +114,8 @@ export function buildProposerPod(template: Pod, o: ProposerPodOptions): Pod {
   pod.metadata.annotations = { ...(pod.metadata.annotations ?? {}), [PROPOSAL_ANNOTATION]: String(o.n) };
   if (o.owner !== undefined) pod.metadata.ownerReferences = [{ apiVersion: "v1", kind: "Pod", name: o.owner.name, uid: o.owner.uid }];
   pod.spec.terminationGracePeriodSeconds = Math.ceil(o.graceMs / 1000);
+  // A proposal never outlives its deadline: the kubelet ends a pod that has run this long, Pending time aside, which the fleet's own age limit covers (`PROPOSAL_MAX_AGE_MS`).
+  pod.spec.activeDeadlineSeconds = Math.ceil(PROPOSER_ACTIVE_DEADLINE_MS / 1000);
   if (o.image !== undefined) container.image = o.image;
   container.command = [...(container.command ?? []), ...PROPOSER_COMMAND];
   container.args = [
@@ -124,6 +129,7 @@ export function buildProposerPod(template: Pod, o: ProposerPodOptions): Pod {
     o.author,
     "--credential-env",
     o.credentialEnv,
+    ...(o.credential !== undefined ? ["--credential", o.credential] : []),
     "--wiki-bundle",
     join(wiki.mountPath, "bundle.sqlite"),
     ...(o.model !== undefined ? ["--model", o.model] : []),

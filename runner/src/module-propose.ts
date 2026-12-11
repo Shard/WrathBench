@@ -34,7 +34,7 @@
  *   bun runner/src/module-propose.ts --brief <dir> --out <dir> --suite <id>@<v>
  *        --author <roster name> [--model <id>] [--effort <level>]
  *        [--credential-env <VAR>] [--wiki-bundle <path>] [--prompt <path>]
- *        [--claude-bin <path>] [--turn-timeout-ms <ms>]
+ *        [--claude-bin <path>] [--turn-timeout-ms <ms>] [--credential <id>]
  */
 
 import type { Database } from "bun:sqlite";
@@ -44,9 +44,10 @@ import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { McpServer as StackMcpServer, type ToolDef, type ToolHost, type ToolResult } from "@wrathbench/mcp";
 import { MCP_BRIDGE_PATH } from "@wrathbench/mcp/paths";
-import { childEnv, claudeArgs, MCP_SERVER_NAME, thinkingEnv } from "./adapter-claude";
+import { childEnv, claudeArgs, claudeRateLimitWindows, MCP_SERVER_NAME, thinkingEnv } from "./adapter-claude";
+import type { SubscriptionUsage } from "./subscription-usage";
 import { readDefinitionFile } from "./campaign-publish";
-import { checkModule, renderReport, scenarioWordsOf, titleIndexFromBundle, type CheckContext, type ModuleCandidate, type ModuleCheckReport, type ScenarioWords, type TitleIndex } from "./module-checks";
+import { checkModule, renderReport, scenarioWordsOf, titleIndexFromBundle, type CheckContext, type ModuleCandidate, type ModuleCheckReport, type RuleResult, type ScenarioWords, type TitleIndex } from "./module-checks";
 import { BRIEF_FILES, readProposerPrompt } from "./module-brief";
 import { moduleRefOf, type ModuleStatus } from "./module-store";
 import { readModuleSuite } from "./module-suite";
@@ -70,12 +71,71 @@ export const RATIONALE_MAX_CHARS = 2_000;
 export const RESULT_FILE = "result.json";
 /** Everything the proposal's CLI was sent and wrote, and every tool call, beside the proposal. */
 export const TRANSCRIPT_FILE = "transcript.jsonl";
+/**
+ * The lane's newest usage reading, beside the proposal: the CLI's
+ * `rate_limit_event` windows as a run records them (`claudeRateLimitWindows`),
+ * keyed by the credential the pod bills. The fleet's usage gate reads it with
+ * the runs' (`proposerUsageIn`), so a proposal's own use holds the lane.
+ */
+export const USAGE_FILE = "usage.json";
+
+/** A usage reading off one line the CLI wrote, or undefined when it is no `rate_limit_event` with a window. */
+export function usageOfLine(line: string, credential: string, now: number): SubscriptionUsage | undefined {
+  if (!line.includes("rate_limit_event")) return undefined;
+  let msg: Record<string, unknown>;
+  try {
+    msg = JSON.parse(line) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+  if (msg["type"] !== "rate_limit_event") return undefined;
+  const windows = claudeRateLimitWindows(msg["rate_limit_info"]);
+  return windows === undefined ? undefined : { credential, observedAt: now, windows };
+}
+
+/** Write the newest reading beside the proposal, whole or not at all. */
+export function writeUsage(outDir: string, reading: SubscriptionUsage): void {
+  const path = join(outDir, USAGE_FILE);
+  try {
+    writeFileSync(`${path}.tmp`, `${JSON.stringify(reading)}\n`);
+    renameSync(`${path}.tmp`, path);
+  } catch {
+    // A reading that could not be written is the next one's to carry.
+  }
+}
+
+/**
+ * A proposal's last known cost off its transcript: the newest `turn_end`'s
+ * figure, the CLI's running total for the session. For a proposal that
+ * ended with no verdict, which never wrote its usage; null when no turn
+ * reported one.
+ */
+export function lastKnownCost(outDir: string): number | null {
+  let cost: number | null = null;
+  try {
+    for (const line of readFileSync(join(outDir, TRANSCRIPT_FILE), "utf8").split("\n")) {
+      if (!line.includes('"turn_end"')) continue;
+      try {
+        const r = JSON.parse(line) as { t?: unknown; costUsd?: unknown };
+        if (r.t === "turn_end" && typeof r.costUsd === "number") cost = Math.max(cost ?? 0, r.costUsd);
+      } catch {
+        // a torn last line
+      }
+    }
+  } catch {
+    return null;
+  }
+  return cost;
+}
 
 /** The checked-in campaign definitions a suite's scenarios name. */
 export const CAMPAIGN_DEFINITIONS_DIR = join(import.meta.dir, "..", "campaigns");
 
 /** How long one proposer turn may run before it is ended. */
 export const PROPOSER_TURN_TIMEOUT_MS = 45 * 60_000;
+
+/** How long the CLI is given to stop on SIGTERM before it is killed. */
+export const PROPOSER_KILL_GRACE_MS = 10_000;
 
 // ------------------------------------------------------------------- tools
 
@@ -356,6 +416,8 @@ export interface ClaudeProposerOptions {
   env?: Record<string, string | undefined>;
   /** Handed every line the CLI writes to its stdout, for the transcript. */
   onLine?: (line: string) => void;
+  /** How long the CLI is given on SIGTERM before SIGKILL (`PROPOSER_KILL_GRACE_MS`). */
+  killGraceMs?: number;
   /** Test seam: plain variables added to the CLI's environment. */
   extraEnv?: Record<string, string>;
 }
@@ -424,11 +486,27 @@ export async function claudeProposerSession(o: ClaudeProposerOptions): Promise<P
   };
   const closed = async (): Promise<void> => {
     try {
-      proc.kill();
+      proc.kill("SIGTERM");
     } catch {
       // already gone
     }
-    await proc.exited.catch(() => undefined);
+    // A CLI that ignores SIGTERM is killed after the grace: a close never waits on it for ever.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const graced = await Promise.race([
+      proc.exited.then(() => true).catch(() => true),
+      new Promise<false>((r) => {
+        timer = setTimeout(() => r(false), o.killGraceMs ?? PROPOSER_KILL_GRACE_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!graced) {
+      try {
+        proc.kill("SIGKILL");
+      } catch {
+        // already gone
+      }
+      await proc.exited.catch(() => undefined);
+    }
     listener.stop(true);
     rmSync(work, { recursive: true, force: true });
   };
@@ -572,7 +650,8 @@ export async function propose(o: ProposeOptions): Promise<ProposalResult> {
       log({ t: "message", turn: attempt, text: message });
       const end = await session.turn(message);
       usage.turns++;
-      if (end.costUsd !== null) usage.costUsd = (usage.costUsd ?? 0) + end.costUsd;
+      // The CLI's total_cost_usd is the session's running total, not the turn's: kept, never added.
+      if (end.costUsd !== null) usage.costUsd = Math.max(usage.costUsd ?? 0, end.costUsd);
       log({ t: "turn_end", turn: attempt, ...end });
       if (!end.ok) return done({ status: "failed", reason: `the proposer's turn failed: ${end.detail}` });
       const { read, report } = await checkWith(o.scenarios);
@@ -648,7 +727,14 @@ export type CollectOutcome = (
  * manifest, and publish the module and assign it to `suite` as `screening`,
  * or as `proposed` to wait for the operator when `approve` is `operator`;
  * or record it as `check-failed`, unpublished. A pod that failed outright
- * (no turn, no proposal) is reported and records nothing.
+ * (no turn, no proposal) is reported and records nothing; so is a proposal
+ * whose module the suite row already lists (`listed`: the champion's own
+ * files, a rejected or a retired module), whose status is never touched.
+ *
+ * `load: "pod"` (the fleet's choice) runs every static rule here and takes
+ * the load from the pod's own report, which ran it in the pod's sandbox:
+ * the fleet never executes a proposed module. A pod report with no passing
+ * load is refused.
  */
 export async function collectProposal(o: {
   outDir: string;
@@ -658,6 +744,10 @@ export async function collectProposal(o: {
   titles: TitleIndex | null;
   approve?: "auto" | "operator";
   check?: Pick<CheckContext, "tickMs" | "sdk">;
+  /** The status the suite row lists a ref under, or undefined when it does not list it. */
+  listed?: (ref: string) => string | undefined;
+  /** Where the load runs: here (the default, a test's), or in the pod alone. */
+  load?: "here" | "pod";
 }): Promise<CollectOutcome> {
   let result: ProposalResult;
   try {
@@ -667,8 +757,14 @@ export async function collectProposal(o: {
   }
   const usage = result.usage !== undefined ? { usage: result.usage } : {};
   if (result.status === "failed") return { status: "failed", reason: result.reason, ...usage };
+  const already = (ref: string): CollectOutcome | null => {
+    const was = o.listed?.(ref);
+    return was === undefined ? null : { status: "failed", reason: `${ref} is already ${was} on ${o.suite}: the same files, nothing recorded`, ...usage };
+  };
   const record = async (ref: string | null, reason: string): Promise<CollectOutcome> => {
     if (ref !== null) {
+      const dup = already(ref);
+      if (dup !== null) return dup;
       const r = await o.registry.assign(o.suite, { ref, status: "check-failed", reason });
       if (!r.ok) return { status: "failed", reason: `${reason}; and its status was not recorded: ${r.reason}`, ...usage };
     }
@@ -679,9 +775,17 @@ export async function collectProposal(o: {
     return record(ref, result.reason);
   }
   const m = result.manifest;
-  const candidate: ModuleCandidate = { files: result.files, routines: m.routines, entry: m.entry, hash: m.hash };
-  const report = await checkModule(candidate, { titles: o.titles, scenarios: o.scenarios, ...(o.check ?? {}) });
   const ref = moduleRefOf(m);
+  const dup = already(ref);
+  if (dup !== null) return dup;
+  const candidate: ModuleCandidate = { files: result.files, routines: m.routines, entry: m.entry, hash: m.hash };
+  let report = await checkModule(candidate, { titles: o.titles, scenarios: o.scenarios, ...(o.check ?? {}), ...(o.load === "pod" ? { skipLoad: true } : {}) });
+  if (o.load === "pod") {
+    const podLoad = m.checks?.report?.rules?.find((r) => r.rule === "load");
+    const load: RuleResult = podLoad !== undefined ? podLoad : { rule: "load", ok: false, reason: "the pod's report carries no load check", findings: [] };
+    const rules = [...report.rules, load];
+    report = { ...report, rules, passed: rules.every((r) => r.ok) };
+  }
   if (!report.passed) return record(ref, `the authoritative checks refused it: ${report.rules.filter((r) => !r.ok).map((r) => r.rule).join(", ")}`);
   const manifest: ProposedManifest = { ...m, ordinal: await o.registry.nextOrdinal(m.id), checks: { version: report.version, passed: true, report } };
   const published = await o.registry.publish({ manifest, files: result.files });
@@ -743,6 +847,7 @@ async function main(argv: string[]): Promise<number> {
       "claude-bin": { type: "string" },
       "turn-timeout-ms": { type: "string" },
       "run-id": { type: "string" },
+      credential: { type: "string" },
     },
     strict: true,
   });
@@ -775,7 +880,12 @@ async function main(argv: string[]): Promise<number> {
     session: (host, onLine) =>
       claudeProposerSession({
         host,
-        onLine,
+        // Each line to the transcript, and the lane's usage windows to `usage.json` for the fleet's usage gate.
+        onLine: (line) => {
+          onLine(line);
+          const reading = values.credential === undefined ? undefined : usageOfLine(line, values.credential, Date.now());
+          if (reading !== undefined) writeUsage(resolve(values.out!), reading);
+        },
         prompt: prompt.text,
         model: values.model,
         effort: values.effort,
