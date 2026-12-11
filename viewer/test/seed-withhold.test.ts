@@ -228,4 +228,35 @@ describe("a campaign whose arm takes an assigned module is withheld whole, and t
       expect(`${route}: ${body.includes(MODULE_SENTINEL)}`).toBe(`${route}: false`);
     }
   });
+
+  test("no refusal of a module, a module suite or a withheld campaign reaches the public campaigns page; the private page keeps them", async () => {
+    const runs = assignedFixture();
+    const path = storeWithModule(runs);
+    const store = new ConfigStore(path, { env: {} });
+    // Rows written past the store, as a hand edit or an older schema would leave them: a module
+    // that no longer checks out, and a suite naming a module the store does not hold.
+    const broken = moduleDoc("starter", { "main.ts": `${PLAY_MAIN}// broken\n` });
+    store.db.run("INSERT INTO config (key, ord, json, updated_at) VALUES (?, 9, ?, 0)", [
+      `module-defs/starter@${broken.hash.slice(0, 12)}`,
+      JSON.stringify({ ...broken, files: [{ path: "main.ts", content: `${MODULE_SENTINEL}-changed` }] }),
+    ]);
+    store.db.run("INSERT INTO config (key, ord, json, updated_at) VALUES (?, 9, ?, 0)", [
+      "module-suites/secret-suite",
+      JSON.stringify({ version: 1, modules: [{ ref: "hidden@0123456789ab", status: "screening", addedAt: 1 }] }),
+    ]);
+    // A pair of the withheld campaign the planner parks: the module alone on its control arm, which has no module.
+    store.put("roster/alone", { model: "module-alone", driver: "module", tier: "t1" });
+    const row = store.get("campaigns/assigned-probe") as { assignments: unknown[] };
+    store.put("campaigns/assigned-probe", { ...row, assignments: [...row.assignments, { model: "alone" }] });
+    store.close();
+    const handle = (publicMode: boolean) => createApi({ runsDir: runs, tilesDir: join(runs, "no-tiles"), publicMode, configDbPath: path, moduleUrl: "http://127.0.0.1:1" });
+    const refused = async (publicMode: boolean): Promise<string[]> =>
+      ((await (await handle(publicMode)(new Request("http://x/api/campaigns"))).json()) as CampaignsResponse).refused.map((r) => r.key);
+    const priv = await refused(false);
+    expect(priv.some((k) => k.startsWith("module-defs/"))).toBe(true);
+    expect(priv).toContain("module-suites/secret-suite");
+    expect(priv.some((k) => k.startsWith("assigned-probe@1:"))).toBe(true);
+    const body = await (await handle(true)(new Request("http://x/api/campaigns"))).text();
+    for (const needle of [MODULE_SENTINEL, "module-defs", "module-suites", "secret-suite", "hidden@", "assigned-probe"]) expect(`${needle}: ${body.includes(needle)}`).toBe(`${needle}: false`);
+  });
 });
