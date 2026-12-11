@@ -2848,6 +2848,13 @@ ten minutes, after its tick, on the cluster, not while paused:
    the proposer's entry has a Claude credential slot the tick left free, under
    its usage gate at both thresholds, with no held launch waiting on it.
 
+With `approve: "operator"` a checked proposal waits as `proposed`; the
+operator screens it with `bun wb modules assign <suite> <ref> --status
+screening --yes` (`--yes` because the row is enabled) or sets it `rejected`
+with `--reason`. The loop's own status writes go through the registry, not
+that prompt, and always leave the row a champion, so the suite never reads
+as measuring nothing.
+
 A proposal in flight holds its credential's slot on every tick until it is
 collected. The tick holds the suite's primary subject for the rest of the UTC
 day at `localRunsPerDay` runs on the suite, and the hosted subject (its second)
