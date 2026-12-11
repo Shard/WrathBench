@@ -440,15 +440,12 @@ export class ContextBuilder {
     if (!this.live) return;
     for (const s of signals) if (s.kind === "kill") this.o.watchdogs.noteKill(s);
     // A record end (a quest, an area, a spell, a landing, a point reached) is
-    // read off the same record as it is written, and handed over here once.
-    const ended = sandbox as SandboxHost & { recordEnd?: () => Promise<EndMet | null> };
-    if (typeof ended.recordEnd !== "function") return;
-    try {
-      const met = await ended.recordEnd();
-      if (met !== null && this.live) this.o.watchdogs.noteRecordEnd(met);
-    } catch {
-      /* no record to read: a test's fake, or a host with no session */
-    }
+    // read off the same record as it is written: whatever the drain above
+    // wrote has been folded, so this reads it and drains nothing again. A run
+    // whose ends name none is handed nothing.
+    const ended = sandbox as SandboxHost & { recordEnd?: () => EndMet | null };
+    const met = typeof ended.recordEnd === "function" ? ended.recordEnd() : null;
+    if (met !== null) this.o.watchdogs.noteRecordEnd(met);
   }
 
   /**

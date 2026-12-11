@@ -15,7 +15,7 @@ import { endConditionText, endFromRecord, isEndReason, RecordEndReader, recordEn
 import { readEndRequest, writeEndRequest } from "../src/end-request";
 import { endFromSession, RecordSignals } from "../src/session-record";
 import { Watchdogs } from "../src/watchdogs";
-import { definition } from "./fixtures/campaigns";
+import { definition, oneAgentDefinition, partyDefinition } from "./fixtures/campaigns";
 import { tempDirs } from "./fixtures/temp-dirs";
 import { openTestSession, recordDrain } from "./fixtures/v1-session";
 
@@ -50,6 +50,21 @@ describe("the definition's record ends", () => {
     expect(issues([{ reach: { map: 0, x: 1, y: 2 } }])).not.toBe("");
   });
 
+  test("a definition with a one-agent arm names none: one run's reading would end it on any seat's row", () => {
+    const fanout = oneAgentDefinition();
+    const parse = (end: unknown) => {
+      const p = campaignDefinitionSchema.safeParse({ ...fanout, end });
+      return p.success ? "" : issuesOf(p.error);
+    };
+    for (const end of [[{ quest: { id: 7 } }], [{ area: { id: 131 } }], [{ spell: { id: 1 } }], [{ taxi: { area: 38 } }], [{ reach: { map: 0, x: 0, y: 0, radius: 5 } }]]) {
+      expect(parse(end)).toContain("is one agent driving every member on one run, and a quest, area, spell, taxi or reach end is one character's");
+    }
+    expect(parse([{ kill: { entry: 639 } }])).toBe("");
+    // A party of agents is one run a member, each its own record: it may.
+    const party = partyDefinition();
+    expect(campaignDefinitionSchema.safeParse({ ...party, end: [{ quest: { id: 7 } }] }).success).toBe(true);
+  });
+
   test("every kind's reason is an end reason, and each end reads in words by its ids", () => {
     for (const r of ["quest-target", "area-target", "spell-target", "taxi-target", "reach-target"]) expect(isEndReason(r)).toBe(true);
     expect(endConditionText({ quest: { id: 7 } })).toBe("quest 7 turned in");
@@ -65,11 +80,34 @@ describe("the reader", () => {
     expect(read([{ spell: { id: 19740 } }], [ev({ ts: 3, kind: "spell", id: 19740 })])).toMatchObject({ reason: "spell-target", observedTs: 3 });
   });
 
-  test("an area entered, as a zone or a subzone; a recorder's first reading is where it stood, not an entry", () => {
+  test("an area entered, as a zone or a subzone; the run's very first reading is where it stood, not an entry", () => {
     const ends = [{ area: { id: 131 } }];
-    expect(read(ends, [ev({ ts: 1, kind: "area", to: 131 })])).toBeNull();
+    expect(read(ends, [ev({ ts: 1, kind: "zone", to: 1 }), ev({ ts: 1, kind: "area", to: 131 })])).toBeNull();
     expect(read(ends, [ev({ ts: 1, kind: "area", to: 132 }), ev({ ts: 2, kind: "area", from: 132, to: 131 })])).toMatchObject({ reason: "area-target", observedTs: 2 });
     expect(read([{ area: { id: 38 } }], [ev({ ts: 5, kind: "zone", from: 1, to: 38 })])).toMatchObject({ reason: "area-target" });
+    // The zone's first reading is the zone's alone: the area's own first is still the run's first area reading.
+    expect(read([{ area: { id: 1 } }], [ev({ ts: 1, kind: "area", to: 132 }), ev({ ts: 1, kind: "zone", to: 1 })])).toBeNull();
+  });
+
+  test("a restarted recorder's first reading counts: the character may have entered while none was watching", () => {
+    const ends = [{ area: { id: 131 } }];
+    // The run's first, then a restart (a key row restates it, the readings come again with no `from`) inside the target.
+    expect(
+      read(ends, [ev({ ts: 1, kind: "zone", to: 1 }), ev({ ts: 1, kind: "area", to: 132 }), ev({ ts: 500, kind: "key", state: {} }), ev({ ts: 500, kind: "zone", to: 1 }), ev({ ts: 500, kind: "area", to: 131 })]),
+    ).toMatchObject({ reason: "area-target", observedTs: 500 });
+  });
+
+  test("a spell a restarted recorder's login list holds, which the run's first list did not, was learned", () => {
+    const ends = [{ spell: { id: 19740 } }];
+    const login = (ts: number, ids: number[]) => ev({ ts, kind: "spells_at_login", ids });
+    // The first list is the baseline, even when it holds the spell: a character that knew it at the start learned nothing.
+    expect(read(ends, [login(1, [635, 19740])])).toBeNull();
+    expect(read(ends, [login(1, [635]), login(900, [635, 21084])])).toBeNull();
+    expect(read(ends, [login(1, [635]), login(900, [635, 19740])])).toMatchObject({ reason: "spell-target", detail: "spell 19740 learned", observedTs: 900 });
+    // A spell the first list held is never "learned" by a later list.
+    expect(read(ends, [login(1, [19740]), login(900, [19740])])).toBeNull();
+    // Nor by one the run already saw learned.
+    expect(read([{ spell: { id: 465 } }], [login(1, [635]), ev({ ts: 2, kind: "spell", id: 19740 }), login(900, [635, 19740])])).toBeNull();
   });
 
   test("a flight landed: on the landing's own ids, or the first reading shortly after it; never on a walk in later", () => {
