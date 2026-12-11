@@ -436,8 +436,9 @@ async function positionOf(runsDir: string, run: RunRow, now: number, windowMs: n
  *
  * Left off, until a character can answer for them: `status`, since the
  * episodic log is the agent's and names no character, and `nearby`, since a
- * character's id serves no `/nearby` route. A public handle never draws one:
- * a session id is in no listing (`/api/positions`) and no snapshot.
+ * character's id serves no `/nearby` route. A public handle keeps one only
+ * for a run its listing holds, a board's attempt, and only a character whose
+ * roster token it can strike (`/api/positions`); a probe's never.
  */
 async function fanoutPositionsOf(runsDir: string, run: RunRow, now: number, windowMs: number): Promise<AgentPosition[]> {
   if (run.terminationReason !== null) return [];

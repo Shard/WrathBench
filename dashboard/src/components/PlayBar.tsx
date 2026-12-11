@@ -1,7 +1,7 @@
 /**
  * The map's one strip, bottom centre of the stage, in both modes.
  *
- * On `/map` it is a live pill with the character count and, with a pip
+ * On `/map` it is a live pill with the count of agents (runs) and, with a pip
  * selected, the way into that run's replay. On `/map?run=<id>` it is the
  * replay's identity — the run, its attempt steps, the live link on the right —
  * and, before the track lands, that it is loading. Live→replay→live is this
@@ -40,6 +40,7 @@ import { Show } from "solid-js";
 import type { AgentPosition, TrackResponse } from "../api/client";
 import { shortRunId } from "../lib/format";
 import { replayHref, replayHrefFor } from "../lib/mapstate";
+import { isSeatId, runIdOf } from "../lib/livegroups";
 import { colorOf, pipName } from "../lib/mapview";
 import { InfoHint } from "./InfoHint";
 import { partyHref } from "../lib/party";
@@ -65,7 +66,7 @@ export interface PlayBarProps {
   replayError: string | undefined;
   /** The live poll's failure, already rendered for display. */
   feedError: string | undefined;
-  /** Live: how many characters the feed shows. */
+  /** Live: how many runs the feed shows, a fan-out run's characters once (`liveRunCount`): an agent each. */
   count: number;
   /** Live: the reading whose pip was clicked, for the way into its replay. */
   selected: AgentPosition | null;
@@ -87,7 +88,7 @@ export function PlayBar(props: PlayBarProps) {
                 when={props.feedError === undefined}
                 fallback={<span class="err">{props.feedError}</span>}
               >
-                {props.count} {props.count === 1 ? "character" : "characters"}
+                {props.count} {props.count === 1 ? "agent" : "agents"}
               </Show>
             </span>
             <span class="grow" />
@@ -96,7 +97,8 @@ export function PlayBar(props: PlayBarProps) {
                 <Show when={replayHrefFor(props.track, p())}>
                   {(href) => (
                     <A class="playbar-btn" href={href()} title="replay this run's recorded track">
-                      replay {pipName(p())} →
+                      {/* A live fan-out character's way in is its run's replay, so it says the run. */}
+                      replay {isSeatId(p().runId) ? shortRunId(runIdOf(p().runId)) : pipName(p())} →
                     </A>
                   )}
                 </Show>

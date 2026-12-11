@@ -3,13 +3,14 @@
  */
 
 import { A } from "@solidjs/router";
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createMemo, createSignal } from "solid-js";
 import { api } from "../api/client";
 import { LadderChart } from "../components/LadderChart";
 import { ModelIcon } from "../components/ModelIcon";
 import { HOME_EPISODE, homeLadderHref, homeLadderRuns } from "../lib/homeladder";
 import { poll } from "../lib/poll";
-import { STALE_MS } from "../lib/mapview";
+import { STALE_MS, mapName } from "../lib/mapview";
+import { liveGroups } from "../lib/livegroups";
 import { runPageHref } from "../lib/mapstate";
 import { positionAgeMs, type FeedClock } from "@wrathbench/inspector/views/feedclock";
 import { readBoolPref, writeBoolPref } from "../lib/prefs";
@@ -62,6 +63,8 @@ export default function Home() {
     LIVE_POLL_MS,
   );
   const positions = () => live.latest?.positions ?? [];
+  /** The live runs, a fan-out run's characters as one (`liveGroups`). */
+  const runs = createMemo(() => liveGroups(positions()));
   /** True once the freshest reading on the strip is older than one publish cadence. */
   const positionsStale = (): boolean => {
     const list = positions();
@@ -92,25 +95,31 @@ export default function Home() {
           play, leveling and questing its way out into the world, gives a direct read on its long-horizon
           planning, memory and problem solving.
         </p>
-        <Show when={positions().length > 0}>
+        <Show when={runs().length > 0}>
           <p class="home-live">
             <span class={positionsStale() ? "dot" : "dot live"} />
-            {positions().length} character{positions().length === 1 ? "" : "s"} in the world
+            {runs().length} agent{runs().length === 1 ? "" : "s"} in the world
             {positionsStale() ? " (last seen a while ago)" : " now"}
             {" — "}
-            <For each={positions().slice(0, 6)}>
-              {(p, i) => (
+            {/* A run each: a fan-out run's characters are one entry, how many and where its lead is. */}
+            <For each={runs().slice(0, 6)}>
+              {(g, i) => (
                 <>
                   <Show when={i() > 0}>, </Show>
-                  <A href={runPageHref(p.runId)}>
-                    <ModelIcon model={p.model ?? ""} />
-                    <span title={p.model ?? ""}>{p.model === null ? "unknown" : modelDisplay(p.model)}</span>
-                    <Show when={p.level !== null}> L{p.level}</Show>
+                  <A
+                    href={runPageHref(g.runId)}
+                    title={g.seats.length > 1 ? `one agent, ${g.seats.length} characters, in ${mapName(g.lead.map)}` : (g.lead.model ?? "")}
+                  >
+                    <ModelIcon model={g.lead.model ?? ""} />
+                    <span>{g.lead.model === null ? "unknown" : modelDisplay(g.lead.model)}</span>
+                    <Show when={g.seats.length > 1} fallback={<Show when={g.lead.level !== null}> L{g.lead.level}</Show>}>
+                      {" "}×{g.seats.length} · {mapName(g.lead.map)}
+                    </Show>
                   </A>
                 </>
               )}
             </For>
-            <Show when={positions().length > 6}> and {positions().length - 6} more</Show>
+            <Show when={runs().length > 6}> and {runs().length - 6} more</Show>
             {" · "}
             <A href="/map">map</A>
           </p>

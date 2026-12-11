@@ -106,6 +106,7 @@ import {
 } from "./public-projection";
 import { scrubPathsText } from "./scrub-paths";
 import { isNotAModelRun } from "../runner/src/drivers";
+import { parseFanoutSessionId } from "../runner/src/run-reader";
 import { ALL_GROUPS, type Groups } from "./groups";
 
 /** The mutable keys are polled; everything else is content-addressed. */
@@ -731,7 +732,8 @@ export function createRenderer(
     const tools = groups.runner ? projectTools(await get<ToolsResponse>("/api/tools")) : null;
     const fleet = groups.runner ? projectFleet(withoutRuns(await get<FleetResponse>("/api/fleet"), withheld)) : null;
     const allPositions = await get<PositionsResponse>("/api/positions");
-    const positions = projectPositions({ ...allPositions, positions: allPositions.positions.filter((p) => publishable.has(p.runId)) });
+    // A fan-out character's position (`<run-id>~<Character>`) is its run's to publish: the public handle kept it only for a board's attempt.
+    const positions = projectPositions({ ...allPositions, positions: allPositions.positions.filter((p) => publishable.has(parseFanoutSessionId(p.runId)?.runId ?? p.runId)) });
     /*
      * The units around each live run, read straight after the feed that
      * flagged it: the window reaches back from now, and read after the run
@@ -939,6 +941,8 @@ export function createRenderer(
             row.snapshot = cold.snapshot;
             reused.push(...Object.values(cold.snapshot), ...cold.media);
             if (cold.trace !== null) traceListed.set(row.runId, new Set(cold.trace));
+            // Its characters' windows, under their own ids, for their live positions (`livePositions`).
+            for (const [sid, t0s] of cold.fanout?.trace ?? []) traceListed.set(sid, new Set(t0s));
             if (cold.clips !== null) clipsOf.set(row.runId, cold.clips);
             continue;
           }
@@ -988,6 +992,8 @@ export function createRenderer(
             if (fan !== null) fanoutWhole.set(row.runId, fan.complete);
             const runTrack: TrackResponse = fan === null ? track : { ...track, fanout: fan.characters.map((c) => ({ id: c.id, character: c.character })) };
             if (track.trace !== undefined) traceListed.set(row.runId, new Set(unpackSegs(track.trace.segs, track.trace.segMs)));
+            // Each character's windows as its published track lists them: what its live position may name.
+            for (const c of fan?.characters ?? []) traceListed.set(c.id, new Set(c.track.trace === undefined ? [] : unpackSegs(c.track.trace.segs, c.track.trace.segMs)));
             // The version covers everything the row points at, so a window that
             // grew, a scratchpad rewritten, or a track that gained a field
             // (`travel`) between two identical details still lands on a new key
@@ -1077,8 +1083,7 @@ export function createRenderer(
             clipsOf.delete(row.runId);
             coldRuns.delete(row.runId);
             fanoutWhole.delete(row.runId);
-            const listed = traceListed.get(row.runId);
-            if (listed !== undefined) traceListed.set(row.runId, new Set([...listed].filter((t0) => published?.traceSegment(row.runId, t0) === true)));
+            cutToPublished(traceListed, row.runId, published);
             if (kept === null) {
               delete row.snapshot;
               continue;
@@ -1118,8 +1123,7 @@ export function createRenderer(
           if (row === undefined) continue;
           clipsOf.delete(h.runId);
           coldRuns.delete(h.runId);
-          const listed = traceListed.get(h.runId);
-          if (listed !== undefined) traceListed.set(h.runId, new Set([...listed].filter((t0) => published?.traceSegment(h.runId, t0) === true)));
+          cutToPublished(traceListed, h.runId, published);
           if (h.previous === null) {
             delete row.snapshot;
             continue;
@@ -1248,6 +1252,18 @@ export function createRenderer(
 }
 
 /**
+ * A run's listed windows, and its fan-out characters' (`<run-id>~<Character>`),
+ * cut to the ones the bucket already holds: for a run whose new version this
+ * pass did not land, so `live.json` names none of the windows it did not write.
+ */
+function cutToPublished(listed: Map<string, ReadonlySet<number>>, runId: string, published: PublishedTrace | undefined): void {
+  for (const [id, t0s] of listed) {
+    if (id !== runId && parseFanoutSessionId(id)?.runId !== runId) continue;
+    listed.set(id, new Set([...t0s].filter((t0) => published?.traceSegment(id, t0) === true)));
+  }
+}
+
+/**
  * The projected position feed as `live.json` carries it: each position's
  * `recent` trace windows cut to the ones its run's published track lists, and
  * its `nearby` flag kept only where `nearby.json` carries the run's window.
@@ -1270,9 +1286,17 @@ function livePositions(
       const cue = flag === true && Object.hasOwn(nearby, p.runId) ? { nearby: true as const } : {};
       if (p.trace === undefined) return { ...rest, ...cue };
       const known = listed.get(p.runId);
+      /*
+       * A fan-out character's open window is left out. The public map plays a
+       * publish cadence and its edge cache behind `generatedAt` (about seven
+       * minutes), further back than any open window reaches, so a tail is
+       * never at its playhead; and a raid's ten in a fight are some 700 KB of
+       * a file every reader polls.
+       */
+      const tail = parseFanoutSessionId(p.runId) === null ? p.trace.tail : null;
       return {
         ...rest,
-        trace: { segMs: p.trace.segMs, recent: p.trace.recent.filter((t0) => known?.has(t0) === true), tail: p.trace.tail },
+        trace: { segMs: p.trace.segMs, recent: p.trace.recent.filter((t0) => known?.has(t0) === true), tail },
         ...cue,
       };
     }),

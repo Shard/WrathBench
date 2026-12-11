@@ -22,6 +22,7 @@ import type { AgentPosition, TrackResponse } from "@viewer/api-types";
 import { type Accessor, createMemo } from "solid-js";
 import { DEFAULT_MAP, chooseMap, mapCounts } from "./mapview";
 import { mapsVisited } from "@wrathbench/inspector/views/replay";
+import { liveRunCount, liveRunMapCounts, runIdOf } from "./livegroups";
 
 export interface MapSources {
   /** The feed on screen: the live poll's positions, or the replay cursor's. */
@@ -40,8 +41,9 @@ export interface MapSources {
 }
 
 export interface MapState {
-  /** The chips: every map with something on it, and how many. */
+  /** The chips: every map with something on it, and how many (live, how many runs: a fan-out run's characters once). */
   maps: Accessor<[number, number][]>;
+  /** Live, how many runs the feed shows (`liveRunCount`); in a replay, how many pips. */
   count: Accessor<number>;
   /** In replay, the map the cursor's sample stands on. Null when live. */
   cursorMap: Accessor<number | null>;
@@ -76,10 +78,10 @@ export function createMapState(src: MapSources): MapState {
     }
     const t = src.track();
     if (t !== undefined) return mapsVisited(t.points).map((m) => [m, 1] as [number, number]);
-    return mapCounts(src.feed());
+    return liveRunMapCounts(src.feed());
   });
 
-  const count = createMemo(() => src.feed().length);
+  const count = createMemo(() => (src.track() === undefined && src.group?.() === undefined ? liveRunCount(src.feed()) : src.feed().length));
 
   /*
    * Replay follows the character rather than a click — there is one pip, and a
@@ -173,7 +175,8 @@ export function replayHrefFor(
 ): string | null {
   if (selected === null) return null;
   if (track?.runId === selected.runId) return null;
-  return replayHref(selected.runId);
+  // A live fan-out character's way in is its run's replay, every character on one clock.
+  return replayHref(track === undefined ? runIdOf(selected.runId) : selected.runId);
 }
 
 /**

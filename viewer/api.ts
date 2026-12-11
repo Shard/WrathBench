@@ -45,11 +45,11 @@ import {
   projectHighlight,
   projectRuns,
 } from "./public-projection";
-import { strikableSessionTokens, strikeSessionTokens } from "../runner/src/session-token";
+import { hasStrikableRosterToken, strikableSessionTokens, strikeSessionTokens } from "../runner/src/session-token";
 import { closedWindowsMemo, createInspectorApi } from "@wrathbench/inspector";
 import { fanoutSessions, isFanoutRun, isWithheldFanoutRun, isWithheldSeededRun, runSession, runsSource } from "./runs-source";
 import { attachSessionStore, isBareSessionId } from "../runner/src/session-store";
-import { fanoutLead, fanoutReadings } from "../runner/src/run-reader";
+import { fanoutLead, fanoutReadings, parseFanoutSessionId } from "../runner/src/run-reader";
 import { clipsView, pickHighlight } from "./camera";
 import { readStateItems, readStates } from "./runs";
 import { isValidRunId, readRun, runDir } from "../runner/src/run-list";
@@ -1031,10 +1031,20 @@ export function createApi(opts: ApiOptions): ApiHandle {
       const listed = publicMode ? new Set((await runRows()).map((r) => r.runId)) : null;
       // A public handle keeps a position only for a run its own listing holds:
       // a position carries no driver to judge it by, so one the listing does
-      // not vouch for is left out rather than guessed at.
-      const positions = (await positionsFromStore(store, runsDir)).filter((p) => listed === null || listed.has(p.runId));
-      // A position's status is the character's last `log_status` line, as written.
-      return pub({ positions }, projectPositions, positions.map((p) => p.runId));
+      // not vouch for is left out rather than guessed at. A fan-out character's
+      // (`<run-id>~<Character>`) is judged by its run, which the listing holds
+      // only for a board's attempt (`isWithheldFanoutRun`), and kept only where
+      // the run's roster holds its token at a strikable length, as its replay
+      // routes are (`hasStrikableRosterToken`, `api-run.ts`).
+      const positions = (await positionsFromStore(store, runsDir)).filter((p) => {
+        if (listed === null) return true;
+        const seat = parseFanoutSessionId(p.runId);
+        if (seat === null) return listed.has(p.runId);
+        return listed.has(seat.runId) && hasStrikableRosterToken(join(runsDir, seat.runId), seat.runId, seat.character);
+      });
+      // A position's status is the character's last `log_status` line, as
+      // written; a fan-out character's body is struck with its run's tokens.
+      return pub({ positions }, projectPositions, [...new Set(positions.map((p) => parseFanoutSessionId(p.runId)?.runId ?? p.runId))]);
     }
     // The evals group's routes (`api-evals.ts`); with the group off the gate above has answered.
     if (evalsApi !== null) {

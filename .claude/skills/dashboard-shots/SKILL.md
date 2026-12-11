@@ -33,6 +33,7 @@ page threw or a state was not reached.
 | `map-live` | nothing selected: the sidebar lists the live characters |
 | `map-live-selected` | the live character's row clicked: the map framed on it, with its money, bags and quests |
 | `map-live-nearby` | then zoomed in on it: the units around it |
+| `map-live-raid` | a live raid eval's ten characters in Onyxia's Lair, on both sites: one party, its lead named |
 | `map-replay` | the ended run, paused halfway |
 | `map-party-fight` | a party's replay inside an instance, mid-fight: the health rings, two members down, the boss bar |
 | `map-party-wipe` | the same party just after its wipe: every pip crossed, the result on the bar |
