@@ -41,7 +41,8 @@ import {
   type ProbeRun,
   type PublishedCampaign,
 } from "../runner/src/campaigns";
-import { cellDimensions, isOneAgentArm } from "../runner/src/campaign-def";
+import { cellDimensions, isOneAgentArm, soloStartOf } from "../runner/src/campaign-def";
+import { soloLaunchOf } from "./solo-launch";
 import { campaignFileOf, type CampaignFile } from "../runner/src/campaign-file";
 import { fanoutLaunchOf, memberRunId } from "../runner/src/party";
 import { isEvalPoolAccountName } from "../runner/src/account-pool";
@@ -1012,6 +1013,7 @@ export function jobSpawn(
   if (entries.length === 0 && owesNothing(job.owed?.copies)) fail(`job ${job.name}: its repeat is already met by counted runs — nothing to spawn`);
   if (entries.length === 0) fail(`job ${job.name}: no ref of ${job.ref} is eligible for ${job.episode}`);
   if (job.accounts !== undefined && job.fanout === true) return fanoutSpawn(job, entries, probeFile);
+  if (job.accounts !== undefined && probeFile !== undefined && soloStartOf(probeFile.definition) !== null) return soloSpawn(job, entries, probeFile, stamp);
   if (job.accounts !== undefined) return partySpawn(job, entries, probeFile, stamp);
   const spawn: JobSpawn = {
     name: job.name,
@@ -1163,6 +1165,28 @@ function fanoutSpawn(job: FleetJob, entries: RosterSpec[], probeFile: CampaignFi
   if (named.some((a, i) => a !== accounts[i]!.toUpperCase())) fail(`job ${job.name}: its campaign file names accounts ${named.join(", ")}, the job holds ${accounts.join(", ")}`);
   const entry: RosterSpec = { ...entries[0]!, account: accounts[0]!, campaignFile: { ...probeFile, fanout: launch } };
   const spawn: JobSpawn = { name: job.name, enabled: job.enabled, account: accounts[0]!, accounts: [...accounts], loop: false, entries: [entry] };
+  return job.resume === undefined ? spawn : withResume(spawn, job.resume);
+}
+
+/**
+ * A solo staged start's spawn (`start.kit`, no party): the job's one entry,
+ * on the one account the attempt drew, with a campaign file whose solo half
+ * names that account, the character's name (derived from the run id), the
+ * spot the attempt's ordinal draws and the staging's hash
+ * (`infra/solo-launch.ts`), for the roster to stage and launch as one run. A
+ * resume brings the run's own file, which already names them.
+ */
+function soloSpawn(job: FleetJob, entries: RosterSpec[], probeFile: CampaignFile, stamp: string): JobSpawn {
+  const accounts = job.accounts!;
+  if (accounts.length !== 1) fail(`job ${job.name}: a solo staged start is one character on one account, the job holds ${accounts.length}`);
+  if (entries.length !== 1) fail(`job ${job.name}: a solo staged start is one model's run — ${entries.length} entries to place`);
+  const base = entries[0]!;
+  const account = accounts[0]!;
+  const runId = base.runId ?? bareRunId(job.name, base, stamp);
+  const solo = probeFile.solo ?? soloLaunchOf(probeFile.definition, probeFile.cell, { runId, account, attempt: job.attempt });
+  if (solo.account.toUpperCase() !== account.toUpperCase()) fail(`job ${job.name}: its campaign file stages on ${solo.account}, the job holds ${account}`);
+  const entry: RosterSpec = { ...base, runId, account, campaignFile: { ...probeFile, solo } };
+  const spawn: JobSpawn = { name: job.name, enabled: job.enabled, account, accounts: [account], loop: false, entries: [entry] };
   return job.resume === undefined ? spawn : withResume(spawn, job.resume);
 }
 
@@ -1951,8 +1975,9 @@ export function planResumes(opts: {
         continue;
       }
       const probe = { campaign: file.campaign, version: file.version, cell: file.cell.id, arm: file.arm.id };
-      // A one-agent arm whose party drew its accounts comes back on the ones it drew.
-      const drawnFanout = c.drawsAccounts === true ? file.fanout?.members.map((m) => m.account) : undefined;
+      // A one-agent arm whose party drew its accounts comes back on the ones it
+      // drew, and a solo staged start on the one account its character is on.
+      const drawnFanout = c.drawsAccounts === true ? (file.fanout?.members.map((m) => m.account) ?? (file.solo !== undefined ? [file.solo.account] : undefined)) : undefined;
       if (c.drawsAccounts === true && (drawnFanout === undefined || drawnFanout.some((a) => !isEvalPoolAccountName(a)))) {
         list(`campaign ${c.name} draws its accounts from the eval pool, and the run holds ${drawnFanout?.join(", ") ?? f.account ?? "none"} — resume by hand`);
         continue;
@@ -1970,7 +1995,7 @@ export function planResumes(opts: {
           probe,
           campaignFile: file,
           accounts: drawnFanout,
-          fanout: true as const,
+          ...(file.fanout !== undefined ? { fanout: true as const } : {}),
         };
         account = drawnFanout[0]!;
       } else if (c.account !== undefined) {

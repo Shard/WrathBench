@@ -305,3 +305,78 @@ export function partyConfigOf(def: PartyDefinition, launch: PartyLaunch): PartyC
   const me = def.members.find((m) => m.id === launch.member)!;
   return { id: launch.id, member: launch.member, role: me.role, size: def.size, members: launch.members.map((m) => ({ ...m })) };
 }
+
+// ------------------------------------------------------------ solo staged
+//
+// A solo staged start: one character the operator's stager put in place
+// before the launch, on a definition with no party (`start.kit`), here
+// because it is a party's staging with one member and no group. The shapes:
+//
+// - the definition's half is its `start` (`campaign-def.ts`): the fixture
+//   scenario, the level, and the kit the character is staged in;
+// - the launch's half (`SoloLaunch`), in the run's `campaign.json`: the
+//   account the fleet drew, the name it gave the character, the start spot it
+//   drew and the staging's hash, and the character's guid once staged;
+// - the run's stamp (`StartLabel`, `meta.config.start`), built from the two:
+//   labels a reader groups and filters by, never comparability keys.
+//
+// Kits:
+// - `creation`: the character as character creation made it, at the
+//   scenario's level with the scenario's state written (position, homebind,
+//   quests, money, taxi nodes, the spells the scenario names) and nothing the
+//   scenario does not name: no gear, no trainer spells, no talents.
+// - `loadout`: a party member's loadout of the same race and class at the
+//   staged level (`infra/fixtures/loadouts.ts`), alone and ungrouped.
+
+/** What a solo staged character is staged in. */
+export const STAGED_KITS = ["creation", "loadout"] as const;
+export type StagedKit = (typeof STAGED_KITS)[number];
+
+/** `sha256:<16 hex>`, the staging hash's shape (`infra/task-launch.ts`). */
+const STAGING_HASH = /^sha256:[0-9a-f]{16}$/;
+
+/** The launch half of a solo staged start, as the run's `campaign.json` carries it. */
+export const soloLaunchSchema = z
+  .object({
+    /** The eval-pool account the attempt drew. */
+    account: z.string().min(2).max(16),
+    /** The name the fleet gave the character (`derivedCharacterName` of the run id), and the one the run is launched with. */
+    character: characterSchema,
+    /**
+     * The start spot drawn for this attempt: an index into the scenario's
+     * spots (`Scenario.partySpots`), 0 for a scenario with one place to stand.
+     * Attempt k of every arm draws the same one.
+     */
+    spot: z.number().int().min(0),
+    /** The hash of how the character is staged: the scenario, the kit and what the kit wears. */
+    staging: z.string().regex(STAGING_HASH),
+    /** The character's guid as the session record writes one, once the stager reported it. */
+    guid: z.string().regex(/^[1-9][0-9]{0,9}$/, "a character guid is its decimal low part").optional(),
+  })
+  .strict();
+export type SoloLaunch = z.infer<typeof soloLaunchSchema>;
+
+/**
+ * `meta.config.start`: how a solo staged run started, as labels. A reader
+ * groups by them and a suite refuses to compare across two staging hashes;
+ * none of them is a comparability key.
+ */
+export const startLabelSchema = z
+  .object({
+    scenario: z.string().min(1),
+    kit: z.enum(STAGED_KITS),
+    spot: z.number().int().min(0),
+    stagingHash: z.string().regex(STAGING_HASH),
+  })
+  .strict();
+export type StartLabel = z.infer<typeof startLabelSchema>;
+
+/** The run's start label for a solo launch of a definition staged at `scenario` in `kit`. */
+export function startLabelOf(start: { staged: string; kit: StagedKit }, launch: SoloLaunch): StartLabel {
+  return { scenario: start.staged, kit: start.kit, spot: launch.spot, stagingHash: launch.staging };
+}
+
+/** The launch with the guid the stager reported. */
+export function withSoloGuid(launch: SoloLaunch, guid: string | undefined): SoloLaunch {
+  return guid === undefined ? { ...launch } : { ...launch, guid };
+}

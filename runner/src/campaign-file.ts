@@ -27,6 +27,7 @@ import {
   campaignHash,
   isOneAgentArm,
   campaignRef,
+  soloStartOf,
   campaignSourceSchema,
   canonicalJson,
   cellOf,
@@ -38,7 +39,7 @@ import {
   type CampaignDefinition,
 } from "./campaign-def";
 import type { PublishedCampaign } from "./campaigns";
-import { fanoutLaunchProblem, fanoutLaunchSchema, partyLaunchProblem, partyLaunchSchema, type FanoutLaunch, type PartyLaunch } from "./party";
+import { fanoutLaunchProblem, fanoutLaunchSchema, partyLaunchProblem, partyLaunchSchema, soloLaunchSchema, type FanoutLaunch, type PartyLaunch, type SoloLaunch } from "./party";
 import { TASK_EPISODE_IDS, type TaskEpisodeId } from "./episodes";
 import { taskDefinition, taskHash } from "./task-episodes";
 
@@ -66,6 +67,8 @@ export const campaignFileSchema = z
     party: partyLaunchSchema.optional(),
     /** A one-agent arm's launch: every member's character, all on this one run. */
     fanout: fanoutLaunchSchema.optional(),
+    /** A solo staged start's launch: the drawn account, the character's name, the drawn spot and the staging hash. */
+    solo: soloLaunchSchema.optional(),
   })
   .strict();
 
@@ -99,6 +102,12 @@ export interface CampaignFile {
    * before the spawn has placed its characters.
    */
   fanout?: FanoutLaunch;
+  /**
+   * A solo staged start's launch half (`party.ts`, "solo staged"): absent on every
+   * other file. A solo staged definition's file without it is a square's file
+   * before the spawn has drawn its account and named its character.
+   */
+  solo?: SoloLaunch;
 }
 
 /** A campaign file that cannot be built or read. The message is the operator's whole notice. */
@@ -186,6 +195,9 @@ export function parseCampaignFile(raw: unknown, where = CAMPAIGN_FILE): Campaign
     const problem = fanoutLaunchProblem(def.party, f.fanout);
     if (problem !== null) throw new CampaignFileError(`${where}: its characters are not ${campaignRef(def)}'s party — ${problem}`);
   }
+  if (f.solo !== undefined && soloStartOf(def) === null) {
+    throw new CampaignFileError(`${where}: names a solo staged character, and ${campaignRef(def)} has no solo staged start (start.kit, no party)`);
+  }
   return {
     campaign: f.campaign,
     version: f.version,
@@ -198,6 +210,7 @@ export function parseCampaignFile(raw: unknown, where = CAMPAIGN_FILE): Campaign
     definition: def,
     ...(f.party !== undefined ? { party: f.party } : {}),
     ...(f.fanout !== undefined ? { fanout: f.fanout } : {}),
+    ...(f.solo !== undefined ? { solo: f.solo } : {}),
   };
 }
 
@@ -289,6 +302,10 @@ async function main(argv: string[]): Promise<number> {
     console.error(
       `campaign-file: ${ref} is a party of ${file.definition.party.size} — its members are staged, launched and stopped together by the fleet's roster, never one by hand`,
     );
+    return 2;
+  }
+  if (soloStartOf(file.definition) !== null) {
+    console.error(`campaign-file: ${ref} starts on a character the fleet's roster stages on an account it draws from the eval pool — never launched by hand`);
     return 2;
   }
   const runId = opt("--run-id") ?? newRunId();

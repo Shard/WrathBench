@@ -88,7 +88,8 @@ import {
 } from "./episode-launcher";
 import { K8sClient } from "./k8s-client";
 import { harnessStampOf, IMAGE_RECORD_FILE, loadPodLauncher, parseImageRef } from "./run-pod";
-import { fanoutAccountsOf, partyConfigOf, withFanoutGuids, withMemberGuids, type PartyStamp } from "../runner/src/party";
+import { fanoutAccountsOf, partyConfigOf, withFanoutGuids, withMemberGuids, startLabelOf, withSoloGuid, type PartyStamp } from "../runner/src/party";
+import { soloStartOf } from "../runner/src/campaign-def";
 import { PARTY_END_GRACE_MS, writeEndRequest } from "../runner/src/end-request";
 import { runParty, type MemberVerdict, type PartyMemberRun } from "./party-fate";
 import { commandStager, STAGER_SCRIPT, type PartyStager, type StagedGuid, type StageRequest } from "./party-stager";
@@ -705,6 +706,8 @@ function partyStampOf(s: RosterSpec, where: string): PartyStamp {
 
 /** The character a staged member is launched on: its own record in the party's campaign file. */
 export function partyCharacterOf(spec: Pick<Resolved, "campaignFile">): string | undefined {
+  // A solo staged start's character is its launch half's.
+  if (spec.campaignFile?.solo !== undefined) return spec.campaignFile.solo.character;
   const launch = spec.campaignFile?.party;
   return launch?.members.find((m) => m.member === launch.member)?.character;
 }
@@ -2032,6 +2035,8 @@ export function writeLaunchFailure(runDir: string, spec: Resolved, detail: strin
     ...(member !== undefined && file.party !== undefined && file.definition.party !== undefined
       ? { character: member.character, party: partyConfigOf(file.definition.party, file.party) }
       : {}),
+    // A solo staged start's stub names its character and its start, as its run would have.
+    ...(file.solo !== undefined && soloStartOf(file.definition) !== null ? { character: file.solo.character, start: startLabelOf(soloStartOf(file.definition)!, file.solo) } : {}),
   };
   mkdirSync(runDir, { recursive: true });
   // Nothing appended: no trajectory. The row is meta.json's, verdict and all,
@@ -2279,6 +2284,29 @@ async function attemptSpecOn(
       }
       if (staged.detail !== undefined) say(`staged ${spec.runId}: ${staged.detail}`);
       campaignFile = stagedFanoutFile(campaignFile, staged.members);
+    }
+    // A solo staged start's one character is staged before its fresh launch
+    // the same way, alone on the account the attempt drew. Never on a resume
+    // or a retry (the character is the run's own).
+    if (!resume && campaignFile?.solo !== undefined && !opts.dryRun) {
+      say(`stage ${spec.runId}: ${campaignFile.solo.character} on ${campaignFile.solo.account}, spot ${campaignFile.solo.spot}`);
+      const staged = await partyStager.stage(soloStageRequestOf(spec), stagingAbort.signal, held.world !== undefined ? stagingEnvOf(held.world.id, soapPort()) : undefined);
+      if (!staged.ok) {
+        const detail = `staging: ${staged.reason}`;
+        say(`launch-failed ${spec.runId}: ${detail}`);
+        record({ runId: spec.runId, model: spec.model, outcome: "launch-failed", detail });
+        const dir = join(REPO_ROOT, RUNS_DIR, spec.runId);
+        if (!existsSync(join(dir, "meta.json"))) {
+          try {
+            writeLaunchFailure(dir, spec, detail, { harnessVersion: launchStamp(spec) });
+          } catch (e) {
+            say(`launch-failed ${spec.runId}: could not record the attempt — ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+        return "done";
+      }
+      if (staged.detail !== undefined) say(`staged ${spec.runId}: ${staged.detail}`);
+      campaignFile = stagedSoloFile(campaignFile, staged.members);
     }
     await freeSession(spec, resume ? "pre-resume hygiene" : "pre-launch hygiene", opts.dryRun);
     const launchedAt = launchOffset(trajectoryOf(spec.runId));
@@ -2586,6 +2614,35 @@ export function fanoutStageRequestOf(spec: Pick<Resolved, "runId" | "campaignFil
       return { member: m.id, role: m.role, ...(m.spec !== undefined ? { spec: m.spec } : {}), race: m.race, class: m.class, character: m.character, account: rec.account, runId: spec.runId };
     }),
   };
+}
+
+/**
+ * What the stager is asked for before a fresh solo staged launch: the one
+ * character, alone, in the definition's kit, on the spot the spawn drew.
+ * The run id stands as the party id, as a one-agent run's does.
+ */
+export function soloStageRequestOf(spec: Pick<Resolved, "runId" | "campaignFile">): StageRequest {
+  const file = spec.campaignFile;
+  const launch = file?.solo;
+  const start = file === undefined ? null : soloStartOf(file.definition);
+  if (file === undefined || launch === undefined || start === null) throw new Error(`${spec.runId}: not a solo staged launch`);
+  return {
+    party: spec.runId,
+    campaign: file.campaign,
+    version: file.version,
+    scenario: start.staged,
+    level: start.level,
+    kit: start.kit,
+    spot: launch.spot,
+    members: [{ member: "solo", race: file.cell.race, class: file.cell.class, character: launch.character, account: launch.account, runId: spec.runId }],
+  };
+}
+
+/** A solo staged run's campaign file as a fresh launch writes it: with the character's guid the stager reported. */
+export function stagedSoloFile(file: CampaignFile, staged: readonly StagedGuid[] | undefined): CampaignFile {
+  const guid = staged?.find((m) => m.member === "solo")?.guid;
+  if (file.solo === undefined || guid === undefined) return file;
+  return { ...file, solo: withSoloGuid(file.solo, guid) };
 }
 
 /**
