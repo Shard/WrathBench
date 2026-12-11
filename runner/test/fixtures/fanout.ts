@@ -36,11 +36,12 @@ export const FANOUT_CHARACTERS: FanoutCharacter[] = [
  * replaces the frozen run's `stub`, which a public handle withholds anyway.
  * `tokens` gives each character its own roster token, by name, in the shape
  * the runner writes (`writeRoster`); without it the roster is the older shape
- * with one token for all.
+ * with one token for all. `live` leaves the frozen trajectory's termination
+ * out, so the run reads as still going.
  */
 export async function writeFanoutRun(
   runsDir: string,
-  o: { runId?: string; characters?: FanoutCharacter[]; closed?: boolean; episode?: string; driver?: string; tokens?: Record<string, string> } = {},
+  o: { runId?: string; characters?: FanoutCharacter[]; closed?: boolean; episode?: string; driver?: string; tokens?: Record<string, string>; live?: boolean } = {},
 ): Promise<string> {
   const runId = o.runId ?? FANOUT_RUN;
   const characters = o.characters ?? FANOUT_CHARACTERS;
@@ -58,7 +59,9 @@ export async function writeFanoutRun(
     ...(o.driver === undefined ? {} : { driver: o.driver }),
   };
   writeFileSync(join(dir, "meta.json"), JSON.stringify(meta, null, 2));
-  writeFileSync(join(dir, "trajectory.jsonl"), readFileSync(join(V1P1_SRC, "trajectory.jsonl"), "utf8").replaceAll(V1P1_RUN, runId));
+  const trajectory = readFileSync(join(V1P1_SRC, "trajectory.jsonl"), "utf8").replaceAll(V1P1_RUN, runId);
+  const lines = o.live === true ? trajectory.split("\n").filter((l) => !l.includes('"t":"termination"')).join("\n") : trajectory;
+  writeFileSync(join(dir, "trajectory.jsonl"), lines);
   const roster =
     o.tokens === undefined
       ? { characters: characters.map((c) => ({ character: c.name, token: FANOUT_ROSTER_TOKEN })) }

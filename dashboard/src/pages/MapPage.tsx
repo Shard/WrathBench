@@ -173,6 +173,7 @@ import {
   zoomAt,
 } from "../lib/mapview";
 import { poll } from "../lib/poll";
+import { liveGroups, runIdOf, type LiveGroup } from "../lib/livegroups";
 import { useClock } from "../lib/clock";
 import { visibleInterval } from "../lib/visibleinterval";
 import {
@@ -398,16 +399,45 @@ export default function MapPage() {
     const id = partyId();
     return g === undefined || id === undefined ? single() : groupTrack(id, g);
   });
-  /** A party member's place in the party, or a fan-out character's in its run, by id; undefined for any other run. */
-  const memberIndex = createMemo(() =>
-    fanout() !== undefined
-      ? new Map((group() ?? []).map((t, i) => [t.runId, i]))
-      : new Map((party()?.members ?? []).map((m) => [m.runId, m.index])),
-  );
-  /** A run's colour on the canvas: a party member's own, any other run's hue. */
+  /** The live feed by run (`liveGroups`): a fan-out run's characters together, its lead first. Empty in a replay. */
+  const groups = createMemo(() => (replayId() === undefined ? liveGroups(feedList()) : []));
+  /** Each live fan-out character's group, by its id. */
+  const groupOfSeat = createMemo(() => {
+    const out = new Map<string, LiveGroup<AgentPosition>>();
+    for (const g of groups()) if (g.seats.length > 1) for (const p of g.seats) out.set(p.runId, g);
+    return out;
+  });
+  /** The live fan-out run the selected character is one of, drawn and listed as a replayed one is; undefined for any other pick. */
+  const liveFanout = createMemo(() => {
+    const id = selectedId();
+    return id === null ? undefined : groupOfSeat().get(id);
+  });
+  /**
+   * A party member's place in the party, or a fan-out character's in its run
+   * (replayed, or live with one of its characters picked), by id; undefined
+   * for any other run.
+   */
+  const memberIndex = createMemo(() => {
+    if (fanout() !== undefined) return new Map((group() ?? []).map((t, i) => [t.runId, i]));
+    const live = liveFanout();
+    if (live !== undefined) return new Map(live.seats.map((p, i) => [p.runId, i]));
+    return new Map((party()?.members ?? []).map((m) => [m.runId, m.index]));
+  });
+  /** A run's colour on the canvas: a party member's own, a live fan-out character its run's, any other run's hue. */
   const colorOf = (id: string): string => {
     const i = memberIndex().get(id);
-    return i === undefined ? runColorOf(id) : MEMBER_COLORS[i % MEMBER_SLOTS]!;
+    return i === undefined ? runColorOf(groupOfSeat().has(id) ? runIdOf(id) : id) : MEMBER_COLORS[i % MEMBER_SLOTS]!;
+  };
+  /**
+   * What a pip is named on the canvas. A live fan-out run is one party: its
+   * lead carries the run's one label, its name and how many more there are,
+   * and the others none, until one of its characters is picked and each is
+   * named as a replay names them. Null draws no name.
+   */
+  const labelOf = (p: AgentPosition): string | null => {
+    const g = groupOfSeat().get(p.runId);
+    if (g === undefined || memberIndex().has(p.runId)) return pipName(p);
+    return g.lead.runId === p.runId ? `${pipName(p)} +${g.seats.length - 1}` : null;
   };
   // The sidebar's "last update" ages between polls, so it needs its own tick.
   const ageTick = useClock();
@@ -1755,19 +1785,21 @@ export default function MapPage() {
       }
       ctx.globalAlpha = alpha;
       if (ring !== null) drawRing(ctx, 0, 0, puck, ring, opts.classHealth ? classFillOf(pip.data) : null);
-      const name = pipName(pip.data);
+      const name = labelOf(pip.data);
       // Clear of whatever was drawn: the puck is wider than the dot it replaces.
       const edge = (logo !== null ? puck + 2 : DOT_R + 4) + out;
-      // The label chip takes the page's own background and foreground so it
-      // stays legible when the viewer flips to the light scheme.
-      ctx.fillStyle = theme.bg;
-      ctx.globalAlpha = stale ? 0.3 : 0.75;
-      const w = ctx.measureText(name).width;
-      const lx = left ? -edge - w - 6 : edge;
-      ctx.fillRect(lx, -8, w + 6, 16);
-      ctx.globalAlpha = stale ? 0.4 : 1;
-      ctx.fillStyle = theme.fg;
-      ctx.fillText(name, lx + 3, 1);
+      if (name !== null) {
+        // The label chip takes the page's own background and foreground so it
+        // stays legible when the viewer flips to the light scheme.
+        ctx.fillStyle = theme.bg;
+        ctx.globalAlpha = stale ? 0.3 : 0.75;
+        const w = ctx.measureText(name).width;
+        const lx = left ? -edge - w - 6 : edge;
+        ctx.fillRect(lx, -8, w + 6, 16);
+        ctx.globalAlpha = stale ? 0.4 : 1;
+        ctx.fillStyle = theme.fg;
+        ctx.fillText(name, lx + 3, 1);
+      }
       // Over the label rather than under it: a character facing east would
       // otherwise lose its heading to its own name.
       drawHeading(ctx, pip, 0, 0, puck + out);
@@ -2931,8 +2963,8 @@ export default function MapPage() {
                   </>
                 )}
               </Show>
-              {/* A fan-out run's replay: its characters as the legend, the same way. */}
-              <Show when={fanout()}>
+              {/* A fan-out run's replay, or a live one's character picked: its characters as the legend, the same way. */}
+              <Show when={fanout() ?? liveFanout()?.runId}>
                 {(f) => (
                   <>
                     <h3>
@@ -2941,7 +2973,7 @@ export default function MapPage() {
                       </A>
                     </h3>
                     <LiveList
-                      rows={feedList()}
+                      rows={liveFanout()?.seats ?? feedList()}
                       onPick={focusOn}
                       member={(id) => memberIndex().get(id)}
                       place={memberPlace}

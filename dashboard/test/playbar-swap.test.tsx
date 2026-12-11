@@ -229,7 +229,7 @@ describe("the play bar across the route swap", () => {
       expect(has(".live-pill")).toBe(true);
       // The strip never holds a transport: the scrubber is the timeline's, at the bottom of the viewport.
       expect(has(".transport")).toBe(false);
-      expect(text()).toContain("2 characters");
+      expect(text()).toContain("2 agents");
 
       // A pip selected offers the way into its replay; deselecting withdraws it.
       setSelected(LIVE);
@@ -262,7 +262,7 @@ describe("the play bar across the route swap", () => {
       expect(has(".live-pill")).toBe(true);
       expect(has(".live-link")).toBe(false);
       expect(track()).toBeUndefined();
-      expect(text()).toContain("0 characters");
+      expect(text()).toContain("0 agents");
 
       // And straight back in, then one replay to another: the same path.
       expect(() => setRoute(`?run=${TRACK.runId}`)).not.toThrow();

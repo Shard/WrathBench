@@ -775,7 +775,15 @@ roster, one that does not read, or a token under the floor) is neither listed
 nor served nor published, while the run's own page still is
 (`hasStrikableRosterToken`). A character's track carries its `fight`, as
 every track does (above), so the raid's replay has its boss bar and its
-pulls and wipes (operator, 2026-12-11). Nothing
+pulls and wipes (operator, 2026-12-11). While such a run is live its
+characters are on the public live map too (operator, 2026-12-11: live raids
+on the public map): each one's position in `live.json` under its session id,
+as a run's own is, its `recent` windows cut to the ones its published track
+lists, and kept only where its run is published and its roster token
+strikable, the same test its replay routes make. The map draws them as one
+party. Each carries its open window as its `tail`, as every live position
+does, so a raid in a fight adds ten windows' worth to `live.json`: a raid's
+windows run to tens of kilobytes, a few hundred at the most. Nothing
 else of a character's is published: not its record, its events or calls, its
 session, and the
 run's detail carries neither the `fanout` list nor `fanoutLead`, so the run
@@ -801,7 +809,7 @@ whole run back, and a withdrawn run takes its characters' windows with it
 
 - **At the source.** A public handle (`createApi` with `publicMode`) leaves
   such a run out of every listing (`runRows`, `resultRuns`), keeps a position
-  only for a run its listing holds, drops it from the fleet's rows, and
+  only for a run its listing holds (a fan-out character's by its run's id), drops it from the fleet's rows, and
   answers every `/api/run/<id>/…` route for it, trace windows and nearby ring
   included, with a 404. So `runs.json`, `results.json`, the ladders, the
   character pages, `live.json` and the social card never name one. The private

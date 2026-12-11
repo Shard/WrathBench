@@ -28,8 +28,12 @@
  *   fixture-fanout-live
  *                  the same, unterminated and kept live by `tick`: three
  *                  characters, Bramblewick, Corriva and Duskel, walking loops
- *                  between the live runs on the open field, a pip each on the
+ *                  between the live runs on the open field, one party on the
  *                  private map
+ *   fixture-onyxia-live
+ *                  with `liveRaid` only (the rig's): an `onyxia-solo`
+ *                  attempt still going, one agent's ten characters walking a
+ *                  ring in Onyxia's Lair, published, so on both live maps
  *
  * Both carry a character sheet on the trace (money, worn and carried items, a
  * quest log with one quest that completes, one in progress and one of four
@@ -494,7 +498,7 @@ function writeTurn(traj: Trajectory, session: FixtureSession, spec: Spec, turn: 
  * record per character (`<run>/sessions/<Character>/`) and the launch's
  * `config.fanout`, as a fan-out run is laid out.
  */
-function writeRun(runsDir: string, spec: Spec, ended: number | null, fanout?: Spec[]): { traj: Trajectory; session: FixtureSession; sessions: FixtureSession[] } {
+function writeRun(runsDir: string, spec: Spec, ended: number | null, fanout?: Spec[], extra: Record<string, unknown> = {}): { traj: Trajectory; session: FixtureSession; sessions: FixtureSession[] } {
   const dir = join(runsDir, spec.runId);
   mkdirSync(dir, { recursive: true });
   // The run's own clock while it is written; the wall clock after, for the live run's ticker.
@@ -512,6 +516,8 @@ function writeRun(runsDir: string, spec: Spec, ended: number | null, fanout?: Sp
     model: spec.model,
     account: "FIXTURE",
     ...(fanout === undefined ? {} : { fanout: { characters: fanout.length, accounts: fanout.map((_, i) => `FIXTURE${i + 1}`) } }),
+    // What a launch stamps beyond these (an eval's episode and its staged party), as the caller gives it.
+    ...extra,
   };
   traj.writeMeta({ runId: spec.runId, harnessVersion: "harness-fixture", startedAt: spec.startedAt, config });
   traj.setCharacter(spec.runId, spec.character);
@@ -837,6 +843,8 @@ export interface Fixture {
   lives: string[];
   /** The live fan-out run, and its characters in name order. */
   fanoutLive: { runId: string; characters: string[] };
+  /** With `liveRaid`, the live Onyxia attempt (a raid eval's fan-out run, so published), and its characters in name order; null without. */
+  liveRaid: { runId: string; characters: string[] } | null;
   ended: string;
   /** The five-agent Deadmines party, and the moments of its fight with the first boss a shot is taken at (`partyFightMoments`). */
   party: { id: string; fight: number; wiped: number; second: number };
@@ -967,6 +975,8 @@ export const ONYXIA_KILLED_RUN = "fixture-onyxia-killed";
 export const ONYXIA_SHORT_RUN = "fixture-onyxia-short";
 /** An Onyxia attempt no member's client read her health in (every member a healer, never targeting her), as a record from before the health events reads: the board's "no read". */
 export const ONYXIA_UNREAD_RUN = "fixture-onyxia-unread";
+/** With `liveRaid`, an `onyxia-solo` attempt still going: the raid on the public live map. */
+export const ONYXIA_LIVE_RUN = "fixture-onyxia-live";
 export const NAXXRAMAS_RUN = "fixture-naxxramas";
 export const NAXXRAMAS_SHORT_RUN = "fixture-naxxramas-short";
 const RAID_CHARACTERS = ["Tankraida", "Healraidb", "Healraidc", "Healraidd", "Mageraide", "Mageraidf", "Rogueraidg", "Rogueraidh", "Huntraidi", "Lockraidj"];
@@ -1299,7 +1309,7 @@ function writeDungeonRuns(runsDir: string, now: number): Promise<void> {
   return Promise.all(writes).then(() => undefined);
 }
 
-export function writeFixture(runsDir: string, now = Date.now()): Fixture {
+export function writeFixture(runsDir: string, now = Date.now(), opts: { liveRaid?: boolean } = {}): Fixture {
   mkdirSync(runsDir, { recursive: true });
   const at = (t: number): number => t - (t % 2_000);
   const liveSpec: Spec = {
@@ -1419,6 +1429,39 @@ export function writeFixture(runsDir: string, now = Date.now()): Fixture {
   writeFileSync(join(runsDir, FANOUT_LIVE_RUN, "roster.json"), JSON.stringify({ characters: fanoutLiveSpecs.map((s) => ({ character: s.character, token: FANOUT_ROSTER_TOKEN })) }), { mode: 0o600 });
   const fanoutHeartbeat = join(runsDir, FANOUT_LIVE_RUN, "heartbeat");
   const ticking = [...lives, ...fanoutLive.sessions.map((session, i) => ({ spec: fanoutLiveSpecs[i]!, session, heartbeat: fanoutHeartbeat, last: fanoutLiveSpecs[i]!.traceTo }))];
+  /*
+   * With `liveRaid`, a raid eval's attempt still going: one agent driving
+   * Onyxia's ten (`onyxia-solo`, so published), walking a ring round the
+   * lair's floor a tenth of a loop apart, each with its own roster token.
+   */
+  let liveRaid: { runId: string; characters: string[]; traj: Trajectory; sessions: FixtureSession[] } | null = null;
+  if (opts.liveRaid === true) {
+    const def = taskDefinition("onyxia-solo");
+    const members = def.party!.members;
+    const accounts = members.map((_, i) => `FIXTURE${i + 1}`);
+    const specs: Spec[] = members.map((m, i) => ({
+      ...liveSpec,
+      runId: ONYXIA_LIVE_RUN,
+      character: m.character,
+      model: "fixture/dungeon-model",
+      startedAt: at(now - 45 * 60_000),
+      phase: (LOOP_MS * i) / members.length,
+      scratchpad: PAD(m.character),
+      ground: { map: 249, x: FIGHT_ROOM.x, y: FIGHT_ROOM.y, z: 20 },
+      level: 80,
+    }));
+    const written = writeRun(runsDir, specs[0]!, null, specs, {
+      episode: "onyxia-solo",
+      directive: def.objective,
+      fanout: { characters: members.length, accounts, staged: members.map((m, i) => ({ character: m.character, account: accounts[i]! })) },
+      task: { definition: taskHash("onyxia-solo") },
+    });
+    const roster = members.map((m, i) => ({ character: m.character, account: accounts[i]!, token: createHash("sha256").update(`${ONYXIA_LIVE_RUN}-${m.character}-roster`).digest("hex"), in: true }));
+    writeFileSync(join(runsDir, ONYXIA_LIVE_RUN, "roster.json"), JSON.stringify(roster), { mode: 0o600 });
+    const heartbeat = join(runsDir, ONYXIA_LIVE_RUN, "heartbeat");
+    ticking.push(...written.sessions.map((session, i) => ({ spec: specs[i]!, session, heartbeat, last: specs[i]!.traceTo })));
+    liveRaid = { runId: ONYXIA_LIVE_RUN, characters: specs.map((s) => s.character).sort(), traj: written.traj, sessions: written.sessions };
+  }
   const beat = (t: number): void => {
     for (const l of ticking) {
       writeFileSync(l.heartbeat, "fixture 0\n");
@@ -1434,6 +1477,7 @@ export function writeFixture(runsDir: string, now = Date.now()): Fixture {
     live: LIVE_RUN,
     lives: liveSpecs.map((s) => s.runId),
     fanoutLive: { runId: FANOUT_LIVE_RUN, characters: fanoutLiveSpecs.map((s) => s.character).sort() },
+    liveRaid: liveRaid === null ? null : { runId: liveRaid.runId, characters: liveRaid.characters },
     ended: ENDED_RUN,
     party: { id: DUNGEON_PARTY, ...partyFightMoments(at(now) - 6 * 3_600_000) },
     raid: { id: RAID_RUN, ...partyFightMoments(at(now) - 3 * 3_600_000) },
@@ -1459,6 +1503,8 @@ export function writeFixture(runsDir: string, now = Date.now()): Fixture {
       }
       fanoutLive.traj.close();
       for (const s of fanoutLive.sessions) void s.writer.close();
+      liveRaid?.traj.close();
+      for (const s of liveRaid?.sessions ?? []) void s.writer.close();
     },
   };
 }

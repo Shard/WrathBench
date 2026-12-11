@@ -89,7 +89,8 @@ with a private build, runs one publisher pass into a local bucket for a public
 build, and drives a headless Chromium over the DevTools protocol to named
 states: `home`, `run-live`, `map-live` (nothing selected: the sidebar's live
 list), `map-live-selected` (the live character's row clicked: framed, with its
-sheet), `map-live-nearby` (then zoomed in on it), `map-replay`, and a party
+sheet), `map-live-nearby` (then zoomed in on it), `map-live-raid` (a live
+raid eval's ten characters in Onyxia's Lair, on both sites), `map-replay`, and a party
 inside an instance: `map-party-fight` (mid-fight, with the health rings and the
 boss bar), `map-party-wipe` (just after its wipe) and `map-party-second` (the
 pull after it), and on the private site a ten-character fan-out raid stacked
@@ -97,7 +98,8 @@ on one spot (`map-raid-fight`, `map-raid-wipe`) and a party that never targets
 its boss (`map-untargeted-fight`, `map-untargeted-kill`). The fixture
 has four live characters at different levels, one of them on Kalimdor and one in
 the Deadmines, so the list has an order to show and a pick a map to cross to, and
-a live fan-out run whose three characters are a pip each on the private map,
+a live fan-out probe whose three characters are one party on the private map,
+a live Onyxia attempt (`onyxia-solo`, so on both maps) of ten,
 and an ended run of more than three days (`rig.long`) whose timeline can be
 zoomed; `--run` with only
 ended runs gives the map with nobody live.
@@ -393,6 +395,21 @@ back to the list. Nobody live, the sidebar says so and names the continent on
 screen; a replay keeps its one character in the sidebar as before. The map
 shows every live character whatever its harness series: the series selector is
 not drawn on this page (`docs/ARCHITECTURE.md`).
+
+**A live fan-out run is one party** (`src/lib/livegroups.ts`): one agent
+driving a party or a raid puts each character in the feed under its session
+id, `<run-id>~<Character>`, and everything that counts or lists what is live
+counts and lists runs. The list has one row for the run (how many characters,
+the model, its lead's level; the lead is the first of them in the list's
+order), the chips count runs on each map and the play bar's pill counts
+agents. On the canvas its characters are drawn in the run's one colour and
+only the lead is named, with how many more there are. A click on its row, or
+on any of its pips, picks that character, and the run is then drawn and
+listed as its replay is: each character in its own member colour and named,
+the run's link over a legend of them all, and the play bar's replay link opens
+the run's replay rather than one character's. The homepage's live strip is
+the same grouping: an agent each, a fan-out run as its model, how many
+characters, and the map its lead stands on.
 
 ## The replay's route
 

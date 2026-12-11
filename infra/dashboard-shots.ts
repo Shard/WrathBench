@@ -34,7 +34,8 @@
  * sidebar lists the live characters), `map-live-selected` (the live
  * character's row clicked, so the map frames it and the sidebar shows its
  * sheet), `map-live-nearby` (then zoomed in on it, where the units around it
- * draw), `map-replay` (the ended run, paused halfway), and a party's replay
+ * draw), `map-live-raid` (the fixture's live Onyxia attempt, ten characters
+ * of one agent, on both sites), `map-replay` (the ended run, paused halfway), and a party's replay
  * inside an instance: `map-party-fight` (mid-fight: the health rings and the
  * boss bar), `map-party-wipe` (just after its wipe) and `map-party-second`
  * (the pull after it); and, on the private site only, a ten-character
@@ -113,6 +114,8 @@ export interface Rig {
   raid: Fixture["raid"] | null;
   /** The fixture's party that never targets its boss, private only (`Fixture.untargeted`); null over copied runs. */
   untargeted: Fixture["untargeted"] | null;
+  /** The fixture's live Onyxia attempt, ten characters of one agent on both sites (`Fixture.liveRaid`); null over copied runs. */
+  liveRaid: Fixture["liveRaid"];
   /** The live run's character, as the map's sidebar names it. */
   liveCharacter: string | null;
   /** A page on one site, its third parties answered as the rig was told. */
@@ -232,7 +235,7 @@ export async function startRig(opts: RigOptions): Promise<Rig> {
 
   let fixture: Fixture | null = null;
   if (opts.runs === undefined || opts.runs.length === 0) {
-    fixture = writeFixture(runsDir);
+    fixture = writeFixture(runsDir, Date.now(), { liveRaid: true });
     await fixture.ready;
     log(`fixture runs: ${fixture.lives.join(", ")} (live), ${fixture.fanoutLive.runId} (live, fan-out), ${fixture.ended} (ended)`);
   } else {
@@ -351,6 +354,7 @@ export async function startRig(opts: RigOptions): Promise<Rig> {
     party: fixture?.party ?? null,
     raid: fixture?.raid ?? null,
     untargeted: fixture?.untargeted ?? null,
+    liveRaid: fixture?.liveRaid ?? null,
     liveCharacter: picked.liveCharacter,
     publish,
     async page(site, popts = {}) {
@@ -461,6 +465,7 @@ function defaultStates(
   party: Fixture["party"] | null = null,
   raid: Fixture["raid"] | null = null,
   untargeted: Fixture["untargeted"] | null = null,
+  liveRaid: Fixture["liveRaid"] = null,
 ): State[] {
   const states: State[] = [{ name: "home", path: "/", wait: "main" }];
   if (live !== null) states.push({ name: "run-live", path: `/run/${encodeURIComponent(live)}`, wait: "main" });
@@ -470,6 +475,8 @@ function defaultStates(
     // Selected first, which frames the character; six notches on it is past the nearby layer's gate and its names'.
     states.push({ name: "map-live-nearby", path: "/map", wait: "canvas", zoom: 6, select: liveCharacter });
   }
+  // The live raid on its own map, both sites: one party, its lead named for all ten.
+  if (liveRaid !== null) states.push({ name: "map-live-raid", path: "/map?map=249", wait: "canvas", zoom: 5, settle: 5000 });
   if (ended !== null) states.push({ name: "map-replay", path: `/map?run=${encodeURIComponent(ended)}`, wait: ".timeline-track:not(.off)", seek: 0.5 });
   if (party !== null) {
     // A party inside an instance: mid-fight (the rings, the boss bar), just after its wipe, and on the pull after it.
@@ -613,7 +620,7 @@ async function main(argv: readonly string[]): Promise<number> {
     await rig.close();
     return 0;
   }
-  const states: State[] = [...defaultStates(rig.live, rig.ended, rig.liveCharacter, rig.party, rig.raid, rig.untargeted), ...c.paths.map((p) => ({ name: pathName(p), path: p, wait: "main" }))];
+  const states: State[] = [...defaultStates(rig.live, rig.ended, rig.liveCharacter, rig.party, rig.raid, rig.untargeted, rig.liveRaid), ...c.paths.map((p) => ({ name: pathName(p), path: p, wait: "main" }))];
   const facts: Record<string, unknown> = {};
   let failed = 0;
   try {
