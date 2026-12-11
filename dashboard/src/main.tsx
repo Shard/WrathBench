@@ -47,8 +47,11 @@ const Campaigns = lazy(() => import("./pages/Campaigns"));
 /*
  * The module ladder: private, so the public build has no route to it at all,
  * and the shell mounts it only against a private viewer (`isPrivatePage`).
+ * Read off the build flag itself rather than `SNAPSHOT_MODE`, which is
+ * computed at run time: Vite writes the flag in as a literal, so the public
+ * bundle folds this to null and carries no chunk of the page.
  */
-const Modules = SNAPSHOT_MODE ? null : lazy(() => import("./pages/Modules"));
+const Modules = import.meta.env.VITE_WRATHBENCH_SNAPSHOT_BASE ? null : lazy(() => import("./pages/Modules"));
 /* Operator-only; the page itself withholds on the public build. */
 const Admin = lazy(() => import("./pages/Config"));
 const NotFound = lazy(() => import("./pages/NotFound"));

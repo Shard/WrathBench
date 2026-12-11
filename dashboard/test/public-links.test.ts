@@ -86,7 +86,8 @@ describe("nothing a public reader clicks needs the live viewer", () => {
   test("the public build has no module ladder: no route, no nav item, a client that refuses it", async () => {
     // The route is registered only in the private build.
     const main = read("main.tsx");
-    expect(main).toMatch(/const Modules = SNAPSHOT_MODE \? null : lazy\(\(\) => import\("\.\/pages\/Modules"\)\);/);
+    // On the build flag as Vite writes it in, so the public bundle folds it to null and emits no chunk of the page.
+    expect(main).toMatch(/const Modules = import\.meta\.env\.VITE_WRATHBENCH_SNAPSHOT_BASE \? null : lazy\(\(\) => import\("\.\/pages\/Modules"\)\);/);
     expect(main).toContain('{Modules !== null && <Route path="/modules/:ref?" component={Modules} />}');
     expect(main.match(/pages\/Modules/g)?.length).toBe(1);
     // Only the live client spells its routes; the snapshot client asks the bucket for nothing of it.
