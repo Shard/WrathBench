@@ -2814,7 +2814,8 @@ before any run is spent on it (`runner/src/module-propose.ts`):
   writes their report into the manifest, publishes the module (its ordinal in
   its provenance) and assigns it to the suite as `screening` (`proposed` with
   `approve: "operator"`), or lists it as `check-failed` with its reason and
-  never stores it (`runner/src/module-registry.ts`).
+  never stores it, in the store's `module-defs` and `module-suites` (see
+  "Modules"; `runner/src/module-registry.ts`).
 - **Private inputs**: the proposer's instructions are the private checkout's
   `module-proposer/PROMPT.md`, laid at `runner/src/module-proposer/`
   (gitignored) by `infra/build-images.sh` from the same private HEAD as the

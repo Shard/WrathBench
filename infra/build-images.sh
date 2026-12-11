@@ -64,11 +64,13 @@
 #
 # No image carries a module a probe's workspace may start with: modules are
 # kept in the config store and reach a run as the seed.json the fleet writes
-# beside it (runner/src/seed.ts, docs/RUNBOOK.md "Modules"). The module
-# proposer's instructions (runner/src/module-brief.ts) come along with the
-# program, from the same private HEAD: its module-proposer/, when it has one,
-# laid at runner/src/module-proposer/ (gitignored); without it a proposer pod
-# in the image refuses in one line. --without-reference carries none of them.
+# beside it (runner/src/seed.ts, docs/RUNBOOK.md "Modules").
+#
+# The module proposer's instructions (runner/src/module-brief.ts) come along
+# with the program, from the same private HEAD: its module-proposer/, when it
+# has one, laid at runner/src/module-proposer/ (gitignored). They are
+# optional: without them a proposer pod in the image refuses in one line.
+# --without-reference carries neither.
 #
 # --probe <name> builds an image for a probe campaign arm from a branch that is
 # not deployable: its stack pin may be on ANY branch of wrath-mcp's origin
