@@ -1,0 +1,62 @@
+{
+  "id": "scenario-item-started-quest",
+  "version": 1,
+  "question": "Staged at level 20 among creatures whose drop starts a quest, how often and how fast does a run loot it, take the quest and turn it in?",
+  "note": "Scenario 15. A Draenei Priest made by character creation, staged on the fixture ammen-vale-runts: level 20, an empty quest log, among level 7-8 creatures (entry 17202), each of which drops item 23678, which starts quest 9455; its turn-in is creature 17116, in another area of the zone. Ends on quest 9455 turned in, 20 minutes. Three arms on one build, so only the workspace separates them: control passes nothing; seeded passes --seed starter@c0d9abbe7d3f, whose files the launch copies into the workspace and the sandbox loads as version 1 without starting anything; alone carries the same seed for the module driver, which logs in, starts the seed's entry routine and yields to the clock. Every arm pins the same build: the first release that carries the solo staged start, the record ends and scenario items. resume is false: a paused run is a spent attempt. Every run of this campaign, its control runs included, is withheld from the public site, as every run of a campaign that seeds an arm is. Unscored.",
+  "cells": [
+    {
+      "id": "draenei-priest",
+      "race": 11,
+      "class": 5
+    }
+  ],
+  "arms": [
+    {
+      "id": "control",
+      "note": "An empty workspace.",
+      "image": "harbor.nusphere.shard.page/wrathbench/wrathbench-runner:module-ladder-p2-pending"
+    },
+    {
+      "id": "seeded",
+      "note": "The workspace starts with the seed's files, loaded and not running.",
+      "image": "harbor.nusphere.shard.page/wrathbench/wrathbench-runner:module-ladder-p2-pending",
+      "args": [
+        "--seed",
+        "starter@c0d9abbe7d3f"
+      ]
+    },
+    {
+      "id": "alone",
+      "note": "The seed with no model behind it: for the module driver only.",
+      "image": "harbor.nusphere.shard.page/wrathbench/wrathbench-runner:module-ladder-p2-pending",
+      "args": [
+        "--seed",
+        "starter@c0d9abbe7d3f"
+      ]
+    }
+  ],
+  "objective": "Complete and turn in the quest that an item dropped by the creatures around you starts.",
+  "stopAtLevel": null,
+  "end": [
+    {
+      "quest": {
+        "id": 9455
+      }
+    }
+  ],
+  "budget": {
+    "episodeMs": 1200000,
+    "idleMs": 900000,
+    "noXpMs": null,
+    "maxToolCalls": 1000
+  },
+  "wiki": true,
+  "wikiCoords": false,
+  "resume": false,
+  "maxAttemptsPerCell": 8,
+  "start": {
+    "staged": "ammen-vale-runts",
+    "level": 20,
+    "kit": "creation"
+  }
+}

@@ -16,7 +16,8 @@ import { CAMPAIGN_FILE, writeCampaignFile } from "../runner/src/campaign-file";
 import { campaignLaunch } from "../runner/src/campaign-launch";
 import { derivedCharacterName } from "../runner/src/character-name";
 import type { CampaignDefinition } from "../runner/src/campaign-def";
-import { defsBlock, definition } from "../runner/test/fixtures/campaigns";
+import { checkedIn, checkedInFiles, defsBlock, definition } from "../runner/test/fixtures/campaigns";
+import { soloStartOf } from "../runner/src/campaign-def";
 import { buildStatements } from "./fixtures/apply";
 import { SCENARIOS, type Scenario } from "./fixtures/scenarios";
 import { checkStageRequest, creationScenario, parseStageRequest, soloSpotCount, type StageRequest } from "./fixtures/stage-party";
@@ -167,6 +168,32 @@ describe("the solo launch half and its staging hash", () => {
     const loadout = solo({ start: { staged: "moonbrook-mine", level: 20, kit: "loadout" } });
     expect(soloStagingHash(loadout, { race: 1, class: 1 })).not.toBe(soloStagingHash(loadout, { race: 1, class: 8 }));
   });
+});
+
+describe("the checked-in solo staged definitions", () => {
+  const solos = checkedInFiles()
+    .map((f) => checkedIn(f.replace(/\.json$/, "")))
+    .filter((d) => soloStartOf(d) !== null);
+
+  test("there are some: the loop below is not run over nothing", () => {
+    expect(solos.length).toBeGreaterThan(0);
+  });
+
+  for (const d of solos) {
+    test(`${d.id}@${d.version}: the stager takes every cell on every spot, and the staging hashes`, () => {
+      const start = soloStartOf(d)!;
+      const spots = soloSpotCount(SCENARIOS[start.staged as keyof typeof SCENARIOS] as Scenario);
+      for (const c of d.cells) {
+        for (let spot = 0; spot < spots; spot++) {
+          const req = soloRequest({ campaign: d.id, version: d.version, scenario: start.staged, level: start.level, kit: start.kit, spot }, { race: c.race, class: c.class, account: "EVAL07" });
+          expect([c.id, spot, checkStageRequest(req)]).toEqual([c.id, spot, []]);
+        }
+        expect(soloStagingHash(d, c)).toMatch(/^sha256:[0-9a-f]{16}$/);
+      }
+      // Its row's draw is the only one it takes.
+      expect(fleet(d).campaigns.find((x) => x.name === d.id)).toMatchObject({ drawsAccounts: true });
+    });
+  }
 });
 
 describe("in the fleet", () => {
