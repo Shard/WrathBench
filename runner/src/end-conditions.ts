@@ -21,15 +21,63 @@
  * guid that is neither this character nor one of its group's members is
  * not credited. Nothing here is told to the model.
  *
+ * And five read off the session record's own rows, as the stack writes them
+ * (`wrath-mcp/docs/SESSION-FORMAT.md`), never off the server's internals:
+ *
+ *   { quest: { id } }     a turn-in of that quest the server confirmed: an
+ *                         events `quest` row (`quest-target`).
+ *   { area: { id } }      the character entering that AreaTable id, a zone
+ *                         or a subzone: an events `zone` or `area` row's `to`
+ *                         (`area-target`). A recorder's first reading (no
+ *                         `from`) is where the character stood when the
+ *                         record began, not an entry, and is not read.
+ *   { spell: { id } }     that spell appearing in the character's spellbook
+ *                         after the login's: an events `spell` row
+ *                         (`spell-target`).
+ *   { taxi: { area } }    a flight landing in that AreaTable id, zone or
+ *                         subzone: a `taxi_landed` row's own ids, or the
+ *                         first zone or area reading within
+ *                         `TAXI_AREA_WINDOW_MS` after it (`taxi-target`).
+ *   { reach: { map, x, y, radius } }
+ *                         a trace position sample on that map within
+ *                         `radius` yards of (x, y) on the plane
+ *                         (`reach-target`).
+ *
+ * One reader folds those rows for both the live run (`RecordSignals`, the
+ * watchdogs) and a record read after the fact (`endFromRecord`), so the two
+ * cannot disagree.
+ *
  * Import-light (zod only) so the viewer, the fleet and the party machine can
  * all read it.
  */
 
 import { z } from "zod";
 
+/** The smallest radius a reach end takes, in yards. */
+export const REACH_MIN_RADIUS = 5;
+
+const id = z.number().int().positive();
+
 export const endConditionSchema = z.union([
   z.object({ level: z.number().int().min(2).max(80) }).strict(),
-  z.object({ kill: z.object({ entry: z.number().int().positive() }).strict() }).strict(),
+  z.object({ kill: z.object({ entry: id }).strict() }).strict(),
+  z.object({ quest: z.object({ id }).strict() }).strict(),
+  z.object({ area: z.object({ id }).strict() }).strict(),
+  z.object({ spell: z.object({ id }).strict() }).strict(),
+  z.object({ taxi: z.object({ area: id }).strict() }).strict(),
+  z
+    .object({
+      reach: z
+        .object({
+          map: z.number().int().min(0),
+          x: z.number().finite(),
+          y: z.number().finite(),
+          /** Yards, on the map's plane; at least five, a few strides, so a sample's spacing cannot step over it. */
+          radius: z.number().finite().min(REACH_MIN_RADIUS).max(500),
+        })
+        .strict(),
+    })
+    .strict(),
 ]);
 export type EndCondition = z.infer<typeof endConditionSchema>;
 
@@ -38,7 +86,7 @@ export type EndCondition = z.infer<typeof endConditionSchema>;
  * that counts, and the one a party's other members inherit when a member's
  * run ends on it (`infra/party-fate.ts`).
  */
-export const END_REASONS = ["level-target", "kill-target"] as const;
+export const END_REASONS = ["level-target", "kill-target", "quest-target", "area-target", "spell-target", "taxi-target", "reach-target"] as const;
 export type EndReason = (typeof END_REASONS)[number];
 
 export function isEndReason(reason: string | null | undefined): reason is EndReason {
@@ -48,6 +96,17 @@ export function isEndReason(reason: string | null | undefined): reason is EndRea
 /** A definition's ends as one list: `stopAtLevel` as a level end, then `end`. */
 export function endConditionsOf(def: { stopAtLevel?: number | null; end?: readonly EndCondition[] | undefined }): EndCondition[] {
   return [...(def.stopAtLevel != null ? [{ level: def.stopAtLevel }] : []), ...(def.end ?? [])];
+}
+
+/** One end in words, by its ids: `level 3`, `a kill of entry 639`, `quest 7 turned in`, … */
+export function endConditionText(e: EndCondition): string {
+  if ("level" in e) return `level ${e.level}`;
+  if ("kill" in e) return `a kill of entry ${e.kill.entry}`;
+  if ("quest" in e) return `quest ${e.quest.id} turned in`;
+  if ("area" in e) return `area ${e.area.id} entered`;
+  if ("spell" in e) return `spell ${e.spell.id} learned`;
+  if ("taxi" in e) return `a flight landed in area ${e.taxi.area}`;
+  return `within ${e.reach.radius} yards of (${e.reach.x}, ${e.reach.y}) on map ${e.reach.map}`;
 }
 
 /** The lowest level end, or null: what "minutes to the stop" is measured to. */
@@ -110,11 +169,151 @@ export function killEndDetail(k: { entry: number; killerGuid: string; self: bool
   return `entry ${k.entry} killed (killer ${who})`;
 }
 
+// ------------------------------------------------------- the record's ends
+
+/** How long after a landing a zone or area reading still says where the flight landed. */
+export const TAXI_AREA_WINDOW_MS = 30_000;
+
+/** A session-record row as the record ends read it: one kind of fact, with the row's own time. */
+export type RecordEndSignal =
+  | { kind: "quest"; id: number; ts: number }
+  /** A zone or area reading; `first` is a recorder's first, which is no entry. */
+  | { kind: "area"; id: number; first: boolean; ts: number }
+  | { kind: "spell"; id: number; ts: number }
+  | { kind: "taxi"; ts: number }
+  | { kind: "taxi_landed"; zone?: number | undefined; area?: number | undefined; ts: number }
+  | { kind: "pos"; map: number; x: number; y: number; ts: number };
+
+/** An end met, with the record's time of the row that met it. */
+export interface EndMet {
+  reason: EndReason;
+  detail: string;
+  observedTs?: number;
+}
+
+const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/**
+ * The record end signal a session-record row carries, or null: an events
+ * `quest`, `zone`, `area`, `spell`, `taxi` or `taxi_landed` row, or a trace
+ * `key` or `pos` row with a position. Every other row, and every other
+ * stream, carries none.
+ */
+export function recordEndSignal(stream: string, row: unknown): RecordEndSignal | null {
+  if (typeof row !== "object" || row === null) return null;
+  const r = row as Record<string, unknown>;
+  const ts = num(r["ts"]) ? r["ts"] : 0;
+  if (stream === "trace") {
+    if ((r["kind"] === "pos" || r["kind"] === "key") && num(r["map"]) && num(r["x"]) && num(r["y"])) return { kind: "pos", map: r["map"], x: r["x"], y: r["y"], ts };
+    return null;
+  }
+  if (stream !== "events") return null;
+  switch (r["kind"]) {
+    case "quest":
+      return num(r["id"]) ? { kind: "quest", id: r["id"], ts } : null;
+    case "spell":
+      return num(r["id"]) ? { kind: "spell", id: r["id"], ts } : null;
+    case "zone":
+    case "area":
+      return num(r["to"]) ? { kind: "area", id: r["to"], first: r["from"] === undefined, ts } : null;
+    case "taxi":
+      return { kind: "taxi", ts };
+    case "taxi_landed":
+      return { kind: "taxi_landed", ...(num(r["zone"]) ? { zone: r["zone"] } : {}), ...(num(r["area"]) ? { area: r["area"] } : {}), ts };
+    default:
+      return null;
+  }
+}
+
+/** Whether a definition's ends name any the record's rows meet (`RecordEndReader`). */
+export function hasRecordEnds(ends: readonly EndCondition[]): boolean {
+  return ends.some((e) => "quest" in e || "area" in e || "spell" in e || "taxi" in e || "reach" in e);
+}
+
+/**
+ * The record ends of a definition, folded over the record's rows in order:
+ * the first row that meets one is the run's end, and every row after it
+ * changes nothing. The one reading of those rows, live and after the fact.
+ */
+export class RecordEndReader {
+  private met: EndMet | null = null;
+  private landedAt: number | null = null;
+
+  constructor(private readonly ends: readonly EndCondition[]) {}
+
+  /** The end met so far, or null. */
+  get reached(): EndMet | null {
+    return this.met;
+  }
+
+  /** Fold one signal; returns the end it met, or null (also once an end was met before it). */
+  note(s: RecordEndSignal): EndMet | null {
+    if (this.met !== null) return null;
+    const met = this.meet(s);
+    if (met !== null) this.met = { ...met, ...(s.ts > 0 ? { observedTs: s.ts } : {}) };
+    return this.met;
+  }
+
+  private meet(s: RecordEndSignal): Omit<EndMet, "observedTs"> | null {
+    for (const e of this.ends) {
+      if ("quest" in e && s.kind === "quest" && s.id === e.quest.id) return { reason: "quest-target", detail: `quest ${s.id} turned in` };
+      if ("spell" in e && s.kind === "spell" && s.id === e.spell.id) return { reason: "spell-target", detail: `spell ${s.id} learned` };
+      if ("area" in e && s.kind === "area" && !s.first && s.id === e.area.id) return { reason: "area-target", detail: `area ${s.id} entered` };
+      if ("taxi" in e) {
+        if (s.kind === "taxi_landed" && (s.area === e.taxi.area || s.zone === e.taxi.area)) return { reason: "taxi-target", detail: `a flight landed in area ${e.taxi.area}` };
+        if (s.kind === "area" && this.landedAt !== null && s.ts - this.landedAt <= TAXI_AREA_WINDOW_MS && s.id === e.taxi.area) {
+          return { reason: "taxi-target", detail: `a flight landed in area ${e.taxi.area}` };
+        }
+      }
+      if ("reach" in e && s.kind === "pos" && s.map === e.reach.map && Math.hypot(s.x - e.reach.x, s.y - e.reach.y) <= e.reach.radius) {
+        return { reason: "reach-target", detail: `within ${e.reach.radius} yards of (${e.reach.x}, ${e.reach.y}) on map ${e.reach.map}` };
+      }
+    }
+    if (s.kind === "taxi") this.landedAt = null;
+    if (s.kind === "taxi_landed") this.landedAt = s.ts;
+    return null;
+  }
+}
+
+/**
+ * A session record's rows after the fact, as the live run read them: the
+ * record ends (`RecordEndReader`), and the level and kill ends off the same
+ * record's `level` and `kill` rows (`endFromMilestones`). `rows` are in the
+ * order they were written, each with its stream.
+ */
+export function endFromRecord(ends: readonly EndCondition[], rows: readonly { stream: string; row: unknown }[]): EndMet | null {
+  const milestones: EndMilestone[] = [];
+  for (const { stream, row } of rows) {
+    const r = row as Record<string, unknown>;
+    if (stream === "events" && r["kind"] === "level" && num(r["to"])) {
+      milestones.push({ kind: "level", to: r["to"] });
+      continue;
+    }
+    if (stream === "events" && r["kind"] === "kill" && typeof r["victimGuid"] === "string") {
+      milestones.push({
+        kind: "kill",
+        killerGuid: typeof r["killerGuid"] === "string" ? r["killerGuid"] : "",
+        victimGuid: r["victimGuid"],
+        ...(num(r["entry"]) ? { entry: r["entry"] } : {}),
+        self: r["self"] === true,
+        member: r["member"] === true,
+        ...(num(r["ts"]) ? { observedTs: r["ts"] } : {}),
+      });
+      continue;
+    }
+    const s = recordEndSignal(stream, row);
+    if (s !== null) milestones.push({ kind: "record", signal: s });
+  }
+  return endFromMilestones(ends, milestones);
+}
+
 /** The milestone records the retro reading folds. */
 export type EndMilestone =
   | { kind: "level"; to: number }
   | { kind: "group"; event: "joined" | "changed" | "left"; members: readonly string[] }
   | ({ kind: "kill"; observedTs?: number | undefined } & KillReading)
+  /** A session-record row a record end reads (`recordEndSignal`). */
+  | { kind: "record"; signal: RecordEndSignal }
   | { kind: string };
 
 /**
@@ -128,9 +327,13 @@ export function endFromMilestones(
   milestones: readonly EndMilestone[],
 ): { reason: EndReason; detail: string; observedTs?: number } | null {
   const target = levelTargetOf(ends);
+  const record = new RecordEndReader(ends);
   let members = new Set<string>();
   for (const m of milestones) {
-    if (m.kind === "level" && "to" in m) {
+    if (m.kind === "record" && "signal" in m) {
+      const met = record.note(m.signal);
+      if (met !== null) return met;
+    } else if (m.kind === "level" && "to" in m) {
       if (target !== null && m.to >= target) return { reason: "level-target", detail: `level ${m.to} observed (target ${target})` };
     } else if (m.kind === "group" && "members" in m) {
       members = m.event === "left" ? new Set() : new Set(m.members);

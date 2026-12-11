@@ -28,6 +28,7 @@ import type { CallRecord } from "@wrathbench/mcp";
 import type { CharacterRoster } from "@wrathbench/mcp/fanout";
 import type { PartySignal } from "@wrathbench/mcp/record";
 import type { SnapshotLike } from "../context";
+import type { EndMet } from "../end-conditions";
 import type { RecordSignals, SessionRecord } from "../session-record";
 import type { ContextEvents } from "./signals";
 import type { DeathCause, SnippetDelta } from "./snippet-delta";
@@ -338,6 +339,15 @@ export class SandboxHost extends StackSandboxHost {
   /** The kills recorded since the last call (`RecordSignals`). Destructive: the loop owns the drain and hands each to the watchdogs. */
   async partySignals(): Promise<PartySignal[]> {
     return (await this.recorded()).drainKills();
+  }
+
+  /**
+   * The record end the session record met (`RecordSignals.watchEnds`), once,
+   * after the same drain as the kills. Destructive: the loop hands it to the
+   * watchdogs.
+   */
+  async recordEnd(): Promise<EndMet | null> {
+    return (await this.recorded()).drainEnd();
   }
 
   /**

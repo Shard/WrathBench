@@ -255,11 +255,21 @@ export function gridRows(c: Pick<CampaignView, "cells" | "columns" | "grid">): G
 
 /**
  * A definition's ends as the page names them: `L10` for a level end, `the
- * kill of entry 639` for a kill end, joined by "or"; null when it sets none.
+ * kill of entry 639` for a kill end, `quest 7`, `area 131`, `spell 19740`,
+ * `a landing in area 38` and `map 0 (-5917, -266) within 10y` for the record
+ * ends, joined by "or"; null when it sets none.
  */
 export function endGoal(shape: Pick<CampaignView["shape"], "stopAtLevel"> & { end?: CampaignView["shape"]["end"] }): string | null {
   const ends = shape.end ?? (shape.stopAtLevel === null ? [] : [{ level: shape.stopAtLevel }]);
-  const labels = ends.map((e) => ("level" in e ? `L${e.level}` : `the kill of entry ${e.kill.entry}`));
+  const labels = ends.map((e) => {
+    if ("level" in e) return `L${e.level}`;
+    if ("kill" in e) return `the kill of entry ${e.kill.entry}`;
+    if ("quest" in e) return `quest ${e.quest.id}`;
+    if ("area" in e) return `area ${e.area.id}`;
+    if ("spell" in e) return `spell ${e.spell.id}`;
+    if ("taxi" in e) return `a landing in area ${e.taxi.area}`;
+    return `map ${e.reach.map} (${Math.round(e.reach.x)}, ${Math.round(e.reach.y)}) within ${e.reach.radius}y`;
+  });
   return labels.length === 0 ? null : labels.join(" or ");
 }
 

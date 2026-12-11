@@ -59,7 +59,7 @@ import { join } from "node:path";
 import { campaignDefinitionSchema, campaignHash, campaignRef, cellOf, issuesOf, offStart, parseCampaignRef, type CampaignDefinition, type RecordedStart } from "../runner/src/campaign-def";
 import { campaignProgress, campaignSquares, isConcluded, parseCampaignBlocks, partyAttempt, type Campaign, type CampaignAssignment, type CampaignProgress, type CampaignSquare, type ProbeRun, type PublishedCampaign } from "../runner/src/campaigns";
 import { configDbPath, readFleetConfig } from "../runner/src/config-read";
-import { endConditionsOf, isEndReason, levelTargetOf } from "../runner/src/end-conditions";
+import { endConditionText, endConditionsOf, isEndReason, levelTargetOf } from "../runner/src/end-conditions";
 import { readRunFact, type RunFact } from "../runner/src/run-fact";
 import { observedStartOf } from "../runner/src/run-reader";
 import { probeRunsOf } from "./run-fleet-config";
@@ -823,7 +823,7 @@ function rateText(r: RateFigure): string {
 function endText(def: CampaignDefinition): string {
   const ends = endConditionsOf(def);
   if (ends.length === 0) return "none: a run plays to its clock, so the pass rate is of no end";
-  return ends.map((e) => ("level" in e ? `level ${e.level}` : `a kill of entry ${e.kill.entry}`)).join(" or ");
+  return ends.map(endConditionText).join(" or ");
 }
 
 /** A start by its ids, never a name: `race 1 class 4`, an unrecorded id as `?`. */

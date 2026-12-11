@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { SDK_VERSION } from "@wrathbench/sdk";
 import { tokenFingerprint } from "@wrathbench/mcp/module-auth";
 import {
+  SessionReader,
   SessionWriter,
   ownGuidIndex,
   readSessionFile,
@@ -34,6 +35,7 @@ import {
   type StreamName,
   type StreamRows,
 } from "@wrathbench/mcp/record";
+import { endFromRecord, hasRecordEnds, recordEndSignal, RecordEndReader, type EndCondition, type EndMet } from "./end-conditions";
 import { fanoutSessionDir, SESSIONS_DIR } from "./run-reader";
 import { stackCommit } from "./version";
 
@@ -104,7 +106,34 @@ export class RecordSignals {
     return (stream, rows) => this.take(stream, rows, character);
   }
 
+  /**
+   * Watch the record for a definition's record ends (`RecordEndReader`):
+   * every row written from here on is folded as it is written, so a crossing
+   * between two of the loop's drains is never missed. A run whose ends name
+   * none of them never calls it.
+   */
+  watchEnds(ends: readonly EndCondition[]): void {
+    if (hasRecordEnds(ends)) this.ends = new RecordEndReader(ends);
+  }
+
+  private ends: RecordEndReader | undefined;
+  private endTold = false;
+
+  /** The record end met since the run began, once: null before it is met and after it was handed over. */
+  drainEnd(): EndMet | null {
+    const met = this.ends?.reached ?? null;
+    if (met === null || this.endTold) return null;
+    this.endTold = true;
+    return met;
+  }
+
   private take<S extends StreamName>(stream: S, rows: StreamRows[S][], character: string | undefined): void {
+    if (this.ends !== undefined && this.ends.reached === null) {
+      for (const row of rows) {
+        const s = recordEndSignal(stream, row);
+        if (s !== null && this.ends.note(s) !== null) break;
+      }
+    }
     if (stream !== "events") return;
     for (const row of rows as EventRow[]) {
       if (row.kind === "death") {
@@ -138,6 +167,20 @@ export class RecordSignals {
   drainKills(): PartySignal[] {
     return this.kills.splice(0, this.kills.length);
   }
+}
+
+/**
+ * Whether a recorded session met a definition's ends, read after the fact
+ * the way the live run read it (`endFromRecord`): its events and trace rows
+ * in the order of their own times, an events row first on a tie.
+ */
+export function endFromSession(ends: readonly EndCondition[], dir: string): EndMet | null {
+  const reader = new SessionReader(dir);
+  const rows = [
+    ...reader.rows("events").map((row) => ({ stream: "events", row, ts: row.ts })),
+    ...reader.rows("trace").map((row) => ({ stream: "trace", row, ts: row.ts })),
+  ].sort((a, b) => a.ts - b.ts || (a.stream === b.stream ? 0 : a.stream === "events" ? -1 : 1));
+  return endFromRecord(ends, rows);
 }
 
 /** The world a run that names none plays on: the deployment's one long-lived world. */

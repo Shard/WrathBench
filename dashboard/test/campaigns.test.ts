@@ -10,7 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CampaignView, Square } from "../../viewer/api-types-evals";
-import { armRowText, gridRows, squareClass, squareHref, squareText, squareTitle } from "../src/lib/campaigns";
+import { armRowText, endGoal, gridRows, squareClass, squareHref, squareText, squareTitle } from "../src/lib/campaigns";
 import { CAMPAIGNS } from "./fixtures/campaigns";
 
 const WAKE: CampaignView = CAMPAIGNS.campaigns[0]!;
@@ -108,5 +108,18 @@ describe("the page's sources", () => {
 
   test("nothing reads the store row's account, which the public projection omits", () => {
     for (const src of [page, lib]) expect(src).not.toMatch(/\.account\b/);
+  });
+});
+
+describe("a definition's ends in words", () => {
+  test("every kind by its ids, joined by or; none when it sets none", () => {
+    expect(endGoal({ stopAtLevel: 3 })).toBe("L3");
+    expect(endGoal({ stopAtLevel: null, end: [] })).toBeNull();
+    expect(
+      endGoal({
+        stopAtLevel: null,
+        end: [{ kill: { entry: 639 } }, { quest: { id: 7 } }, { area: { id: 131 } }, { spell: { id: 19740 } }, { taxi: { area: 38 } }, { reach: { map: 0, x: -5917.5, y: -266.3, radius: 10 } }],
+      }),
+    ).toBe("the kill of entry 639 or quest 7 or area 131 or spell 19740 or a landing in area 38 or map 0 (-5917, -266) within 10y");
   });
 });

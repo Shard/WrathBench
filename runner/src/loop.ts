@@ -37,6 +37,7 @@ import { isOpenCodeGoBase } from "./platform";
 import type { PauseReason, RunConfig, TerminationReason } from "./config";
 import type { HarnessNotice, SandboxHost } from "./sandbox/host";
 import type { ContextEvents, PartySignal } from "./sandbox/signals";
+import type { EndMet } from "./end-conditions";
 import type { Scratchpad } from "@wrathbench/mcp";
 import type { Trajectory } from "./trajectory";
 import type { Watchdogs } from "./watchdogs";
@@ -438,6 +439,16 @@ export class ContextBuilder {
     }
     if (!this.live) return;
     for (const s of signals) if (s.kind === "kill") this.o.watchdogs.noteKill(s);
+    // A record end (a quest, an area, a spell, a landing, a point reached) is
+    // read off the same record as it is written, and handed over here once.
+    const ended = sandbox as SandboxHost & { recordEnd?: () => Promise<EndMet | null> };
+    if (typeof ended.recordEnd !== "function") return;
+    try {
+      const met = await ended.recordEnd();
+      if (met !== null && this.live) this.o.watchdogs.noteRecordEnd(met);
+    } catch {
+      /* no record to read: a test's fake, or a host with no session */
+    }
   }
 
   /**

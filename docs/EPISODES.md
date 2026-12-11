@@ -665,11 +665,31 @@ fleet can launch in a run pod.
     entry read off its guid when this member never saw it; a kill outside the
     group is never sent, and a killer who is not a member is not credited.
     Kill records skip rank-0 victims, so a kill end names an elite or a boss.
-  - Both outrank every watchdog but the stale-character check, so a run that
-    got there in the tick its clock ran out ended because it got there.
-  - Both are verdicts and count like `episode-limit`. The measurement is
-    taken, and the rest of the clock would buy nothing. A party member's end
-    ends the party on the same reason (above).
+  - Five read off the session record's own rows as the stack writes them
+    (`wrath-mcp/docs/SESSION-FORMAT.md`), never off server internals, folded
+    as each row is written so no crossing between two drains is missed:
+    - `{ "quest": { "id": N } }`: an events `quest` row, a turn-in the server
+      confirmed (`quest-target`). A kill quest's scenario ends on the quest,
+      since a rank-0 kill is never recorded.
+    - `{ "area": { "id": N } }`: an events `zone` or `area` row whose `to` is
+      that AreaTable id, a zone or a subzone (`area-target`). A recorder's
+      first reading, which has no `from`, is where the character stood when
+      the record began and is not read.
+    - `{ "spell": { "id": N } }`: an events `spell` row, that spell joining
+      the spellbook after the login's (`spell-target`).
+    - `{ "taxi": { "area": N } }`: a flight landing there: a `taxi_landed` row
+      whose zone or area is that id, or the first zone or area reading within
+      thirty seconds after one (`taxi-target`).
+    - `{ "reach": { "map", "x", "y", "radius" } }`: a trace position sample on
+      that map within `radius` yards of the point on the plane, the radius at
+      least 5 (`reach-target`).
+  - All of them outrank every watchdog but the stale-character check, so a
+    run that got there in the tick its clock ran out ended because it got
+    there.
+  - All of them are verdicts and count like `episode-limit`. The measurement
+    is taken, and the rest of the clock would buy nothing. A party member's
+    end ends the party on the same reason (above). `endFromRecord` reads a
+    record after the fact the way the live run read it.
   - Otherwise a probe ends on anything, including `manual`.
 - **Done.** A square is done when it holds the assignment's `runsPerCell`
   counted runs, or capped once it has had the definition's
