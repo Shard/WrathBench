@@ -1169,7 +1169,7 @@ async function main(): Promise<void> {
     // a run with a pinned start is told the pin again whenever a createSession off it is refused (`pinnedStart`, set below).
     ...(config.chooseStart === true
       ? { resultNote: chosenStartNote }
-      : { resultNote: (res: SnippetResult) => (pinnedStart === undefined ? undefined : pinnedStartNote(res, pinnedStart)) }),
+      : { resultNote: (res: SnippetResult) => (pinnedStart === undefined || !sandbox.pinHeld ? undefined : pinnedStartNote(res, pinnedStart)) }),
   });
   // A death wake says what killed the character, from the child's latch, at fan-out each seat's (`wake.ts`, `deathLine`, `fanoutDeathLine`).
   if (programWake !== undefined) programWake.useDeathCause((character) => sandbox.deathCause(character));

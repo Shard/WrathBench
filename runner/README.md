@@ -1656,8 +1656,9 @@ createSession a snippet or a routine makes, so on a run with a pinned start
 the runner's host lays the pin in the child's mirror (`pinStart`) and the
 extension wraps that client's `createSession`. A call that gives a race or
 class other than the pin's is refused before anything is sent, with an error
-opening `pinned_start:` that names both pairs, and the snippet result carries
-the pin's sentence as a note (`pinnedStartNote` in `src/run.ts`, as a chosen
+opening `pinned_start:` that names both pairs, and while the host holds the
+pin the snippet result carries the pin's sentence as a note
+(`pinnedStartNote` in `src/run.ts`, as a chosen
 start's refused pair gets `invalidStartNote`). A matching call, one that names
 neither (a login), and every call once the client has a character in the world
 go through as before; once the loop first sees a character the host takes the

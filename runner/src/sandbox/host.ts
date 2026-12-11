@@ -246,6 +246,11 @@ export class SandboxHost extends StackSandboxHost {
     this.layPin();
   }
 
+  /** Whether this host still holds a pin (`pinStart`, until `releasePin`): the refusal's note is said only while it does. */
+  get pinHeld(): boolean {
+    return this.pin !== undefined;
+  }
+
   /**
    * The run's character exists: a child started from now on carries no
    * pinned-start guard, so a later login is exactly today's. The child

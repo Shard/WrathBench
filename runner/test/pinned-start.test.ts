@@ -14,7 +14,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Scratchpad } from "@wrathbench/mcp";
+import { Scratchpad, snippetToolResult } from "@wrathbench/mcp";
 import type { AdapterOutcome, ChatAdapter, ChatRequest } from "../src/adapter";
 import type { ChatMessage } from "../src/context";
 import { loadRunConfig } from "../src/config";
@@ -126,6 +126,8 @@ describe("the fixed loop keeps the pin in view until a character exists", () => 
     expect(hash(requests[1])).toBe(BEFORE.turn2Created);
     expect(hash(requests[2])).toBe(BEFORE.turn3Created);
     expect(released).toBe(1);
+    // And, whatever the HUD or the prompt become, exactly what an unpinned run of the same play sends.
+    expect(requests).toEqual((await sent(3, (turn) => turn >= 2, false)).requests);
   });
 
   test("turn 1 is byte-identical whether or not a character is ever created, and carries the pin once, in the launch note", async () => {
@@ -239,10 +241,13 @@ describe("the runner's host lays the pin for the child", () => {
   test("pinStart lays the file, releasePin takes it away for good, and an unpinned host never has one", () => {
     const host = makeHost();
     expect(existsSync(pinFile(host))).toBe(false);
+    expect(host.pinHeld).toBe(false);
     host.pinStart({ race: 1, class: 2 });
     expect(parsePinnedStart(readFileSync(pinFile(host), "utf8"))).toEqual({ race: 1, class: 2 });
+    expect(host.pinHeld).toBe(true);
     host.releasePin();
     expect(existsSync(pinFile(host))).toBe(false);
+    expect(host.pinHeld).toBe(false);
     host.pinStart({ race: 1, class: 2 });
     expect(existsSync(pinFile(host))).toBe(false);
   });
@@ -257,6 +262,13 @@ describe("the runner's host lays the pin for the child", () => {
     expect(off.ok).toBe(false);
     expect(off.error).toContain("pinned_start: this run's start is race 1, class 2, and createSession was given race 3, class 1; no character was created");
     expect(off.notes).toContain(SENTENCE);
+    // What the model reads, as every driver's run_snippet renders it.
+    const rendered = (await snippetToolResult({} as never, off, {})).text.replace(/^error \(\d+ms\)/, "error (Nms)");
+    expect(rendered).toBe(
+      "error (Nms)\n" +
+        `${SENTENCE}\n` +
+        "Error: pinned_start: this run's start is race 1, class 2, and createSession was given race 3, class 1; no character was created",
+    );
     const on = await host.evalSnippet(attempt(1, 2));
     expect(on.ok).toBe(false);
     expect(on.error).not.toContain("pinned_start");
