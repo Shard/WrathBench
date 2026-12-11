@@ -2724,7 +2724,8 @@ against the limit, a miss half its progress), and each scenario's module
 mean is set against the control's with Welch's error. Per module it gives the
 held-out lift (the ladder number), the climb lift per subject, the module
 alone and the model share, each with a seeded bootstrap error over the
-scenarios and then the runs. A comparison whose runs ran on two images or two
+scenarios and then the runs (undefined while any arm of a scenario in it has
+one run). A comparison whose runs ran on two images or two
 staging hashes is refused with the reason, and left out of every pooled
 figure. The promotion rule is the derivation's (`promotion`) but is not read
 by the command: it needs the parent, which subject is primary and the

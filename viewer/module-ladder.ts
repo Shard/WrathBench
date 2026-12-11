@@ -316,12 +316,19 @@ function pooledEstimate(units: readonly (Unit | null)[][], draw: readonly number
   return perSubject.length === 0 ? null : mean(perSubject);
 }
 
-/** The point estimate and its two-stage bootstrap: scenarios with replacement, then each arm's runs with replacement. */
+/**
+ * The point estimate and its two-stage bootstrap: scenarios with replacement,
+ * then each arm's runs with replacement. The error and p are undefined when
+ * any arm of any scenario in it has fewer than two runs: one run resamples to
+ * itself, which would read as no spread at all, as Welch's error is undefined
+ * below two a side.
+ */
 export function bootstrap(units: readonly (Unit | null)[][], replicates = BOOTSTRAP_REPLICATES, seed = BOOTSTRAP_SEED): { estimate: number | null; se: number | null; p: number | null } {
   const K = units.length;
   const all = Array.from({ length: K }, (_, i) => i);
   const estimate = K === 0 ? null : pooledEstimate(units, all, null);
   if (estimate === null) return { estimate: null, se: null, p: null };
+  if (units.some((row) => row.some((u) => u != null && u.samples.some((xs) => xs.length < 2)))) return { estimate, se: null, p: null };
   const rand = generator(seed);
   const pick = (n: number): number => Math.min(Math.floor(rand() * n), n - 1);
   const resample = (xs: number[]): number => {

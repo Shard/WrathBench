@@ -256,7 +256,8 @@ arm's name: no seed is control, a seed driven by a model is seeded, the
 module driver is `alone:<module>`, one per scenario for every subject. A
 scenario's `Δ` has Welch's SE (undefined below two runs a side); the module
 lines (ladder, climb, alone, share) are pooled over scenarios with a seeded
-bootstrap SE, so a rerun prints the same. `vs control refused` means the
+bootstrap SE (undefined while any arm of a scenario in it has one run), so a
+rerun prints the same. `vs control refused` means the
 scenario's runs are on two images or staging hashes: it is out of every pooled
 figure and the line names them. `L –` on a suite with no held-out scenario,
 and `share –` on one with no directed scenario, are the suite's shape, not

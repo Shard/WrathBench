@@ -134,6 +134,8 @@ describe("figures over scenarios", () => {
     expect(row!.climb["q"]!.estimate).toBeCloseTo(0.5, 12);
     expect(row!.climb["q"]!.scenarios).toEqual({ q: ["c1", "c2"] });
     expect(row!.alone.estimate).toBeCloseTo(0.5, 12);
+    // One alone run a scenario: no error to give.
+    expect(row!.alone.se).toBeNull();
     expect(row!.share["q"]!.estimate).toBeCloseTo(0.2, 12);
     expect(row!.n).toEqual({ q: 8 });
     expect(row!.aloneN).toBe(4);
@@ -184,5 +186,12 @@ describe("promotion", () => {
     expect(u.outcome).toBe("undecided");
     // No run of the parent: nothing to read, undecided rather than a guess.
     expect(promotion(table({ c: [0.8], p: [], ca: 0.3, pa: 0.3 }), input).outcome).toBe("undecided");
+  });
+
+  test("one run a side has no error: the candidate ahead on a single pair is undecided, never promoted", () => {
+    const r = promotion(table({ c: [0.9], p: [0.2], ca: 0.3, pa: 0.3 }), input);
+    expect(r.rules[0]!.figure).toMatchObject({ estimate: expect.closeTo(0.7, 12), se: null, p: null });
+    expect(r.rules[0]!.verdict).toBe("unknown");
+    expect(r.outcome).toBe("undecided");
   });
 });

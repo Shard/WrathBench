@@ -68,6 +68,15 @@ export function armOf(driver: string | null, seed: { id: string; hash: string } 
   return { arm: driverEntry(driver)?.moduleAlone === true ? "alone" : "seeded", module };
 }
 
+/**
+ * A run's image as one key: the digest its launcher recorded, else the digest
+ * its launch reference pins, else that reference, else `unknown`; so a run with
+ * a record and one without, on one pinned image, are one image.
+ */
+export function imageOf(recorded: string | null, launched: string | null): string {
+  return recorded ?? (launched === null ? null : /sha256:[0-9a-f]{64}/.exec(launched)?.[0]) ?? launched ?? "unknown";
+}
+
 /** The suite's counted runs as the derivation takes them, and what was left out. */
 export async function suiteRuns(
   suite: ModuleSuite,
@@ -112,7 +121,7 @@ export async function suiteRuns(
         arm,
         module,
         subject: f.entry.ref ?? f.entry.model ?? "?",
-        image: readImageRecord(f.dir)?.digest ?? str(config["image"]) ?? "unknown",
+        image: imageOf(readImageRecord(f.dir)?.digest ?? null, str(config["image"])),
         staging: str(obj(config["start"])["stagingHash"]),
         passed,
         endMs: passed && figures.minutesToEnd !== null ? figures.minutesToEnd * 60_000 : null,
@@ -175,7 +184,7 @@ export function formatModules(table: ModuleTable, rows: readonly LadderRow[], o:
     out(`module ${r.module}`);
     out(`  ${"ladder".padEnd(9)} L ${pooledText(r.ladder, counts.heldout === 0 ? "the suite has no held-out scenario" : "no held-out scenario with both a module and a control run")}`);
     for (const s of table.subjects) out(`  ${"climb".padEnd(9)} ${s} ${pooledText(r.climb[s]!, "no climb scenario with both a module and a control run", s)}`);
-    out(`  ${"alone".padEnd(9)} ${r.alone.estimate === null ? "– (no run of the module alone)" : `mean ${num(r.alone.estimate)}${r.alone.se === null ? "" : ` ± ${r.alone.se.toFixed(3)} SE`} over ${r.alone.scenarios[""]?.length ?? 0} scenario(s), n ${r.aloneN}`}`);
+    out(`  ${"alone".padEnd(9)} ${r.alone.estimate === null ? "– (no run of the module alone)" : `mean ${num(r.alone.estimate)}${r.alone.se === null ? ", SE undefined" : ` ± ${r.alone.se.toFixed(3)} SE`} over ${r.alone.scenarios[""]?.length ?? 0} scenario(s), n ${r.aloneN}`}`);
     for (const s of table.subjects) out(`  ${"share".padEnd(9)} ${s} ${pooledText(r.share[s]!, table.scenarios.some((t) => t.scenario.family === "directed") ? "no directed scenario with both a module and an alone run" : "the suite has no directed scenario", s)}`);
     out(`  ${"runs".padEnd(9)} ${table.subjects.map((s) => `${s} ${r.n[s] ?? 0}`).join(" · ")} · alone ${r.aloneN} (counted)`);
   }
