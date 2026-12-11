@@ -28,7 +28,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { distinctiveWords, MODULE_CAPS, MODULE_CHECKS_VERSION, MODULE_RULES } from "./module-checks";
+import { distinctiveWords, MODULE_CAPS, MODULE_CHECKS_VERSION, MODULE_RULES, type ScenarioWords } from "./module-checks";
 import { estimateTokens } from "./run-totals";
 import { seedHash } from "./seed";
 
@@ -47,16 +47,11 @@ export function briefDir(dataDir: string, n: number): string {
 export const WITHHELD = "[withheld]";
 
 /**
- * A suite scenario as the brief reads it. A minimal local shape until the
- * suite file's own schema is shared; `split` says whether a proposer may see
- * it (`climb`) or never (`heldout`).
+ * A suite scenario as the brief reads it: its id and split from the suite
+ * file, its objective and fixture from its definition (`scenarioWordsOf`).
+ * `split` says whether a proposer may see it (`climb`) or never (`heldout`).
  */
-export interface BriefScenario {
-  id: string;
-  split: "climb" | "heldout";
-  objective?: string | undefined;
-  fixture?: string | undefined;
-}
+export type BriefScenario = ScenarioWords;
 
 /** Which arm a cell's runs were: the champion seeded, the unseeded control, or the champion with no model. */
 export type BriefArm = "champion" | "control" | "alone";
@@ -96,8 +91,8 @@ export interface RunEvidence {
 export interface BriefInput {
   /** The champion: its ref (`<id>@<hash12>`), its manifest and its files. */
   champion: { ref: string; manifest: Record<string, unknown>; files: { path: string; content: string }[] };
-  /** The suite: its name and version, and every scenario in it, both splits. */
-  suite: { id: string; version: number | string; scenarios: BriefScenario[] };
+  /** The suite: its ref (`suiteRef`), and every scenario in it, both splits (`scenarioWordsOf`). */
+  suite: { ref: string; scenarios: BriefScenario[] };
   /** Every cell's result, both splits: the brief keeps the climb split's. */
   results: CellResult[];
   /** Excerpts of the champion's runs, both splits: the brief keeps the worst climb runs'. */
@@ -290,7 +285,7 @@ function readmeText(input: BriefInput, climb: readonly BriefScenario[], evidence
   return [
     "# Module brief",
     "",
-    `Champion: ${input.champion.ref}. Suite: ${input.suite.id}@${input.suite.version}.`,
+    `Champion: ${input.champion.ref}. Suite: ${input.suite.ref}.`,
     "",
     "Files:",
     `- ${BRIEF_FILES.prompt}: what is asked.`,

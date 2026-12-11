@@ -39,8 +39,7 @@ const HELD = {
 const SHARED_OBJECTIVE = "Gain as many levels as you can before the clock runs out.";
 
 const SUITE: BriefInput["suite"] = {
-  id: "tsuite",
-  version: 1,
+  ref: "tsuite@1",
   scenarios: [
     { id: "climb-amber", split: "climb", objective: SHARED_OBJECTIVE },
     { id: "fetch-kettle", split: "climb", objective: "Bring the kettle to Pellow Farm.", fixture: "kettle-yard" },

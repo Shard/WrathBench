@@ -20,10 +20,14 @@ import {
   staticRules,
   titleIndexFromBundle,
   titleIndexOf,
+  scenarioWordsOf,
   type CheckContext,
   type ModuleCandidate,
   type ModuleRule,
+  type ScenarioWords,
 } from "../src/module-checks";
+import { readModuleSuite, type ModuleSuite } from "../src/module-suite";
+import { checkedIn } from "./fixtures/campaigns";
 import { leadingComment, lex } from "../src/module-lex";
 import { writeSeed } from "./fixtures/seed-modules";
 import { tempDirs } from "./fixtures/temp-dirs";
@@ -83,9 +87,9 @@ const SDK = sdkSurfaceOf(
   ['export type Reaction = "hostile" | "neutral" | "friendly";'],
 );
 
-const SCENARIOS = [
-  { id: "glade-run", fixture: "spoon-hollow", objective: "Carry the spoon to Brindlewick before the clock runs out." },
-  { id: "slope-walk", objective: "Gain as many levels as you can." },
+const SCENARIOS: ScenarioWords[] = [
+  { id: "glade-run", split: "heldout", fixture: "spoon-hollow", objective: "Carry the spoon to Brindlewick before the clock runs out." },
+  { id: "slope-walk", split: "climb", objective: "Gain as many levels as you can." },
 ];
 
 const CTX: CheckContext = { titles: TITLES, scenarios: SCENARIOS, sdk: SDK, skipLoad: true };
@@ -280,6 +284,19 @@ describe("one bad module per rule", () => {
 });
 
 describe("what the rules read from", () => {
+  test("a suite's scenario words: the id and split from the suite, the objective and fixture from the definition", () => {
+    const r = readModuleSuite("ml@1");
+    if ("error" in r) throw new Error(r.error);
+    const words = scenarioWordsOf(r.suite, (ref) => checkedIn(ref));
+    expect(words.map((w) => [w.id, w.split])).toEqual(r.suite.scenarios.map((s) => [s.id, s.split]));
+    expect(words[0]!.objective).toBe(checkedIn(r.suite.scenarios[0]!.definition).objective!);
+    expect(words[0]!.fixture).toBeUndefined();
+    const staged = { objective: "Carry the spoon to Brindlewick.", start: { staged: "spoon-hollow", level: 5 } };
+    const suite: ModuleSuite = { ...r.suite, scenarios: [{ ...r.suite.scenarios[0]!, id: "glade-run", definition: "staged@1", split: "heldout" }] };
+    expect(scenarioWordsOf(suite, (ref) => (ref === "staged@1" ? staged : undefined))).toEqual([{ id: "glade-run", split: "heldout", fixture: "spoon-hollow", objective: "Carry the spoon to Brindlewick." }]);
+    expect(scenarioWordsOf(suite, () => undefined)).toEqual([{ id: "glade-run", split: "heldout" }]);
+  });
+
   test("id names are whole words at a name's end", () => {
     for (const n of ["id", "spellId", "questEntry", "mapID", "NPCId", "area_id", "ITEM_ENTRY", "guids"]) expect(isIdName(n)).toBe(true);
     for (const n of ["valid", "void", "paid", "rapid", "mapper", "identity", "amid"]) expect(isIdName(n)).toBe(false);

@@ -57,7 +57,9 @@ import { dirname, join, posix, relative, sep } from "node:path";
 import type { Database } from "bun:sqlite";
 import { MAIN_PATH, Scratchpad, Workspace, type ProgramFact } from "@wrathbench/mcp";
 import { API_MD_PATH } from "@wrathbench/sdk";
+import type { CampaignDefinition } from "./campaign-def";
 import { isValidCharacterName } from "./character-name";
+import type { ModuleSuite, SuiteSplit } from "./module-suite";
 import { leadingComment, lex, type Token } from "./module-lex";
 import { SandboxHost } from "./sandbox/host";
 import { SEED_LIMITS, seedEntrySchema, seedHash, seedProgramFiles, seedShapeRefusal, type SeedEntry } from "./seed";
@@ -137,12 +139,35 @@ export interface ModuleCandidate {
   hash?: string;
 }
 
-/** What a suite scenario lends the leakage rule: the words a module must not carry. */
+/**
+ * A suite scenario's words: its id and split from the suite, its fixture and
+ * objective from its campaign definition. What the leakage rule refuses in a
+ * module, and what a proposer's brief shows of a climb and withholds of a
+ * held-out scenario (`module-brief.ts`).
+ */
 export interface ScenarioWords {
   id: string;
-  /** The public fixture the scenario starts from, when it has one. */
+  split: SuiteSplit;
+  /** The fixture scenario a staged start applies, when it has one. */
   fixture?: string | undefined;
   objective?: string | undefined;
+}
+
+/** What the words need of a scenario's definition. */
+export type ScenarioDefinition = Pick<CampaignDefinition, "objective" | "start">;
+
+/**
+ * Every scenario of a suite with its words, each definition looked up by its
+ * ref (`suiteIssues` takes the same lookup). A scenario whose definition is
+ * not found keeps its id and split.
+ */
+export function scenarioWordsOf(suite: ModuleSuite, definitionOf: (ref: string) => ScenarioDefinition | undefined): ScenarioWords[] {
+  return suite.scenarios.map((s) => {
+    const def = definitionOf(s.definition);
+    const fixture = def !== undefined && typeof def.start === "object" ? def.start.staged : undefined;
+    const objective = def?.objective ?? undefined;
+    return { id: s.id, split: s.split, ...(fixture !== undefined ? { fixture } : {}), ...(objective !== undefined && objective !== null ? { objective } : {}) };
+  });
 }
 
 // ------------------------------------------------------------------ titles
@@ -699,7 +724,7 @@ export function distinctiveWords(objective: string): string[] {
   return [...out];
 }
 
-function leakageRule(files: Lexed[], scenarios: readonly ScenarioWords[]): RuleResult {
+function leakageRule(files: Lexed[], scenarios: readonly Omit<ScenarioWords, "split">[]): RuleResult {
   const marks: { needle: string; whole: boolean }[] = [];
   for (const s of scenarios) {
     marks.push({ needle: s.id.toLowerCase(), whole: false });
@@ -838,7 +863,7 @@ export async function loadRule(c: ModuleCandidate, o: { tickMs?: number } = {}):
 export interface CheckContext {
   /** The reference bundle's titles, or null when there is none (the name rules then fail). */
   titles: TitleIndex | null;
-  /** The suite's scenarios the leakage rule guards; a proposer's own run passes the ones it is shown. */
+  /** The suite's scenarios the leakage rule guards (`scenarioWordsOf`): all of them on the fleet; a proposer's own run passes only the climb split it is shown. */
   scenarios: readonly ScenarioWords[];
   /** The SDK's words and parameter names; the pinned SDK's by default. */
   sdk?: SdkSurface;
