@@ -186,6 +186,13 @@ export interface Campaign {
    * cell. Every other module's squares are whole. Absent: no module screens.
    */
   screening?: { modules: string[]; model: string; cells: string[]; runsPerCell: number };
+  /**
+   * A suite's subjects by role, for an expansion of one: the primary (its
+   * first subject, the climb target) and the hosted check (its second), as
+   * the promotion rule and the research loop's caps read them; null where
+   * the row names none.
+   */
+  roles?: { primary: string | null; hosted: string | null };
   /** The definition's cells and arms, here because every planner walks them. */
   cells: readonly CampaignCell[];
   arms: readonly CampaignArm[];

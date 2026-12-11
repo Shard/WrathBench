@@ -8,7 +8,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   type ConfigRefusal,
   type FleetConfig,
@@ -67,6 +67,7 @@ import {
   outsideRuns,
 } from "./run-fleet-plan";
 import { fmtAge } from "./inspect-run";
+import { proposerSessionsIn } from "./module-research-plan";
 import { SCORED_EPISODES_WAIT } from "../runner/src/config";
 import { CONTAINER, type FleetState, foreignRosters, jobArgv, rosterResumes, jobCoolingOf, jobDefers, jobJsonlPath, jobLogPath, jobsByAccount, lastLaunchedRunId, liveJobsFromState, loadConfigForRead, runHasImageRecord, pidAlive, readPauseSidecar, readReportRuns, type ReportRuns, resolveStatePath, runProgress, liveRunStuck, RUNS_DIR, STATE_PATH, type StateJob, unarchived, volumeFreeBytes, volumeUsage, credentialIdsOf } from "./run-fleet-state";
 import { resolveSmoke } from "./preflight-smoke";
@@ -1505,6 +1506,7 @@ export function readerSnapshot(o: {
     cooling: new Map(poolJobs(config).flatMap((j) => ((why) => (why !== undefined ? [[j.name, why] as const] : []))(jobCoolingOf(j, coolingStamp, now)))),
     campaignFiles: new Map(open.map((f) => [f.runId, runCampaignFile(join(RUNS_DIR, f.runId))])),
     imageRecords: new Set(open.filter((f) => runHasImageRecord(f.runId)).map((f) => f.runId)),
+    proposerSessions: config.policy.moduleResearch !== undefined ? proposerSessionsIn(dirname(RUNS_DIR)) : [],
     supervisor: supervisorFromState({
       jobs: o.jobs,
       config,
@@ -1528,6 +1530,18 @@ function plannedHere(snapshot: () => TickSnapshot): TickPlan | undefined {
     console.log(`!! the next tick could not be planned here: ${e instanceof Error ? e.message : String(e)} — try again in a minute`);
     return undefined;
   }
+}
+
+/**
+ * The supervisor's next tick as `--dry-run` plans it, for a reader that needs
+ * its ledger (the module research loop run by hand): its book after its own
+ * placements, its gate and what it held.
+ */
+export function nextTickPlanHere(read: FleetConfig, now: number = Date.now(), groups: Groups = groupsFromEnv(process.env)): TickPlan | undefined {
+  const { config } = forGroups(read, groups);
+  const state = readStateFile();
+  const jobs = runningJobs(liveJobsFromState(state), stateLiveness(state, now).isAlive);
+  return plannedHere(() => readerSnapshot({ config, state, jobs, runs: readReportRuns(now), now, stamp: state?.stamp ?? "", evals: groups.evals }));
 }
 
 /** The dry-run: the tick's plan, and one row per account saying what it does next. */

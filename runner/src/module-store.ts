@@ -396,6 +396,7 @@ export function expandModuleSuites(
         refusedPairs: [],
         modules: measured,
         suite: ref,
+        roles: { primary: row.subjects[0]?.model ?? null, hosted: row.subjects[1]?.model ?? null },
         ...(screening.length > 0 && primary !== undefined
           ? { screening: { modules: screening, model: primary.model, cells: climb, runsPerCell: Math.min(SCREEN_RUNS_PER_CELL, primary.runsPerCell) } }
           : {}),

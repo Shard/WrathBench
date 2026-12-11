@@ -134,6 +134,43 @@ export async function suiteRuns(
   return { runs, unscored, onDisk, sources };
 }
 
+/**
+ * A suite's table over its counted runs, read as the command reads it: its
+ * definitions from the config store (else the checkout), the runs off disk,
+ * the figures from the derived store where one answers. For the research
+ * loop (`module-research.ts`), which reads the same table the command prints.
+ */
+export async function readSuiteTable(
+  ref: string,
+  o: { runsDir: string; env: Readonly<Record<string, string | undefined>>; now: number; deps?: ModulesDeps },
+): Promise<{ table: ModuleTable } | { error: string }> {
+  const deps = o.deps ?? {};
+  const read = readModuleSuite(ref, deps.suitesDir ?? MODULE_SUITES_DIR);
+  if ("error" in read) return read;
+  const suite = read.suite;
+  const { doc, docWhy } = configDocOf(o.env, deps);
+  const defs = new Map<string, CampaignDefinition>();
+  for (const d of [...new Set(suite.scenarios.map((s) => s.definition))]) {
+    const p = parseCampaignRef(d)!;
+    const r = readDefinition(p.id, p.version, doc, docWhy, deps.definitionsDir ?? DEFINITIONS_DIR);
+    if ("error" in r) return { error: `${suiteRef(suite)}: ${r.error}` };
+    defs.set(d, r.pub.def);
+  }
+  const issues = suiteIssues(suite, (d) => defs.get(d));
+  if (issues.length > 0) return { error: `${suiteRef(suite)} disagrees with its definitions: ${issues.join("; ")}` };
+  const chosen = storeOf(false, o.env, deps);
+  if ("error" in chosen) return chosen;
+  const ctx: Ctx = { runsDir: o.runsDir, now: o.now, width: 200, store: chosen.store, noStore: chosen.noStore };
+  const catalogue = catalogueAt(null).cat;
+  const rcOf = (def: CampaignDefinition): ReadContext => ({ ctx, levelTarget: levelTargetOf(endConditionsOf(def)), withinMs: 0, catalogue });
+  try {
+    const found = await suiteRuns(suite, defs, rcOf, o.runsDir, o.now);
+    return { table: moduleTable(suite, found.runs) };
+  } catch (e) {
+    return { error: e instanceof StoreError ? e.message : e instanceof Error ? e.message : String(e) };
+  }
+}
+
 /** The `events` rows a scenario's checkpoints may name, off every character's record. */
 function checkpointEvents(dir: string, scenario: SuiteScenario): EventRef[] {
   const p = scenario.score.progress;

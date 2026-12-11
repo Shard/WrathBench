@@ -34,7 +34,8 @@ import { runPodEnv } from "./run-pod";
 
 /** The pods a proposal runs in: `app.kubernetes.io/component=module-proposer`. */
 export const PROPOSER_POD_COMPONENT = "module-proposer";
-const PROPOSAL_ANNOTATION = "wrathbench.shard.page/proposal";
+/** The annotation a proposer pod carries its proposal's number in. */
+export const PROPOSAL_ANNOTATION = "wrathbench.shard.page/proposal";
 /** The proposer's entry, after the template's entrypoint prefix. */
 export const PROPOSER_COMMAND = ["bun", "runner/src/module-propose.ts"];
 /** Where a proposal's brief and output live under the data volume. */

@@ -48,6 +48,8 @@ export interface TickMemory {
   pinnedDone: FleetJob[];
   policyIdle: string | undefined;
   lastCredentials: { gate: CredentialGate; book: SlotBook; credentials: readonly Credential[]; runs: readonly Pick<RunFact, "credential" | "pause">[] } | undefined;
+  /** What the last tick held back, and why: the module research loop reads it to keep off a lane a held launch waits on. */
+  lastHolds?: readonly { why: string }[];
 }
 
 /** What the tick reads and does outside its memory; `main()` hands it the real ones. */
@@ -79,6 +81,8 @@ export interface TickIO {
   sweepNames: (sweeps: readonly NameSweep[], say: (s: string) => void) => Promise<void>;
   say: (line: string) => void;
   record: (entry: { job: string; event: string; detail?: string }) => void;
+  /** The module proposals in flight on a credential (`proposerSessionsIn`); absent, none. */
+  proposerSessions?: () => readonly { credential: string }[];
 }
 
 /** What the supervisor's memory says of its own jobs, as the planner reads it. */
@@ -126,6 +130,7 @@ export function tickSnapshot(mem: TickMemory, io: TickIO, read: FleetConfig): Ti
     cooling: new Map(poolJobs(read).flatMap((j) => ((why) => (why !== undefined ? [[j.name, why] as const] : []))(io.jobCooling(j)))),
     campaignFiles: new Map(open.map((f) => [f.runId, io.runCampaignFile(join(io.runsDir, f.runId))])),
     imageRecords: new Set(open.filter((f) => io.hasImageRecord(f.runId)).map((f) => f.runId)),
+    ...(read.policy.moduleResearch !== undefined && io.proposerSessions !== undefined ? { proposerSessions: io.proposerSessions() } : {}),
     supervisor: supervisorOf(mem),
   };
 }
@@ -259,4 +264,5 @@ export function applyTick(
   mem.lastPaused = plan.resumes.listed;
   mem.pinnedDone = plan.pinnedDone;
   mem.lastCredentials = plan.credentials;
+  mem.lastHolds = plan.holds;
 }

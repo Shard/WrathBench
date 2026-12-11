@@ -47,6 +47,8 @@ import {
   type SuiteReader,
 } from "./module-store";
 import { seedHash } from "./seed";
+import { parsePolicyBlock, type SchedulingPolicy } from "./models";
+import { readProposals, researchStatusLines } from "../../infra/module-research-plan";
 
 /** A module refused before anything is written. The message is the operator's whole notice. */
 export class ModuleRefused extends Error {
@@ -178,6 +180,22 @@ export function statusLines(doc: Record<string, unknown>, suite?: string, readSu
   return out;
 }
 
+/**
+ * The research loop's switch and proposals (`infra/module-research.ts`), as
+ * `status` prints them: refs, statuses and reasons, never a brief or a file.
+ * What each candidate waits for and why no proposal starts is the loop's own
+ * pass, `bun wb modules propose --dry-run`.
+ */
+export function researchLines(doc: Record<string, unknown>, dataDir: string): string[] {
+  let policy: SchedulingPolicy["moduleResearch"];
+  try {
+    policy = parsePolicyBlock(doc["policy"]).moduleResearch;
+  } catch (e) {
+    return [`module research: the policy block does not read (${e instanceof Error ? e.message : String(e)})`];
+  }
+  return researchStatusLines(policy, readProposals(dataDir));
+}
+
 /** The modules `export` writes with no ref named: each a suite has promoted or made its champion. */
 export function promotedRefs(doc: Record<string, unknown>): string[] {
   const out = new Set<string>();
@@ -201,6 +219,7 @@ const USAGE = `usage: bun runner/src/modules.ts <command> [options]
   get [<ref>…]                    the module rows as JSON (what export --k8s reads)
 
   --db <path>        the store (default $WRATHBENCH_CONFIG_DB, else $WRATHBENCH_DATA/config.sqlite)
+  --data-dir <path>  status: where the research loop keeps its proposals (default the checkout's data/)
   --k8s              publish and export: the runner Deployment's store (kubectl exec)
   --namespace <ns>   with --k8s (default $WRATHBENCH_K8S_NAMESPACE, else wrathbench)
   --release <name>   with --k8s (default $WRATHBENCH_K8S_RELEASE, else wrathbench)
@@ -224,6 +243,7 @@ export async function main(argv: string[], io: { out: (s: string) => void; err: 
     return true;
   };
   const db = opt("--db") ?? configDbPath();
+  const dataDir = opt("--data-dir") ?? join(import.meta.dir, "..", "..", "data");
   const k8s = has("--k8s");
   const dryRun = has("--dry-run");
   const champion = has("--champion");
@@ -298,7 +318,9 @@ export async function main(argv: string[], io: { out: (s: string) => void; err: 
         if (args.length > 1) break;
         const store = new ConfigStore(db, { readonly: true });
         try {
-          for (const line of statusLines(store.render(), args[0])) io.out(line);
+          const doc = store.render();
+          for (const line of statusLines(doc, args[0])) io.out(line);
+          if (args[0] === undefined) for (const line of researchLines(doc, dataDir)) io.out(line);
           return 0;
         } finally {
           store.close();

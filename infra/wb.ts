@@ -236,7 +236,14 @@ export const ENTRIES: readonly Entry[] = [
     summary: "a stored module onto a suite row, or a campaign row's modules; validated",
     ...inRunner("bun", "runner/src/modules.ts", "assign"),
   },
-  { group: "modules", command: "status", takes: "[suite]", summary: "the stored modules, the suites and what they expand to; refs, never files", ...inRunner("bun", "runner/src/modules.ts", "status") },
+  { group: "modules", command: "status", takes: "[suite]", summary: "the stored modules, the suites and what they expand to, and the research loop's proposals; refs, never files", ...inRunner("bun", "runner/src/modules.ts", "status") },
+  {
+    group: "modules",
+    command: "propose",
+    takes: "[--dry-run]",
+    summary: "one pass of the module research loop by hand: collect, decide each candidate's stage, start a proposal if allowed; --dry-run writes nothing",
+    ...inRunner("bun", "infra/module-research.ts", "propose"),
+  },
   {
     group: "modules",
     command: "export",
