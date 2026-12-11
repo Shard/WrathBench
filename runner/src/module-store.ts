@@ -22,8 +22,9 @@
  *
  * Both are private. The store is read on admin routes only and never
  * projected; a module's content leaves it only as a run's `seed.json`, inside
- * a run directory the public site withholds (`viewer/runs-source.ts`). What a
- * reader outside the store may see of a module is its ref.
+ * a run directory the public site withholds (`viewer/runs-source.ts`). Not
+ * even a module's ref is public: the public site carries no run, job,
+ * campaign or refusal of a campaign that seeds a workspace.
  *
  * An older build reads neither key (`renderFleet` walks the keys it knows) and
  * refuses to write either (`isConfigKey`), so a store holding them is read by
@@ -35,7 +36,7 @@ import { existsSync } from "node:fs";
 import { z } from "zod";
 import { CONFIG_DB_BUSY_TIMEOUT_MS, configDbPath } from "./config-read";
 import { parseSeedRef } from "./config";
-import { issuesOf, parseCampaignRef, type CampaignDefinition } from "./campaign-def";
+import { armTakesModule, issuesOf, parseCampaignRef, type CampaignDefinition } from "./campaign-def";
 import { campaignAssignmentSchema, parseCampaignBlocks, type Campaign, type CampaignRefusal, type PublishedCampaign } from "./campaigns";
 import { readModuleSuite, suiteIssues, suiteRef, type ModuleSuite } from "./module-suite";
 import { checkSeed, seedEntrySchema, seedFileEntrySchema, seedMemorySchema, type SeedEntry, type SeedFile, type SeedLoad } from "./seed";
@@ -318,8 +319,15 @@ export function expandModuleSuites(
     const ids = [...byDef.keys()].map((r) => parseCampaignRef(r)!.id);
     const twice = ids.filter((id, i) => ids.indexOf(id) !== i);
     const clash = [...new Set(ids)].filter((id) => claimed.has(id));
+    const unassigned = [...byDef.keys()].filter((r) => {
+      const def = defOf(r);
+      return def !== undefined && !def.arms.some(armTakesModule);
+    });
+    const measured = measuredModules(row);
     const reasons = [
       ...issues,
+      ...(unassigned.length > 0 ? [`${unassigned.join(", ")} ${unassigned.length === 1 ? "has" : "have"} no arm that takes an assigned module (seed: "assigned"), so no stored module would run there`] : []),
+      ...(measured.length === 0 ? ["it measures no module: none is screening, validating or promoted, and there is no champion"] : []),
       ...(missing.length > 0 ? [`${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not in the store (${MODULE_DEFS})`] : []),
       ...(twice.length > 0 ? [`names two versions of ${[...new Set(twice)].join(", ")}`] : []),
       ...(clash.length > 0 ? [`${clash.join(", ")} ${clash.length === 1 ? "is" : "are"} already swept by another campaign`] : []),
@@ -328,7 +336,6 @@ export function expandModuleSuites(
       refused.push({ key, reason: `module suite ${ref}: ${reasons.join("; ")}` });
       continue;
     }
-    const measured = measuredModules(row);
     const assignments = [...row.subjects, ...(row.alone !== undefined ? [row.alone] : [])];
     for (const [defRef, cellIds] of byDef) {
       const published = definitions.find((d) => d.ref === defRef)!;
@@ -375,15 +382,17 @@ export function parseCampaignConfig(
   const campaigns: Campaign[] = [];
   for (const c of blocks.campaigns) {
     const missing = c.modules.filter((m) => !modules.some((x) => x.ref === m));
-    if (missing.length === 0) {
-      campaigns.push(c);
-      continue;
-    }
-    refused.push({
-      key: `campaigns/${c.name}`,
-      campaign: c.name,
-      reason: `campaign ${c.name}: ${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not in the store (${MODULE_DEFS}) — publish ${missing.length === 1 ? "it" : "them"} with bun wb modules publish`,
-    });
+    const takes = c.arms.some(armTakesModule);
+    const reason =
+      missing.length > 0
+        ? `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not in the store (${MODULE_DEFS}) — publish ${missing.length === 1 ? "it" : "them"} with bun wb modules publish`
+        : takes && c.modules.length === 0
+          ? `an arm takes an assigned module (seed: "assigned"), and the row assigns none — assign one with bun wb modules assign --campaign ${c.name} <ref>`
+          : !takes && c.modules.length > 0
+            ? `the row assigns modules, and no arm of ${c.name}@${c.version} takes an assigned module (seed: "assigned"), so none would run`
+            : null;
+    if (reason === null) campaigns.push(c);
+    else refused.push({ key: `campaigns/${c.name}`, campaign: c.name, reason: `campaign ${c.name}: ${reason}` });
   }
   const suites = expandModuleSuites(doc[MODULE_SUITES], blocks.definitions, modules, new Set(blocks.campaigns.map((c) => c.name)), readSuite);
   return { definitions: blocks.definitions, campaigns: [...campaigns, ...suites.campaigns], modules, refused: [...refused, ...suites.refused] };

@@ -54,7 +54,7 @@ import { redactSecrets } from "./tail";
  * The roster's rows, its names and the `site` block are `roster.ts`'s, which
  * every handle reads; what this adds is what only the scheduler's pages need.
  */
-interface RosterRead extends RosterNames {
+export interface RosterRead extends RosterNames {
   /** The file's `policy` block over the defaults (`parsePolicyBlock`), keyed on this checkout's series. */
   policy: SchedulingPolicy;
   /**
