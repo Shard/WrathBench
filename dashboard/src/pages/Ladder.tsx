@@ -722,7 +722,7 @@ function DungeonBoard(props: { board: DungeonBoardView; episode: DungeonChoice; 
                 )}
               </Show>
               <th class="right" title="the best attempt's deaths, over every character">deaths</th>
-              <th class="right" title="the best attempt's wipes: every character dead at once">wipes</th>
+              <th class="right" title="the best attempt's wipes: each boss pull lost with half the party or more down, and each time the whole party fell to anything else">wipes</th>
             </tr>
           </thead>
           <tbody>

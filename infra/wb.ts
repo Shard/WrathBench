@@ -377,7 +377,7 @@ export const ENTRIES: readonly Entry[] = [
     group: "inspect",
     command: "encounters",
     takes: "<run-id> [--json] [--until T]",
-    summary: "a run's boss encounters as the run view derives them: each pull, how it ended (kill, wipe, reset), the boss's lowest health and how many went down; an encounter of several one row an attempt; party wipes no boss is named for; a fan-out run's characters together; per dungeon, the route bosses done and the boss it stopped on, as the dungeon board reads them; --until reads the record as it stood at a moment",
+    summary: "a run's boss encounters as the run view derives them: each pull, how it ended (kill, wipe, reset), the boss's lowest health and how many went down; an encounter of several one row an attempt; party wipes no boss is named for; a fan-out run's characters together; per dungeon, the route bosses done, the boss it stopped on and the wipes, as the dungeon board reads them; --until reads the record as it stood at a moment",
     ...inRunner("bun", "infra/inspect-encounters.ts"),
   },
   {

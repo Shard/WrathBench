@@ -22,7 +22,7 @@
  */
 
 import type { LevelUpFacts } from "./api-types";
-import { resetsOf, setCreditsOf, type Encounter } from "./encounters";
+import { bossLessWipes, pullFallWipes, resetsOf, setCreditsOf, type Encounter } from "./encounters";
 
 import { isChapter, MARK_KINDS, type MarkKind, type MarkRole } from "../runner/src/mark-kinds";
 
@@ -151,14 +151,20 @@ export interface AttemptBand {
  * a pull where each attempt began, a wipe where one was lost (a reset reads
  * as one: the attempt failed either way, and its label says which), and a
  * boss mark at each kill, in place of the detail's own for the same boss so
- * one kill is one mark. `wipes` are the times the whole party was down with
- * no boss pulled, less the ones an encounter already ends on. `name` is the
- * registry's short name for one creature (`creatureName`).
+ * one kill is one mark. `name` is the registry's short name for one creature
+ * (`creatureName`).
  *
  * An encounter of several creatures (`sets`, the registry's `ENCOUNTER_SETS`)
- * is one boss mark, where it was done (`setCreditsOf`), named for the
- * encounter: a member's own kill is no chapter, while its pulls and wipes are
- * marked as any boss's.
+ * is one boss mark, where it was done (`setCreditsOf`, its resets off
+ * `wipes`, the times the whole party was down at once: `partyWipesOf`), named
+ * for the encounter: a member's own kill is no chapter, while its pulls and
+ * wipes are marked as any boss's.
+ *
+ * `falls` are the times the party fell, each a "party wipe" mark where no
+ * lost encounter ends on it (`bossLessWipes`): `partyFallsOf`, every member
+ * fallen within one stretch of combat, which a raid released alive at once
+ * also leaves, so the wipes at adds and trash are marked as `bun wb inspect
+ * encounters` lists them. `wipes` where it is not given.
  */
 export function withEncounters(
   marks: readonly TimelineMark[],
@@ -166,9 +172,11 @@ export function withEncounters(
   wipes: readonly number[],
   name: (entry: number) => string | null,
   sets: ReadonlyMap<number, { name: string; members: readonly number[] }> = new Map(),
+  falls: readonly number[] = wipes,
 ): { marks: TimelineMark[]; attempts: AttemptBand[] } {
-  if (encounters.length === 0 && wipes.length === 0) return { marks: [...marks], attempts: [] };
+  if (encounters.length === 0 && wipes.length === 0 && falls.length === 0) return { marks: [...marks], attempts: [] };
   const who = (e: Encounter): string => name(e.entry) ?? `boss ${e.entry}`;
+  const pullLabel = (e: Encounter): string => (e.attempt > 1 || encounters.some((x) => x.entry === e.entry && x.attempt > 1) ? ` · pull ${e.attempt}` : "");
   const member = new Set([...sets.values()].flatMap((s) => s.members));
   const killed = encounters.filter((e) => e.outcome === "kill");
   // The detail's boss mark for a kill an encounter states: the same kill, told twice.
@@ -176,7 +184,7 @@ export function withEncounters(
   const out: TimelineMark[] = marks.filter((m) => !dup(m));
   const attempts: AttemptBand[] = [];
   for (const e of encounters) {
-    const n = e.attempt > 1 || encounters.some((x) => x.entry === e.entry && x.attempt > 1) ? ` · pull ${e.attempt}` : "";
+    const n = pullLabel(e);
     if (e.end === null || e.end > e.pull) {
       out.push({ ts: e.pull, kind: "pull", role: "event", label: `${who(e)}${n}` });
       attempts.push({ from: e.pull, to: e.end, outcome: e.outcome });
@@ -197,17 +205,10 @@ export function withEncounters(
       if (set !== undefined) out.push({ ts, kind: "boss", role: "chapter", label: `${set.name} killed` });
     }
   }
-  for (const ts of bossLessWipes(encounters, wipes)) out.push({ ts, kind: "wipe", role: "event", label: "party wipe" });
+  for (const ts of bossLessWipes(encounters, falls)) out.push({ ts, kind: "wipe", role: "event", label: "party wipe" });
+  // A fall at a pull the record ended inside, or one that read as a reset, is a wipe at that pull's boss.
+  for (const { ts, encounter: e } of pullFallWipes(encounters, falls)) out.push({ ts, kind: "wipe", role: "event", label: `${who(e)}${pullLabel(e)} · party wipe` });
   return { marks: sortMarks(out), attempts };
-}
-
-/**
- * The party wipes (`partyWipesOf`) no lost encounter ends on: trash, or a boss
- * nobody targeted, which the record cannot name.
- */
-export function bossLessWipes(encounters: readonly Encounter[], wipes: readonly number[]): number[] {
-  const lost = encounters.filter((e) => e.end !== null && e.outcome !== "kill").map((e) => e.end!);
-  return wipes.filter((ts) => !lost.some((end) => Math.abs(end - ts) <= 120_000));
 }
 
 /** The level a run began on: its level marks' word, else its first state sample's. */

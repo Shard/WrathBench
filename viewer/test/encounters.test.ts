@@ -11,6 +11,7 @@ import {
   FIGHT_DOWN,
   QUIET_MS,
   attemptStartAt,
+  bossLessWipes,
   bossPlaceAt,
   bossHealthAt,
   encounterAt,
@@ -20,14 +21,16 @@ import {
   lastEndedAt,
   partyFallsOf,
   partyWipesOf,
+  pullFallWipes,
   resetsOf,
   setCreditsOf,
+  wipesOfEncounters,
   type FightEventRow,
   type FightTrack,
   type FightTraceRow,
 } from "../encounters";
-import { PUBLISH_FIGHT, projectFight, projectTrack } from "../public-projection";
-import { bossLessWipes, runMarks, withEncounters } from "../timeline-marks";
+import { projectFight, projectTrack } from "../public-projection";
+import { runMarks, withEncounters } from "../timeline-marks";
 import { BOSS_ENTRIES } from "../../runner/src/dungeons";
 
 const BOSS = 644;
@@ -355,6 +358,45 @@ describe("a raid released alive at once (Naxxramas's graveyard)", () => {
     expect(partyFallsOf(tracks)).toEqual([at(41)]);
   });
 
+  test("six fall to trash and are released, the boss pulled in the same fight kills the other four: the pull reads a reset, the whole party fell, and that is the boss's wipe", () => {
+    const trash = [0, 1, 2, 3, 4, 5].map((i) => member({ flags: [[10, "c"], [20 + i, "d"], [22 + i, "u"], [200, "u"]] }));
+    const four = [0, 1, 2, 3].map((i) => member({ flags: [[10, "c"], [50 + i, "d"], [52 + i, "u"], [200, "u"]], sights: i === 0 ? [[36, 99], [40, 80]] : [] }));
+    const tracks = [...trash, ...four];
+    const list = encountersOf(tracks);
+    expect(list.map((e) => [e.pull, e.end, e.outcome, e.down, e.members])).toEqual([[at(36), at(53), "reset", 4, 10]]);
+    const falls = partyFallsOf(tracks);
+    expect(falls).toEqual([at(53)]);
+    // A reset takes no fall: before, the pull ending near it dropped the wipe and the attempt read none.
+    expect(bossLessWipes(list, falls)).toEqual([]);
+    expect(pullFallWipes(list, falls).map((w) => [w.ts, w.encounter.entry])).toEqual([[at(53), BOSS]]);
+    expect(wipesOfEncounters(list, partyWipesOf(tracks), falls, new Map())).toEqual([at(53)]);
+    const marks = withEncounters([], list, partyWipesOf(tracks), (e) => (e === BOSS ? "Boss" : null), new Map(), falls).marks.filter((m) => m.kind === "wipe");
+    // The pull's own lost mark, and the party wipe at it named for the boss.
+    expect(marks.map((m) => m.ts)).toEqual([at(53), at(53)]);
+    expect(marks.map((m) => m.label)).toContain("Boss · party wipe");
+  });
+
+  test("the party falls inside a pull the record ended in: the open pull's wipe, named for its boss, counted once", () => {
+    const tracks = [0, 1, 2].map((i) => member({ flags: [[10, "c"], [50 + i, "d"]], sights: i === 0 ? [[36, 99], [40, 70]] : [] }));
+    const list = encountersOf(tracks);
+    expect(list.map((e) => [e.pull, e.end, e.outcome])).toEqual([[at(36), null, null]]);
+    const falls = partyFallsOf(tracks);
+    expect(bossLessWipes(list, falls)).toEqual([]);
+    expect(pullFallWipes(list, falls).map((w) => [w.ts, w.encounter.attempt])).toEqual([[at(52), 1]]);
+    expect(wipesOfEncounters(list, partyWipesOf(tracks), falls, new Map())).toEqual([at(52)]);
+    const marks = withEncounters([], list, partyWipesOf(tracks), (e) => (e === BOSS ? "Boss" : null), new Map(), falls).marks;
+    expect(marks.filter((m) => m.kind === "wipe").map((m) => [m.ts, m.label])).toEqual([[at(52), "Boss · party wipe"]]);
+  });
+
+  test("a wipe at adds, nobody's client reading a boss, is a party wipe on the timeline from the falls; the resets still read all down at once", () => {
+    const tracks = [raider(20), raider(25, 36), raider(38), raider(41)];
+    expect(encountersOf(tracks)).toEqual([]);
+    const marks = (falls?: number[]) => withEncounters([], [], partyWipesOf(tracks), () => null, new Map(), falls).marks.map((m) => [m.kind, m.ts, m.label]);
+    // Before the falls were passed: nothing, since the raid was never all down at once.
+    expect(marks()).toEqual([]);
+    expect(marks(partyFallsOf(tracks))).toEqual([["wipe", at(41), "party wipe"]]);
+  });
+
   test("a death soon after the end still counts, once: the last one standing who ran out", () => {
     const tank = { ...raider(30), sights: falling(11, 30).map(([s, hp]) => [at(s), BOSS, hp] as [number, number, number]) };
     const runner = member({ flags: [[10, "c"], [31, "u"], [90, "d"], [92, "u"]] });
@@ -521,12 +563,11 @@ describe("the public projection of a fight track", () => {
     expect(projectFight({ sights: "x", flags: [["a", {}], 7], kills: null } as unknown as FightTrack)).toEqual({ sights: [], flags: [[0, 0]], kills: [] });
   });
 
-  test("a published track carries none while the switch is off: withheld whole, the rest as it was", () => {
+  test("a published track carries its fight as projected (operator, 2026-12-11); one with none stays without the key", () => {
     const base = { runId: "r", characterName: "Fixture", model: "m", harnessVersion: "h", points: [] };
-    expect(PUBLISH_FIGHT).toBe(false);
     expect("fight" in projectTrack(base)).toBe(false);
-    expect("fight" in projectTrack({ ...base, fight })).toBe(false);
-    expect(projectTrack({ ...base, fight })).toEqual(projectTrack(base));
+    expect(projectTrack({ ...base, fight }).fight).toEqual(projectFight(fight));
+    expect(projectTrack({ ...base, fight })).toEqual({ ...projectTrack(base), fight: projectFight(fight) });
   });
 });
 

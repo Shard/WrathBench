@@ -105,7 +105,18 @@ be seen in the data without the export's schema moving.
   it pulled died. They are added in board version 5 and order nothing.
   From board version 6 a client reads the boss wherever it had it in view
   (the session record's `health` events), not only as its selected target;
-  a run recorded before those events reads as it did.
+  a run recorded before those events reads as it did. From board version 7
+  `wipes` is read off the encounters, as `bun wb inspect encounters` lists
+  them: each pull of a boss lost with at least half the party down (an
+  encounter of several creatures once an attempt), and each time every
+  member fell within one stretch of combat with no pull lost as a wipe
+  ending there (adds, trash, a boss no client read, or a pull the record
+  ended inside or that read as a reset because most of the party fell
+  before it); a reset alone is no wipe. Before it a wipe
+  was every character dead at once, which a raid whose dead are released
+  alive at the graveyard almost never is, so a raid's lost pulls read 0. A
+  single character's count is its deaths either way, a lost pull's taken
+  once, and an attempt with no fight track reads as before.
 - **`cost`**: the ladder's reading. That is the provider's charge
   (`basis: reported`) where there is one, else the price table over the
   run's tokens (`list-price`). `asIfMetered` marks a figure nobody paid. It

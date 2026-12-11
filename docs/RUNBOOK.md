@@ -93,7 +93,7 @@ bun wb inspect audit <run-id> [--op WB_MOVE_RESULT [--status S]] [--since 1h]
 bun wb inspect audit <run-id> --summary --op move_path,WB_MOVE_RESULT   # move verdicts by op
 bun wb inspect audit '<run-id>~Name' --op WB_MOVE_RESULT --last 20      # one fan-out character (or --character Name); without it, all of them
 bun wb inspect audit --smoke edge-drop --op move_edge_drop --since 1h   # a smoke's sessions (from the smoke-session ledger)
-bun wb inspect encounters <run-id> [--json] [--until T] # boss pulls as the run view derives them: kill, wipe or reset, lowest health, who went down; an encounter of several one row an attempt; party wipes no boss is named for (adds, trash); per dungeon, the route bosses done and the one it stopped on, as the board reads them
+bun wb inspect encounters <run-id> [--json] [--until T] # boss pulls as the run view derives them: kill, wipe or reset, lowest health, who went down; an encounter of several one row an attempt; party wipes no boss is named for (adds, trash); per dungeon, the route bosses done, the one it stopped on and the wipes, as the board reads them
 bun wb inspect campaign <id>@<version> [--baseline control] [--within 10] [--runs] [--json]   # one probe campaign version whole: a row per cell × assignment × arm
 bun wb inspect publisher [<run-id>]                  # last flip, versions per run, the secret scan, last passes
 ```

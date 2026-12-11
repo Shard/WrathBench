@@ -1605,23 +1605,18 @@ function projectInventory(inv: TrackInventory, points: number): TrackInventory {
 }
 
 /**
- * A character's part in the boss fights, number by number. A sight is a
- * boss of the dungeon registry by its entry and its health in percent: the
- * same creature a boss kill already names (`projectRunDetail`), and the
- * health the public nearby layer draws a unit by (`PUBLIC_NEARBY_KEYS`). The
- * trace's `target` and the events' `health` readings stay withheld; this is
- * the one reading derived from them, and a creature that is no registered
- * boss never reaches it. The flags are
- * the trace's public `dead`, `ghost` and `combat`.
+ * A character's part in the boss fights, number by number, published
+ * (operator, 2026-12-11) for the replay's boss bar and the timeline's pulls
+ * and wipes. A sight is a boss of the dungeon registry by its entry, its
+ * health in percent and, where the record says, the map and whole-yard place
+ * it stood at: the same creature a boss kill already names
+ * (`projectRunDetail`), and the health and place the public nearby layer
+ * draws a unit by (`PUBLIC_NEARBY_KEYS`). The trace's `target` and the
+ * events' `health` readings stay withheld; this is the one reading derived
+ * from them, and a creature that is no registered boss never reaches it. The
+ * flags are the trace's public `dead`, `ghost` and `combat`; the kills a
+ * registered boss's entry and time, as a run's detail already carries them.
  */
-/**
- * Whether a published track carries its character's `fight` at all: the one
- * switch. False, until the operator says it ships: the field is withheld
- * whole, so the public site has no boss bar, pulls or wipes, and every
- * published track is the bytes it was. The private viewer is not asked.
- */
-export const PUBLISH_FIGHT: boolean = false;
-
 export function projectFight(f: FightTrack): FightTrack {
   const int = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : 0);
   const rows = <T>(v: unknown, row: (r: unknown[]) => T | null): T[] => {
@@ -1721,7 +1716,7 @@ export function projectTrack(t: TrackResponse): TrackResponse {
     // A fan-out character's class, off its own sheet: the number a single run's row carries as `class`.
     ...(typeof t.class === "number" && Number.isInteger(t.class) ? { class: t.class } : {}),
     // The boss fights, as numbers (`projectFight`). Absent stays absent.
-    ...(t.fight === undefined || !PUBLISH_FIGHT ? {} : { fight: projectFight(t.fight) }),
+    ...(t.fight === undefined ? {} : { fight: projectFight(t.fight) }),
   });
 }
 

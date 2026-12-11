@@ -578,9 +578,10 @@ red one where an attempt was lost, the boss mark at a kill, and each attempt
 a strip along the bar's foot from one to the other, so nineteen attempts read
 as nineteen. They are derived, never recorded (`@viewer/encounters`): each
 track carries its character's `fight` (a registered boss's health while it
-was the character's target, when the character was down or in combat, the
-boss kills it was told of), read off the session record the run already has,
-and the page merges the members' into encounters. A pull is the first reading
+was the character's target or in its client's view, when the character was
+down or in combat, the boss kills it was told of), read off the session
+record the run already has, on the public site as on the private one, and the
+page merges the members' into encounters. A pull is the first reading
 of a boss below full health while someone is alive and in combat; a kill is
 the boss's kill line; otherwise the attempt ends when nobody is alive and in
 combat, a wipe when at least half the party was down and a reset when it
@@ -588,7 +589,11 @@ walked away. A kill nobody's target read (a program that casts by guid sets
 none) was pulled where the party's combat that it ended began, so its strip
 and its bar still span the fight; the bar then has no health to show and
 reads as unobserved until the kill line. A wipe at such a boss is only a party
-wipe: the record says the party fell, not to whom. A mark's hover says which
+wipe: the record says the party fell, not to whom. A party wipe is marked
+where every member fell within one fight, not only where all were down at
+once, so a raid sent to the graveyard alive one by one shows its wipes at
+adds and trash as `bun wb inspect encounters` lists them, and the dungeon
+board counts the lost pulls and these party wipes as an attempt's wipes. A mark's hover says which
 pull it was, how low the boss got and how many were down. No phases: those are
 thresholds the record does not state.
 

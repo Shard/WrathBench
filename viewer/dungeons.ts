@@ -40,9 +40,16 @@
  *   the price table over the run's own tokens), summed. An attempt with any
  *   member unpriced has none: a partial sum would put it where no attempt
  *   was. It is shown and never orders anything.
- * - **Deaths and wipes** are shown and never order anything. A wipe is a
- *   stretch in which every character of the party is dead at once: it starts
- *   when the last one alive dies and ends at the first resurrection.
+ * - **Deaths and wipes** are shown and never order anything. A wipe is read
+ *   off the encounters, as `bun wb inspect encounters` lists them (version
+ *   7, `wipeMomentsOf`): a pull of a boss lost with at least half the party
+ *   down (an encounter of several once an attempt), or every member fallen
+ *   within one stretch of combat with no pull lost as a wipe ending there
+ *   (adds, trash, a boss nobody's client read, or a pull the record ended
+ *   inside or that read as a reset because most had already fallen before
+ *   it). Before version 7 it was every character
+ *   dead at once, which a raid whose dead are sent to the graveyard alive
+ *   one by one almost never is: a raid's lost pulls read 0.
  * - **A row** is a model condition on one id: its best attempt under the
  *   board's order, how many of its counted attempts cleared ("k of n"), and
  *   n, shown from 1.
@@ -66,13 +73,13 @@ import { canonicalModelId } from "../infra/model-catalogue";
 import { type CostedRun, runCostReading } from "./run-cost";
 import { BOARD_EPISODE_IDS, type TaskEpisodeId } from "../runner/src/episodes";
 import { taskDefinition } from "../runner/src/task-episodes";
-import { creaturesOf, dungeonByStaged, optionalOf, routeOf, type Dungeon } from "../runner/src/dungeons";
-import { encountersOf, healthRead, resetsOf, setCreditsOf, type Encounter, type FightTrack } from "./encounters";
+import { creaturesOf, dungeonByStaged, ENCOUNTER_SETS, optionalOf, routeOf, type Dungeon } from "../runner/src/dungeons";
+import { encountersOf, healthRead, partyFallsOf, partyWipesOf, resetsOf, setCreditsOf, wipesOfEncounters, type Encounter, type FightTrack } from "./encounters";
 import type { ResultRun } from "./api-types";
 import type { DungeonAttemptView, DungeonBoardView, DungeonBossView, DungeonRowView } from "./api-types-evals";
 
 /** The derivation's version: bumped when what a row says or how rows order changes. */
-export const DUNGEON_BOARD_VERSION = 6;
+export const DUNGEON_BOARD_VERSION = 7;
 
 /**
  * A task episode's dungeon: the registry's entry for the scenario its pinned
@@ -101,8 +108,9 @@ export interface CharacterMarks {
   entered: number | null;
   /**
    * Its fight track (`encounters.ts`, off its trace and events): the boss
-   * pulls the attempt's lowest boss health is read from. Absent or null where
-   * none was read; the bosses, the clear and the order never read it.
+   * pulls the attempt's lowest boss health and its wipes are read from.
+   * Absent or null where none was read; the bosses, the clear and the order
+   * never read it.
    */
   fight?: FightTrack | null;
 }
@@ -168,9 +176,30 @@ export function wipeTimesOf(characters: readonly CharacterMarks[], size: number)
   return wipes;
 }
 
-/** How many wipes the characters' deaths and resurrections make, for a party of `size`. */
+/**
+ * An attempt's wipes (board version 7), oldest first, as `bun wb inspect
+ * encounters` lists them off the characters' fight tracks
+ * (`wipesOfEncounters`): each lost pull at a boss with at least half the
+ * party down (an encounter of several once an attempt), and each time every
+ * member fell within one stretch of combat (`partyFallsOf`) with no pull lost
+ * as a wipe ending on it: at adds, trash, a boss nobody's client read, or a
+ * pull the record ended inside or that read as a reset. A reset alone is no
+ * wipe. A party of one character falls at each of its deaths (`wipeTimesOf`,
+ * size 1), so its count is its deaths, a lost pull's taken once. A record
+ * with no fight track for any character reads as before version 7: every
+ * character dead at once (`wipeTimesOf`), what the encounter sets' resets
+ * still read.
+ */
+export function wipeMomentsOf(characters: readonly CharacterMarks[], size: number): number[] {
+  const tracks = characters.map((c) => c.fight ?? null);
+  if (!tracks.some((t) => t !== null)) return wipeTimesOf(characters, size);
+  const falls = characters.length === 1 ? wipeTimesOf(characters, 1) : partyFallsOf(tracks);
+  return wipesOfEncounters(encountersOf(tracks), partyWipesOf(tracks), falls, ENCOUNTER_SETS);
+}
+
+/** How many wipes an attempt's characters' record shows, for a party of `size` (`wipeMomentsOf`). */
 export function wipesOf(characters: readonly CharacterMarks[], size: number): number {
-  return wipeTimesOf(characters, size).length;
+  return wipeMomentsOf(characters, size).length;
 }
 
 /** Where an attempt got in its dungeon, from its characters' marks: what `attemptOf` and `bun wb inspect encounters` both read. */

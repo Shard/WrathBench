@@ -59,7 +59,7 @@ import { Timeline, type TimelineSteps } from "../components/Timeline";
 import { createTimeline } from "../lib/timelinestore";
 import { createUrlSync, parseT, withT, type Origin } from "../lib/timeline";
 import { runMarks, startLevelOf, withEncounters } from "@viewer/timeline-marks";
-import { attemptStartAt, encountersOf, partyWipesOf } from "@viewer/encounters";
+import { attemptStartAt, encountersOf, partyFallsOf, partyWipesOf } from "@viewer/encounters";
 import { ENCOUNTER_SETS, creatureName } from "@runner/dungeons";
 import { RING_LOW, spreadStacked, bossPinAt, bossBarAt, fightClock, healthRing, isBossGuid, isInstanceMap, liveBossBar, ringKey, sameBossBar, type BossBar, type HealthRing, type SpreadPoint } from "../lib/encounters";
 import { UnitFrame } from "@wrathbench/inspector/views";
@@ -373,12 +373,15 @@ export default function MapPage() {
   });
   /*
    * The boss encounters of what is replayed (`@viewer/encounters`): every
-   * member's fight track merged into pulls, wipes and kills, and the times
-   * the whole party was down. Empty for a run that met no boss, which then
-   * draws as it always did.
+   * member's fight track merged into pulls, wipes and kills, the times the
+   * whole party was down at once (an encounter of several's resets) and the
+   * times it fell within one fight (the wipes at adds and trash, as `bun wb
+   * inspect encounters` lists them). Empty for a run that met no boss, which
+   * then draws as it always did.
    */
   const encounters = createMemo(() => encountersOf(replayed().map((t) => t.fight)));
   const partyWipes = createMemo(() => partyWipesOf(replayed().map((t) => t.fight)));
+  const partyFalls = createMemo(() => partyFallsOf(replayed().map((t) => t.fight)));
   /** The replayed track the map follows: the run's; in a party's, the member picked, the leader until one is. */
   const track = createMemo<TrackResponse | undefined>(() => {
     const g = group();
@@ -2422,7 +2425,7 @@ export default function MapPage() {
    * included, whose bar had no marks): a pull, a wipe and a kill each a mark,
    * each attempt a stretch of the bar.
    */
-  const marks = createMemo(() => withEncounters(runOwnMarks(), encounters(), partyWipes(), creatureName, ENCOUNTER_SETS));
+  const marks = createMemo(() => withEncounters(runOwnMarks(), encounters(), partyWipes(), creatureName, ENCOUNTER_SETS, partyFalls()));
   const startLevel = (): number | null => {
     const t = single();
     const d = replayDetail();
