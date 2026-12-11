@@ -348,7 +348,8 @@ function worldsState(now: number = Date.now()): { worlds?: FleetWorldView[]; wor
  */
 async function runResearchPass(config: FleetConfig, mem: TickMemory, facts: readonly RunFact[], say: (s: string) => void): Promise<void> {
   const { researchIOHere, researchPass } = await import("./module-research");
-  const ledger = mem.lastCredentials !== undefined ? { book: mem.lastCredentials.book, gate: mem.lastCredentials.gate, holds: mem.lastHolds ?? [] } : undefined;
+  // The ledger as the newest tick left it, asked at each use: the tick runs on while the pass reads.
+  const ledger = () => (mem.lastCredentials !== undefined ? { book: mem.lastCredentials.book, gate: mem.lastCredentials.gate, holds: mem.lastHolds ?? [] } : undefined);
   const r = await researchPass(await researchIOHere({ config, facts, runsDir: RUNS_DIR, now: Date.now(), ledger }));
   for (const line of r?.lines ?? []) say(`module research: ${line}`);
 }

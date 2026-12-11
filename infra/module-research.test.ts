@@ -10,7 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { parseFleet, type FleetConfig } from "./run-fleet-config";
-import { credentialGate, SlotBook, credentialKey } from "./run-fleet-credentials";
+import { credentialGate, SlotBook, credentialKey, driverKey } from "./run-fleet-credentials";
 import { applyResearch, proposerPlace, type ResearchIO } from "./module-research";
 import {
   COLLECTED_FILE,
@@ -414,6 +414,13 @@ describe("the proposer's lane", () => {
     expect(proposerPlace(config(), ledger(10, [{ why: "cap: credential claude-1 1/1 in flight" }]), "fable")).toMatchObject({ ok: false, why: expect.stringContaining("never takes its slot") });
   });
 
+  test("its pod holds the credential's slot alone: a full host session cap does not hold it", () => {
+    const c = config();
+    const book = new SlotBook(c.credentials, { "claude-code": 1 });
+    book.add([driverKey("claude-code")]);
+    expect(proposerPlace(c, { book, gate: credentialGate(c.credentials, [], [], NOW), holds: [] }, "fable")).toMatchObject({ ok: true, credential: "claude-1" });
+  });
+
   test("only a claude-code entry; and not before the tick's ledger is read", () => {
     expect(proposerPlace(config(), ledger(10), "qwen")).toMatchObject({ ok: false, why: expect.stringContaining("driver claude-code") });
     expect(proposerPlace(config(), undefined, "fable")).toMatchObject({ ok: false, why: expect.stringContaining("ledger") });
@@ -469,14 +476,17 @@ function applyFixture() {
   store.close();
   const created: Pod[] = [];
   const fleet = fleetOf(rowWith("none"));
+  const credentials = [...fleet.credentials, { id: "claude-1", provider: "claude", secretEnv: "CLAUDE_CODE_OAUTH_TOKEN", slots: 1, budget: null, billing: "paid" as const, enabled: true }];
+  /** The tick's ledger, which a test may fill between the gather and the pod. */
+  const book = new SlotBook(credentials, {});
   const io: ResearchIO = {
     dataDir,
     runsDir,
     now: NOW,
-    config: { ...fleet, roster: { ...fleet.roster, fable: { ...fleet.roster["qwen"]!, model: "claude-fable-5-2", driver: "claude-code", effort: "high" } } },
+    config: { ...fleet, credentials, roster: { ...fleet.roster, fable: { ...fleet.roster["qwen"]!, model: "claude-fable-5-2", driver: "claude-code", effort: "high" } } },
     facts: [],
     openStore: () => new ConfigStore(path, { env: {} }),
-    ledger: undefined,
+    ledger: () => ({ book, gate: credentialGate(credentials, [], [], NOW), holds: [] }),
     cluster: {
       client: {
         createPod: async (p: Pod) => {
@@ -499,7 +509,7 @@ function applyFixture() {
     secret: () => ({ source: "env" }),
     check: { tickMs: 200 },
   };
-  return { io, path, dataDir, runsDir, created };
+  return { io, path, dataDir, runsDir, created, book };
 }
 
 describe("a pass's writes", () => {
@@ -518,6 +528,17 @@ describe("a pass's writes", () => {
     expect(readProposals(dataDir)).toEqual([{ n: 7, launch: { n: 7, suite: "ml@1", author: "fable", champion: PR, credential: "claude-1", startedAt: NOW, pod: "wrathbench-proposer-x1" }, hasResult: false, collected: null }]);
     expect(created).toHaveLength(1);
     expect(created[0]!.spec.containers[0]!.args).toEqual(expect.arrayContaining(["--suite", "ml@1", "--author", "fable", "--model", "claude-fable-5-2", "--effort", "high"]));
+  });
+
+  test("a slot the tick filled after the pass read its ledger: no launch record, no pod", async () => {
+    const { io, dataDir, created, book } = applyFixture();
+    const snap = snapOf({ row: rowWith("none"), played: baseline() });
+    const plan = planModuleResearch(snap);
+    book.add([credentialKey("claude-1")]);
+    const lines = await applyResearch(plan, snap, PLACED, io);
+    expect(lines).toEqual([expect.stringMatching(/^proposal 7: not started — the proposer fable: cap: credential claude-1 1\/1 in flight$/)]);
+    expect(created).toEqual([]);
+    expect(readProposals(dataDir)).toEqual([]);
   });
 
   test("a pod that cannot be created is recorded as failed, its slot freed", async () => {

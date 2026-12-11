@@ -61,7 +61,8 @@ import {
   type ResearchSnapshot,
 } from "./module-research-plan";
 import { PROPOSAL_ANNOTATION, PROPOSER_POD_COMPONENT, proposalDirs, stageProposal, startProposerPod } from "./proposer-pod";
-import { placeRef, type CredentialGate, type SlotBook } from "./run-fleet-credentials";
+import { credentialKey, type CredentialGate, type SlotBook } from "./run-fleet-credentials";
+import { credentialCandidates } from "../runner/src/credential-slots";
 import { probeRunsOf, type FleetConfig } from "./run-fleet-config";
 
 /** How long a proposer pod is given to stop once told to. */
@@ -93,8 +94,12 @@ export interface ResearchIO {
   openStore: () => ConfigStore;
   /** The store, read-only, for what a pass reads (a dry run writes nothing); absent: `openStore`. */
   openReadStore?: () => ConfigStore;
-  /** The tick's ledger; undefined when there is none to read (the proposer is then held). */
-  ledger: ResearchLedger | undefined;
+  /**
+   * The tick's ledger as it stands now; undefined when there is none to read
+   * (the proposer is then held). Asked again just before a proposal's brief
+   * and its pod, since the tick goes on placing runs while a pass reads.
+   */
+  ledger: () => ResearchLedger | undefined;
   /** The in-cluster client and the run-pod template; null off the cluster. */
   cluster: { client: Pick<K8sClient, "createPod" | "listPods">; template: Pod; owner: { name: string; uid: string } | undefined } | null;
   /** Why there is no cluster here, when `cluster` is null. */
@@ -121,16 +126,31 @@ export function proposerPlace(config: FleetConfig, ledger: ResearchLedger | unde
     return { ok: false, why: `driver ${driver}: a proposer runs the Claude Code CLI on a Claude subscription lane (driver claude-code)` };
   }
   if (ledger === undefined) return { ok: false, why: "the fleet's slot ledger is not read yet (the next tick has it)" };
-  // The scored threshold first, then the freeplay one: the proposer starts only under both.
-  const placed = placeRef(entry, "e90", { credentials: config.credentials, book: ledger.book.clone(), gate: ledger.gate });
-  if (!placed.ok) return { ok: false, why: placed.why };
-  const c = placed.placement.credential;
-  if (c === null) return { ok: false, why: "no Claude credential serves it" };
-  const freeplay = ledger.gate.holdOf(c.id, "freeplay", entry.model);
-  if (freeplay !== undefined) return { ok: false, why: freeplay };
-  const waiting = ledger.holds.find((h) => h.why.includes(`credential ${c.id}`));
-  if (waiting !== undefined) return { ok: false, why: `a launch this tick held waits on credential ${c.id} (${waiting.why}); the proposer never takes its slot` };
-  return { ok: true, credential: c.id, driver, env: c.env };
+  const fit = credentialCandidates(config.credentials, entry, entry.credential !== undefined ? { pin: entry.credential } : {});
+  if (fit.candidates.length === 0) return { ok: false, why: fit.why ?? "no Claude credential serves it" };
+  // Its own pod holds the credential's slot and nothing else: not a host
+  // session, not a run pod, not a world (`planTick` counts it so). Under both
+  // usage thresholds, the scored and the freeplay one.
+  const whys: string[] = [];
+  for (const c of fit.candidates) {
+    const held = ledger.gate.holdOf(c.id, "e90", entry.model) ?? ledger.gate.holdOf(c.id, "freeplay", entry.model);
+    if (held !== undefined) {
+      whys.push(held);
+      continue;
+    }
+    const full = ledger.book.fullKey([credentialKey(c.id)]);
+    if (full !== undefined) {
+      whys.push(`cap: ${ledger.book.describe(full)}`);
+      continue;
+    }
+    const waiting = ledger.holds.find((h) => h.why.includes(`credential ${c.id}`));
+    if (waiting !== undefined) {
+      whys.push(`a launch this tick held waits on credential ${c.id} (${waiting.why}); the proposer never takes its slot`);
+      continue;
+    }
+    return { ok: true, credential: c.id, driver, env: c.secretEnv };
+  }
+  return { ok: false, why: whys.length === 1 ? whys[0]! : `no credential has room (${whys.join("; ")})` };
 }
 
 /** A stored module's facts the rules read: the checks' verdict, the size caps, its parent. */
@@ -197,7 +217,7 @@ export async function gatherResearch(io: ResearchIO, o: { manual?: boolean } = {
       pods = undefined;
     }
   }
-  const proposer = proposerPlace(io.config, io.ledger, policy.proposer);
+  const proposer = proposerPlace(io.config, io.ledger(), policy.proposer);
   let launchWhy: string | null = null;
   if (io.cluster === null) launchWhy = `a proposer runs as a pod on the cluster, and there is none here${io.clusterWhy !== undefined ? ` (${io.clusterWhy})` : ""}`;
   else {
@@ -287,7 +307,17 @@ async function startProposal(step: Extract<ResearchPlan["steps"][number], { kind
   const n = step.n;
   const name = snap.policy.proposer!;
   const entry = io.config.roster[name]!;
-  if (!proposer.ok || io.cluster === null || snap.table === null || proposer.driver === undefined || proposer.env === undefined) return `proposal ${n}: not started — the proposer has no place`;
+  // The tick goes on placing runs while a pass reads: the lane is asked
+  // again now, before anything is written, and once more before the pod.
+  const placeNow = (): { ok: true; credential: string; driver: RosterDriver; env: string } | { ok: false; why: string } => {
+    const p = proposerPlace(io.config, io.ledger(), name);
+    if (!p.ok) return p;
+    if (p.credential === null || p.driver === undefined || p.env === undefined) return { ok: false, why: "no Claude credential serves it" };
+    return { ok: true, credential: p.credential, driver: p.driver, env: p.env };
+  };
+  if (!proposer.ok || io.cluster === null || snap.table === null) return `proposal ${n}: not started — the proposer has no place`;
+  const first = placeNow();
+  if (!first.ok) return `proposal ${n}: not started — the proposer ${name}: ${first.why}`;
   const store = io.openStore();
   let champion: Record<string, unknown> | undefined;
   try {
@@ -309,16 +339,19 @@ async function startProposal(step: Extract<ResearchPlan["steps"][number], { kind
   } catch (e) {
     return `proposal ${n}: not started — the brief: ${e instanceof Error ? e.message : String(e)}`;
   }
+  // The brief stays (it is written once, and the next proposal takes the next number); nothing else is started.
+  const placed = placeNow();
+  if (!placed.ok) return `proposal ${n}: not started — the proposer ${name}: ${placed.why}`;
   const staged = stageProposal(io.dataDir, n);
   if ("refused" in staged) return `proposal ${n}: not started — ${staged.refused}`;
   const launchPath = join(staged.out, LAUNCH_FILE);
-  const launch: ProposalLaunch = { n, suite: step.suite, author: name, champion: step.champion, credential: proposer.credential, startedAt: io.now, pod: null };
+  const launch: ProposalLaunch = { n, suite: step.suite, author: name, champion: step.champion, credential: placed.credential, startedAt: io.now, pod: null };
   writeJson(launchPath, launch);
   const fail = (why: string): string => {
     writeJson(join(staged.out, COLLECTED_FILE), { status: "failed", ref: null, reason: why, costUsd: null, at: io.now } satisfies ProposalCollected);
     return `proposal ${n}: failed — ${why}`;
   };
-  const stored = io.secret(proposer.env);
+  const stored = io.secret(placed.env);
   if (stored.source === "refused") return fail(stored.why);
   const started = await startProposerPod(io.cluster.client, io.cluster.template, {
     n,
@@ -326,15 +359,15 @@ async function startProposal(step: Extract<ResearchPlan["steps"][number], { kind
     author: name,
     model: entry.model,
     effort: entry.effort,
-    driver: proposer.driver,
-    credentialEnv: proposer.env,
-    ...(stored.source === "store" ? { sealed: { name: proposer.env, sealed: stored.sealed } } : {}),
+    driver: placed.driver,
+    credentialEnv: placed.env,
+    ...(stored.source === "store" ? { sealed: { name: placed.env, sealed: stored.sealed } } : {}),
     owner: io.cluster.owner,
     graceMs: PROPOSER_GRACE_MS,
   });
   if ("refused" in started) return fail(started.refused);
   writeJson(launchPath, { ...launch, pod: started.name });
-  return `proposal ${n}: started ${started.name} on credential ${proposer.credential} for ${step.suite}, varying ${step.champion}`;
+  return `proposal ${n}: started ${started.name} on credential ${placed.credential} for ${step.suite}, varying ${step.champion}`;
 }
 
 /** One pass: gather, plan, apply. Null when the policy has no block; the plan's lines otherwise. */
@@ -367,7 +400,7 @@ export function stepText(s: ResearchPlan["steps"][number]): string {
  * ledger: the store, the runs directory, and the cluster with the run-pod
  * template the chart mounts, the proposer pods owned by this pod.
  */
-export async function researchIOHere(o: { config: FleetConfig; facts: readonly RunFact[]; runsDir: string; now: number; ledger: ResearchLedger | undefined; env?: Record<string, string | undefined> }): Promise<ResearchIO> {
+export async function researchIOHere(o: { config: FleetConfig; facts: readonly RunFact[]; runsDir: string; now: number; ledger: () => ResearchLedger | undefined; env?: Record<string, string | undefined> }): Promise<ResearchIO> {
   const env = o.env ?? process.env;
   const { K8sClient } = await import("./k8s-client");
   const { readSuiteTable } = await import("./inspect-modules");
@@ -385,8 +418,23 @@ export async function researchIOHere(o: { config: FleetConfig; facts: readonly R
       clusterWhy = `the run pod template ${templatePath} could not be read (${e instanceof Error ? e.message : String(e)})`;
     }
   }
-  return researchIO({ ...o, cluster, ...(clusterWhy !== undefined ? { clusterWhy } : {}), readSuiteTable });
+  // The derived store a table's figures come from, opened once per process:
+  // the sqlite one holds its file open, and a pass runs every few minutes.
+  const { storeOf } = await import("./inspect-campaign");
+  const read: typeof readSuiteTable = (ref, x) => {
+    derivedStore ??= storeOf(false, x.env, {});
+    if ("error" in derivedStore) {
+      const why = derivedStore.error;
+      derivedStore = undefined;
+      return Promise.resolve({ error: why });
+    }
+    return readSuiteTable(ref, { ...x, deps: { store: derivedStore.store } });
+  };
+  return researchIO({ ...o, cluster, ...(clusterWhy !== undefined ? { clusterWhy } : {}), readSuiteTable: read });
 }
+
+/** The derived store this process's passes read a suite's figures from (`researchIOHere`). */
+let derivedStore: ReturnType<typeof import("./inspect-campaign").storeOf> | undefined;
 
 /** The research pass's IO for a hand step: the store, the runs, and the tick's ledger as `--dry-run` plans it. */
 export async function hereIO(now: number): Promise<{ io: ResearchIO } | { error: string }> {
@@ -395,8 +443,11 @@ export async function hereIO(now: number): Promise<{ io: ResearchIO } | { error:
   const loaded = loadConfigForRead();
   if (loaded.config === undefined) return { error: `the config store does not load: ${loaded.error}` };
   const config = loaded.config;
-  const plan = nextTickPlanHere(config, now);
-  const ledger = plan !== undefined ? { book: plan.credentials.book, gate: plan.credentials.gate, holds: plan.holds } : undefined;
+  // Planned afresh at each ask: the supervisor ticks on while this step reads.
+  const ledger = (): ResearchLedger | undefined => {
+    const plan = nextTickPlanHere(config, Date.now());
+    return plan !== undefined ? { book: plan.credentials.book, gate: plan.credentials.gate, holds: plan.holds } : undefined;
+  };
   return { io: await researchIOHere({ config, facts: readReportRuns(now).facts, runsDir: RUNS_DIR, now, ledger }) };
 }
 
@@ -406,7 +457,7 @@ export function researchIO(o: {
   facts: readonly RunFact[];
   runsDir: string;
   now: number;
-  ledger: ResearchLedger | undefined;
+  ledger: () => ResearchLedger | undefined;
   cluster: ResearchIO["cluster"];
   clusterWhy?: string;
   readSuiteTable: (ref: string, x: { runsDir: string; env: Readonly<Record<string, string | undefined>>; now: number }) => Promise<{ table: ModuleTable } | { error: string }>;
