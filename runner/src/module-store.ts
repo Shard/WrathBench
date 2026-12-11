@@ -268,6 +268,46 @@ export function measuredModules(row: Pick<ModuleSuiteRow, "modules" | "champion"
   return row.modules.filter((m) => MEASURED_STATUSES.includes(m.status) || m.ref === row.champion).map((m) => m.ref);
 }
 
+/**
+ * The modules a suite row is screening: measured only on the climb split, by
+ * its primary subject (the first of `subjects`), at `SCREEN_RUNS_PER_CELL`
+ * runs a square, and by no other subject and not alone. A candidate that
+ * holds up there is validated on every square (`validating`).
+ */
+export function screeningModules(row: Pick<ModuleSuiteRow, "modules" | "champion">): string[] {
+  return row.modules.filter((m) => m.status === "screening" && m.ref !== row.champion).map((m) => m.ref);
+}
+
+/** A screening square's runs: the first half of the successive halving. */
+export const SCREEN_RUNS_PER_CELL = 2;
+
+/**
+ * A suite row with each of `changes` applied: a module's status and why,
+ * added with `addedAt` = `now` when the row does not list it yet, its
+ * `addedAt` kept when it does; and the champion moved when `champion` names
+ * one. The raw row's other keys are kept as they are.
+ */
+export function withModuleStatuses(
+  raw: unknown,
+  changes: readonly { ref: string; status: ModuleStatus; reason?: string }[],
+  o: { champion?: string; now: number },
+): { ok: true; row: Record<string, unknown> } | { ok: false; reason: string } {
+  const parsed = moduleSuiteRowSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, reason: `the row does not read (${issuesOf(parsed.error)})` };
+  const modules = parsed.data.modules.map((m) => ({ ...m }));
+  for (const c of changes) {
+    if (!MODULE_REF.test(c.ref)) return { ok: false, reason: `${c.ref} is not <id>@<hash12>` };
+    const at = modules.findIndex((m) => m.ref === c.ref);
+    const reason = c.reason !== undefined && c.reason !== "" ? { reason: c.reason } : {};
+    if (at >= 0) {
+      const { reason: _was, ...rest } = modules[at]!;
+      modules[at] = { ...rest, status: c.status, ...reason };
+    } else modules.push({ ref: c.ref, status: c.status, ...reason, addedAt: o.now });
+  }
+  if (o.champion !== undefined && !modules.some((m) => m.ref === o.champion)) return { ok: false, reason: `the champion ${o.champion} is not one of the suite's modules` };
+  return { ok: true, row: { ...(raw as Record<string, unknown>), modules, ...(o.champion !== undefined ? { champion: o.champion } : {}) } };
+}
+
 /** How a suite file is found: the checkout's `runner/module-suites/` by default, a fixture's in a test. */
 export type SuiteReader = (ref: string) => { suite: ModuleSuite } | { error: string };
 
@@ -312,7 +352,9 @@ export function expandModuleSuites(
     const suite = read.suite;
     const defOf = (r: string): CampaignDefinition | undefined => definitions.find((d) => d.ref === r)?.def;
     const issues = suiteIssues(suite, defOf);
-    const missing = row.modules.map((m) => m.ref).filter((r) => !modules.some((m) => m.ref === r));
+    // Only a module the suite measures must be stored: one the checks refused
+    // before it was ever published is listed with its reason and never run.
+    const missing = measuredModules(row).filter((r) => !modules.some((m) => m.ref === r));
     const byDef = new Map<string, string[]>();
     for (const s of suite.scenarios) byDef.set(s.definition, [...(byDef.get(s.definition) ?? []), s.cell]);
     const ids = [...byDef.keys()].map((r) => parseCampaignRef(r)!.id);
@@ -329,11 +371,14 @@ export function expandModuleSuites(
       continue;
     }
     const measured = measuredModules(row);
+    const screening = screeningModules(row);
+    const primary = row.subjects[0];
     const assignments = [...row.subjects, ...(row.alone !== undefined ? [row.alone] : [])];
     for (const [defRef, cellIds] of byDef) {
       const published = definitions.find((d) => d.ref === defRef)!;
       const def = published.def;
       claimed.add(def.id);
+      const climb = suite.scenarios.filter((s) => s.definition === defRef && s.split === "climb").map((s) => s.cell);
       campaigns.push({
         name: def.id,
         version: def.version,
@@ -351,6 +396,9 @@ export function expandModuleSuites(
         refusedPairs: [],
         modules: measured,
         suite: ref,
+        ...(screening.length > 0 && primary !== undefined
+          ? { screening: { modules: screening, model: primary.model, cells: climb, runsPerCell: Math.min(SCREEN_RUNS_PER_CELL, primary.runsPerCell) } }
+          : {}),
       });
     }
   }

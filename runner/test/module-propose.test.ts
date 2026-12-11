@@ -21,7 +21,7 @@ import {
   RESULT_FILE,
   TRANSCRIPT_FILE,
   type ModuleRegistry,
-  type PublishedModule,
+  type ProposedModule,
   type SuiteModuleEntry,
 } from "../src/module-propose";
 import { seedHash } from "../src/seed";
@@ -109,8 +109,8 @@ async function run(turns: { name: string; arguments: Record<string, unknown> }[]
 }
 
 /** An in-memory store: write-once modules, and the suite rows' entries. */
-function memoryRegistry(): ModuleRegistry & { modules: Map<string, PublishedModule>; rows: Map<string, SuiteModuleEntry[]> } {
-  const modules = new Map<string, PublishedModule>();
+function memoryRegistry(): ModuleRegistry & { modules: Map<string, ProposedModule>; rows: Map<string, SuiteModuleEntry[]> } {
+  const modules = new Map<string, ProposedModule>();
   const rows = new Map<string, SuiteModuleEntry[]>();
   return {
     modules,
@@ -178,7 +178,7 @@ describe("a proposal", () => {
     expect(published.manifest.checks.passed).toBe(true);
     expect(published.manifest.checks.report.rules.map((r) => r.rule)).toContain("load");
     expect(published.files).toEqual(result.files);
-    expect(registry.rows.get("tsuite")).toEqual([{ ref, status: "screening", reason: null }]);
+    expect(registry.rows.get("tsuite")).toEqual([{ ref, status: "screening", reason: expect.stringContaining("screening on the climb split") }]);
   }, 60_000);
 
   test("a held-out scenario's word ends it at once: no report and no retry", async () => {

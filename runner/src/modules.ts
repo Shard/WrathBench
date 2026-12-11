@@ -40,6 +40,7 @@ import {
   MODULE_SUITES_PREFIX,
   moduleRefOf,
   moduleSuiteRowSchema,
+  withModuleStatuses,
   parseCampaignConfig,
   type ModuleDef,
   type ModuleStatus,
@@ -124,17 +125,17 @@ export function writeModuleDir(dir: string, m: ModuleDef): string {
 }
 
 /** A suite row with `ref` added (or its status changed), and made champion when asked. */
-export function assignToSuite(row: unknown, suite: string, ref: string, o: { status?: ModuleStatus; champion?: boolean; now?: number }): unknown {
+export function assignToSuite(row: unknown, suite: string, ref: string, o: { status?: ModuleStatus; reason?: string; champion?: boolean; now?: number }): unknown {
   if (row === undefined) throw new ModuleRefused(`there is no ${MODULE_SUITES_PREFIX}${suite} row — set it first with bun wb config set ${MODULE_SUITES_PREFIX}${suite} '{"version":…,"subjects":[…]}'`);
   const parsed = moduleSuiteRowSchema.safeParse(row);
   if (!parsed.success) throw new ModuleRefused(`${MODULE_SUITES_PREFIX}${suite} does not read; fix it with bun wb config set first`);
-  const raw = row as Record<string, unknown>;
-  const modules = parsed.data.modules.map((m) => ({ ...m }));
-  const at = modules.findIndex((m) => m.ref === ref);
-  const status: ModuleStatus = o.status ?? (at >= 0 ? modules[at]!.status : o.champion === true ? "promoted" : "screening");
-  if (at >= 0) modules[at] = { ...modules[at]!, status };
-  else modules.push({ ref, status, addedAt: o.now ?? Date.now() });
-  return { ...raw, modules, ...(o.champion === true ? { champion: ref } : {}) };
+  const was = parsed.data.modules.find((m) => m.ref === ref);
+  const status: ModuleStatus = o.status ?? (was !== undefined ? was.status : o.champion === true ? "promoted" : "screening");
+  // A status set by hand keeps the reason it had unless it names another.
+  const reason = o.reason ?? (was !== undefined && was.status === status ? was.reason : undefined);
+  const next = withModuleStatuses(row, [{ ref, status, ...(reason !== undefined ? { reason } : {}) }], { ...(o.champion === true ? { champion: ref } : {}), now: o.now ?? Date.now() });
+  if (!next.ok) throw new ModuleRefused(`${MODULE_SUITES_PREFIX}${suite}: ${next.reason}`);
+  return next.row;
 }
 
 /** A campaign row with `ref` among its modules. */
@@ -193,7 +194,7 @@ const USAGE = `usage: bun runner/src/modules.ts <command> [options]
 
   publish <dir> [--dry-run]       a module directory (module.json, files/) into the store, once
   publish -                       a checked module row read from stdin (what publish --k8s pipes in)
-  assign <suite> <ref> [--status ${MODULE_STATUSES.join("|")}] [--champion]
+  assign <suite> <ref> [--status ${MODULE_STATUSES.join("|")}] [--reason <text>] [--champion]
   assign --campaign <id> <ref>    a module onto a suite row, or a campaign row's modules
   status [<suite>]                the modules, the suites and what they expand to; refs only
   export <dir> [<ref>…]           modules out into <dir>/<id>/<hash12>/; no ref: the promoted ones
@@ -227,6 +228,7 @@ export async function main(argv: string[], io: { out: (s: string) => void; err: 
   const dryRun = has("--dry-run");
   const champion = has("--champion");
   const status = opt("--status");
+  const reason = opt("--reason");
   const campaign = opt("--campaign");
   const namespace = opt("--namespace") ?? process.env["WRATHBENCH_K8S_NAMESPACE"] ?? "wrathbench";
   const release = opt("--release") ?? process.env["WRATHBENCH_K8S_RELEASE"] ?? "wrathbench";
@@ -284,7 +286,7 @@ export async function main(argv: string[], io: { out: (s: string) => void; err: 
             store.put(`campaigns/${campaign}`, assignToCampaign(store.get(`campaigns/${campaign}`), campaign, ref), opts);
             io.err(`campaigns/${campaign}: ${ref} assigned`);
           } else {
-            store.put(`${MODULE_SUITES_PREFIX}${target}`, assignToSuite(store.get(`${MODULE_SUITES_PREFIX}${target}`), target, ref, { ...(status !== undefined ? { status: status as ModuleStatus } : {}), champion }), opts);
+            store.put(`${MODULE_SUITES_PREFIX}${target}`, assignToSuite(store.get(`${MODULE_SUITES_PREFIX}${target}`), target, ref, { ...(status !== undefined ? { status: status as ModuleStatus } : {}), ...(reason !== undefined ? { reason } : {}), champion }), opts);
             io.err(`${MODULE_SUITES_PREFIX}${target}: ${ref} assigned${champion ? ", champion" : ""}`);
           }
           return 0;

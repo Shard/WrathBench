@@ -85,7 +85,7 @@ const SUITE_ROW = {
   alone: { model: "alone", runsPerCell: 1, arms: ["alone"] },
   modules: [
     { ref: ref(A), status: "promoted", addedAt: 1 },
-    { ref: ref(B), status: "screening", addedAt: 2 },
+    { ref: ref(B), status: "validating", addedAt: 2 },
     { ref: ref(C), status: "rejected", reason: "lost on the climb", addedAt: 3 },
   ],
   champion: ref(A),
@@ -201,7 +201,7 @@ describe("module-defs: written once, by its publish alone", () => {
 });
 
 describe("module-suites: a row expands into its suite's campaigns", () => {
-  test("one campaign per definition, over the suite's cells, swept by the subjects and the module alone, measuring the promoted, screening and champion modules", () => {
+  test("one campaign per definition, over the suite's cells, swept by the subjects and the module alone, measuring the promoted, validating and champion modules", () => {
     const fleet = parseFleet(suiteDoc(), { env: {}, readSuite });
     expect(fleet.campaignRefusals).toEqual([]);
     const [c] = fleet.campaigns;
@@ -303,6 +303,46 @@ describe("module-keyed squares: control shared, seeded and alone multiplied", ()
     const [spec] = resolveRoster(jobSpawn(job, fleet.roster, "RUNNER1", "20261211", () => true, [camp]).entries, "20261211");
     expect(spec!.seed).toBe(ref(A));
     expect(spec!.campaignFile?.arm.id).toBe("alone");
+  });
+
+  test("a screening module is measured only by the primary subject on the climb split, two runs a square; validating, every square", () => {
+    // ml@1 with a held-out scenario on cell b: the screen never reaches it.
+    const split: ModuleSuite = { ...SUITE, scenarios: SUITE.scenarios.map((s) => (s.cell === "b" ? { ...s, id: "held-b", split: "heldout" as const } : s)) };
+    const reader: SuiteReader = (r) => (r === "ml@1" ? { suite: split } : { error: "no" });
+    const rowWith = (status: string): Record<string, unknown> => ({
+      ...SUITE_ROW,
+      subjects: [
+        { model: "subject", runsPerCell: 4, arms: ["control", "seeded"] },
+        { model: "hosted", runsPerCell: 3, arms: ["control", "seeded"] },
+      ],
+      modules: [SUITE_ROW.modules[0], { ref: ref(B), status, addedAt: 2 }],
+    });
+    const roster = { ...CONFIG.roster, hosted: { tier: "t1", model: "z-ai/glm-5.2:free", campaignOnly: true } };
+    const squaresOf = (status: string): CampaignSquare[] => {
+      const f = parseFleet(suiteDoc({ roster, [MODULE_SUITES]: { ml: rowWith(status) } }), { env: {}, readSuite: reader });
+      expect(f.campaignRefusals).toEqual([]);
+      return campaignSquares(f.campaigns[0]!, ["subject", "hosted", "alone"], []);
+    };
+    const ofB = (sq: CampaignSquare[]): string[] => sq.filter((s) => s.module === ref(B)).map((s) => `${key(s)}×${s.want}`).sort();
+    expect(ofB(squaresOf("screening"))).toEqual([`subject/seeded/a/${ref(B)}×2`]);
+    expect(ofB(squaresOf("validating"))).toEqual(
+      [`subject/seeded/a/${ref(B)}×4`, `subject/seeded/b/${ref(B)}×4`, `hosted/seeded/a/${ref(B)}×3`, `hosted/seeded/b/${ref(B)}×3`, `alone/alone/a/${ref(B)}×1`, `alone/alone/b/${ref(B)}×1`].sort(),
+    );
+    // The champion's and the control's squares are whole either way.
+    const champion = (sq: CampaignSquare[]): number => sq.filter((s) => s.module !== ref(B)).reduce((n, s) => n + s.want, 0);
+    expect(champion(squaresOf("screening"))).toBe(champion(squaresOf("validating")));
+    // A screening square is met at its two runs.
+    const f = parseFleet(suiteDoc({ roster, [MODULE_SUITES]: { ml: rowWith("screening") } }), { env: {}, readSuite: reader });
+    const runs = [run({ arm: "seeded", seed: ref(B) }), run({ arm: "seeded", seed: ref(B) })];
+    const sq = campaignSquares(f.campaigns[0]!, ["subject", "hosted", "alone"], runs).find((s) => s.module === ref(B))!;
+    expect([sq.done, sq.want, sq.settled]).toEqual([2, 2, "done"]);
+  });
+
+  test("a module the checks refused is listed with its reason and never stored; the row still expands", () => {
+    const row = { ...SUITE_ROW, modules: [...SUITE_ROW.modules, { ref: "starter@00000000beef", status: "check-failed", reason: "refused twice: usage", addedAt: 4 }] };
+    const f = parseFleet(suiteDoc({ [MODULE_SUITES]: { ml: row } }), { env: {}, readSuite });
+    expect(f.campaignRefusals).toEqual([]);
+    expect(f.campaigns[0]!.modules).toEqual([ref(A), ref(B)]);
   });
 
   test("a module's checks are the seed's: shape, id and hash", () => {
