@@ -39,7 +39,6 @@ import {
   type ModuleSuiteRow,
   type PublishedModule,
 } from "../runner/src/module-store";
-import type { InspectStore } from "../infra/inspect-run";
 import type { SuiteReading } from "../infra/inspect-modules";
 import { MODULE_LADDER_DIR, moduleResearchCaps, readProposals } from "../infra/module-research-plan";
 import { probeRunsOf } from "../infra/run-fleet-config";
@@ -68,11 +67,13 @@ export const MODULE_READING_MS = 60_000;
 /** How many of the newest proposals the route lists. */
 const PROPOSALS_SHOWN = 20;
 
+/**
+ * How the routes read a suite. Declared again, by shape, on `createApi`'s
+ * options (`api.ts`), which may not import this module but by the gate.
+ */
 export interface ModulesApiOptions {
-  /** Where the derived store is chosen from, as the command chooses it (`storeOf`); the process's own by default. */
+  /** Where the derived store is chosen from, as the command chooses it (`storeOf`): with neither store set, the files. The process's own by default. */
   env?: Readonly<Record<string, string | undefined>>;
-  /** A store to read instead of the env's choice; null reads the files. */
-  store?: InspectStore | null;
   /** Where the suite files are; the checkout's by default. */
   suitesDir?: string;
 }
@@ -130,7 +131,7 @@ export function createModulesApi(ctx: ApiContext, o: ModulesApiOptions = {}) {
         runsDir: ctx.runsDir,
         env,
         now,
-        deps: { config: doc ?? null, ...(o.store !== undefined ? { store: o.store } : {}), ...(o.suitesDir !== undefined ? { suitesDir: o.suitesDir } : {}) },
+        deps: { config: doc ?? null, ...(o.suitesDir !== undefined ? { suitesDir: o.suitesDir } : {}) },
       });
     })().catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }));
     readings.set(ref, { at: now, value });
@@ -281,7 +282,8 @@ export function createModulesApi(ctx: ApiContext, o: ModulesApiOptions = {}) {
       const mine = modulesJson(read, { module: ref, runs: true });
       suites.push({
         ...base,
-        subjects: read.table.subjects,
+        // The row's order, the primary subject first, then any only the runs name.
+        subjects: [...row.subjects.map((x) => x.model).filter((x) => read.table.subjects.includes(x)), ...read.table.subjects.filter((x) => !row.subjects.some((y) => y.model === x))],
         ladder: mine.ladder[0] ?? null,
         heldout: ran ? heldoutOf(read, ref) : {},
         scenarios: read.table.scenarios.map((t, i) => {

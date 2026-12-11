@@ -1,6 +1,6 @@
 /**
  * The module ladder's routes (`api-modules.ts`) over an invented ladder
- * (`infra/shots/modules.ts`): what `/api/modules` and `/api/modules/<ref>`
+ * (`infra/fixtures/module-ladder.ts`): what `/api/modules` and `/api/modules/<ref>`
  * serve on a private handle, that the readout is `bun wb inspect modules
  * --json`'s own, that no file text is in either, that the admin switch's
  * config API is where the text is, and that neither route exists on a public
@@ -15,7 +15,7 @@ import { createApi } from "../api";
 import { createRenderer } from "../snapshot";
 import type { ModuleDetailResponse, ModulesResponse } from "../api-types-modules";
 import { main as inspectModules } from "../../infra/inspect-modules";
-import { writeModuleFixture } from "../../infra/shots/modules";
+import { writeModuleFixture } from "../../infra/fixtures/module-ladder";
 import { PLAY_MAIN } from "../../runner/test/fixtures/seed-modules";
 
 const NOW = Date.now();
@@ -32,7 +32,7 @@ function handle(o: { publicMode?: boolean; admin?: boolean; groups?: { runner: b
     tilesDir: join(data, "no-tiles"),
     configDbPath: db,
     moduleUrl: "http://127.0.0.1:1",
-    modules: { env: {}, store: null },
+    modules: { env: {} },
     ...(o.publicMode === true ? { publicMode: true } : {}),
     ...(o.admin === true ? { admin: true } : {}),
     ...(o.groups !== undefined ? { groups: o.groups } : {}),
@@ -69,7 +69,7 @@ describe("/api/modules", () => {
 
   test("the readout is bun wb inspect modules --json, from the same derivation", async () => {
     const out: string[] = [];
-    const code = await inspectModules(["--suite", fx.suiteRef, "--runs-dir", runs, "--json"], { WRATHBENCH_CONFIG_DB: db }, (l) => out.push(l), () => {}, NOW, { store: null });
+    const code = await inspectModules(["--suite", fx.suiteRef, "--runs-dir", runs, "--json"], { WRATHBENCH_CONFIG_DB: db }, (l) => out.push(l), () => {}, NOW);
     expect(code).toBe(0);
     expect(suite.readout).toEqual(JSON.parse(out[0]!));
   });
@@ -97,7 +97,7 @@ describe("/api/modules", () => {
 
   test("a viewer that does not mount the loop's records says so rather than listing none", async () => {
     const elsewhere = mkdtempSync(join(tmpdir(), "wb-modules-api-bare-"));
-    const h = createApi({ runsDir: join(elsewhere, "runs"), tilesDir: join(elsewhere, "t"), configDbPath: db, moduleUrl: "http://127.0.0.1:1", modules: { env: {}, store: null } });
+    const h = createApi({ runsDir: join(elsewhere, "runs"), tilesDir: join(elsewhere, "t"), configDbPath: db, moduleUrl: "http://127.0.0.1:1", modules: { env: {} } });
     mkdirSync(join(elsewhere, "runs"), { recursive: true });
     const b = (await (await get(h, "/api/modules")).json()) as ModulesResponse;
     expect(b.research.proposals).toBeNull();

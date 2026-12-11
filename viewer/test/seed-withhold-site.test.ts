@@ -322,7 +322,7 @@ describe("the published site carries nothing of a campaign that seeds a workspac
 
   test("the module ladder's routes of a public handle: withheld whole, nothing of a module; the private handle serves the suite", async () => {
     const { runs, db } = deployment();
-    const handle = (publicMode: boolean) => createApi({ runsDir: runs, tilesDir: join(runs, "no-tiles"), publicMode, configDbPath: db, moduleUrl: "http://127.0.0.1:1", modules: { env: {}, store: null } });
+    const handle = (publicMode: boolean) => createApi({ runsDir: runs, tilesDir: join(runs, "no-tiles"), publicMode, configDbPath: db, moduleUrl: "http://127.0.0.1:1", modules: { env: {} } });
     for (const route of ["/api/modules", `/api/modules/${REF}`, `/api/modules/${candidate("validating").ref}`, "/api/modules/zqnobody@0123456789ab"]) {
       const res = await handle(true)(new Request(`http://x${route}`));
       const body = await res.text();

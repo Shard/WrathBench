@@ -88,7 +88,6 @@ import { outsideStoreClock, serverTimingOf, timedStore, withStoreClock } from ".
 import { createTailCache } from "./api-tails";
 import { createResultsApi } from "./api-results";
 import { createRunApi } from "./api-run";
-import type { ModulesApiOptions } from "./api-modules";
 
 export interface ApiOptions {
   runsDir: string;
@@ -133,7 +132,7 @@ export interface ApiOptions {
    * derived store is chosen from, as `bun wb inspect modules` chooses it, and
    * where the suite files are. Absent is this process's env and the checkout.
    */
-  modules?: ModulesApiOptions;
+  modules?: { env?: Readonly<Record<string, string | undefined>>; suitesDir?: string };
   /**
    * Where run rows, state series and the per-run derivations are read from
    * (`clickhouse.ts`). Absent means `storeFor(runsDir)`: ClickHouse when
