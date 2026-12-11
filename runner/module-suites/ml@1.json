@@ -1,0 +1,47 @@
+{
+  "id": "ml",
+  "version": 1,
+  "note": "The first module suite: the four fresh-start climbs of scenario-climb@1, each a cell of that definition, all on the climb split. It holds no held-out scenario, so the held-out lift (the ladder number) is undefined on it; it is the suite the scoring is built and checked against until a suite with directed, staged and held-out scenarios replaces it as a new version. Every climb is scored as progress from level 1 toward the definition's level-3 end, against its thirty-minute clock.",
+  "scenarios": [
+    {
+      "id": "climb-northshire",
+      "definition": "scenario-climb@1",
+      "cell": "human-paladin",
+      "split": "climb",
+      "family": "climb",
+      "score": { "limitMs": 1800000, "progress": { "kind": "level", "from": 1, "to": 3 } },
+      "bounds": { "map": 0, "areas": [12] },
+      "needs": ["combat", "questing"]
+    },
+    {
+      "id": "climb-coldridge",
+      "definition": "scenario-climb@1",
+      "cell": "dwarf-hunter",
+      "split": "climb",
+      "family": "climb",
+      "score": { "limitMs": 1800000, "progress": { "kind": "level", "from": 1, "to": 3 } },
+      "bounds": { "map": 0, "areas": [1] },
+      "needs": ["combat", "questing"]
+    },
+    {
+      "id": "climb-valley-of-trials",
+      "definition": "scenario-climb@1",
+      "cell": "orc-warlock",
+      "split": "climb",
+      "family": "climb",
+      "score": { "limitMs": 1800000, "progress": { "kind": "level", "from": 1, "to": 3 } },
+      "bounds": { "map": 1, "areas": [14] },
+      "needs": ["combat", "questing"]
+    },
+    {
+      "id": "climb-deathknell",
+      "definition": "scenario-climb@1",
+      "cell": "undead-priest",
+      "split": "climb",
+      "family": "climb",
+      "score": { "limitMs": 1800000, "progress": { "kind": "level", "from": 1, "to": 3 } },
+      "bounds": { "map": 0, "areas": [85] },
+      "needs": ["combat", "questing"]
+    }
+  ]
+}
