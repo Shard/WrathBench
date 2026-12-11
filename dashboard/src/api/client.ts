@@ -13,6 +13,7 @@
 
 import type { ApiInfoResponse, CharacterResponse, ClipsResponse, HighlightResponse, LatestFrameResponse, EntriesResponse, EpisodeIdView, ResultsResponse, HarnessView, PositionsResponse, RunDetailResponse, NearbyWindow, ScratchpadResponse, TraceIndexResponse, TraceSegment, TrackResponse } from "@viewer/api-types";
 import type { EpisodesResponse, CampaignsResponse, DungeonsResponse } from "@viewer/api-types-evals";
+import type { ModuleDetailResponse, ModulesResponse } from "@viewer/api-types-modules";
 import type { ToolsResponse, FleetResponse, ModelsResponse } from "@viewer/api-types-runner";
 import type { FeedCadence } from "@wrathbench/inspector/views/traceplayer";
 import { ENTRIES_WINDOW } from "@viewer/public-keys";
@@ -262,6 +263,9 @@ export function createClient(opts: ClientOptions = {}) {
     /** The episode tiers and how many runs sit against each. */
     episodes: (): Promise<EpisodesResponse> => get<EpisodesResponse>("/api/episodes"),
     campaigns: (): Promise<CampaignsResponse> => get<CampaignsResponse>("/api/campaigns"),
+    /** The module ladder: private, so a public viewer and the snapshot client refuse it (`viewer/api-modules.ts`). */
+    modules: (): Promise<ModulesResponse> => get<ModulesResponse>("/api/modules"),
+    module: (ref: string): Promise<ModuleDetailResponse> => get<ModuleDetailResponse>(`/api/modules/${encodeURIComponent(ref)}`),
     /** The dungeon board: both Deadmines ids, a row per model condition. */
     dungeons: (): Promise<DungeonsResponse> => get<DungeonsResponse>("/api/dungeons"),
     /** The model-facing tool list, read off the runner at request time (the homepage inspector). */

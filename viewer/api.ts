@@ -67,7 +67,7 @@ import { compressResponse } from "./compress";
 import { hostAllowlist, hostGuard } from "./host-guard";
 import { writeGuard } from "./write-guard";
 import { heldWrite, type WriteHold } from "./write-hold";
-import { ADMIN_API_PREFIX, ALL_GROUPS, allGroupsOn, CONFIG_API_PREFIX, groupOfApiPath, type Groups } from "./groups";
+import { ADMIN_API_PREFIX, ALL_GROUPS, allGroupsOn, CONFIG_API_PREFIX, groupOfApiPath, isModulesApiPath, MODULES_API_PREFIX, type Groups } from "./groups";
 import {
   ART_TILE_CACHE_CONTROL,
   ART_TILE_PUBLIC_CACHE_CONTROL,
@@ -127,6 +127,12 @@ export interface ApiOptions {
    * error.
    */
   configDbPath?: string;
+  /**
+   * How the module ladder's routes read a suite (`api-modules.ts`): where the
+   * derived store is chosen from, as `bun wb inspect modules` chooses it, and
+   * where the suite files are. Absent is this process's env and the checkout.
+   */
+  modules?: { env?: Readonly<Record<string, string | undefined>>; suitesDir?: string };
   /**
    * Where run rows, state series and the per-run derivations are read from
    * (`clickhouse.ts`). Absent means `storeFor(runsDir)`: ClickHouse when
@@ -976,6 +982,12 @@ export function createApi(opts: ApiOptions): ApiHandle {
   const fleetApi = groups.runner ? import("./api-fleet").then((m) => m.createFleetApi(ctx)) : null;
   const evalsApi = groups.evals ? import("./api-evals").then((m) => m.createEvalsApi(ctx)) : null;
   /*
+   * The module ladder's routes (`api-modules.ts`), the evals group's and
+   * private only: a public handle never imports the module, and answers both
+   * routes `withheld()` before anything is read.
+   */
+  const modulesApi = groups.evals && !publicMode ? import("./api-modules").then((m) => m.createModulesApi(ctx, opts.modules)) : null;
+  /*
    * The results builder (`api-results.ts`), built whatever the groups say:
    * `/api/results` is the viewer's and shares its builder with the ladder. The
    * group gate at the top of `api` is what keeps `/api/ladder` absent.
@@ -1051,6 +1063,13 @@ export function createApi(opts: ApiOptions): ApiHandle {
       if (path === "/api/episodes") return await (await evalsApi).episodesResponse();
       if (path === "/api/campaigns") return await (await evalsApi).campaignsResponse();
       if (path === "/api/dungeons") return await (await evalsApi).dungeonsResponse();
+    }
+    // The module ladder: modules, their statuses and their scores are private, so a public handle withholds both routes whole.
+    if (isModulesApiPath(path)) {
+      if (publicMode) return withheld();
+      if (modulesApi === null) return null;
+      if (path === MODULES_API_PREFIX) return await (await modulesApi).modulesResponse();
+      return await (await modulesApi).moduleResponse(path.slice(MODULES_API_PREFIX.length + 1));
     }
     /*
      * `/api/ladder` serves the same projection as `/api/results`. The ladder's own

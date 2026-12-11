@@ -14,8 +14,8 @@ import { For, Show, createEffect, createSignal, onCleanup, type ParentProps } fr
 import { SNAPSHOT_MODE, snapshotSource } from "../api/client";
 import { snapshotBanner, type SnapshotBanner, type SnapshotSource } from "../api/snapshot-client";
 import { useClock } from "../lib/clock";
-import { groupsOf, navItems, surface } from "../lib/nav";
-import { groupOfPage, isAdminPage, pageMounted, type Groups } from "@viewer/groups";
+import { groupsOf, navItems, privateSite, surface } from "../lib/nav";
+import { groupOfPage, isAdminPage, isPrivatePage, pageMounted, type Groups } from "@viewer/groups";
 import NotFound from "../pages/NotFound";
 import { FeedsContext, createFeeds } from "../lib/feeds";
 import { REPO_URL, repoLabel } from "../lib/repo";
@@ -68,12 +68,14 @@ export function Layout(props: ParentProps) {
    */
   const groups = (): Groups => groupsOf(feeds.info.latest);
   const settled = (): boolean => feeds.info.latest !== undefined || feeds.info.error !== undefined;
-  const mounted = (): boolean => pageMounted(location.pathname, groups(), which() === "ADMIN", pageSiteOf(feeds.info.latest));
+  // A private build talking to a private viewer: the module ladder's page is mounted nowhere else.
+  const priv = (): boolean => privateSite(SNAPSHOT_MODE, feeds.info.latest);
+  const mounted = (): boolean => pageMounted(location.pathname, groups(), which() === "ADMIN", pageSiteOf(feeds.info.latest), priv());
   /*
    * `/` waits for `/api/info` too: the deployment's `site.home` may send it
    * elsewhere (`lib/site.ts`), and the intro must not flash on the way there.
    */
-  const gated = (): boolean => groupOfPage(location.pathname) !== null || isAdminPage(location.pathname) || location.pathname === "/";
+  const gated = (): boolean => groupOfPage(location.pathname) !== null || isAdminPage(location.pathname) || isPrivatePage(location.pathname) || location.pathname === "/";
   const home = (): string | null => (location.pathname === "/" ? homeTarget(feeds.info.latest, location.search) : null);
   // The deployment's name and colours, from the live `/api/info` once it has answered.
   createEffect(() => {
@@ -123,7 +125,7 @@ export function Layout(props: ParentProps) {
             in public mode, and `=== false` rather than `!publicMode` keeps the
             link from flashing on before the first `/api/info` settles.
           */}
-          <For each={navItems({ admin: which() === "ADMIN", groups: groups(), site: pageSiteOf(feeds.info.latest) })}>
+          <For each={navItems({ admin: which() === "ADMIN", groups: groups(), site: pageSiteOf(feeds.info.latest), privateSite: priv() })}>
             {(n) => (
               <A href={n.href} activeClass="on">
                 {n.label}

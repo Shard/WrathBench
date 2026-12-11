@@ -19,6 +19,8 @@ import {
   groupOfApiPath,
   groupsEnvValue,
   groupsFromEnv,
+  isModulesApiPath,
+  isPrivatePage,
   pageMounted,
   type Groups,
 } from "../groups";
@@ -87,6 +89,21 @@ describe("WRATHBENCH_GROUPS", () => {
     expect(pageMounted("/about", viewerOnly, false, { about: true })).toBe(true);
     expect(pageMounted("/ladder", viewerOnly, false, { about: true })).toBe(false);
     expect(pageMounted("/about", viewerOnly, false, {})).toBe(false);
+  });
+
+  test("the module ladder is the evals group's, and only ever private", () => {
+    expect(groupOfApiPath("/api/modules")).toBe("evals");
+    expect(groupOfApiPath("/api/modules/starter@0123456789ab")).toBe("evals");
+    expect(groupOfApiPath("/api/modulesx")).toBeNull();
+    expect(isModulesApiPath("/api/modules/x")).toBe(true);
+    expect(isModulesApiPath("/api/module")).toBe(false);
+    expect(isPrivatePage("/modules")).toBe(true);
+    expect(isPrivatePage("/modules/starter@0123456789ab")).toBe(true);
+    // Mounted only on a private site with evals on: never by default, never by the admin switch alone.
+    expect(pageMounted("/modules", ALL_GROUPS, false)).toBe(false);
+    expect(pageMounted("/modules", ALL_GROUPS, true)).toBe(false);
+    expect(pageMounted("/modules", ALL_GROUPS, false, {}, true)).toBe(true);
+    expect(pageMounted("/modules/x", { runner: true, evals: false, viewer: true }, true, {}, true)).toBe(false);
   });
 });
 

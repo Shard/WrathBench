@@ -110,7 +110,10 @@ private viewer has the admin switch on (`--no-admin` is the chart's default
 viewer, without it); `--seed` gives its config store
 `infra/fleet.example.json`, `--groups` sets the deployment's groups on
 both sites, and `--site-config FILE` puts a JSON `site` block (a name, theme,
-home or about) in its config store. For states that need clicks, import `startRig` and drive
+home or about) in its config store. `--modules`, implied by a `--path` under
+`/modules`, adds the module ladder's invented fixture (`infra/fixtures/module-ladder.ts`:
+a suite row with a module in every status, the research records, and runs of
+every arm). For states that need clicks, import `startRig` and drive
 `rig.page(...)` from a script.
 
 **Groups and the admin switch** decide which pages exist (`@viewer/groups`):
@@ -120,7 +123,10 @@ shows the admin page and the ADMIN badge only with the admin switch on. A
 page that belongs to a group or to admin waits for `/api/info` before it
 renders, so a deployment without it never draws it on the way. The status
 badge and the fleet feed are the runner group's; the homepage's ladder is the
-evals group's.
+evals group's. The module ladder (`/modules`, `pages/Modules.tsx`) is the
+evals group's and private besides (`isPrivatePage`): the public build
+registers no route for it, and the private build mounts it and its nav item
+only once `/api/info` says the viewer is not public.
 
 **The deployment's own site** (`lib/site.ts`): `/api/info`'s `site` names
 the wordmark and tab title, paints the theme as a `<style id="site-theme">`

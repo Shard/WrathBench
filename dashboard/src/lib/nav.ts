@@ -36,6 +36,14 @@ export const NAV: readonly NavItem[] = [
 export const ADMIN_NAV: NavItem = { href: "/admin", label: "admin" };
 
 /**
+ * The module ladder's item. Not in `NAV` either: modules, their statuses and
+ * their scores are private, so the item is there only on a private build
+ * talking to a private viewer (`isPrivatePage`), and the public build has no
+ * route for it at all (`main.tsx`).
+ */
+export const MODULES_NAV: NavItem = { href: "/modules", label: "modules" };
+
+/**
  * Which of the surfaces this is, or null when there is no word to show.
  *
  * One derivation for the header badge AND the admin nav item, so the badge
@@ -74,17 +82,28 @@ export function linkable(info: Pick<ApiInfoResponse, "groups" | "site"> | undefi
 
 /**
  * The bar for this deployment: the reader's items whose group is on
- * (`pageMounted`), and the admin item where the badge says ADMIN.
+ * (`pageMounted`), the module ladder's on a private site, and the admin item
+ * where the badge says ADMIN.
  *
  * `admin` is `surface(...) === "ADMIN"`, so the bar and the header badge
  * cannot disagree. Admin sits before `about`, which stays last: the meta page
  * closes the pages about runs, and admin is a page about the deployment.
  */
-export function navItems(o: { admin: boolean; groups?: Groups; site?: PageSite }): readonly NavItem[] {
+export function navItems(o: { admin: boolean; groups?: Groups; site?: PageSite; privateSite?: boolean }): readonly NavItem[] {
   const groups = o.groups ?? ALL_GROUPS;
   const shown = NAV.filter((n) => pageMounted(n.href, groups, false, o.site));
-  if (!o.admin) return shown.length === NAV.length ? NAV : shown;
+  const extra = [...(pageMounted(MODULES_NAV.href, groups, o.admin, o.site, o.privateSite === true) ? [MODULES_NAV] : []), ...(o.admin ? [ADMIN_NAV] : [])];
+  if (extra.length === 0) return shown.length === NAV.length ? NAV : shown;
   const i = shown.findIndex((n) => n.href === "/about");
   const at = i < 0 ? shown.length : i;
-  return [...shown.slice(0, at), ADMIN_NAV, ...shown.slice(at)];
+  return [...shown.slice(0, at), ...extra, ...shown.slice(at)];
+}
+
+/**
+ * Whether this is a private build talking to a private viewer: what the
+ * module ladder's page and nav item need. False in the public build, against
+ * a viewer in public mode, and until `/api/info` has settled.
+ */
+export function privateSite(snapshot: boolean, info: Pick<ApiInfoResponse, "publicMode"> | undefined): boolean {
+  return !snapshot && info !== undefined && info.publicMode === false;
 }

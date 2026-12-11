@@ -37,6 +37,7 @@
 import { PUBLIC_ATTRIBUTION } from "../lib/attribution";
 import type { ApiInfoResponse, ClipsResponse, HighlightResponse, CharacterResponse, CharacterStatePoint, EntriesResponse, EpisodeIdView, HarnessView, PositionsResponse, ResultsResponse, RunDetailResponse, ScratchpadResponse, SnapshotEnvelope, TraceIndexResponse, TraceSegment, LiveNearby, NearbyWindow, TrackResponse } from "@viewer/api-types";
 import type { CampaignsResponse, DungeonsResponse, EpisodesResponse } from "@viewer/api-types-evals";
+import type { ModuleDetailResponse, ModulesResponse } from "@viewer/api-types-modules";
 import type { ToolsResponse, FleetResponse, ModelsResponse } from "@viewer/api-types-runner";
 import type { PublicFleetResponse, PublicRunsResponse } from "@viewer/public-projection";
 import { characterViewOf } from "@viewer/character";
@@ -511,6 +512,16 @@ export function createSnapshotClient(base: string, opts: SnapshotClientOptions =
     },
     episodes: (): Promise<EpisodesResponse> => snap<EpisodesResponse>("episodes.json"),
     campaigns: (): Promise<CampaignsResponse> => snap<CampaignsResponse>("campaigns.json"),
+    /*
+     * The module ladder is private (`viewer/api-modules.ts`): nothing of it
+     * is published, and nothing here asks the bucket for it.
+     */
+    modules: async (): Promise<ModulesResponse> => {
+      throw new ApiError(403, `modules: ${WITHHELD}`);
+    },
+    module: async (_ref: string): Promise<ModuleDetailResponse> => {
+      throw new ApiError(403, `modules: ${WITHHELD}`);
+    },
     dungeons: (): Promise<DungeonsResponse> => snap<DungeonsResponse>("dungeons.json"),
     tools: (): Promise<ToolsResponse> => snap<ToolsResponse>("tools.json"),
     results: async (

@@ -94,6 +94,10 @@ const WITHHELD_ROUTES = [
   `/api/inspector/sessions/${DEAD_RUN}/trace`,
   `/api/inspector/sessions/${DEAD_RUN}/tail/calls`,
   "/api/inspector/nothing",
+  // The module ladder (`api-modules.ts`): modules, their statuses and their scores are private.
+  "/api/modules",
+  "/api/modules/starter@0123456789ab",
+  "/api/modules/anything",
 ] as const;
 
 describe("public mode is projected everywhere", () => {

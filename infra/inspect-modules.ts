@@ -136,42 +136,112 @@ export async function suiteRuns(
   return { runs, unscored, onDisk, sources };
 }
 
+/** A suite read whole, as the command reads it: the suite, its definitions, the runs found and the table over the counted ones. */
+export interface SuiteReading {
+  suite: ModuleSuite;
+  table: ModuleTable;
+  /** Each definition and where it was read from, as the command's `source` line prints them. */
+  definitions: string[];
+  /** Runs of the suite's definitions in no figure, by why. */
+  unscored: Unscored;
+  /** Runs of its definitions on disk, counted or not. */
+  onDisk: number;
+  /** Counted runs scored, by where their figures were read. */
+  sources: Record<string, number>;
+  /** Why no derived store answered, when none did; "" when one did. */
+  noStore: string;
+}
+
+/** Why a suite could not be read, and the command's exit code for it: 2 for a store it was told to use and cannot, else 1. */
+export interface SuiteReadError {
+  error: string;
+  exit?: 1 | 2;
+}
+
 /**
  * A suite's table over its counted runs, read as the command reads it: its
  * definitions from the config store (else the checkout), the runs off disk,
  * the figures from the derived store where one answers. For the research
- * loop (`module-research.ts`), which reads the same table the command prints.
+ * loop (`module-research.ts`) and the viewer's module ladder
+ * (`viewer/api-modules.ts`), which read the same table the command prints.
  */
 export async function readSuiteTable(
   ref: string,
-  o: { runsDir: string; env: Readonly<Record<string, string | undefined>>; now: number; deps?: ModulesDeps },
-): Promise<{ table: ModuleTable } | { error: string }> {
+  o: { runsDir: string; env: Readonly<Record<string, string | undefined>>; now: number; deps?: ModulesDeps; files?: boolean },
+): Promise<SuiteReading | SuiteReadError> {
   const deps = o.deps ?? {};
   const read = readModuleSuite(ref, deps.suitesDir ?? MODULE_SUITES_DIR);
-  if ("error" in read) return read;
+  if ("error" in read) return { error: read.error, exit: 1 };
   const suite = read.suite;
   const { doc, docWhy } = configDocOf(o.env, deps);
   const defs = new Map<string, CampaignDefinition>();
+  const definitions: string[] = [];
   for (const d of [...new Set(suite.scenarios.map((s) => s.definition))]) {
     const p = parseCampaignRef(d)!;
     const r = readDefinition(p.id, p.version, doc, docWhy, deps.definitionsDir ?? DEFINITIONS_DIR);
-    if ("error" in r) return { error: `${suiteRef(suite)}: ${r.error}` };
+    if ("error" in r) return { error: `${suiteRef(suite)}: ${r.error}`, exit: 1 };
     defs.set(d, r.pub.def);
+    definitions.push(`${campaignRef(r.pub.def)} from ${r.line}`);
   }
   const issues = suiteIssues(suite, (d) => defs.get(d));
-  if (issues.length > 0) return { error: `${suiteRef(suite)} disagrees with its definitions: ${issues.join("; ")}` };
-  const chosen = storeOf(false, o.env, deps);
-  if ("error" in chosen) return chosen;
+  if (issues.length > 0) return { error: `${suiteRef(suite)} disagrees with its definitions: ${issues.join("; ")}`, exit: 1 };
+  const chosen = storeOf(o.files === true, o.env, deps);
+  if ("error" in chosen) return { error: chosen.error, exit: 2 };
   const ctx: Ctx = { runsDir: o.runsDir, now: o.now, width: 200, store: chosen.store, noStore: chosen.noStore };
   const catalogue = catalogueAt(null).cat;
   const rcOf = (def: CampaignDefinition): ReadContext => ({ ctx, levelTarget: levelTargetOf(endConditionsOf(def)), withinMs: 0, catalogue });
   try {
     const found = await suiteRuns(suite, defs, rcOf, o.runsDir, o.now);
-    return { table: moduleTable(suite, found.runs) };
+    return {
+      suite,
+      table: moduleTable(suite, found.runs),
+      definitions,
+      unscored: found.unscored,
+      onDisk: found.onDisk,
+      sources: Object.fromEntries(found.sources),
+      noStore: chosen.store === null ? chosen.noStore : "",
+    };
   } catch (e) {
-    return { error: e instanceof StoreError ? e.message : e instanceof Error ? e.message : String(e) };
+    if (e instanceof StoreError) return { error: `ClickHouse failed mid-read (${e.message}); --files reads the files`, exit: 1 };
+    return { error: e instanceof Error ? e.message : String(e), exit: 1 };
   }
 }
+
+/**
+ * The command's `--json` body: the suite, how it was read, the ladder rows
+ * and every scenario's cells with each module's lift against control; run
+ * ids only when `runs` asks. One builder for the command and the viewer's
+ * module ladder (`viewer/api-modules.ts`), so the two cannot disagree.
+ */
+export function modulesJson(r: SuiteReading, o: { module: string | null; runs: boolean }) {
+  const { table } = r;
+  const strip = (c: ArmCell): ArmCell | Omit<ArmCell, "runIds"> => (o.runs ? c : (({ runIds: _r, ...rest }) => rest)(c));
+  return {
+    suite: suiteRef(r.suite),
+    scoreVersion: MODULE_SCORE_VERSION,
+    bootstrap: { replicates: BOOTSTRAP_REPLICATES, seed: BOOTSTRAP_SEED },
+    definitions: r.definitions,
+    unscored: r.unscored,
+    subjects: table.subjects,
+    ladder: ladderRows(table).filter((x) => o.module === null || x.module === o.module),
+    scenarios: table.scenarios.map((t) => ({
+      id: t.scenario.id,
+      definition: t.scenario.definition,
+      cell: t.scenario.cell,
+      split: t.scenario.split,
+      family: t.scenario.family,
+      control: Object.fromEntries(Object.entries(t.control).map(([k, c]) => [k, strip(c)])),
+      modules: Object.fromEntries(
+        Object.entries(t.modules)
+          .filter(([m]) => o.module === null || m === o.module)
+          .map(([m, bySubject]) => [m, Object.fromEntries(Object.entries(bySubject).map(([s, c]) => [s, { ...strip(c), vsControl: liftOf(c, t.control[s]) }]))]),
+      ),
+      alone: Object.fromEntries(Object.entries(t.alone).filter(([m]) => o.module === null || m === o.module).map(([m, c]) => [m, strip(c)])),
+    })),
+  };
+}
+
+export type ModulesJson = ReturnType<typeof modulesJson>;
 
 /**
  * Runs' cost at list, summed, as `inspect run` and `inspect campaign` read
@@ -331,95 +401,38 @@ export async function main(argv: readonly string[], env: Readonly<Record<string,
   }
   const runsDir = (flags.get("--runs-dir") as string | undefined) ?? env["WRATHBENCH_RUNS_DIR"] ?? "data/runs";
 
-  // The definitions, as `inspect campaign` reads them: the config store's, else the checkout's.
-  const { doc, docWhy } = configDocOf(env, deps);
-  const defs = new Map<string, CampaignDefinition>();
-  const defLines: string[] = [];
-  for (const d of [...new Set(suite.scenarios.map((s) => s.definition))]) {
-    const p = parseCampaignRef(d)!;
-    const r = readDefinition(p.id, p.version, doc, docWhy, deps.definitionsDir ?? DEFINITIONS_DIR);
-    if ("error" in r) {
-      err(`${suiteRef(suite)}: ${r.error}`);
-      return 1;
-    }
-    defs.set(d, r.pub.def);
-    defLines.push(`${campaignRef(r.pub.def)} from ${r.line}`);
+  // The definitions, the runs and the table, read once as every reader of a suite reads them (`readSuiteTable`).
+  const r = await readSuiteTable(ref, { runsDir, env, now, deps, files: flags.has("--files") });
+  if ("error" in r) {
+    err(r.error);
+    return r.exit ?? 1;
   }
-  const issues = suiteIssues(suite, (d) => defs.get(d));
-  if (issues.length > 0) {
-    err(`${suiteRef(suite)} disagrees with its definitions: ${issues.join("; ")}`);
+  const table = r.table;
+  const rows = ladderRows(table);
+  if (module !== null && !table.modules.includes(module)) {
+    err(`--module ${module}: no counted run of ${suiteRef(suite)} carried it${table.modules.length > 0 ? `; the modules are ${table.modules.join(", ")}` : ""}`);
     return 1;
   }
-
-  const chosen = storeOf(flags.has("--files"), env, deps);
-  if ("error" in chosen) {
-    err(chosen.error);
-    return 2;
-  }
-  const ctx: Ctx = { runsDir, now, width: 200, store: chosen.store, noStore: chosen.noStore };
-  const catalogue = catalogueAt(null).cat;
-  const rcOf = (def: CampaignDefinition): ReadContext => ({ ctx, levelTarget: levelTargetOf(endConditionsOf(def)), withinMs: 0, catalogue });
-
-  try {
-    const found = await suiteRuns(suite, defs, rcOf, runsDir, now);
-    const table = moduleTable(suite, found.runs);
-    const rows = ladderRows(table);
-    if (module !== null && !table.modules.includes(module)) {
-      err(`--module ${module}: no counted run of ${suiteRef(suite)} carried it${table.modules.length > 0 ? `; the modules are ${table.modules.join(", ")}` : ""}`);
-      return 1;
-    }
-    if (flags.has("--json")) {
-      const runs = flags.has("--runs");
-      const strip = (c: ArmCell) => (runs ? c : (({ runIds: _r, ...rest }) => rest)(c));
-      out(
-        JSON.stringify({
-          suite: suiteRef(suite),
-          scoreVersion: MODULE_SCORE_VERSION,
-          bootstrap: { replicates: BOOTSTRAP_REPLICATES, seed: BOOTSTRAP_SEED },
-          definitions: defLines,
-          unscored: found.unscored,
-          subjects: table.subjects,
-          ladder: rows.filter((r) => module === null || r.module === module),
-          scenarios: table.scenarios.map((t) => ({
-            id: t.scenario.id,
-            definition: t.scenario.definition,
-            cell: t.scenario.cell,
-            split: t.scenario.split,
-            family: t.scenario.family,
-            control: Object.fromEntries(Object.entries(t.control).map(([k, c]) => [k, strip(c)])),
-            modules: Object.fromEntries(
-              Object.entries(t.modules)
-                .filter(([m]) => module === null || m === module)
-                .map(([m, bySubject]) => [m, Object.fromEntries(Object.entries(bySubject).map(([s, c]) => [s, { ...strip(c), vsControl: liftOf(c, t.control[s]) }]))]),
-            ),
-            alone: Object.fromEntries(Object.entries(t.alone).filter(([m]) => module === null || m === module).map(([m, c]) => [m, strip(c)])),
-          })),
-        }),
-      );
-      return 0;
-    }
-    const split = { climb: suite.scenarios.filter((s) => s.split === "climb").length, heldout: suite.scenarios.filter((s) => s.split === "heldout").length };
-    out(`suite     ${suiteRef(suite)}: ${suite.scenarios.length} scenario(s), ${split.climb} climb, ${split.heldout} held-out · score v${MODULE_SCORE_VERSION} · bootstrap ${BOOTSTRAP_REPLICATES} replicates, seed 0x${BOOTSTRAP_SEED.toString(16)}`);
-    for (const [i, l] of defLines.entries()) out(`${i === 0 ? "source    definitions: " : "                       "}${l}`);
-    const u = found.unscored;
-    const read = [...found.sources].map(([k, n]) => `${k} (${n})`).join(", ");
-    const uncounted = Object.entries(u.uncounted).map(([k, n]) => `${k} ${n}`).join(", ");
-    out(
-      `          runs: ${found.onDisk} of its definitions on disk; ${found.runs.length} counted and scored, read from ${read === "" ? "nothing" : read}${chosen.store === null ? ` (${chosen.noStore})` : ""}${u.inFlight > 0 ? ` · ${u.inFlight} in flight` : ""}${uncounted === "" ? "" : ` · not counted: ${uncounted}`}${u.otherCells > 0 ? ` · ${u.otherCells} in a cell the suite does not list` : ""}`,
-    );
-    out(`subjects  ${table.subjects.length === 0 ? "none: no counted model run" : table.subjects.join(", ")}`);
-    out(`arms      control: no seed · seeded: a seed, a model driving · alone:<module>: the module driver, no model, one per scenario for every subject`);
-    formatModules(table, rows, { module, runs: flags.has("--runs") }, out);
-    out("");
-    out(`promotion not read here: it needs the parent, which subject is primary and the candidate's manifest (its checks and size), which no run carries`);
+  if (flags.has("--json")) {
+    out(JSON.stringify(modulesJson(r, { module, runs: flags.has("--runs") })));
     return 0;
-  } catch (e) {
-    if (e instanceof StoreError) {
-      err(`ClickHouse failed mid-read (${e.message}); --files reads the files`);
-      return 1;
-    }
-    throw e;
   }
+  const split = { climb: suite.scenarios.filter((s) => s.split === "climb").length, heldout: suite.scenarios.filter((s) => s.split === "heldout").length };
+  out(`suite     ${suiteRef(suite)}: ${suite.scenarios.length} scenario(s), ${split.climb} climb, ${split.heldout} held-out · score v${MODULE_SCORE_VERSION} · bootstrap ${BOOTSTRAP_REPLICATES} replicates, seed 0x${BOOTSTRAP_SEED.toString(16)}`);
+  for (const [i, l] of r.definitions.entries()) out(`${i === 0 ? "source    definitions: " : "                       "}${l}`);
+  const u = r.unscored;
+  const scored = Object.values(r.sources).reduce((a, n) => a + n, 0);
+  const readFrom = Object.entries(r.sources).map(([k, n]) => `${k} (${n})`).join(", ");
+  const uncounted = Object.entries(u.uncounted).map(([k, n]) => `${k} ${n}`).join(", ");
+  out(
+    `          runs: ${r.onDisk} of its definitions on disk; ${scored} counted and scored, read from ${readFrom === "" ? "nothing" : readFrom}${r.noStore !== "" ? ` (${r.noStore})` : ""}${u.inFlight > 0 ? ` · ${u.inFlight} in flight` : ""}${uncounted === "" ? "" : ` · not counted: ${uncounted}`}${u.otherCells > 0 ? ` · ${u.otherCells} in a cell the suite does not list` : ""}`,
+  );
+  out(`subjects  ${table.subjects.length === 0 ? "none: no counted model run" : table.subjects.join(", ")}`);
+  out(`arms      control: no seed · seeded: a seed, a model driving · alone:<module>: the module driver, no model, one per scenario for every subject`);
+  formatModules(table, rows, { module, runs: flags.has("--runs") }, out);
+  out("");
+  out(`promotion not read here: it needs the parent, which subject is primary and the candidate's manifest (its checks and size), which no run carries`);
+  return 0;
 }
 
 if (import.meta.main) {

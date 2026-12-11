@@ -2791,6 +2791,15 @@ figure. The promotion rule is the derivation's (`promotion`) but is not read
 by the command: it needs the parent, which subject is primary and the
 candidate's manifest, which no run carries.
 
+The private viewer's `/modules` page is the same readout (viewer/README.md,
+"The module ladder"): each suite's modules by held-out lift with their status,
+reason and parent, the per-scenario grid against control, the suite's
+progress, the research loop's caps and proposals, and one page per module.
+With the admin switch it also turns a suite on or off and approves, rejects,
+retires or makes champion a row's module, each rebuilt from the row as it
+stands and asked twice on an enabled suite, as `modules assign` asks for
+`--yes`. The public build has no such page.
+
 ### Module proposals
 
 A proposal is a strong model's variant of a suite's champion module, screened
@@ -2904,8 +2913,10 @@ the fleet pod's mount of the data volume's `module-ladder` subPath, beside
 the runs and never under them; what the fleet decides by (each proposal's
 launch and what became of it) is in `records/<n>/`, which no proposer pod
 mounts. A pass refuses, whole and in its log, when that directory is not
-there, not writable, or not on the runs' volume. Nothing the viewer or the
-publisher reads reaches it, the supervisor's lines name refs and statuses
+there, not writable, or not on the runs' volume. Nothing the publisher reads
+reaches it; the viewer's private `/api/modules` lists each record's launch and
+outcome (never a brief, transcript or file) only where the directory is
+beside its runs, which on the cluster it is not. The supervisor's lines name refs and statuses
 only, and a public handle lists no campaign-only roster entry (a subject,
 the module alone, the proposer) unless a public run was launched under it.
 A proposer pod has a NetworkPolicy of its own ("Network policy").

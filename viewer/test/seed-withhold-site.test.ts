@@ -320,6 +320,30 @@ describe("the published site carries nothing of a campaign that seeds a workspac
     expect(config).toContain("zq-research-note");
   });
 
+  test("the module ladder's routes of a public handle: withheld whole, nothing of a module; the private handle serves the suite", async () => {
+    const { runs, db } = deployment();
+    const handle = (publicMode: boolean) => createApi({ runsDir: runs, tilesDir: join(runs, "no-tiles"), publicMode, configDbPath: db, moduleUrl: "http://127.0.0.1:1", modules: { env: {} } });
+    for (const route of ["/api/modules", `/api/modules/${REF}`, `/api/modules/${candidate("validating").ref}`, "/api/modules/zqnobody@0123456789ab"]) {
+      const res = await handle(true)(new Request(`http://x${route}`));
+      const body = await res.text();
+      expect(`${route}: ${res.status} ${found(body).join(", ")}`).toBe(`${route}: 403 `);
+    }
+    // The private handle has the row whole: every candidate, its status and its reason, the champion and the proposer's block.
+    const body = await (await handle(false)(new Request("http://x/api/modules"))).text();
+    for (const c of CANDIDATES) {
+      expect(body).toContain(c.ref);
+      expect(body).toContain(c.reason);
+    }
+    expect(body).toContain(PROPOSER);
+    // And never a module's text, there or on one module's route.
+    const one = await (await handle(false)(new Request(`http://x/api/modules/${candidate("validating").ref}`))).text();
+    for (const text of [body, one]) {
+      expect(text).not.toContain("zq-module-text");
+      expect(text).not.toContain("zq-candidate-text");
+    }
+    expect(one).toContain(candidate("validating").ref);
+  });
+
   test("the fixture's suite expands as a live one does: its campaigns, roles and screening scope are what the sweep searched past", () => {
     const { db } = deployment();
     const store = new ConfigStore(db, { env: {}, readonly: true });
