@@ -1229,6 +1229,21 @@ The CLI drivers (claude-code, codex, pi) keep and compact their own conversation
 neither the trim nor the fold applies to them, and their prompt sentence
 describes their own regime instead.
 
+A run whose race and class are the episode's (a fresh launch, or a resume
+with no character yet, on one character that is not staged, continued or
+choosing its start) is told so in the first turn's launch note
+(`freshCharacterNote`), whose one sentence on it is `pinnedStartSentence`.
+The fixed loop keeps no earlier turn's message, so a model that did anything
+before creating its character used to create it later with the pin out of
+view and guess. Every turn after the process's first now carries that same
+sentence as a `session_note` until a character has been seen in the world
+(`ContextBuilderOptions.pinnedStart`, latched, so a dropped session does not
+bring it back). The first turn is unchanged and a run that creates on it sees
+nothing new on any turn; `test/pinned-start.test.ts` holds both to the bytes
+sent before. The CLI drivers hold the launch note in their own conversation
+and are not given the line. A createSession off the pin is refused in the
+sandbox ("The sandbox", below).
+
 The system prompt states that this is the complete, unmodified 3.3.5a world —
 every zone, city, road, flight path, boat and tram a player could use exists
 and is reachable, and nothing has been walled off for the benchmark. It names
@@ -1632,7 +1647,23 @@ entry (`src/sandbox/entry.ts`) with the benchmark's extension installed
 persist (`wrath-mcp/mcp/src/sandbox/rewrite.ts` has the exact semantics), and
 `setInterval` routines keep running between snippets. The ambient surface is
 the stack's, documented once in the child runtime's header and told to the
-model in the system prompt; the extension adds nothing a snippet can reach.
+model in the system prompt; the extension adds nothing a snippet can reach
+but the pinned start's guard.
+
+The pinned start's guard (`src/sandbox/pinned-start.ts`): the SDK creates
+any valid race and class it is given, and the runner's tools never see a
+createSession a snippet or a routine makes, so on a run with a pinned start
+the runner's host lays the pin in the child's mirror (`pinStart`) and the
+extension wraps that client's `createSession`. A call that gives a race or
+class other than the pin's is refused before anything is sent, with an error
+opening `pinned_start:` that names both pairs, and the snippet result carries
+the pin's sentence as a note (`pinnedStartNote` in `src/run.ts`, as a chosen
+start's refused pair gets `invalidStartNote`). A matching call, one that names
+neither (a login), and every call once the client has a character in the world
+go through as before; once the loop first sees a character the host takes the
+pin away (`releasePin`), so a respawned child carries no guard. Fan-out, a
+staged character, a continuation and a model that chooses its start are never
+pinned. The guard is in the shared sandbox, so it holds on every driver.
 
 Timeouts, precisely: a snippet that exceeds the per-snippet timeout is
 abandoned but the runtime survives; a snippet that blocks the event loop gets

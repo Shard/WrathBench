@@ -114,6 +114,12 @@ export interface LoopOptions {
    * through here. Absent on the snippet loop, which never sleeps.
    */
   programWake?: ProgramWake | undefined;
+  /**
+   * The pinned start's sentence (`pinnedStartSentence`), on a run whose launch
+   * note was the fresh character note: see `ContextBuilderOptions.pinnedStart`.
+   * Absent on every other run, which this loop runs exactly as before.
+   */
+  pinnedStart?: string | undefined;
 }
 
 /** What the loop asks of a subscription allowance it runs on (`LoopOptions.usage`). */
@@ -210,6 +216,16 @@ export interface ContextBuilderOptions {
   onObservationStalled?: ObservationStallHook | undefined;
   /** Every state sample this builder takes, as it is taken: the program loop's wake reads the stream and the level off it. */
   onSample?: ((snap: SnapshotLike) => void) | undefined;
+  /**
+   * The pinned start's sentence, given by the fixed loop alone: its earlier
+   * turns' messages are not kept, so the launch note that says the race and
+   * class are not the model's is gone from the second turn on. Every turn
+   * after this process's first carries it again as a notice, until a
+   * character has been seen in the world; the first turn already carries it
+   * in the launch note, and once a character exists nothing is added. The CLI
+   * drivers keep their own conversation and never pass it.
+   */
+  pinnedStart?: string | undefined;
 }
 
 /**
@@ -221,6 +237,10 @@ export interface ContextBuilderOptions {
 export class ContextBuilder {
   private lastStateAt = 0;
   private live = false;
+  /** Whether a character has been seen in the world in this process: latched, so a dropped session does not bring the pin back. */
+  private everLive = false;
+  /** Whether `build` has run in this process: its first turn carries the launch note. */
+  private built = false;
   /**
    * A run whose model chooses its start, before its character has been seen:
    * the race and class it chose are recorded at the first snapshot that
@@ -329,6 +349,11 @@ export class ContextBuilder {
       const snap = (await this.o.sandbox.stateSnapshot()) as SnapshotLike;
       const wasLive = this.live;
       this.live = snap.self?.guid !== undefined && snap.self.guid !== null;
+      if (this.live && !this.everLive) {
+        this.everLive = true;
+        // A character exists: a sandbox child started from here on carries no pinned-start guard.
+        this.o.sandbox.releasePin?.();
+      }
       if (this.live && !wasLive) {
         // The first sight of a character in the world: the fresh-episode
         // precondition is judged here, once, by the watchdogs.
@@ -531,6 +556,12 @@ export class ContextBuilder {
       }
     }
     pendingNotices.push(...this.o.sandbox.drainNotices());
+    // The pinned start again, after the sample above, so a character created
+    // last turn is already seen (`ContextBuilderOptions.pinnedStart`).
+    if (this.o.pinnedStart !== undefined && this.built && !this.everLive) {
+      pendingNotices.push({ ts: this.now(), kind: "session_note", text: this.o.pinnedStart });
+    }
+    this.built = true;
     // The window: ambient movement excluded first, then the last EVENT_WINDOW
     // of what remains (context.ts, `isAmbientEvent`). The child keeps
     // those in a ring of their own; a sandbox without it (an older child, a
@@ -696,6 +727,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopOutcome> {
     ...(o.now !== undefined ? { now: o.now } : {}),
     onObservationStalled: o.onObservationStalled,
     ...(o.programWake !== undefined ? { onSample: (snap: SnapshotLike) => o.programWake!.onSample(snap) } : {}),
+    ...(o.pinnedStart !== undefined ? { pinnedStart: o.pinnedStart } : {}),
   });
 
   /*
