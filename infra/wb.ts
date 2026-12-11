@@ -415,6 +415,13 @@ export const ENTRIES: readonly Entry[] = [
   },
   {
     group: "inspect",
+    command: "modules",
+    takes: "[--suite <id>@<version>] [--module <id>@<hash12>] [--runs] [--json] [--files]",
+    summary: "a module suite off its recorded runs, scored as the module ladder scores them: per module, the ladder number (held-out lift against control), climb lift per subject, the module alone and the model share with bootstrap standard errors; per scenario, each arm's mean score and n and each module's lift against control with Welch's error; a comparison across two images or staging hashes refused with the reason",
+    ...inRunner("bun", "infra/inspect-modules.ts"),
+  },
+  {
+    group: "inspect",
     command: "worlds",
     takes: "[--all]",
     summary: "the worlds per eval: state, runs, realm, boots and teardown, the boot hold, and schemas or realm rows no record holds",
