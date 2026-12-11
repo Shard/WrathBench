@@ -3,7 +3,7 @@
  * with program files it did not write.
  *
  * The load-bearing claims: a seed is named by the hash of its files and
- * nothing else; a build's copy that changed, or is not a seed's shape, is
+ * nothing else; a seed.json that changed, or is not a seed's shape, is
  * refused; only a probe on the program loop, one character, may carry one,
  * so a scored eval refuses it; a seeded run copies the files before the
  * sandbox's first start, which loads them and starts nothing, stamps `seed`
