@@ -73,9 +73,10 @@ function shown(v: unknown): string {
  */
 export function compareValues(a: unknown, b: unknown): Comparison {
   const c: Comparison = { first: null, real: 0, lastDigits: 0, firstLastDigit: null };
-  const real = (path: string, x: string, y: string): void => {
+  // Values shown only for the first: past it a difference is counted, never serialised.
+  const real = (path: string, x: unknown, y: unknown): void => {
     c.real++;
-    if (c.first === null) c.first = { path, a: x, b: y };
+    if (c.first === null) c.first = { path, a: shown(x), b: shown(y) };
   };
   const walk = (a: unknown, b: unknown, path: string): void => {
     if (a === b) return;
@@ -86,14 +87,14 @@ export function compareValues(a: unknown, b: unknown): Comparison {
         if (c.firstLastDigit === null) c.firstLastDigit = { path, a: shown(a), b: shown(b) };
         return;
       }
-      return real(path, shown(a), shown(b));
+      return real(path, a, b);
     }
-    if (Array.isArray(a) !== Array.isArray(b)) return real(path, shown(a), shown(b));
+    if (Array.isArray(a) !== Array.isArray(b)) return real(path, a, b);
     if (Array.isArray(a)) {
       const bb = b as unknown[];
       const n = Math.min(a.length, bb.length);
       for (let i = 0; i < n; i++) walk(a[i], bb[i], `${path}[${i}]`);
-      if (a.length !== bb.length) real(`${path}.length`, String(a.length), String(bb.length));
+      if (a.length !== bb.length) real(`${path}.length`, a.length, bb.length);
       return;
     }
     const ao = a as Record<string, unknown>;
@@ -105,11 +106,11 @@ export function compareValues(a: unknown, b: unknown): Comparison {
     for (const k of bk) {
       if (!(k in ao)) {
         extra = true;
-        real(`${path}.${k}`, shown(undefined), shown(bo[k]));
+        real(`${path}.${k}`, undefined, bo[k]);
       }
     }
     // Same keys, another order: the serialisation differs, which a byte comparison sees.
-    if (!extra && ak.length === bk.length && ak.some((k, i) => k !== bk[i])) real(`${path} (key order)`, shown(ak), shown(bk));
+    if (!extra && ak.length === bk.length && ak.some((k, i) => k !== bk[i])) real(`${path} (key order)`, ak, bk);
   };
   walk(a, b, "$");
   return c;
