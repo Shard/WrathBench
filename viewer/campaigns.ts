@@ -150,6 +150,8 @@ export function campaignsView(
       cell: r.cell,
       ref: r.ref ?? null,
       arm: r.arm ?? null,
+      // The module its workspace started with, as its condition names it: an assigned module's square is that module's.
+      seed: r.condition?.seed !== undefined ? `${r.condition.seed.id}@${r.condition.seed.hash12}` : null,
       counted: !isLive(r) && counted(r),
       live: isLive(r),
       terminationReason: r.terminationReason,
@@ -224,7 +226,18 @@ export function campaignsView(
       const good = ended.filter(counted);
       const minutes = good.map((r) => minutesTo(r, target)).filter((m): m is number => m !== null);
       const levels = runs.map((r) => r.maxLevel).filter((l): l is number => l !== null);
-      const tally = squares.find((s) => s.cell.id === cellId && s.ref === ref && s.arm.id === arm.id);
+      // An arm that takes an assigned module has a square per module; the
+      // column is the arm's, so it reads them together: what all of them
+      // want, settled when every one is.
+      const tallies = squares.filter((s) => s.cell.id === cellId && s.ref === ref && s.arm.id === arm.id);
+      const tally =
+        tallies.length === 0
+          ? undefined
+          : {
+              want: tallies.reduce((n, t) => n + t.want, 0),
+              settled: tallies.every((t) => t.settled !== null) ? (tallies.every((t) => t.settled === "done") ? ("done" as const) : ("capped" as const)) : null,
+              refused: tallies.find((t) => t.refused !== null)?.refused ?? null,
+            };
       const attempts = attemptsOf(runs);
       const byStart = [...runs].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
       return {

@@ -1883,7 +1883,7 @@ describe("pause and resume across a fleet stop", () => {
     expect(stopped.end[0]).toMatchObject({ reason: "manual" });
     // The tick still holds the model this pass — the pause fact is only gone
     // once the termination is written — and gives it a fresh attempt after.
-    const cfg: FleetConfig = { ...config(), notes: [], preflight: DEFAULT_PREFLIGHT, credentials: parseCredentials(OPEN_CREDENTIALS), campaigns: [], campaignDefs: [], campaignRefusals: [], refusals: [] };
+    const cfg: FleetConfig = { ...config(), notes: [], preflight: DEFAULT_PREFLIGHT, credentials: parseCredentials(OPEN_CREDENTIALS), campaigns: [], campaignDefs: [], modules: [], campaignRefusals: [], refusals: [] };
     const tick = planOf(cfg, { runs: [run], now: NOW, stamp: "20260823" });
     expect(tick.ends.map((e) => e.runId)).toEqual([run.runId]);
     expect(tick.picks.map((p) => p.job.ref)).toEqual(["ox", "nav"]); // glm's ended attempt is a cooling rung this same tick
@@ -1989,7 +1989,7 @@ describe("pause and resume across a fleet stop", () => {
       "class-probe": { version: 2, account: "RUNNER", assignments: [{ model: "nav" }] },
     });
     const freeplay: FleetJob = { refs: ["nav"], ref: "nav", episode: "freeplay", repeat: "loop", name: "nav-freeplay", enabled: true, account: "RUNNER2", source: "pinned" };
-    const cfg: FleetConfig = { ...config([freeplay]), notes: [], preflight: DEFAULT_PREFLIGHT, credentials: parseCredentials(OPEN_CREDENTIALS), campaigns: j.campaigns, campaignDefs: [], campaignRefusals: [], refusals: [] };
+    const cfg: FleetConfig = { ...config([freeplay]), notes: [], preflight: DEFAULT_PREFLIGHT, credentials: parseCredentials(OPEN_CREDENTIALS), campaigns: j.campaigns, campaignDefs: [], modules: [], campaignRefusals: [], refusals: [] };
     const probe = (campaign: "race-probe" | "class-probe", cell: string, account: string, suffix: string, startedAt: number): RunFact => {
       const run = paused({
         runId: `fleet-${campaign}-${cell}-base-sonnet-20261024${suffix}`,
@@ -2394,7 +2394,7 @@ describe("pause and resume across a fleet stop", () => {
     const mine = paused({ runId: "fleet-gone-e90-old-model-20260823", model: "gone/model", account: "RUNNER3" });
     expect(planResumes({ runs: [mine], config: config(), running: new Map(), held, now: NOW }).end).toHaveLength(1);
     // And the account it sits on is free for the policy: a not-in-config run holds nothing.
-    const cfg: FleetConfig = { ...config(), notes: [], preflight: DEFAULT_PREFLIGHT, credentials: parseCredentials(OPEN_CREDENTIALS), campaigns: [], campaignDefs: [], campaignRefusals: [], refusals: [] };
+    const cfg: FleetConfig = { ...config(), notes: [], preflight: DEFAULT_PREFLIGHT, credentials: parseCredentials(OPEN_CREDENTIALS), campaigns: [], campaignDefs: [], modules: [], campaignRefusals: [], refusals: [] };
     expect(planOf(cfg, { runs: [run], now: NOW, stamp: "20260823" }).picks.map((p) => p.account)).toEqual(["RUNNER3", "RUNNER4"]);
   });
 
@@ -2531,7 +2531,7 @@ describe("pause and resume across a fleet stop", () => {
       pause: { reason: "quota-exhausted", at: NOW - 60_000, count: 1, episodeElapsedMs: 12 * 60_000 },
     });
     const runs = [ended(1), ended(2), third];
-    const cfg: FleetConfig = { ...config(), notes: [], preflight: DEFAULT_PREFLIGHT, credentials: parseCredentials(OPEN_CREDENTIALS), campaigns: [], campaignDefs: [], campaignRefusals: [], refusals: [] };
+    const cfg: FleetConfig = { ...config(), notes: [], preflight: DEFAULT_PREFLIGHT, credentials: parseCredentials(OPEN_CREDENTIALS), campaigns: [], campaignDefs: [], modules: [], campaignRefusals: [], refusals: [] };
     const plan = planResumes({ runs, config: cfg, running: new Map(), held, now: NOW });
     expect(plan.end).toHaveLength(1);
 
@@ -3865,6 +3865,7 @@ describe("one character per model: a paused run holds its own way back, never a 
     credentials: parseCredentials(OPEN_CREDENTIALS),
     campaigns: [],
     campaignDefs: [],
+    modules: [],
     campaignRefusals: [],
     refusals: [],
   });

@@ -2,17 +2,22 @@
  * The module alone (`--driver module`) through the path the fleet launches
  * it: its roster entry parses with no credential and no endpoint, a campaign
  * job for it resolves to an argv that names neither, and that argv with the
- * arm's seed is a launch run.ts accepts, on the program loop with `yield`, the
- * seed stamped and the entry's model kept. The run pod's env is
+ * square's module, read from the config store and written beside the run as
+ * the roster writes it, is a launch run.ts accepts, on the program loop with
+ * `yield`, the seed stamped and the entry's model kept. The run pod's env is
  * `run-pod.test.ts`'s.
  */
 
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { writeCampaignFile } from "../runner/src/campaign-file";
+import { ConfigStore } from "../runner/src/config-store";
+import { readStoredSeed } from "../runner/src/module-store";
 import { configFromArgs } from "../runner/src/run";
-import { SEED_MODULES_ENV } from "../runner/src/seed";
+import { writeSeedFile } from "../runner/src/seed";
 import { definition, joined } from "../runner/test/fixtures/campaigns";
-import { PLAY_MAIN, WAIT_LIB, writeSeed } from "../runner/test/fixtures/seed-modules";
+import { moduleDoc } from "../runner/test/fixtures/module-store";
+import { PLAY_MAIN, WAIT_LIB } from "../runner/test/fixtures/seed-modules";
 import { parseFleet } from "./run-fleet-config";
 import { jobSpawn } from "./run-fleet-plan";
 import { episodeFlags, resolve } from "./run-roster";
@@ -29,25 +34,33 @@ describe("the module alone, from its roster entry to run.ts", () => {
     expect(cfg.credentials).toEqual([]);
   });
 
-  test("a campaign job's argv names no key, base or credential, and with the arm's seed run.ts launches it", () => {
-    const mods = tempDir("wb-module-mods-");
-    const seed = writeSeed(mods, "starter", { "main.ts": PLAY_MAIN, "lib/wait.ts": WAIT_LIB }, { entry: { routine: "play" } });
-    const def = definition({ id: "ladder", version: 1, cells: [{ id: "a", race: 1, class: 2 }], arms: [{ id: "alone", args: ["--seed", seed.ref] }] });
-    const { campaigns } = joined([def], { ladder: { version: 1, assignments: [{ model: "ml-module-alone", runsPerCell: 3 }] } }, { "ml-module-alone": { driver: "module" } });
+  test("a campaign job's argv names no key, base or credential, and with the square's module from the store run.ts launches it", () => {
+    const store = new ConfigStore(join(tempDir("wb-module-store-"), "config.sqlite"));
+    const doc = moduleDoc("starter", { "main.ts": PLAY_MAIN, "lib/wait.ts": WAIT_LIB }, { entry: { routine: "play" } });
+    const { ref } = store.publishModule(doc);
+    const def = definition({ id: "ladder", version: 1, cells: [{ id: "a", race: 1, class: 2 }], arms: [{ id: "alone", seed: "assigned" }] });
+    const { campaigns } = joined([def], { ladder: { version: 1, assignments: [{ model: "ml-module-alone", runsPerCell: 3 }], modules: [ref] } }, { "ml-module-alone": { driver: "module" } });
     expect(campaigns[0]!.refusedPairs).toEqual([]);
-    const job = { ref: "ml-module-alone", refs: ["ml-module-alone"], episode: "probing" as const, repeat: 1, name: "ml-module-alone-probing", enabled: true, source: "policy" as const, attempt: 1, probe: { campaign: "ladder", version: 1, cell: "a", arm: "alone" } };
+    const job = { ref: "ml-module-alone", refs: ["ml-module-alone"], episode: "probing" as const, repeat: 1, name: "ml-module-alone-probing", enabled: true, source: "policy" as const, attempt: 1, probe: { campaign: "ladder", version: 1, cell: "a", arm: "alone", module: ref } };
     const [spec] = resolve(jobSpawn(job, { "ml-module-alone": ENTRY } as never, "RUNNER1", STAMP, () => true, campaigns).entries, STAMP);
+    expect(spec!.seed).toBe(ref);
     const flags = episodeFlags(spec!, false);
     expect(flags.slice(0, 4)).toEqual(["--driver", "module", "--model", "module-alone"]);
     for (const f of ["--api-base", "--api-key-env", "--credential", "--credential-env", "--billing"]) expect(flags).not.toContain(f);
-    expect(flags.slice(-2)).toEqual(["--seed", seed.ref]);
-    const dir = tempDir("wb-module-probe-");
-    const path = writeCampaignFile(dir, spec!.campaignFile!);
+    expect(flags.slice(-2)).toEqual(["--seed", ref]);
+    // What the roster writes beside the run before the launch: the campaign file, and the module from the store.
+    const runsDir = tempDir("wb-module-runs-");
+    const runDir = join(runsDir, spec!.runId);
+    const path = writeCampaignFile(runDir, spec!.campaignFile!);
+    const read = readStoredSeed(ref, store.db.filename);
+    expect(read.ok).toBe(true);
+    writeSeedFile(runDir, read.file!);
     const i = flags.indexOf("--campaign-file");
-    const config = configFromArgs([...flags.slice(0, i + 1), path, ...flags.slice(i + 2)], { [SEED_MODULES_ENV]: mods });
+    const config = configFromArgs([...flags.slice(0, i + 1), path, ...flags.slice(i + 2), "--runs-dir", runsDir], {});
     expect(config).toMatchObject({ driver: "module", model: "module-alone", episode: "probing", campaign: "ladder", arm: "alone", ref: "ml-module-alone", loop: "program", yield: true, race: 1, class: 2 });
-    expect(config.seed).toEqual({ id: "starter", hash: seed.hash, files: ["lib/wait.ts", "main.ts"] });
+    expect(config.seed).toEqual({ id: "starter", hash: doc.hash, files: ["lib/wait.ts", "main.ts"] });
     expect(config.apiBase).toBeUndefined();
     expect(config.credential).toBeUndefined();
+    store.close();
   });
 });

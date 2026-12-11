@@ -56,7 +56,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { campaignDefinitionSchema, campaignHash, campaignRef, cellOf, issuesOf, offStart, parseCampaignRef, type CampaignDefinition, type RecordedStart } from "../runner/src/campaign-def";
+import { armTakesModule, campaignDefinitionSchema, campaignHash, campaignRef, cellOf, issuesOf, offStart, parseCampaignRef, type CampaignDefinition, type RecordedStart } from "../runner/src/campaign-def";
 import { campaignProgress, campaignSquares, isConcluded, parseCampaignBlocks, partyAttempt, type Campaign, type CampaignAssignment, type CampaignProgress, type CampaignSquare, type ProbeRun, type PublishedCampaign } from "../runner/src/campaigns";
 import { configDbPath, readFleetConfig } from "../runner/src/config-read";
 import { endConditionsOf, isEndReason, levelTargetOf } from "../runner/src/end-conditions";
@@ -232,6 +232,8 @@ export interface CampaignRow {
   cell: string;
   ref: string;
   arm: string;
+  /** The module the square runs, on an arm that takes an assigned module; null on every other arm's. */
+  module: string | null;
   /** The model ids its runs ran. */
   models: string[];
   /** Whether the store row assigns this ref this arm on this version (false: only runs remember it). */
@@ -285,7 +287,7 @@ export interface Filters {
  * moved on from, no row, no store); and every (ref, arm) only the runs
  * remember added, so its counts are tallied too.
  */
-export function campaignOf(pub: PublishedCampaign, row: Campaign | undefined, runs: readonly Pick<RunEntry, "ref" | "arm" | "startedAt">[]): Campaign {
+export function campaignOf(pub: PublishedCampaign, row: Campaign | undefined, runs: readonly (Pick<RunEntry, "ref" | "arm" | "startedAt"> & { probe?: Pick<ProbeRun, "seed"> })[]): Campaign {
   const def = pub.def;
   const assignments: CampaignAssignment[] = row === undefined ? [] : row.assignments.map((a) => ({ ...a }));
   // The runs' own refs after the row's, in the order they first ran, as the campaigns page adds its columns.
@@ -294,6 +296,13 @@ export function campaignOf(pub: PublishedCampaign, row: Campaign | undefined, ru
     const a = assignments.find((x) => x.model === r.ref);
     if (a === undefined) assignments.push({ model: r.ref, runsPerCell: 0, arms: [r.arm] });
     else if (a.arms !== undefined && !a.arms.includes(r.arm)) a.arms = def.arms.filter((x) => a.arms!.includes(x.id) || x.id === r.arm).map((x) => x.id);
+  }
+  // The row's modules, then any only the runs of an arm that takes one remember.
+  const modules = [...(row?.modules ?? [])];
+  for (const r of runs) {
+    const arm = def.arms.find((a) => a.id === r.arm);
+    const seed = r.probe?.seed ?? null;
+    if (arm !== undefined && armTakesModule(arm) && seed !== null && !modules.includes(seed)) modules.push(seed);
   }
   return {
     name: def.id,
@@ -305,6 +314,7 @@ export function campaignOf(pub: PublishedCampaign, row: Campaign | undefined, ru
     assignments,
     excludeUnhealthy: false,
     concluded: [...(row?.concluded ?? [])],
+    modules,
     cells: def.cells,
     arms: def.arms,
     resume: def.resume,
@@ -356,7 +366,7 @@ export function aggregate(
     return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
   });
   for (const s of byOrder) {
-    const mine = placed.filter((r) => r.cell === s.cell.id && r.ref === s.ref && r.arm === s.arm.id);
+    const mine = placed.filter((r) => r.cell === s.cell.id && r.ref === s.ref && r.arm === s.arm.id && (s.module === null || r.probe.seed === s.module));
     const models = [...new Set(mine.map((r) => r.model).filter((m): m is string => m !== null))].sort();
     // A square no assignment of this version owes is a row only where runs remember it.
     if (!isAssigned(s) && mine.length === 0) continue;
@@ -433,6 +443,7 @@ function rowOf(s: CampaignSquare, runs: readonly RunEntry[], models: string[], a
     cell: s.cell.id,
     ref: s.ref,
     arm: s.arm.id,
+    module: s.module,
     models,
     assigned,
     want: assigned ? s.want : null,
@@ -848,7 +859,7 @@ export function formatAggregate(
   if (agg.rows.length === 0) out("no row: no assignment names this version and no run of it is on disk (or the filters leave none)");
   for (const r of agg.rows) {
     out("");
-    out(`${r.cell} · ${r.ref}${r.models.length > 0 && !(r.models.length === 1 && r.models[0] === r.ref) ? ` (${r.models.join(", ")})` : ""} · arm ${r.arm}${r.assigned ? "" : " · not assigned on this version: its runs alone"}`);
+    out(`${r.cell} · ${r.ref}${r.models.length > 0 && !(r.models.length === 1 && r.models[0] === r.ref) ? ` (${r.models.join(", ")})` : ""} · arm ${r.arm}${r.module !== null ? ` · module ${r.module}` : ""}${r.assigned ? "" : " · not assigned on this version: its runs alone"}`);
     const owed = r.owed === null ? "owed –" : `owed ${r.owed}${r.settled === "capped" ? " (capped: its launches spent)" : ""}`;
     const verdicts = Object.entries(r.verdicts)
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))

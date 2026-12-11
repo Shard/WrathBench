@@ -37,7 +37,8 @@ import { DEFAULT_POLICY, LADDER_MS, countsTowardTarget, isCounted, parsePolicyBl
 import { ownedWindows } from "../runner/src/roster-entry";
 import type { RunFact } from "../runner/src/run-fact";
 import { harnessSeries } from "../runner/src/comparability-tuple";
-import { parseCampaignBlocks, type Campaign, type CampaignRefusal, type PublishedCampaign } from "../runner/src/campaigns";
+import { applyPairRefusals, type Campaign, type CampaignRefusal, type PublishedCampaign } from "../runner/src/campaigns";
+import { parseCampaignConfig } from "../runner/src/module-store";
 import { rosterEntryRefusal } from "../runner/src/roster-refusal";
 import { poolSizeOf } from "../runner/src/account-pool";
 import { parseCredentials, type Credential } from "../runner/src/credential-slots";
@@ -75,7 +76,7 @@ interface RosterRead extends RosterNames {
   campaignDefs: PublishedCampaign[];
   /**
    * Everything the campaign parser read and would not use, by store key, as
-   * the supervisor reads it (`parseCampaignBlocks`); an unreadable block is
+   * the supervisor reads it (`parseCampaignConfig`); an unreadable block is
    * one refusal keyed `campaigns`. The campaigns page shows every one.
    */
   campaignRefusals: CampaignRefusal[];
@@ -140,7 +141,9 @@ export function completeRoster(
     );
     // Where an arm can launch, as far as this reader knows: the setting, and
     // not the cluster, which only the supervisor can tell.
-    ({ campaigns, definitions: campaignDefs, refused: campaignRefusals } = parseCampaignBlocks(parsed["campaign-defs"], parsed.campaigns, pairs, { runPods: policy.runPods }));
+    const read = parseCampaignConfig(parsed);
+    ({ campaigns, definitions: campaignDefs } = read);
+    campaignRefusals = [...read.refused, ...applyPairRefusals(campaigns, pairs, { runPods: policy.runPods })];
   } catch (err) {
     // A block the supervisor could not read at all: one refusal, so the page
     // says so instead of showing no campaigns.
