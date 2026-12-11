@@ -7,7 +7,7 @@
  * handle or with the evals group off.
  */
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,7 +18,11 @@ import { main as inspectModules } from "../../infra/inspect-modules";
 import { writeModuleFixture } from "../../infra/fixtures/module-ladder";
 import { PLAY_MAIN } from "../../runner/test/fixtures/seed-modules";
 
-const NOW = Date.now();
+// Midday UTC today, whenever the suite runs: the daily research caps count the runs started today, and the
+// fixture starts them all today; the clock is set back once the suites' body is read.
+const today = new Date();
+const NOW = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate(), 12);
+setSystemTime(new Date(NOW));
 const data = mkdtempSync(join(tmpdir(), "wb-modules-api-"));
 const runs = join(data, "runs");
 mkdirSync(runs, { recursive: true });
@@ -44,6 +48,8 @@ const get = async (h: Handle, path: string): Promise<Response> => await h(new Re
 const body = (await (await get(priv, "/api/modules")).json()) as ModulesResponse;
 const suite = body.suites[0]!;
 const entry = (ref: string) => suite.modules.find((m) => m.ref === ref)!;
+// The clock is real again for everything after: only the fixture and the suites' body are read at midday.
+setSystemTime();
 
 describe("/api/modules", () => {
   test("every suite row with its champion, each module's status, reason, lineage and the screen's champion", () => {

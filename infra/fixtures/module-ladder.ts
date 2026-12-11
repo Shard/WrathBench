@@ -69,7 +69,7 @@ const SPECS: Spec[] = [
     id: "fx-steady",
     parent: "base",
     status: "held",
-    reason: "promotion: all six rules pass — approve is operator: make it the champion with bun wb modules assign ml <ref> --champion --yes",
+    reason: "validation: promote: rules 1-6 pass; waits for the operator to make it the champion: bun wb modules assign ml <ref> --champion --yes",
     proposed: true,
     lift: 0.16,
     scope: "all",
@@ -128,7 +128,10 @@ function key(ts: number, level: number, xp: number, xpMax: number, map: number):
 async function writeRun(runsDir: string, runId: string, s: RunShape, now: number, rand: () => number): Promise<void> {
   const dir = join(runsDir, runId);
   const limit = s.scenario.score.limitMs;
-  const t0 = now - limit - 30 * MIN - Math.floor(rand() * 600) * MIN;
+  // Started today (UTC) where the day is long enough, so a daily cap reads them as the fleet would.
+  const sinceMidnight = now - Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate());
+  const spread = Math.max(0, Math.min(600, Math.floor((sinceMidnight - limit - 60 * MIN) / MIN)));
+  const t0 = now - limit - 30 * MIN - Math.floor(rand() * spread) * MIN;
   let clock = t0;
   const traj = new Trajectory(dir, { now: () => clock });
   const cell = s.def.cells.find((c) => c.id === s.scenario.cell)!;
