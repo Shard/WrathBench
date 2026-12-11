@@ -1,6 +1,6 @@
 /** The admin page's forms (`lib/admin.ts`): what each writes into the config store, and the connect block's secret handling. */
 import { describe, expect, test } from "bun:test";
-import { CONNECT_FORMS, EMPTY_CREDENTIAL, campaignDoc, connectSnippet, credentialDoc, credentialFormOf, jobDoc, nextQueueKey, queueRows } from "../src/lib/admin";
+import { CONNECT_FORMS, EMPTY_CREDENTIAL, campaignDoc, connectSnippet, credentialDoc, credentialFormOf, jobDoc, moduleResearchToggle, nextQueueKey, queueRows } from "../src/lib/admin";
 
 describe("credentialDoc", () => {
   test("a credential is written disabled, with its budget's one number in the shape the store reads", () => {
@@ -68,5 +68,19 @@ describe("campaign and queue writes", () => {
     expect(nextQueueKey(keys)).toBe("queue/5");
     expect(nextQueueKey([])).toBe("queue/0");
     expect(jobDoc({ ref: "a", episode: "e90", repeat: "0", enabled: true })).toBe("repeat is a whole number, or loop");
+  });
+});
+
+describe("moduleResearchToggle", () => {
+  test("flips the switch and carries the whole block: the store's patch of policy is shallow", () => {
+    const block = { enabled: false, suite: "ml", proposer: "ml-proposer", proposalsPerDay: 2, localRunsPerDay: 40 };
+    expect(moduleResearchToggle({ runPods: "probes", moduleResearch: block })).toEqual({ enabled: false, patch: { moduleResearch: { ...block, enabled: true } } });
+    expect(moduleResearchToggle({ moduleResearch: { ...block, enabled: true } }).patch).toEqual({ moduleResearch: { ...block, enabled: false } });
+  });
+
+  test("no policy, or no block, is off; turning it on writes a block of its own", () => {
+    expect(moduleResearchToggle(undefined)).toEqual({ enabled: false, patch: { moduleResearch: { enabled: true } } });
+    expect(moduleResearchToggle({ runPods: "probes" })).toEqual({ enabled: false, patch: { moduleResearch: { enabled: true } } });
+    expect(moduleResearchToggle({ moduleResearch: "on" }).enabled).toBe(false);
   });
 });
