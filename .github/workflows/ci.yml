@@ -24,7 +24,9 @@ concurrency:
 jobs:
   checks:
     name: Bun checks
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest moved to 26.04, whose apt sources had no ffmpeg
+    # for the camera test's install step below.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -89,7 +89,14 @@ RUN curl -fsSL https://claude.ai/install.sh | bash -s -- "${CLAUDE_CODE_VERSION}
 # onto PATH is the smallest thing that produces a working `codex`, with no node,
 # no npm and no shim in the path. The whole vendor tree is kept: the binary
 # resolves its own path, so the symlink is transparent.
-ARG CODEX_VERSION=0.169.1
+#
+# 0.178.0 (from 0.169.1): its bundled catalogue lists gpt-6.3-astra, which
+# 0.169.1's does not. Checked against the driver before the bump: every `--disable`
+# name is still a known feature, every `-c` key is on 0.178.0's frozen list of
+# legacy keys (`-c` now refuses any other key), and over a loopback stub the
+# request for gpt-6.2-astra and gpt-6.3-astra carries our prompt alone as base
+# instructions, `mcp__wrathbench`, and no web or literature search.
+ARG CODEX_VERSION=0.178.0
 RUN mkdir -p /home/bun/codex-cli \
     && cd /home/bun/codex-cli \
     && bun add "@openai/codex@${CODEX_VERSION}-linux-x64" \

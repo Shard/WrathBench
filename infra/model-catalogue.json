@@ -788,6 +788,16 @@
         "openrouter": { "openai/gpt-6.2-astra": { "windows": [{ "input": 8, "output": 40, "cacheRead": 0.4, "cacheWrite": 10 }] } }
       }
     },
+    "openai/gpt-6.3-astra": {
+      "family": "openai",
+      "name": "GPT-6.3 Astra",
+      "weights": "closed",
+      "source": "https://developers.openai.com/api/docs/models (API only; the openai Hugging Face org holds gpt-oss alone, checked 2026-12-16)",
+      "aliases": ["gpt-6.3-astra"],
+      "prices": {
+        "openrouter": { "openai/gpt-6.3-astra": { "windows": [{ "input": 8, "output": 40, "cacheRead": 0.4, "cacheWrite": 10 }] } }
+      }
+    },
     "openai/gpt-6.2-sol": {
       "family": "openai",
       "name": "GPT-6.2 Sol",
