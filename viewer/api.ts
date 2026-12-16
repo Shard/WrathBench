@@ -513,8 +513,9 @@ export function createApi(opts: ApiOptions): ApiHandle {
    * no character and its game side is per character); the one-agent
    * Deadmines id's runs are published with its table (operator delegated,
    * 2026-11-15). Read off the run's directory, from meta.json's launch
-   * config, so a run is withheld from its first pass rather than published
-   * and withdrawn. A bare session (`session-store.ts`) is withheld whole: no
+   * config and, for a launch with no session directory, its campaign.json,
+   * so a run is withheld from its first pass rather than published and
+   * withdrawn. A bare session (`session-store.ts`) is withheld whole: no
    * launch says what drove it, and publishing one is not this handle's call.
    * So is every run of a campaign that seeds a workspace, and a seeded run
    * (`isWithheldSeededRun`): its files are private, and its trace reads them.
