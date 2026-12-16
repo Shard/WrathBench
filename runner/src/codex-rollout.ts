@@ -190,8 +190,8 @@ export class CodexLastCallReader {
 
 /**
  * One compaction as the Codex CLI's rollout records it (0.159.3, and the same
- * items in 0.163.0's and 0.169.1's source; read off a
- * live GPT-6.1 Sol thread). In file order:
+ * items in 0.163.0's, 0.169.1's and 0.178.0's source, and 0.178.0's over a
+ * loopback stub; read off a live GPT-6.1 Sol thread). In file order:
  *
  *   {"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{…"total_tokens":446911},"model_context_window":475000}}}
  *   {"type":"compacted","payload":{"message":"","replacement_history":[…user messages…,{"type":"compaction","encrypted_content":"…"}],
@@ -231,7 +231,7 @@ export interface CodexContextReading {
 const finite = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
 /**
- * The subscription's usage windows off one rollout line (0.159.3, unchanged in 0.163.0 and 0.169.1). `codex
+ * The subscription's usage windows off one rollout line (0.159.3, unchanged in 0.163.0, 0.169.1 and 0.178.0). `codex
  * exec --json` never prints them (codex issue #14728, closed), but every
  * `token_count` the CLI persists carries the account's `rate_limits`:
  *
@@ -708,7 +708,8 @@ export class CodexRolloutFollower {
  *   mode's `exec` and `wait`; never ours, which the harness served).
  *
  * Untested against a live rollout's silence: the line shapes are the ones
- * this file reads elsewhere, off live threads (0.159.3–0.169.1).
+ * this file reads elsewhere, off live threads (0.159.3–0.169.1; 0.178.0 in
+ * source and over a loopback stub).
  */
 export interface RolloutSilence {
   counts: number;

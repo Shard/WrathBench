@@ -306,7 +306,7 @@ async function callTool(i: number, call?: { name: string; arguments: Record<stri
   return res.result;
 }
 
-/** A failure as exec prints one (0.159.3, 0.163.0 and 0.169.1): the message alone, any details in parentheses. */
+/** A failure as exec prints one (0.159.3, 0.163.0, 0.169.1 and 0.178.0): the message alone, any details in parentheses. */
 function fail(kind: "turn.failed" | "error", message: string, details?: string): void {
   const text = details !== undefined && details.length > 0 ? `${message} (${details})` : message;
   emit(kind === "error" ? { type: "error", message: text } : { type: "turn.failed", error: { message: text } });
@@ -574,6 +574,12 @@ if (mode === "items") {
   });
   emit({ type: "item.completed", item: { id: "item_e", type: "error", message: "something the CLI wanted said" } });
   emit({ type: "item.completed", item: { id: "item_m", type: "agent_message", text: "" } });
+  // Shapes 0.178.0 added (`codex-rs/exec/src/exec_events.rs` at rust-v0.178.0): a
+  // tool attempt named but never its input or output, an error item's
+  // `severity`, and an agent message's `phase`.
+  emit({ type: "item.completed", item: { id: "item_t", type: "tool_call", tool: "view_image" } });
+  emit({ type: "item.completed", item: { id: "item_w", type: "error", message: "a warning the CLI printed", severity: "warning" } });
+  emit({ type: "item.completed", item: { id: "item_p", type: "agent_message", text: "a commentary line", phase: "commentary" } });
 }
 if (mcp !== null) {
   // $WB_FAKE_CALLS: a JSON array indexed by turn, each entry the `{name, arguments}` calls that turn makes.

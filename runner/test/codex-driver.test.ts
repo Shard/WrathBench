@@ -1248,7 +1248,15 @@ describe("codex driver: items the driver acts on nowhere", () => {
     expect(await runCodexEpisode(options)).toEqual({ kind: "terminated", reason: "turn-limit", detail: "2 turns" });
     const records = readTrajectory(runDir);
     const items = records.filter((r) => r.t === "codex_item" && r["turn"] === 1);
-    expect(items.map((r) => r["type"])).toEqual(["command_execution", "collab_tool_call", "error", "agent_message"]);
+    expect(items.map((r) => r["type"])).toEqual(["command_execution", "collab_tool_call", "error", "agent_message", "tool_call", "error"]);
+    // 0.178.0's shapes: a named tool attempt and a warning-severity error item
+    // are operator records, and a warning is never a failed turn.
+    expect(JSON.parse(String(items[4]!["body"]))).toEqual({ id: "item_t", type: "tool_call", tool: "view_image" });
+    expect(JSON.parse(String(items[5]!["body"]))).toMatchObject({ severity: "warning" });
+    expect(records.filter((r) => r.t === "codex_result" && r["status"] !== "completed")).toEqual([]);
+    // An agent message with a `phase` is still the model's text.
+    const responses = records.filter((r) => r.t === "response" && r["turn"] === 1);
+    expect(responses.some((r) => (r["message"] as { content: unknown }).content === "a commentary line")).toBe(true);
     expect(JSON.parse(String(items[0]!["body"]))).toMatchObject({ type: "command_execution", command: "cat /etc/hostname" });
     expect(items[0]!["truncated"]).toBeUndefined();
     // The long one is cut, and says how long it was.

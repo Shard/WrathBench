@@ -63,7 +63,9 @@
  *
  * `--disable <feature>` removes the shell, unified exec, image generation, tool
  * suggestions, multi-agent, apps, plugins, browser/computer use and the sleep
- * tool; `web_search="disabled"` removes search. What remains built in follows
+ * tool; `web_search="disabled"` removes search, and with it the
+ * `literature_search_query` command GPT-6.2 and 6.3 rows add to the same tool
+ * (checked over a loopback stub at 0.178.0). What remains built in follows
  * the model's catalogue row, not these flags: `request_user_input`,
  * `view_image`, `apply_patch` and the goal tools for `gpt-5.5` — inert under
  * `sandbox_mode="read-only"` in an empty temp cwd — and, for GPT-6 models, the
@@ -362,7 +364,7 @@ const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "
 
 /**
  * The reset the pinned CLI's own usage-limit message names, as epoch ms, or
- * undefined. 0.159.3, 0.163.0 and 0.169.1 end that message with "Try again at 4:05 PM." when the
+ * undefined. 0.159.3, 0.163.0, 0.169.1 and 0.178.0 end that message with "Try again at 4:05 PM." when the
  * reset falls today and "Try again at Oct 21st, 2026 9:05 AM." otherwise (or
  * "…or try again at …"), in the CLI's local time — the same clock this
  * process reads, in the same container. A stated reset is what the CLI knows
