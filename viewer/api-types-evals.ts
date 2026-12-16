@@ -54,6 +54,13 @@ export interface CampaignView {
    * so the public page has none of such a campaign (`projectCampaigns`).
    */
   seeds: boolean;
+  /**
+   * Whether every arm is one agent driving the definition's party
+   * (`isFanoutDefinition`): every run of it is a fan-out probe run, which a
+   * public handle withholds, so the public page has none of it either
+   * (`projectCampaigns`), whatever its state.
+   */
+  fanout: boolean;
   /** `id@version`. */
   key: string;
   /** The definition's content hash, which every run of it is stamped with. */

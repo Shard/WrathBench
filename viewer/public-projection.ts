@@ -984,7 +984,7 @@ export function projectTools(t: ToolsResponse): ToolsResponse {
 }
 
 /** A campaign whose config names no account: the pin is the lab's, the class the reader's. */
-export type PublicCampaignView = Omit<CampaignView, "config" | "seeds"> & {
+export type PublicCampaignView = Omit<CampaignView, "config" | "seeds" | "fanout"> & {
   config: (Omit<NonNullable<CampaignView["config"]>, "account">) | null;
 };
 export interface PublicCampaignsResponse extends Omit<CampaignsResponse, "campaigns"> {
@@ -1065,13 +1065,22 @@ function publicEnd(e: CampaignEnd): CampaignEnd {
  * arm's image. A campaign whose arms start with a module is left out whole,
  * its refusals with it, and so is every refusal of a module or a module suite:
  * modules and their results are private (operator, 2026-12-07), and its runs
- * are withheld already (`isWithheldSeededRun`).
+ * are withheld already (`isWithheldSeededRun`). A version whose every run is a
+ * withheld fan-out run (`fanout`) is left out too, queued or complete alike,
+ * with the refusals of that version and of a row none of whose versions is
+ * shown (operator, 2026-12-16): its runs are withheld (`isWithheldFanoutRun`),
+ * so its page could only ever read empty. The test is a field the private
+ * view carries, so a body already projected passes through unchanged.
  */
 export function projectCampaigns(c: CampaignsResponse): PublicCampaignsResponse {
   const withheldIds = new Set(c.campaigns.filter((v) => v.seeds).map((v) => v.id));
+  const hidden = (v: CampaignView): boolean => v.seeds || v.fanout;
+  const fanoutKeys = new Set(c.campaigns.filter((v) => v.fanout).map((v) => v.key));
+  const shownIds = new Set(c.campaigns.filter((v) => !hidden(v)).map((v) => v.id));
+  for (const v of c.campaigns) if (v.fanout && !shownIds.has(v.id)) withheldIds.add(v.id);
   return scrubPathsValue<PublicCampaignsResponse>({
     now: c.now,
-    campaigns: c.campaigns.filter((v) => !v.seeds).map(
+    campaigns: c.campaigns.filter((v) => !hidden(v)).map(
       (v: CampaignView): PublicCampaignView => ({
         id: v.id,
         version: v.version,
@@ -1138,20 +1147,23 @@ export function projectCampaigns(c: CampaignsResponse): PublicCampaignsResponse 
         newestAt: v.newestAt,
       }),
     ),
-    refused: c.refused.filter((r) => !isPrivateRefusal(r, withheldIds)).map((r) => ({ key: r.key, reason: r.reason })),
+    refused: c.refused.filter((r) => !isPrivateRefusal(r, withheldIds, fanoutKeys)).map((r) => ({ key: r.key, reason: r.reason })),
   });
 }
 
 /**
  * Whether a campaigns page refusal speaks of something private: a module or
  * a module suite (`module-defs/*`, `module-suites/*`, or a reason naming
- * them), or a campaign the public page leaves out — its row, its definition
- * or one of its pairs (`campaigns/<id>`, `campaign-defs/<id>@<v>`, `<id>@<v>:…`).
+ * them), a campaign the public page leaves out whole — its row, its
+ * definition or one of its pairs (`campaigns/<id>`, `campaign-defs/<id>@<v>`,
+ * `<id>@<v>:…`) — or a version it leaves out (`<id>@<v>`, its definition or
+ * one of its pairs).
  */
-function isPrivateRefusal(r: { key: string; reason: string }, withheld: ReadonlySet<string>): boolean {
+function isPrivateRefusal(r: { key: string; reason: string }, withheld: ReadonlySet<string>, withheldKeys: ReadonlySet<string>): boolean {
   if (r.key.startsWith("module-defs") || r.key.startsWith("module-suites") || /module-defs|module-suites/.test(r.reason)) return true;
-  const id = r.key.startsWith("campaigns/") ? r.key.slice("campaigns/".length) : r.key.startsWith("campaign-defs/") ? r.key.slice("campaign-defs/".length).split("@")[0]! : r.key.split("@")[0]!;
-  return withheld.has(id);
+  if (r.key.startsWith("campaigns/")) return withheld.has(r.key.slice("campaigns/".length));
+  const key = (r.key.startsWith("campaign-defs/") ? r.key.slice("campaign-defs/".length) : r.key).split(":")[0]!;
+  return withheld.has(key.split("@")[0]!) || withheldKeys.has(key);
 }
 
 const TIER_IDS: readonly TierView[] = ["t0", "t1", "t2", "t3"];

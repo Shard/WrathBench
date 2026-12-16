@@ -22,7 +22,7 @@ import { STORE_SHARE_MS } from "./shared-store";
 import { isArchiveDir } from "../runner/src/archive-dir";
 import type { ApiContext } from "./api-context";
 import { armSeeds } from "../runner/src/campaign-def";
-import type { RosterRead } from "./models";
+import { isFanoutDefinition, type CampaignsRoster } from "./campaigns";
 import { driverEntry } from "../runner/src/drivers";
 import type { RosterModel } from "../runner/src/roster-entry";
 
@@ -320,39 +320,48 @@ export function fleetRunIds(f: Pick<FleetResponse, "jobs" | "accounts" | "paused
 const MODULE_JOB = /-[a-z0-9][a-z0-9-]*-[0-9a-f]{12}$/;
 
 /**
- * The campaign ids whose arms start a workspace with a module (`armSeeds`): a
- * static `--seed`, or an assigned one. Every published definition is read,
- * named by a row or not, since a job outlives its row.
+ * The campaign ids a public handle names no job of: those whose arms start a
+ * workspace with a module (`armSeeds`), a static `--seed` or an assigned one,
+ * and those every published version of which is one agent driving a party
+ * (`isFanoutDefinition`), which the public campaigns page leaves out. Every
+ * published definition is read, named by a row or not, since a job outlives
+ * its row. A job's name carries no version, so an id with any other version
+ * is not among the second: that version's runs are public.
  */
-export function seedingCampaignIds(roster: Pick<RosterRead, "campaignDefs">): string[] {
-  return [...new Set(roster.campaignDefs.filter((d) => d.def.arms.some(armSeeds)).map((d) => d.def.id))];
+export function privateCampaignIds(roster: Pick<CampaignsRoster, "campaignDefs">): string[] {
+  const defs = roster.campaignDefs.map((d) => d.def);
+  const seeding = defs.filter((d) => d.arms.some(armSeeds)).map((d) => d.id);
+  const fanout = defs.filter((d) => isFanoutDefinition(d) && defs.every((o) => o.id !== d.id || isFanoutDefinition(o))).map((d) => d.id);
+  return [...new Set([...seeding, ...fanout])];
 }
 
 /**
  * Whether a job is private: it drives or resumes a withheld run, its name
- * carries a module's ref, or it is a square of a campaign that seeds a
- * workspace (`<campaign>-<cell>-<arm>…` pinned, `<ref>-<campaign>-…` from the
- * policy). Modules and their results are private (operator, 2026-12-07), and
- * a job's name says which module and which campaign.
+ * carries a module's ref, or it is a square of a campaign a public handle
+ * names no job of (`privateCampaignIds`; `<campaign>-<cell>-<arm>…` pinned,
+ * `<ref>-<campaign>-…` from the policy). Modules and their results are
+ * private (operator, 2026-12-07), and a job's name says which module and
+ * which campaign; a fan-out campaign's job between its runs would otherwise
+ * name a campaign the public page leaves out.
  */
-export function isPrivateJob(j: Pick<FleetJobView, "name" | "runId" | "resuming" | "episode">, withheld: ReadonlySet<string>, seeding: readonly string[]): boolean {
+export function isPrivateJob(j: Pick<FleetJobView, "name" | "runId" | "resuming" | "episode">, withheld: ReadonlySet<string>, campaigns: readonly string[]): boolean {
   if (j.runId !== null && withheld.has(j.runId)) return true;
   if (j.resuming !== undefined && withheld.has(j.resuming)) return true;
   if (j.episode !== null && j.episode !== "probing") return false;
   if (MODULE_JOB.test(j.name)) return true;
-  return seeding.some((c) => j.name === c || j.name.startsWith(`${c}-`) || j.name.includes(`-${c}-`));
+  return campaigns.some((c) => j.name === c || j.name.startsWith(`${c}-`) || j.name.includes(`-${c}-`));
 }
 
 /**
  * The supervisor's state without the rows that name a withheld run, and
- * without any job of a campaign that seeds a workspace (`isPrivateJob`): not
+ * without any job of a private campaign (`isPrivateJob`): not
  * blanked, gone, its account shown as holding no job. The supervisor never
  * schedules a withheld run otherwise, but a hand launch can still be paused
  * or ended on its watch, and a job row names its run.
  */
-export function withoutRuns(f: FleetResponse, withheld: ReadonlySet<string>, seeding: readonly string[] = []): FleetResponse {
-  if (withheld.size === 0 && seeding.length === 0 && !f.jobs.some((j) => isPrivateJob(j, withheld, seeding))) return f;
-  const hidden = new Set(f.jobs.filter((j) => isPrivateJob(j, withheld, seeding)).map((j) => j.name));
+export function withoutRuns(f: FleetResponse, withheld: ReadonlySet<string>, campaigns: readonly string[] = []): FleetResponse {
+  if (withheld.size === 0 && campaigns.length === 0 && !f.jobs.some((j) => isPrivateJob(j, withheld, campaigns))) return f;
+  const hidden = new Set(f.jobs.filter((j) => isPrivateJob(j, withheld, campaigns)).map((j) => j.name));
   return {
     ...f,
     jobs: f.jobs.filter((j) => !hidden.has(j.name)).map((j) => (j.runId !== null && withheld.has(j.runId) ? { ...j, runId: null, model: null } : j)),
@@ -447,8 +456,8 @@ export function createFleetApi(ctx: ApiContext): (url: URL, path: string) => Pro
       const listing = await store.runListing();
       const cold = coldRuns(listing, now);
       const withheld: ReadonlySet<string> = publicMode ? new Set(await unpublishedRuns()) : new Set();
-      const seeding = publicMode ? seedingCampaignIds(fullRosterOf(fleetRoster())) : [];
-      const body = publicMode ? withoutRuns(readFleet(runsDir, now, cold), withheld, seeding) : readFleet(runsDir, now, cold);
+      const campaigns = publicMode ? privateCampaignIds(fullRosterOf(fleetRoster())) : [];
+      const body = publicMode ? withoutRuns(readFleet(runsDir, now, cold), withheld, campaigns) : readFleet(runsDir, now, cold);
       /*
        * What the table's rows show, and the count its link to the runs index
        * names, carried here so the fleet page need not read that whole index
@@ -494,10 +503,10 @@ export function createFleetApi(ctx: ApiContext): (url: URL, path: string) => Pro
       const states = modelStates({ runsDir, roster: roster.models, policy: roster.policy, runs, now });
       // The refs with a job in flight, off the supervisor's state: the verdict
       // says "running (one character per model)" exactly where --status does.
-      // A private job (a seeding campaign's) holds nothing a public page says.
+      // A private job (a seeding or fan-out campaign's) holds nothing a public page says.
       const cold = coldRuns(await store.runListing(), now);
       const fleet = readFleet(runsDir, now, cold);
-      const jobs = publicMode ? withoutRuns(fleet, withheld, seedingCampaignIds(roster)).jobs : fleet.jobs;
+      const jobs = publicMode ? withoutRuns(fleet, withheld, privateCampaignIds(roster)).jobs : fleet.jobs;
       const running = new Set(jobs.flatMap((j) => j.ref.split("+")));
       // A probe in flight holds only its own entry, never the model's others.
       const holding = new Set(jobs.filter((j) => j.episode !== "probing").flatMap((j) => j.ref.split("+")));

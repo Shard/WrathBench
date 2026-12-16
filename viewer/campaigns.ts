@@ -19,7 +19,7 @@
  * Pure over its inputs, so the page's numbers are testable without a server.
  */
 
-import { armSeeds, cellOf, offStart, type CampaignArm, type RecordedStart } from "../runner/src/campaign-def";
+import { armSeeds, cellOf, isOneAgentArm, offStart, type CampaignArm, type CampaignDefinition, type RecordedStart } from "../runner/src/campaign-def";
 import {
   armArg,
   campaignProgress,
@@ -51,6 +51,19 @@ export interface CampaignsRoster {
 export interface CampaignsView {
   campaigns: CampaignView[];
   refused: { key: string; reason: string }[];
+}
+
+/**
+ * Whether every run of a definition is a fan-out run a public handle
+ * withholds: every arm is one agent driving the party (`isOneAgentArm`). A
+ * probe's square is stamped `probing`, which has no table on the dungeon
+ * board, so each such run is withheld (`isWithheldFanoutRun`) from the moment
+ * it exists; read off the definition, the answer is the same before the first
+ * run as after the last. A party of one agent per member is that many solo
+ * runs, all public, and so is a definition with any such arm.
+ */
+export function isFanoutDefinition(def: Pick<CampaignDefinition, "party" | "arms">): boolean {
+  return def.arms.length > 0 && def.arms.every((a) => isOneAgentArm(def, a));
 }
 
 /** The lower of two middles on an even count: a value some run actually had, never an interpolation. */
@@ -315,6 +328,7 @@ export function campaignsView(
       id: def.id,
       version: def.version,
       seeds: def.arms.some(armSeeds),
+      fanout: isFanoutDefinition(def),
       key: pub.ref,
       hash: pub.hash,
       source: { commit: pub.source.commit, path: pub.source.path, branch: [...pub.source.branch] },
