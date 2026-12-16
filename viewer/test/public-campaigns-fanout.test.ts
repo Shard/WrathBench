@@ -6,15 +6,19 @@
  * one would read queued forever. Decided by the definition, not by its runs,
  * so it is hidden before its first run and after its last alike. A solo
  * campaign and a party of one agent per member keep their page, and the
- * private view lists every version.
+ * private view lists every version. A one-agent launch that never wrote its
+ * characters' records (a launch-failed stub) is withheld with the rest, by its
+ * campaign.json, and one a pass published before is withdrawn on the next.
  */
 
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApi } from "../api";
 import { createRenderer } from "../snapshot";
+import { isWithheldFanoutRun } from "../runs-source";
+import { emptyState, publishPass, type ObjectStore } from "../../infra/publish-core";
 import { ConfigStore } from "../../runner/src/config-store";
 import type { CampaignsResponse } from "../api-types-evals";
 import { parseCampaignBlocks } from "../../runner/src/campaigns";
@@ -182,5 +186,135 @@ describe("over a config store", () => {
     expect(published.campaigns.map((c) => c.key).sort()).toEqual(["deadmines@4", "deadmines@5", "wake@1"]);
     expect(file!.body).not.toContain("stockade");
     expect(file!.body).not.toContain('"fanout"');
+  }, 60_000);
+});
+
+describe("a one-agent launch that wrote no session directory", () => {
+  /**
+   * A launch-failed stub as the fleet leaves one (`writeLaunchFailure`): a
+   * meta.json stamped with its square and the verdict, and no trajectory, no
+   * record, no character's session directory. `withFile` adds the
+   * campaign.json the fleet wrote before the spawn.
+   */
+  function stub(runs: string, runId: string, def: ReturnType<typeof definition>, arm: string, withFile = true, episode?: string): void {
+    const dir = join(runs, runId);
+    mkdirSync(dir, { recursive: true });
+    const config = {
+      runId,
+      driver: "openai",
+      model: "fixture/model",
+      ref: "sonnet",
+      race: 1,
+      class: 1,
+      ...(episode !== undefined ? { episode } : { episode: "probing", campaign: def.id, campaignVersion: def.version, campaignHash: "sha256:0123456789abcdef", cell: def.cells[0]!.id, arm }),
+    };
+    writeFileSync(
+      join(dir, "meta.json"),
+      JSON.stringify({
+        runId,
+        harnessVersion: "harness-1.0-1-gabc1234",
+        startedAt: 1_790_000_000_000,
+        config,
+        comparability: { harnessVersion: "harness-1.0-1-gabc1234", episode: episode ?? "probing", effort: null },
+        termination: { reason: "launch-failed", detail: "exit 2" },
+        endedAt: 1_790_000_060_000,
+      }),
+    );
+    if (withFile) file(runs, runId, def, arm, episode);
+  }
+  function file(runs: string, runId: string, def: ReturnType<typeof definition>, arm: string, episode?: string): void {
+    writeFileSync(
+      join(runs, runId, "campaign.json"),
+      JSON.stringify({ campaign: def.id, version: def.version, hash: "sha256:0123456789abcdef", ...(episode !== undefined ? { episode } : {}), cell: def.cells[0], arm: def.arms.find((a) => a.id === arm), definition: def }),
+    );
+  }
+
+  const ONE_AGENT = "fleet-stockade-party-one-agent-fixture-20261210";
+  const MIXED_ONE_AGENT = "fleet-deadmines-party-one-agent-fixture-20261118";
+  const MIXED_MEMBER = "fleet-deadmines-party-party-fixture-20261118";
+  const PER_MEMBER = "fleet-deadmines-party-base-fixture-20261101";
+  const SOLO = "fleet-wake-a-poll-fixture-20261101";
+  const BOARD = "fleet-deadmines-solo-fixture-20261101";
+  const WITHHELD = [ONE_AGENT, MIXED_ONE_AGENT];
+  const PUBLIC = [MIXED_MEMBER, PER_MEMBER, SOLO, BOARD];
+
+  function runsDir(): string {
+    const runs = mkdtempSync(join(tmpdir(), "wb-one-agent-stubs-"));
+    stub(runs, ONE_AGENT, completeFanout, "one-agent");
+    // A mixed definition: its one-agent arm's launch is withheld, its per-member arm's is not.
+    stub(runs, MIXED_ONE_AGENT, mixed, "one-agent");
+    stub(runs, MIXED_MEMBER, mixed, "party");
+    stub(runs, PER_MEMBER, perMember, "base");
+    stub(runs, SOLO, solo, "poll");
+    // A board's task episode, launched off the same kind of file: its attempts are published.
+    stub(runs, BOARD, fanout("deadmines-solo-def", 1), "one-agent", true, "deadmines-solo");
+    return runs;
+  }
+
+  test("isWithheldFanoutRun reads the launch's campaign.json: a one-agent arm is withheld, any other square is not", () => {
+    const runs = runsDir();
+    for (const id of WITHHELD) expect({ id, withheld: isWithheldFanoutRun(runs, id) }).toEqual({ id, withheld: true });
+    for (const id of PUBLIC) expect({ id, withheld: isWithheldFanoutRun(runs, id) }).toEqual({ id, withheld: false });
+    // No file, or one that does not parse: nothing says it is fan-out.
+    const bare = mkdtempSync(join(tmpdir(), "wb-one-agent-bare-"));
+    stub(bare, ONE_AGENT, completeFanout, "one-agent", false);
+    expect(isWithheldFanoutRun(bare, ONE_AGENT)).toBe(false);
+    writeFileSync(join(bare, ONE_AGENT, "campaign.json"), "{not json");
+    expect(isWithheldFanoutRun(bare, ONE_AGENT)).toBe(false);
+  });
+
+  test("the public handle lists none of them and hands them back as unpublished; the private handle lists all", async () => {
+    const runs = runsDir();
+    const handle = (publicMode: boolean) => createApi({ runsDir: runs, tilesDir: join(runs, "no-tiles"), publicMode, moduleUrl: "http://127.0.0.1:1" });
+    for (const route of ["/api/runs", "/api/results?episode=all&includeOverrides=1"]) {
+      const pub = await (await handle(true)(new Request(`http://x${route}`))).text();
+      for (const id of WITHHELD) expect({ route, id, named: pub.includes(id) }).toEqual({ route, id, named: false });
+      for (const id of PUBLIC) expect({ route, id, named: pub.includes(id) }).toEqual({ route, id, named: true });
+      const priv = await (await handle(false)(new Request(`http://x${route}`))).text();
+      for (const id of [...WITHHELD, ...PUBLIC]) expect({ route, id, named: priv.includes(id) }).toEqual({ route, id, named: true });
+    }
+    for (const id of WITHHELD) expect((await handle(true)(new Request(`http://x/api/run/${id}`))).status).toBe(404);
+    const unpublished = await handle(true).unpublishedRuns();
+    for (const id of WITHHELD) expect(unpublished).toContain(id);
+    for (const id of PUBLIC) expect(unpublished).not.toContain(id);
+  }, 60_000);
+
+  test("a stub an earlier pass published is withdrawn on the next: its objects deleted, its rows gone from runs.json and results.json", async () => {
+    const runs = runsDir();
+    // The earlier pass: the one-agent stub as the old reading saw it, its campaign.json not looked at.
+    rmSync(join(runs, ONE_AGENT, "campaign.json"));
+    const bucket = new Map<string, string>();
+    const deleted: string[] = [];
+    const store: ObjectStore = {
+      put: async (path, body) => void bucket.set(path, typeof body === "string" ? body : await body.text()),
+      delete: async (path) => {
+        deleted.push(path);
+        bucket.delete(path);
+      },
+    };
+    const state = emptyState();
+    const render = createRenderer({ runsDir: runs });
+    const pass = async () => await publishPass(async (sink, published) => await render(Date.now(), { sink, batch: 4 }, published), store, state);
+    const listed = (name: string): string => {
+      const manifest = JSON.parse(bucket.get("v1/manifest.json")!) as { artifacts: Record<string, string> };
+      return bucket.get(manifest.artifacts[name]!)!;
+    };
+    await pass();
+    const before = [...bucket.keys()].filter((k) => k.startsWith(`v1/run/${ONE_AGENT}/`));
+    expect(before.length).toBeGreaterThan(0);
+    expect(listed("runs.json")).toContain(ONE_AGENT);
+    expect(listed("results.json")).toContain(ONE_AGENT);
+
+    file(runs, ONE_AGENT, completeFanout, "one-agent");
+    const report = await pass();
+    expect(report.flipped).toBe(true);
+    for (const k of before) expect({ k, deleted: deleted.includes(k), left: bucket.has(k) }).toEqual({ k, deleted: true, left: false });
+    expect([...bucket.keys()].some((k) => k.includes(ONE_AGENT))).toBe(false);
+    expect(listed("runs.json")).not.toContain(ONE_AGENT);
+    expect(listed("results.json")).not.toContain(ONE_AGENT);
+    expect(Object.keys(state.uploaded).some((k) => k.includes(ONE_AGENT))).toBe(false);
+    expect(state.runVersions[ONE_AGENT]).toBeUndefined();
+    // The squares beside it stay published.
+    for (const id of PUBLIC) expect({ id, listed: listed("runs.json").includes(id) }).toEqual({ id, listed: true });
   }, 60_000);
 });

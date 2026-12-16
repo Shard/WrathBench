@@ -83,9 +83,15 @@ export function isFanoutRun(runsDir: string, runId: string): boolean {
  * board, not by agent count, so another one-agent task id is withheld until
  * it is given a table, the one list a public handle names task ids from. A
  * probe's fan-out square is stamped `probing`, so it stays withheld.
+ *
+ * A launch of a one-agent arm that never wrote its characters' records (a
+ * `launch-failed` stub, `writeLaunchFailure`, or one in its first seconds) has
+ * no session directory for `isFanoutRunDir` to find, and is withheld all the
+ * same, by its `campaign.json` (`isOneAgentLaunch`): its campaign is on no
+ * public page either (operator, 2026-12-16).
  */
 export function isWithheldFanoutRun(runsDir: string, runId: string): boolean {
-  if (!isFanoutRun(runsDir, runId)) return false;
+  if (!isFanoutRun(runsDir, runId)) return isOneAgentLaunch(join(runsDir, runId));
   try {
     const meta = JSON.parse(readFileSync(join(runsDir, runId, "meta.json"), "utf8")) as { config?: { episode?: unknown } } | null;
     const episode = meta?.config?.episode;
@@ -93,6 +99,27 @@ export function isWithheldFanoutRun(runsDir: string, runId: string): boolean {
   } catch {
     return true;
   }
+}
+
+/**
+ * Whether a run directory's `campaign.json` names a one-agent arm of a party
+ * definition (`isOneAgentArm`), other than a board's task episode, whose
+ * attempts are published: a fan-out launch, read off the file the fleet
+ * writes before it spawns anything. False with no file, or one that does not
+ * parse: a solo or per-member party square, or a run that is no campaign's.
+ */
+export function isOneAgentLaunch(dir: string): boolean {
+  let file: { episode?: unknown; arm?: { agents?: unknown } | null; definition?: { party?: unknown } | null } | null;
+  try {
+    file = JSON.parse(readFileSync(join(dir, "campaign.json"), "utf8")) as typeof file;
+  } catch {
+    return false;
+  }
+  if (file === null || typeof file !== "object") return false;
+  if (typeof file.episode === "string" && hasBoard(file.episode)) return false;
+  // `isOneAgentArm`'s test, written out: `campaign-def.ts` and its schema
+  // are the runner's, which a viewer-only process never loads.
+  return file.definition != null && typeof file.definition === "object" && file.definition.party !== undefined && file.arm?.agents === 1;
 }
 
 /**
