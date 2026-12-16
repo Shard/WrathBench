@@ -10,12 +10,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 type Volume = string | { source?: string; target?: string; read_only?: boolean };
+type DependsOn = Record<string, { condition?: string }>;
 type Service = {
   extends?: { file: string; service: string };
   environment?: Record<string, string | null>;
   ports?: string[];
   volumes?: Volume[];
   networks?: string[];
+  healthcheck?: { test?: string | string[] };
+  depends_on?: DependsOn | string[];
 };
 type Compose = { name?: string; services: Record<string, Service> };
 
@@ -80,5 +83,17 @@ describe("the reference compose", () => {
 
   test("still mounts the session store read-only", () => {
     expect(merged("viewer").volumes.map(mount)).toContainEqual({ target: "/sessions", readOnly: true });
+  });
+
+  test("starts authserver before worldserver so authserver does not clobber realmlist.flag offline", () => {
+    const base = load("compose.yml").services;
+    const auth = base["authserver"]!;
+    const world = base["worldserver"]!;
+    const authDeps = (auth.depends_on ?? {}) as DependsOn;
+    const worldDeps = (world.depends_on ?? {}) as DependsOn;
+    expect(auth.healthcheck?.test).toBeDefined();
+    expect(authDeps["worldserver"]).toBeUndefined();
+    expect(authDeps["authserver"]).toBeUndefined();
+    expect(worldDeps["authserver"]?.condition).toBe("service_healthy");
   });
 });
