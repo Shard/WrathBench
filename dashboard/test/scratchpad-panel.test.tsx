@@ -37,7 +37,9 @@ async function loadPanel(): Promise<PanelModule> {
         "@runner": fileURLToPath(new URL("../../runner/src", import.meta.url)),
       },
     },
-    plugins: [solid({ dev: false, ssr: false })],
+    // `generate: "dom"` because these modules are loaded through `ssrLoadModule`
+    // and then rendered into a DOM; the plugin would otherwise compile them for SSR.
+    plugins: [solid({ dev: false, ssr: false, solid: { generate: "dom" } })],
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true },
   });

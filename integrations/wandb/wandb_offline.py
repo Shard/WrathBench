@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["wandb==0.31.3"]
+# dependencies = ["wandb==0.32.0"]
 # ///
 """Log WrathBench export rows as Weights & Biases runs, offline.
 

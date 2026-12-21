@@ -35,6 +35,6 @@ Uploading is a separate, deliberate step, and it is yours:
 `wandb sync data/wandb/wandb/offline-run-*`. Running the adapter again writes
 fresh directories under the same run ids, so sync only the newest set.
 
-Written against `wandb` 0.31.3. Only the Python SDK is used here. The SDK's
+Written against `wandb` 0.32.0. Only the Python SDK is used here. The SDK's
 own offline mode does what is needed, and running it through `uv` keeps it
 out of the Bun lockfile.
