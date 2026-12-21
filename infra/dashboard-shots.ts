@@ -178,7 +178,9 @@ function fileResponse(root: string, path: string, cors: boolean): Response | nul
 async function build(outDir: string, flags: Record<string, string>): Promise<void> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("VITE_WRATHBENCH_")) env[k] = v;
-  const p = Bun.spawn(["bunx", "vite", "build", "--outDir", outDir, "--emptyOutDir", "--logLevel", "error"], {
+  // `--bypass-lock`: the two builds run at once into their own directories, which
+  // Vite 8.4's one-build-per-project lock would otherwise refuse.
+  const p = Bun.spawn(["bunx", "vite", "build", "--bypass-lock", "--outDir", outDir, "--emptyOutDir", "--logLevel", "error"], {
     cwd: DASHBOARD,
     env: { ...env, ...flags },
     stdout: "pipe",
