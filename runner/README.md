@@ -513,7 +513,7 @@ because `--mcp-config` can only launch a stdio child — running `mcp.ts` as tha
 child would create a second sandbox and a second session on the same token.
 
 The flags are `claudeArgs`, all present in `claude -p --help` for 2.1.238
-except `--include-partial-messages`, verified on the pinned 2.1.321.
+except `--include-partial-messages`, verified on the pinned 2.1.354.
 `--verbose` is not optional: this CLI rejects `-p --output-format stream-json`
 without it. `--include-partial-messages` adds the API's raw stream events as
 `stream_event` envelopes, one per token delta; the driver reads one figure off
@@ -582,7 +582,7 @@ A harness setting of the CLI scaffolds since the operator's decision of
 2026-10-11; this section is claude-code's mechanics, and "The codex driver"
 below has codex's, and "The pi driver" pi's. The CLI summarises its own history once the prompt nears
 its auto-compaction window, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`: `auto` or
-100k–1M tokens from 2.1.304 on (2.1.309 probed; the pin is 2.1.321). A CLI before 2.1.304 read any `<n>k`
+100k–1M tokens from 2.1.304 on (2.1.309 probed; the pin is 2.1.354). A CLI before 2.1.304 read any `<n>k`
 spelling there as 100k whatever `n` was: on 2.1.293 `200k` and `300k` both
 logged `effectiveWindow=80000`, where 2.1.309 logs 180000 and 280000 (probed).
 An integer token count reads as written on both.

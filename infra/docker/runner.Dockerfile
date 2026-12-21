@@ -54,11 +54,22 @@ RUN apt-get update \
 # the same uid the compose service and the Kubernetes pods run with.
 USER bun
 ENV HOME=/home/bun
-# 2.1.321 is pinned because 2.1.309 predates claude-fable-5-2: the id is not in
-# its bundle, so it ran the model on fallback metadata — a 200k window (one e90
+# 2.1.354 is pinned because it is the first CLI that knows claude-opus-5-6 and
+# claude-sonnet-5-6. 2.1.321 has neither id in its bundle and ran both on
+# fallback metadata: a 200k window, 32k output and effort high, where their own
+# default is medium. Checked against the driver before the bump, over a loopback
+# stub with its exact flags: for claude-opus-5-5, claude-sonnet-5-5,
+# claude-fable-5-2 and claude-haiku-5-5 the first request differs from 2.1.321's
+# only by one line about curl in the CLI's own environment note, an MCP call
+# dispatches on the allowlist alone, and a compaction at a 300k window leaves the
+# same records. The aliases opus and sonnet now resolve to the 5.6 models. From
+# 2.1.323 an unknown id is assumed to have a 1M window, so a 1M reading in
+# `modelUsage` no longer shows that the CLI knows a model: look for
+# `[claude-code:unrecognized_model]` on its stderr.
+# 2.1.321 was pinned because 2.1.309 predates claude-fable-5-2: the id is not in
+# its bundle, so it ran the model on fallback metadata, a 200k window (one e90
 # auto-compacted at 167k, where Fable 5.1 and Opus 5.5 never compacted on this
-# harness) and a fallback price (its total_cost_usd ~1/3 of list). 2.1.321's
-# bundle carries the id. It is probed in the --keep-paused release hold.
+# harness) and a fallback price (its total_cost_usd ~1/3 of list).
 # 2.1.309 was probed on a subscription lane before it was pinned. The aliases opus,
 # sonnet, haiku and fable resolve to the same models as on 2.1.293, and they and
 # the claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5, claude-fable-5-1 and
@@ -67,7 +78,7 @@ ENV HOME=/home/bun
 # run against a stub MCP server, and a compaction record was checked.
 # 2.1.304 is the first CLI that reads `CLAUDE_CODE_AUTO_COMPACT_WINDOW=<n>k` as
 # written, per its changelog; 2.1.293 read `200k` and `300k` as 100k (probed).
-ARG CLAUDE_CODE_VERSION=2.1.321
+ARG CLAUDE_CODE_VERSION=2.1.354
 RUN curl -fsSL https://claude.ai/install.sh | bash -s -- "${CLAUDE_CODE_VERSION}" \
     && /home/bun/.local/bin/claude --version
 # The OpenAI Codex CLI for the `codex` driver (runner/README.md, Drivers),

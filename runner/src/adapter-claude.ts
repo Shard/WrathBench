@@ -701,7 +701,7 @@ export function compactionRecord(turn: number, msg: Record<string, unknown>): Co
 /**
  * The exact flag set, in one place so the README and the tests can assert it.
  * Every flag here exists in claude 2.1.238 (`claude -p --help`) except
- * `--include-partial-messages`, verified on the pinned 2.1.321; nothing is
+ * `--include-partial-messages`, verified on the pinned 2.1.354; nothing is
  * invented. Notably absent: `--max-turns` (not in this CLI version — driver
  * turns are bounded by `maxTurns` in the runner instead) and
  * `--permission-mode` (`--allowed-tools` grants exactly the tools our server
