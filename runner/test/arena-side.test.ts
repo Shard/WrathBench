@@ -198,7 +198,7 @@ describe("a side's orders", () => {
     const t = side({ offline: ["R"] });
     await t.s.tick();
     expect(t.read()).toMatchObject({ seq: 0, members: [{ character: "M", online: true }, {}, { character: "R", online: false }] });
-    writeArenaOrder(t.runDir, { seq: 1, do: "enter", round: 1, notice: "round 1" });
+    writeArenaOrder(t.runDir, { seq: 1, at: 1, do: "enter", round: 1, notice: "round 1" });
     await t.s.tick();
     t.set({ task: "enter" });
     await t.s.tick();
@@ -211,10 +211,20 @@ describe("a side's orders", () => {
     expect(t.said.filter((x) => x === "enter M")).toHaveLength(2);
   });
 
+  test("an order is taken up when it says, not when it is found", async () => {
+    const t = side();
+    writeArenaOrder(t.runDir, { seq: 1, at: 1030, do: "enter", round: 1, notice: "round 1" });
+    const taken = t.s.tick();
+    await tick(5);
+    expect(t.said).toEqual([]);
+    await taken;
+    expect(t.said).toEqual(["notice round 1", "enter M", "enter P", "enter R"]);
+  });
+
   test("a round is written as this side saw it, and an earlier round's scoreboard is not taken for it", async () => {
     const t = side();
     const board = (ts: number, winner: 0 | 1): ArenaSeatState["log"] => ({ ts, map: { id: 572 }, packet: { ended: true, winner, players: ["11", "21"].map((guid, i) => ({ guid, arenaFaction: i === 0 ? 1 : 0, killingBlows: 0, damage: 1, healing: 0 })) } });
-    writeArenaOrder(t.runDir, { seq: 1, do: "enter", round: 1, notice: null });
+    writeArenaOrder(t.runDir, { seq: 1, at: 1, do: "enter", round: 1, notice: null });
     await t.s.tick();
     t.pass(5000);
     t.set({ phase: "preparing", map: { id: 572 }, side: "gold" });
@@ -227,12 +237,12 @@ describe("a side's orders", () => {
     await t.s.tick();
     expect(t.read().rounds[0]).toMatchObject({ round: 1, enteredAt: 6000, openedAt: 66_000, endedAt: 96_000, colour: "gold", map: { id: 572 }, reading: { winner: "gold" } });
     t.pass(10_000);
-    writeArenaOrder(t.runDir, { seq: 2, do: "leave", round: 1, notice: null });
+    writeArenaOrder(t.runDir, { seq: 2, at: 1, do: "leave", round: 1, notice: null });
     await t.s.tick();
     expect(t.said).toContain("leave M");
     t.pass(60_000);
     t.set({ phase: "none" });
-    writeArenaOrder(t.runDir, { seq: 3, do: "enter", round: 2, notice: null });
+    writeArenaOrder(t.runDir, { seq: 3, at: 1, do: "enter", round: 2, notice: null });
     await t.s.tick();
     expect(t.read().rounds[1]).toMatchObject({ round: 2, reading: null, openedAt: null });
     expect(join(t.runDir, "arena-side.json")).toBeTruthy();
@@ -240,13 +250,13 @@ describe("a side's orders", () => {
 
   test("a character that walked out of the running round is not queued again; the next round takes it in", async () => {
     const t = side();
-    writeArenaOrder(t.runDir, { seq: 1, do: "enter", round: 1, notice: null });
+    writeArenaOrder(t.runDir, { seq: 1, at: 1, do: "enter", round: 1, notice: null });
     t.set({ phase: "in_progress", map: { id: 572 }, side: "gold" });
     await t.s.tick();
     t.set({ phase: "none" });
     await t.s.tick();
     expect(t.said).toEqual([]);
-    writeArenaOrder(t.runDir, { seq: 2, do: "enter", round: 2, notice: null });
+    writeArenaOrder(t.runDir, { seq: 2, at: 1, do: "enter", round: 2, notice: null });
     await t.s.tick();
     expect(t.said).toEqual(["enter M", "enter P", "enter R"]);
   });
@@ -265,7 +275,7 @@ describe("a side's orders", () => {
 
   test("a character combat never lets go of is logged out of a capped round and in again", async () => {
     const t = side();
-    writeArenaOrder(t.runDir, { seq: 1, do: "leave", round: 1, notice: null });
+    writeArenaOrder(t.runDir, { seq: 1, at: 1, do: "leave", round: 1, notice: null });
     t.set({ phase: "in_progress", inCombat: true, task: "leave" });
     await t.s.tick();
     expect(t.said.some((x) => x.startsWith("logout"))).toBe(false);

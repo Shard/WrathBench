@@ -253,6 +253,8 @@ export interface FleetJob {
   accounts?: string[];
   /** Set on an arena match's job, whose `refs` are its two sides' and `accounts` side a's then side b's: the maps its world may draw (`arena.maps`). */
   arenaMaps?: readonly number[];
+  /** The side sent in first in round one of an arena job's match (`ArenaPair.first`). */
+  arenaFirst?: "a" | "b";
   /** Set with `accounts` on a one-agent arm's job: one run on every account. Never from the file. */
   fanout?: true;
   /**

@@ -40,6 +40,8 @@ const orderSchema = z
   .object({
     /** Grows by one an order; a run takes each up once. */
     seq: z.number().int().positive(),
+    /** When this side takes it up. Past its poll, whose own offset would else make one side first in every round. */
+    at: z.number().int().positive(),
     do: z.enum(["enter", "leave"]),
     round: z.number().int().positive(),
     /** What the model is told with it, or null for nothing. */
@@ -141,6 +143,7 @@ export class ArenaSide {
   async tick(): Promise<void> {
     const next = readArenaOrder(this.d.runDir);
     if (next !== null && next.seq > (this.order?.seq ?? 0)) {
+      if (next.at > this.now()) await new Promise((r) => setTimeout(r, next.at - this.now()));
       this.order = next;
       this.tookAt = this.now();
       if (next.notice !== null) this.d.notice(next.notice);

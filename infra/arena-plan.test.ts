@@ -7,12 +7,13 @@ import { join } from "node:path";
 import { readArenaMatches, type ArenaMatch } from "../runner/src/arena-match";
 import { parseCampaignFile } from "../runner/src/campaign-file";
 import { match } from "../runner/test/fixtures/arena";
+import { arenaPairs, arenaPool } from "../runner/src/arena-pool";
 import { countedFact } from "../runner/test/fixtures/counted-fact";
 import { arenaJobName, MAX_UNCOUNTED, REPLAY_WAIT_MS } from "./arena-plan";
 import { ARENA_BEAT_MS, ARENA_BEAT_STALE_MS, arenaStateFile, beatArenaState, settleInterrupted, writeArenaState } from "./arena-record";
 import { fillEntries } from "./run-fleet-plan";
 import { matchOfRoster } from "./run-roster";
-import { parseFleet, type FleetConfig, type FleetJob } from "./run-fleet-config";
+import { parseFleet, rosterModels, type FleetConfig, type FleetJob } from "./run-fleet-config";
 import { planOf, type TickFixture } from "./fixtures/tick";
 import type { RunFact } from "../runner/src/run-fact";
 
@@ -52,6 +53,23 @@ describe("what is owed", () => {
     expect(done.held).toEqual([]);
     // Nor on the next harness series: only the operator's row owes more.
     expect(tick(fleet(), all.map((m) => ({ ...m, sides: { a: { ...m.sides.a, tuple: { ...m.sides.a.tuple, harnessVersion: "harness-0.9-1-gabcdef0" } }, b: m.sides.b } }))).launched).toEqual([]);
+  });
+
+  test("the extra gold round is shared out: every one of six entrants has it in two or three of its five matches", () => {
+    const extra = Object.fromEntries(SIX.map((n) => [n, 0]));
+    const launched = tick(fleet()).plan.spawns.filter((s) => s.name.startsWith("arena-"));
+    expect(launched).toHaveLength(15);
+    for (const s of launched) {
+      const firsts = s.entries.map((e) => e.campaignFile!.arena!.first!);
+      expect(firsts[0]).toBe(firsts[1]!);
+      extra[s.entries[firsts[0] === "a" ? 0 : 1]!.ref!]! += 1;
+    }
+    expect(Object.values(extra).toSorted()).toEqual([2, 2, 2, 3, 3, 3]);
+    // A pair's second match gives it to the other side; a void one, played again, to the same.
+    const [one] = pairs(["m1", "m2"]);
+    const pool = arenaPool({ entrants: SIX, matchesPerPair: 2 }, rosterModels(fleet().roster));
+    const first = (m: ArenaMatch[]) => arenaPairs(pool, m)[0]!.first;
+    expect([first([]), first([voided("v", 1)]), first([counted(...one!)])]).toEqual(["b", "b", "a"]);
   });
 
   test("raising matchesPerPair is one setting, 1 when absent, and what brings a played pool back", () => {
@@ -103,8 +121,8 @@ describe("the launch", () => {
     expect(new Set(spawn.accounts).size).toBe(6);
     const files = entries.map((e) => parseCampaignFile(JSON.parse(JSON.stringify(e.campaignFile))));
     expect(files.map((f) => f.arena)).toEqual([
-      { match: "fleet-arena-m1-vs-m2-20300314", side: "a", maps: [559, 572] },
-      { match: "fleet-arena-m1-vs-m2-20300314", side: "b", maps: [559, 572] },
+      { match: "fleet-arena-m1-vs-m2-20300314", side: "a", maps: [559, 572], first: "b" },
+      { match: "fleet-arena-m1-vs-m2-20300314", side: "b", maps: [559, 572], first: "b" },
     ]);
     expect(files.flatMap((f) => f.fanout!.members.map((m) => m.account))).toEqual(spawn.accounts!);
     expect(entries.map((e) => e.account)).toEqual([spawn.accounts![0]!, spawn.accounts![3]!]);

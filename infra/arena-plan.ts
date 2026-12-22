@@ -30,6 +30,8 @@ export interface ArenaPick {
   a: string;
   b: string;
   name: string;
+  /** `ArenaPair.first`. */
+  first: ArenaMatchSide;
   why: string;
 }
 
@@ -66,7 +68,7 @@ export function planArena(o: {
   for (const p of arenaPairs(o.pool, o.record.matches)) {
     if (p.owed === 0) continue;
     const names = [arenaJobName(p.a, p.b), arenaJobName(p.b, p.a)];
-    const pick = { a: p.a, b: p.b, name: names[0]! };
+    const pick = { a: p.a, b: p.b, name: names[0]!, first: p.first };
     if (names.some((n) => o.playing.has(n))) continue;
     // A row that does not read may be this pair's: what is owed is not known, so nothing is played over it.
     if (o.record.refused.length > 0) {

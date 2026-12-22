@@ -73,6 +73,10 @@ export interface SideExit {
 }
 
 export const REFEREE_TICK_MS = 500;
+/** From an order written to the first side taking it up: past `ARENA_POLL_MS` and a slow tick. */
+export const ORDER_LEAD_MS = 1_000;
+/** The other side's order after it. The server makes the first side to queue gold, so this decides who is. */
+export const SECOND_SIDE_MS = 500;
 /** Both runs up and carrying out orders, or there is no match: an image pull and a boot, with room. */
 export const READY_MS = 10 * 60_000;
 /** How long before a round is due its sides are taken in: the queue, the invitation and the server's minute of preparation. */
@@ -90,6 +94,8 @@ export const SIDE_STALE_MS = 60_000;
 
 export interface RefereeDeps {
   format: ArenaFormat;
+  /** Who is sent in first in round one; the sides take turns after it. */
+  firstSide: ArenaMatchSide;
   side(s: ArenaMatchSide): ArenaSideState | null;
   order(s: ArenaMatchSide, o: ArenaOrder): void;
   /** How the side's run left, or null while it plays. */
@@ -135,7 +141,9 @@ export async function referee(d: RefereeDeps): Promise<Refereed> {
   let current = 0;
   const orderBoth = (o: { do: ArenaOrder["do"]; round: number; notice: (s: ArenaMatchSide) => string | null }): void => {
     seq += 1;
-    for (const s of ARENA_SIDES) d.order(s, { seq, do: o.do, round: o.round, notice: o.notice(s) });
+    const at = d.now() + ORDER_LEAD_MS;
+    const first = o.round % 2 === 1 ? d.firstSide : otherSide(d.firstSide);
+    for (const s of ARENA_SIDES) d.order(s, { seq, at: s === first ? at : at + SECOND_SIDE_MS, do: o.do, round: o.round, notice: o.notice(s) });
   };
   const seen = (s: ArenaMatchSide, n: number): ArenaSideRound | null => d.side(s)?.rounds.find((r) => r.round === n) ?? null;
 

@@ -3029,6 +3029,7 @@ async function playMatch(id: string, specs: readonly Resolved[], world: ActiveWo
   const beat = setInterval(() => beatArenaState(runs, id), ARENA_BEAT_MS);
   const result = await referee({
     format: ARENA_FORMAT,
+    firstSide: specs[0]!.campaignFile!.arena!.first ?? "a",
     side: (s) => {
       const st = readArenaSide(runDir(specs[at(s)]!.runId));
       if (!stated && st !== null) state([]);

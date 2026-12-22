@@ -34,6 +34,8 @@ export const arenaLaunchSchema = z
     side: z.enum(["a", "b"]),
     /** The maps the match's world may draw a round on (`arena.maps`). */
     maps: z.array(z.number().int().positive()).min(1).optional(),
+    /** The side sent in first, and so gold, in round one (`ArenaPair.first`); side a when unsaid. */
+    first: z.enum(["a", "b"]).optional(),
     opponents: z.array(z.string().regex(/^[1-9][0-9]{0,9}$/)).optional(),
   })
   .strict();
