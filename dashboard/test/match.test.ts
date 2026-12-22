@@ -73,6 +73,15 @@ describe("a match's replay", () => {
     expect(m.rounds[2]).toMatchObject({ from: null, map: null, text: "3 · no result" });
   });
 
+  test("the sides keep their seats, colours and results while the first side in alternates", () => {
+    const gold = { a: "gold", b: "green" } as const;
+    const green = { a: "green", b: "gold" } as const;
+    const m = matchReplayOf({ match: match([round(1, { start: gold }), round(2, { start: green, result: "b" }), round(3, { start: gold })]), a: "p", b: "q" }, sides(), 3);
+    expect(m.rounds.map((r) => r.text)).toEqual(["1 · Nagrand Arena · A won", "2 · Nagrand Arena · B won", "3 · Nagrand Arena · A won"]);
+    expect(m.bands.map((b) => b.outcome)).toEqual(["a", "b", "a"]);
+    expect([...m.seats.values()]).toEqual((["a", "b"] as const).flatMap((s) => [0, 1, 2].map((i) => seatIndex(s, i))));
+  });
+
   test("a round the row names no arena for takes the one the tracks stand in", () => {
     const at = (map: number, ts: number) => ({ ts, map, x: 0, y: 0, z: 0, o: 0 }) as unknown as TrackResponse["points"][number];
     const m = matchReplayOf({ match: match([round(1, { mapId: null })]), a: "p", b: "q" }, sides({ Ann: { points: [at(0, 100_100), at(618, 101_000), at(618, 102_000), at(559, 170_000)] } }), 3);
