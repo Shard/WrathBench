@@ -100,7 +100,7 @@ import { ARENA_FORMAT } from "../runner/src/arena-episode";
 import { ARENA_MAP_IDS } from "../runner/src/arena-pool";
 import { readArenaSide, writeArenaOrder } from "../runner/src/arena-side";
 import { exitKindOf, referee, type SideExit } from "./arena-referee";
-import { dropArenaState, matchRowOf, sideRowOf, writeArenaState } from "./arena-record";
+import { dropArenaState, matchRowOf, sideRowOf, writeArenaState, ARENA_BEAT_MS, beatArenaState } from "./arena-record";
 import { commandStager, STAGER_SCRIPT, type PartyStager, type StagedGuid, type StageRequest } from "./party-stager";
 import { DEFAULT_SOAP_PORT, loadWorldLauncher, moduleUrlOfRun, mysqlWorldDb, readWorldPointer, removeWorldPointer, stagingEnvOf, worldAuthHeaders, worldFateOf, worldUsedBy, type WorldLauncher } from "./world";
 
@@ -3026,6 +3026,7 @@ async function playMatch(id: string, specs: readonly Resolved[], world: ActiveWo
       say(`match ${id}: its state could not be written — ${e instanceof Error ? e.message : String(e)}`);
     }
   };
+  const beat = setInterval(() => beatArenaState(runs, id), ARENA_BEAT_MS);
   const result = await referee({
     format: ARENA_FORMAT,
     side: (s) => {
@@ -3040,7 +3041,7 @@ async function playMatch(id: string, specs: readonly Resolved[], world: ActiveWo
     log: (line) => say(`match ${id}: ${line}`),
     now: Date.now,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-  });
+  }).finally(() => clearInterval(beat));
   // The row first: whatever is stopping this process may not wait for the runs to wind down.
   const row = rowNow(result.rounds, result.void);
   if (row !== null) {
