@@ -6,7 +6,8 @@
  * the row as it would stand were the match cut off now: void, for a harness
  * fault, with the rounds ruled so far. The job writes the real row at the end
  * and removes it, and touches it while it lives (`ARENA_BEAT_MS`). A job killed
- * before that leaves it to go stale, and the supervisor then writes it as the row (`settleInterrupted`): the match is on the
+ * before that leaves it to go stale, and the supervisor then writes it as the row
+ * (`settleInterrupted`): the match is on the
  * tab as void, and its pair owes it again. A match is never resumed.
  */
 
