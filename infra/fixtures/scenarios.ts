@@ -647,6 +647,35 @@ export const SCENARIOS = {
     },
     homebind: { map: HUMAN_START.map, zone: HUMAN_START.zone, x: HUMAN_START.x, y: HUMAN_START.y, z: HUMAN_START.z },
   },
+  // The profession smokes' places: a trainer, a supplier and the thing itself
+  // within a walk. Level 60, so nothing there interrupts a cast; the
+  // professions are learned in the smoke, but for mining and herbalism, whose
+  // trainers stand far from the forge and the nodes.
+  "kharanos-forge": {
+    description: "level 60, 1g, at the Kharanos forge beside Thrawn Boltar (blacksmithing supplies) with mining, smelting and herbalism known and a riding horse (for the gathering smoke)",
+    level: 60,
+    money: 10000,
+    position: { map: 0, zone: 1, x: -5571, y: -430.5, z: 397.5, o: 0 },
+    homebind: { map: HUMAN_START.map, zone: HUMAN_START.zone, x: HUMAN_START.x, y: HUMAN_START.y, z: HUMAN_START.z },
+    // The last three: Apprentice and Journeyman Riding, the Swift Brown Steed (`riding.ts`).
+    spells: [2366, 2575, 2656, 2657, 33388, 33391, 23229],
+    skills: [182, 186],
+    riding: 150,
+  },
+  "goldshire-trade-supplies": {
+    description: "level 60, 1g, in front of Tharynn Bouden (Goldshire, trade supplies) with no profession (for the skinning and fishing smokes)",
+    level: 60,
+    money: 10000,
+    position: { map: 0, zone: 12, x: -9492, y: 82.5, z: 57, o: 2.6 },
+    homebind: { map: HUMAN_START.map, zone: HUMAN_START.zone, x: HUMAN_START.x, y: HUMAN_START.y, z: HUMAN_START.z },
+  },
+  "stormwind-enchanter": {
+    description: "level 60, 1g, beside Lucan Cordell (Stormwind, enchanting trainer) with no profession (for the enchanting smoke)",
+    level: 60,
+    money: 10000,
+    position: { map: 0, zone: 1519, x: -8857, y: 801.5, z: 97, o: 0 },
+    homebind: { map: HUMAN_START.map, zone: HUMAN_START.zone, x: HUMAN_START.x, y: HUMAN_START.y, z: HUMAN_START.z },
+  },
   "mailbox-goldshire": {
     description: "level 1, 50s, in front of the Goldshire mailbox (for the mail smoke: postage plus enclosed money)",
     level: 1,
