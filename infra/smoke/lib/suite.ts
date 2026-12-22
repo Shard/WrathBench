@@ -58,8 +58,6 @@ export const SUITE_MEMBERS: readonly SuiteMember[] = [
   { name: "module-limits", account: "SMOKE4" },
   // The auction house between three characters: post, search, bid, outbid, buyout, cancel, the mails, the refusals (`Aucsmokec`, `Aucsmoked`, `Aucsmokee`).
   { name: "auction", account: "SMOKE2", also: { MODULE_ACCOUNT_B: "SMOKE3", MODULE_ACCOUNT_C: "SMOKE4" } },
-  // Mining, a herb, smelting and their refusals (a throwaway character).
-  { name: "gathering", account: "SMOKE2" },
   // Skinning and leatherworking (a throwaway character).
   { name: "skinning", account: "SMOKE3" },
   // Cooking, a recipe item, fishing's bite, miss and catch (a throwaway character).

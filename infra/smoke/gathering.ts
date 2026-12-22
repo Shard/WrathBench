@@ -6,6 +6,10 @@
  * it, off the hint tally. The two skills are staged: the skinning and fishing
  * smokes learn theirs from trainers and watch them rise.
  *
+ * Every low herb and vein spawns from a pool, so a run can find none at the
+ * spots it looks. That failure ("at any of its spots") is the world's, and why
+ * this is run by name, never in the suite.
+ *
  *   bun wb smoke gathering
  */
 
