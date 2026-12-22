@@ -13,6 +13,7 @@
 
 import type { ApiInfoResponse, CharacterResponse, ClipsResponse, HighlightResponse, LatestFrameResponse, EntriesResponse, EpisodeIdView, ResultsResponse, HarnessView, PositionsResponse, RunDetailResponse, NearbyWindow, ScratchpadResponse, TraceIndexResponse, TraceSegment, TrackResponse } from "@viewer/api-types";
 import type { EpisodesResponse, CampaignsResponse, DungeonsResponse } from "@viewer/api-types-evals";
+import type { ArenaResponse } from "@viewer/api-types-arena";
 import type { ModuleDetailResponse, ModulesResponse } from "@viewer/api-types-modules";
 import type { ToolsResponse, FleetResponse, ModelsResponse } from "@viewer/api-types-runner";
 import type { FeedCadence } from "@wrathbench/inspector/views/traceplayer";
@@ -266,6 +267,8 @@ export function createClient(opts: ClientOptions = {}) {
     /** The module ladder: private, so a public viewer and the snapshot client refuse it (`viewer/api-modules.ts`). */
     modules: (): Promise<ModulesResponse> => get<ModulesResponse>("/api/modules"),
     module: (ref: string): Promise<ModuleDetailResponse> => get<ModuleDetailResponse>(`/api/modules/${encodeURIComponent(ref)}`),
+    /** The arena ladder: private, refused like the module ladder (`viewer/api-arena.ts`). */
+    arena: (): Promise<ArenaResponse> => get<ArenaResponse>("/api/arena"),
     /** The dungeon board: both Deadmines ids, a row per model condition. */
     dungeons: (): Promise<DungeonsResponse> => get<DungeonsResponse>("/api/dungeons"),
     /** The model-facing tool list, read off the runner at request time (the homepage inspector). */

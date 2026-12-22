@@ -37,6 +37,7 @@
 import { PUBLIC_ATTRIBUTION } from "../lib/attribution";
 import type { ApiInfoResponse, ClipsResponse, HighlightResponse, CharacterResponse, CharacterStatePoint, EntriesResponse, EpisodeIdView, HarnessView, PositionsResponse, ResultsResponse, RunDetailResponse, ScratchpadResponse, SnapshotEnvelope, TraceIndexResponse, TraceSegment, LiveNearby, NearbyWindow, TrackResponse } from "@viewer/api-types";
 import type { CampaignsResponse, DungeonsResponse, EpisodesResponse } from "@viewer/api-types-evals";
+import type { ArenaResponse } from "@viewer/api-types-arena";
 import type { ModuleDetailResponse, ModulesResponse } from "@viewer/api-types-modules";
 import type { ToolsResponse, FleetResponse, ModelsResponse } from "@viewer/api-types-runner";
 import type { PublicFleetResponse, PublicRunsResponse } from "@viewer/public-projection";
@@ -521,6 +522,10 @@ export function createSnapshotClient(base: string, opts: SnapshotClientOptions =
     },
     module: async (_ref: string): Promise<ModuleDetailResponse> => {
       throw new ApiError(403, `modules: ${WITHHELD}`);
+    },
+    /* Private too (`viewer/api-arena.ts`). */
+    arena: async (): Promise<ArenaResponse> => {
+      throw new ApiError(403, `arena: ${WITHHELD}`);
     },
     dungeons: (): Promise<DungeonsResponse> => snap<DungeonsResponse>("dungeons.json"),
     tools: (): Promise<ToolsResponse> => snap<ToolsResponse>("tools.json"),
