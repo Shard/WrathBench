@@ -6276,68 +6276,13 @@ export function scanProgram(path: string): ProgramScan {
 export type DiffOp = "=" | "-" | "+";
 
 /**
- * The shortest edit script from `a` to `b` (Myers), one op per line: `=` kept,
- * `-` only in `a`, `+` only in `b`. Null past `maxEdits` edits, which a
- * caller summarises by size instead.
+ * The edit script from `a` to `b`, one op per line: `=` kept, `-` only in `a`,
+ * `+` only in `b`. Null past `maxEdits` edits, which a caller summarises by
+ * size instead.
  */
 export function lineDiff(a: readonly string[], b: readonly string[], maxEdits = DIFF_MAX_EDITS): DiffOp[] | null {
-  let pre = 0;
-  while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++;
-  let suf = 0;
-  while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf++;
-  const A = a.slice(pre, a.length - suf);
-  const B = b.slice(pre, b.length - suf);
-  const N = A.length;
-  const M = B.length;
-  const max = N + M;
-  const off = max + 1;
-  const v = new Int32Array(2 * max + 3);
-  const trace: Int32Array[] = [];
-  let found = -1;
-  for (let d = 0; d <= Math.min(max, maxEdits); d++) {
-    trace.push(v.slice(off - d, off + d + 1));
-    for (let k = -d; k <= d; k += 2) {
-      let x = k === -d || (k !== d && v[off + k - 1]! < v[off + k + 1]!) ? v[off + k + 1]! : v[off + k - 1]! + 1;
-      let y = x - k;
-      while (x < N && y < M && A[x] === B[y]) {
-        x++;
-        y++;
-      }
-      v[off + k] = x;
-      if (x >= N && y >= M) {
-        found = d;
-        break;
-      }
-    }
-    if (found >= 0) break;
-  }
-  if (found < 0) return null;
-  const ops: DiffOp[] = [];
-  let x = N;
-  let y = M;
-  for (let d = found; d > 0; d--) {
-    // trace[d] is the frontier after d-1 edits, indexed from k = -d.
-    const at = (k: number): number => trace[d]![k + d]!;
-    const k = x - y;
-    const prevK = k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1;
-    const prevX = at(prevK);
-    const prevY = prevX - prevK;
-    while (x > prevX && y > prevY) {
-      ops.push("=");
-      x--;
-      y--;
-    }
-    ops.push(x === prevX ? "+" : "-");
-    x = prevX;
-    y = prevY;
-  }
-  while (x > 0 && y > 0) {
-    ops.push("=");
-    x--;
-    y--;
-  }
-  ops.reverse();
-  return [...Array<DiffOp>(pre).fill("="), ...ops, ...Array<DiffOp>(suf).fill("=")];
+  const runs = Bun.diff.arrays(a, b, { maxEditLength: maxEdits });
+  return runs?.flatMap((r) => Array<DiffOp>(r.count).fill(r.added ? "+" : r.removed ? "-" : "=")) ?? null;
 }
 
 /** A file's lines, a final newline ending the last rather than starting one more. */
