@@ -40,6 +40,8 @@ const orderSchema = z
   .object({
     /** Grows by one an order; a run takes each up once. */
     seq: z.number().int().positive(),
+    /** When this side takes it up. Past its poll, whose own offset would else make one side first in every round. */
+    at: z.number().int().positive(),
     do: z.enum(["enter", "leave"]),
     round: z.number().int().positive(),
     /** What the model is told with it, or null for nothing. */
@@ -126,6 +128,7 @@ export class ArenaSide {
   private order: ArenaOrder | null = null;
   private tookAt = 0;
   private written = "";
+  private last: Omit<ArenaSideState, "at"> | null = null;
   private writtenAt = 0;
   private readonly rounds = new Map<number, ArenaSideRound>();
   /** The characters that have been inside a round, by the round and the name. */
@@ -140,6 +143,7 @@ export class ArenaSide {
   async tick(): Promise<void> {
     const next = readArenaOrder(this.d.runDir);
     if (next !== null && next.seq > (this.order?.seq ?? 0)) {
+      if (next.at > this.now()) await new Promise((r) => setTimeout(r, next.at - this.now()));
       this.order = next;
       this.tookAt = this.now();
       if (next.notice !== null) this.d.notice(next.notice);
@@ -216,7 +220,20 @@ export class ArenaSide {
     const text = JSON.stringify(body);
     if (text === this.written && now - this.writtenAt < ARENA_SIDE_BEAT_MS) return;
     writeWhole(join(this.d.runDir, ARENA_SIDE_FILE), { ...body, at: now } satisfies ArenaSideState);
+    this.last = body;
     this.written = text;
+    this.writtenAt = now;
+  }
+
+  /**
+   * Say again what was last said, while a tick waits on the sandbox. A program
+   * that blocks its sandbox is its side's own doing and may cost it the round;
+   * silence would void the match for it.
+   */
+  beat(): void {
+    const now = this.now();
+    if (this.last === null || now - this.writtenAt < ARENA_SIDE_BEAT_MS) return;
+    writeWhole(join(this.d.runDir, ARENA_SIDE_FILE), { ...this.last, at: now } satisfies ArenaSideState);
     this.writtenAt = now;
   }
 }
@@ -224,6 +241,13 @@ export class ArenaSide {
 /** Run a side's orders beside the episode. The returned stop waits for the tick in flight. */
 export function watchArena(side: ArenaSide, log: (line: string) => void): () => Promise<void> {
   let stopped = false;
+  const beat = setInterval(() => {
+    try {
+      side.beat();
+    } catch (e) {
+      log(`arena: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }, ARENA_SIDE_BEAT_MS);
   const loop = (async () => {
     while (!stopped) {
       try {
@@ -236,6 +260,7 @@ export function watchArena(side: ArenaSide, log: (line: string) => void): () => 
   })();
   return () => {
     stopped = true;
+    clearInterval(beat);
     return loop;
   };
 }

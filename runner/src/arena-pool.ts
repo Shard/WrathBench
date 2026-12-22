@@ -16,7 +16,7 @@
  */
 
 import { z } from "zod";
-import { ARENA_SIDES, type ArenaMatch, type ArenaSideRow } from "./arena-match";
+import { ARENA_SIDES, type ArenaMatch, type ArenaMatchSide, type ArenaSideRow } from "./arena-match";
 import { modelIdentityOf, sameModel } from "./models";
 import type { RosterIdentity, RosterModel } from "./roster-entry";
 
@@ -120,6 +120,8 @@ export interface ArenaPair {
   voids: { id: string; endedAt: number }[];
   /** Matches it still owes. */
   owed: number;
+  /** The side sent in first in round one of its next match, which is gold in two of the three rounds. */
+  first: ArenaMatchSide;
 }
 
 /**
@@ -129,7 +131,7 @@ export interface ArenaPair {
  */
 export function arenaPairs(pool: Pick<ArenaPool, "entrants" | "matchesPerPair">, matches: readonly ArenaMatch[]): ArenaPair[] {
   return pool.entrants.flatMap((x, i) =>
-    pool.entrants.slice(i + 1).map((y): ArenaPair => {
+    pool.entrants.slice(i + 1).map((y, k): ArenaPair => {
       const theirs = matches.filter(({ sides: { a, b } }) => (entrantPlayed(x, a) && entrantPlayed(y, b)) || (entrantPlayed(x, b) && entrantPlayed(y, a)));
       const played = theirs.filter((m) => m.void === null && ARENA_SIDES.every((s) => m.sides[s].tuple["episodeOverride"] !== true)).map((m) => m.id);
       return {
@@ -138,6 +140,8 @@ export function arenaPairs(pool: Pick<ArenaPool, "entrants" | "matchesPerPair">,
         played,
         voids: theirs.filter((m) => m.void !== null).map((m) => ({ id: m.id, endedAt: m.endedAt })),
         owed: Math.max(0, pool.matchesPerPair - played.length),
+        // By the pair's place in the pool, which shares the extra gold out; a pair's next match gives it to the other.
+        first: (i + (i + 1 + k) + played.length) % 2 === 0 ? "a" : "b",
       };
     }),
   );

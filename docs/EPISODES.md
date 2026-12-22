@@ -251,7 +251,10 @@ discipline priest and a rogue in the same staged gear; three rounds a match,
 all three played; one match for each unique pair, and then a stop until he
 has read the results; the entrants are his to name; the directive, its last
 sentence, the two notices and the queueing refusal, all verbatim; and that a
-side which cannot be brought into a round loses that round and no other.
+side which cannot be brought into a round loses that round and no other. Also
+on 2026-12-22, once stub matches had measured the order of entry: the sides
+take turns at entering first, and a program that blocks its own sandbox can
+cost its side the round.
 
 - **The clock.** Ten minutes of preparation from both runs being up, then
   three rounds with two minutes between them. A round is capped at five
@@ -266,13 +269,23 @@ side which cannot be brought into a round loses that round and no other.
   `joinArena` answers `harness_queues`, as does leaving the queue or declining
   an invitation. Accepting early is allowed; leaving a running round is
   allowed and costs what it costs.
+- **Turns at entering first.** The first side to queue is gold, and the runs'
+  own polling made that one side in most rounds of a match. So each order
+  carries the moment it is taken up, one side's half a second after the
+  other's, and the sides swap every round. Three rounds leave one side gold
+  twice: which one goes by the pair's place in the pool (`arenaPairs`), so
+  that each of six entrants has it in two or three of its five matches, and a
+  pair's next match gives it to the other side. Order and colour showed no clear
+  effect on who wins in stub matches; this keeps it from being a question.
 - **The program and the harness.** A program is left running throughout. Only
   when it is in the way (the leader has walked off, a character is in combat
   as its invitation runs out, or a capped round has to be left) are its
   actions held, for 45 seconds at most, and then sent: delayed, never
   refused. A character left logged out is logged in.
 - **Who loses what.** A side whose model stops loses the rounds that are left;
-  if both stop, those are draws. A provider's refusal, a harness fault, a stop
+  if both stop, those are draws. A program that blocks its own sandbox is its
+  side's own doing: the run goes on saying it lives, so the match is not void,
+  and a side that cannot be brought in for it loses that round. A provider's refusal, a harness fault, a stop
   of the supervisor's, or a round whose result neither client can say voids
   the whole match: its row stays, marked, and counts for nobody.
 - **The map** is drawn by the server for each round, so a match may see three.

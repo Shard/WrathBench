@@ -6,12 +6,13 @@ import { arenaMatchSchema, readingOf, type ArenaMatchSide } from "../runner/src/
 import type { ArenaOrder, ArenaSideRound, ArenaSideState } from "../runner/src/arena-side";
 import { PAUSE_REASONS, TERMINATION_REASONS } from "../runner/src/config";
 import { match } from "../runner/test/fixtures/arena";
-import { ABSENT_MS, ENTER_LEAD_MS, exitKindOf, EXITS, referee, type Refereed, type SideExit } from "./arena-referee";
+import { ABSENT_MS, ENTER_LEAD_MS, exitKindOf, EXITS, ORDER_LEAD_MS, referee, SECOND_SIDE_MS, type Refereed, type SideExit } from "./arena-referee";
 
 const GUIDS = { a: ["11", "12", "13"], b: ["21", "22", "23"] };
 const NAMES = { a: ["Am", "Ap", "Ar"], b: ["Bm", "Bp", "Br"] };
 
 interface Script {
+  firstSide?: ArenaMatchSide;
   /** Who wins each round and how long after the gates; null plays on past the cap. */
   rounds: ({ winner: ArenaMatchSide | null; afterMs: number } | null)[];
   /** A side that is not brought into a round, by round. */
@@ -66,6 +67,7 @@ async function play(s: Script): Promise<{ r: Refereed; orders: Record<ArenaMatch
   };
   const r = await referee({
     format: ARENA_FORMAT,
+    firstSide: s.firstSide ?? "a",
     side,
     order: (x, o) => {
       orders[x].push(o);
@@ -93,6 +95,19 @@ const won = (winner: ArenaMatchSide, afterMs = 90_000) => ({ winner, afterMs });
 const results = (r: Refereed) => r.rounds.map((x) => `${x.ruling?.reason ?? "none"}:${x.ruling?.result ?? "?"}`);
 
 describe("a match", () => {
+  test("the sides take turns at being sent in first, the other half a second after", async () => {
+    for (const firstSide of ["a", "b"] as const) {
+      const { orders, at } = await play({ rounds: [won("a"), won("a"), won("a")], firstSide });
+      const other: ArenaMatchSide = firstSide === "a" ? "b" : "a";
+      for (const [i, first] of ([firstSide, other, firstSide] as const).entries()) {
+        const [mine, theirs] = [orders[first][i * 2]!, orders[first === "a" ? "b" : "a"][i * 2]!];
+        expect([mine.do, mine.round]).toEqual(["enter", i + 1]);
+        expect(mine.at - 1_000_000).toBe(at(mine.seq) + ORDER_LEAD_MS);
+        expect(theirs.at - mine.at).toBe(SECOND_SIDE_MS);
+      }
+    }
+  });
+
   test("three rounds on the server's word, each side told its own result", async () => {
     const { r, orders, at } = await play({ rounds: [won("a"), won("b"), { winner: null, afterMs: 60_000 }] });
     expect(r.void).toBeNull();
