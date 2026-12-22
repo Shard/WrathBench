@@ -56,6 +56,12 @@ export const SUITE_MEMBERS: readonly SuiteMember[] = [
   { name: "chest-loot", account: "SMOKE4" },
   // The module's limits against a lease secret: body size, the subscriber cap, the request rate, /health by credential, one-step binding (`Limsmokee`, `Libsmokee`).
   { name: "module-limits", account: "SMOKE4" },
+  // Mining, a herb, smelting and their refusals (a throwaway character).
+  { name: "gathering", account: "SMOKE2" },
+  // Skinning and leatherworking (a throwaway character).
+  { name: "skinning", account: "SMOKE3" },
+  // Cooking, a recipe item, fishing's bite, miss and catch (a throwaway character).
+  { name: "fishing", account: "SMOKE4" },
 ];
 
 /** Accounts the fleet can hold, and why; a member on one is refused. */
