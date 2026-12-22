@@ -79,7 +79,7 @@ import type { ModelListsSidecar } from "../runner/src/model-lists";
 import type { SubscriptionUsage } from "../runner/src/subscription-usage";
 import type { ResumeHoldCode } from "../runner/src/credential-health";
 import type { Credential } from "../runner/src/credential-slots";
-import { byNewestStart, entryOwnsRun, type HeldPick, inSeries, lastActivityOf, type ModelState, newestStarted, type NextJob, planNextJobs, type SchedulingPolicy, staleForMs, ineligibleWhy, liveCredentials, type ModelsSidecar, modelStates, pickKey, TIER_TABLE, withAttempts, type Attempt } from "../runner/src/models";
+import { byNewestStart, entryOwnsRun, type HeldPick, inSeries, lastActivityOf, type ModelState, newestStarted, type NextJob, planNextJobs, type SchedulingPolicy, staleForMs, ineligibleWhy, unavailableWhy, liveCredentials, type ModelsSidecar, modelStates, pickKey, TIER_TABLE, withAttempts, type Attempt } from "../runner/src/models";
 import { accountsOfRun, utcDay, type RunFact, type UnstampedRun } from "../runner/src/run-fact";
 import { moduleResearchCaps, type ResearchSpend } from "./module-research-plan";
 import { rosterWindowKey } from "../runner/src/roster-entry";
@@ -1232,11 +1232,13 @@ function arenaSpawn(job: FleetJob, entries: RosterSpec[], file: CampaignFile | u
   const match = `fleet-${job.idName ?? job.name}-${stamp}${job.attempt !== undefined && job.attempt > 1 ? `-a${job.attempt}` : ""}`;
   const sides = ARENA_SIDES.map((side, i): RosterSpec => {
     const own = accounts.slice(i * party.size, (i + 1) * party.size);
+    const def = sideDefinition(file.definition, side);
     return {
       ...entries[i]!,
       runId: arenaRunId(match, side),
       account: own[0]!,
-      campaignFile: { ...file, fanout: fanoutLaunchOf(sideDefinition(file.definition, side).party!, own), arena: { match, side, ...(job.arenaMaps !== undefined ? { maps: [...job.arenaMaps] } : {}) } },
+      ...(def.objective !== null ? { objective: def.objective } : {}),
+      campaignFile: { ...file, fanout: fanoutLaunchOf(def.party!, own), arena: { match, side, ...(job.arenaMaps !== undefined ? { maps: [...job.arenaMaps] } : {}) } },
     };
   });
   return { name: job.name, enabled: job.enabled, account: accounts[0]!, accounts: [...accounts], loop: false, entries: sides };
@@ -4055,6 +4057,13 @@ export function planTick(snap: TickSnapshot): TickPlan {
           if (scoredGate !== undefined) return hold(p, scoredGate), [];
           if (evalsWait) return hold(p, "a scored attempt waits on a world or its accounts, and goes first"), [];
           const job: FleetJob = { refs: [p.a, p.b], ref: `${p.a}+${p.b}`, episode: "arena", repeat: 1, name: p.name, enabled: true, source: "policy", attempt: 1, arenaMaps: pool.maps };
+          const runnable = runnableRefs(job, cfg.roster);
+          for (const ref of job.refs) {
+            if (!runnable.includes(ref)) return hold(p, `${ref} is not to be launched: its roster entry is refused, or kept for campaigns`), [];
+            const st = states.find((s) => s.name === ref);
+            const why = st === undefined ? undefined : unavailableWhy(st);
+            if (why !== undefined) return hold(p, `${ref} is ${why}`), [];
+          }
           // Both sides on the one book, or neither; then the accounts, for both at once.
           const placed = placeJob({ ...job, fanout: true }, cfg.roster, placing);
           if (!placed.ok) return hold(p, placed.why), [];

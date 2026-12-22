@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { readArenaMatches, type ArenaMatch } from "../runner/src/arena-match";
 import { parseCampaignFile } from "../runner/src/campaign-file";
 import { match } from "../runner/test/fixtures/arena";
+import { countedFact } from "../runner/test/fixtures/counted-fact";
 import { arenaJobName, MAX_UNCOUNTED, REPLAY_WAIT_MS } from "./arena-plan";
 import { arenaStateFile, settleInterrupted, writeArenaState } from "./arena-record";
 import { fillEntries } from "./run-fleet-plan";
@@ -117,6 +118,19 @@ describe("the launch", () => {
     // Of five slots two go to the evals the entrants owe, and three are one match and nothing of a second.
     const five = tick(fleet({ slots: 5 }));
     expect(five.plan.picks.map((p) => p.job.episode)).toEqual(["e90", "e90", "arena"]);
+  });
+
+  test("an entrant the roster refuses, keeps for campaigns, or that is cooling holds its own matches and no more", () => {
+    const three = (m2: Record<string, unknown>) => fleet({ arena: { entrants: ["m1", "m2", "m3"] }, roster: { m2: { tier: "t0", model: "v/m2:free", ...m2 } } });
+    for (const over of [{ nonsense: 1 }, { campaignOnly: true }]) {
+      const t = tick(three(over));
+      expect(t.launched.map((p) => p.job.name)).toEqual(["arena-m1-vs-m3"]);
+      expect(t.held.map((h) => h.why)).toEqual([0, 1].map(() => "m2 is not to be launched: its roster entry is refused, or kept for campaigns"));
+    }
+    const cfg = three({});
+    const cooling = tick(cfg, [], { runs: [{ ...countedFact({ model: "v/m2:free" }, "e90", 1, { now: NOW, ...(cfg.policy.series !== null ? { series: cfg.policy.series } : {}) }), modelResponses: 0, terminationReason: "adapter-error", endedAt: NOW - 30_000 }] });
+    expect(cooling.held[0]!.why).toContain("m2 is cooling rung 1/");
+    expect(cooling.launched.map((p) => p.job.name)).toEqual(["arena-m1-vs-m3"]);
   });
 
   test("six accounts at once, or none; and with worlds off, held", () => {

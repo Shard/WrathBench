@@ -581,6 +581,19 @@ model, a character each (`docs/proposals/GROUP-PLAY.md`), or on
 `deadmines-solo` one agent driving all five (fan-out), and on the raid evals
 one agent driving ten, never server-side bots.
 
+An arena match (`arena`, docs/EPISODES.md) is two such one-agent runs of
+three characters each on one world, launched and ended by one roster process.
+`infra/arena-referee.ts` is its clock and its rulings, and holds no game
+session. It speaks to each run through two files in the run's directory:
+`arena-order.json`, what the side is to do, and `arena-side.json`, what the
+run's own clients see (`runner/src/arena-side.ts`). The characters are queued
+and brought in by the run itself, inside its sandbox and through the same
+client calls a program has (`runner/src/sandbox/arena-seat.ts`), so nothing
+touches the server that a client could not send. The match's row, one
+`arena-match-<id>.json` beside the runs, is written before the runs wind
+down. A job killed mid-match leaves `arena-state-<id>.json`, which the next
+supervisor tick turns into a void row (`infra/arena-record.ts`).
+
 The worldserver image (`infra/docker/server.Dockerfile`) is a close adaptation of upstream AzerothCore's own multi-stage Dockerfile with the build context at our repo root: it copies the pinned submodule plus `wrath-mcp/module/` as `modules/mod-wrathbench` and keeps upstream's stage names, base image, toolchain, runtime user and filesystem layout, so upstream docker fixes diff cleanly against ours at each submodule bump. Two departures: `-DWITHOUT_GIT=1`, because a submodule checkout has no usable `.git` (version strings read `unknown`; the submodule pointer and `infra/PINS.md` are the pin), and a 10G ccache mount, because upstream's 1G thrashes on a full core build and module iteration is the hot path. RelWithDebInfo is kept because symbols matter when the module crashes the worldserver. A `db-import` target is built alongside because upstream's boot flow expects it.
 
 ### Camera

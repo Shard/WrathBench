@@ -38,16 +38,16 @@ async function play(s: Script): Promise<{ r: Refereed; orders: Record<ArenaMatch
     const o = orders[x].at(-1);
     const at = s.staleFrom !== undefined && now > t0 + s.staleFrom ? t0 + s.staleFrom : now;
     const members = (phase: ArenaSideState["members"][number]["phase"]) => NAMES[x].map((character) => ({ character, online: true, phase, stuck: null }));
-    if (o === undefined || o.do === "leave") return { seq: o?.seq ?? 0, at, members: members("none"), rounds: rounds[x] };
+    if (o === undefined || o.do === "leave") return { seq: o?.seq ?? 0, at, members: members("none"), rounds: rounds[x].filter(Boolean) };
     const since = now - times.get(o.seq)!;
     const missing = s.missing?.[o.round] ?? [];
-    if (missing.includes(x)) return { seq: o.seq, at, members: members("none"), rounds: rounds[x] };
-    if (s.stuckQueue === o.round) return { seq: o.seq, at, members: members("waiting"), rounds: rounds[x] };
-    if (since < 5_000 || missing.length > 0) return { seq: o.seq, at, members: members("waiting"), rounds: rounds[x] };
+    if (missing.includes(x)) return { seq: o.seq, at, members: members("none"), rounds: rounds[x].filter(Boolean) };
+    if (s.stuckQueue === o.round) return { seq: o.seq, at, members: members("waiting"), rounds: rounds[x].filter(Boolean) };
+    if (since < 5_000 || missing.length > 0) return { seq: o.seq, at, members: members("waiting"), rounds: rounds[x].filter(Boolean) };
     const mine = (rounds[x][o.round - 1] ??= { round: o.round, enteredAt: now, openedAt: null, endedAt: null, colour: null, map: null, reading: null });
     mine.colour = (x === "a") === (o.round % 2 === 1) ? "gold" : "green";
     mine.map = { id: 559 };
-    if (since < 65_000) return { seq: o.seq, at, members: members("preparing"), rounds: rounds[x] };
+    if (since < 65_000) return { seq: o.seq, at, members: members("preparing"), rounds: rounds[x].filter(Boolean) };
     mine.openedAt ??= now;
     const plan = s.rounds[o.round - 1] ?? null;
     if (plan !== null && now - mine.openedAt >= plan.afterMs) {
@@ -60,9 +60,9 @@ async function play(s: Script): Promise<{ r: Refereed; orders: Record<ArenaMatch
           { id: 559 },
         );
       }
-      return { seq: o.seq, at, members: members("ended"), rounds: rounds[x] };
+      return { seq: o.seq, at, members: members("ended"), rounds: rounds[x].filter(Boolean) };
     }
-    return { seq: o.seq, at, members: members("in_progress"), rounds: rounds[x] };
+    return { seq: o.seq, at, members: members("in_progress"), rounds: rounds[x].filter(Boolean) };
   };
   const r = await referee({
     format: ARENA_FORMAT,

@@ -2966,15 +2966,21 @@ async function playMatch(id: string, specs: readonly Resolved[], world: ActiveWo
     }
   };
   // Both sides before either launches: a side whose opponents are not standing there has no match.
+  // At once: a side takes minutes to stage, on accounts and names of its own.
+  const staged = await Promise.all(
+    specs.map((spec) => {
+      say(`stage ${spec.runId}: ${spec.campaignFile!.fanout!.members.map((m) => `${m.character} on ${m.account}`).join(", ")}`);
+      return partyStager.stage(fanoutStageRequestOf(spec), stagingAbort.signal, world !== undefined ? stagingEnvOf(world.id, soapPort()) : undefined);
+    }),
+  );
+  // A stop is no attempt: nothing was launched, and the pair is played at the next start.
+  if (stopping) return say(`match ${id}: the roster is stopping — nothing launched`);
   const files: CampaignFile[] = [];
-  for (const spec of specs) {
-    say(`stage ${spec.runId}: ${spec.campaignFile!.fanout!.members.map((m) => `${m.character} on ${m.account}`).join(", ")}`);
-    const staged = await partyStager.stage(fanoutStageRequestOf(spec), stagingAbort.signal, world !== undefined ? stagingEnvOf(world.id, soapPort()) : undefined);
-    // A stop is no attempt: nothing was launched, and the pair is played at the next start.
-    if (stopping) return say(`match ${id}: the roster is stopping — nothing launched`);
-    if (!staged.ok) return failBoth(`staging ${spec.runId}: ${staged.reason}`);
-    if (staged.detail !== undefined) say(`staged ${spec.runId}: ${staged.detail}`);
-    files.push(stagedFanoutFile(spec.campaignFile!, staged.members));
+  for (const [i, s] of staged.entries()) {
+    const spec = specs[i]!;
+    if (!s.ok) return failBoth(`staging ${spec.runId}: ${s.reason}`);
+    if (s.detail !== undefined) say(`staged ${spec.runId}: ${s.detail}`);
+    files.push(stagedFanoutFile(spec.campaignFile!, s.members));
   }
   const guids = files.map((f) => f.fanout!.members.flatMap((m) => m.guid ?? []));
   const exits: Partial<Record<ArenaMatchSide, SideExit>> = {};

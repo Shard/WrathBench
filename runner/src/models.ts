@@ -1514,17 +1514,20 @@ export function verdictForGroups(v: Verdict, evals: boolean): Verdict {
   return !evals && v.verdict === "eval" ? { verdict: "free", why: "the evals group is off" } : v;
 }
 
+/** Why nothing launches on a model now, whatever it owes: retired, no longer listed, or cooling. */
+export function unavailableWhy(s: Pick<ModelState, "name" | "gone" | "retired" | "cooling">): string | undefined {
+  if (s.gone !== undefined) return `retired: ${s.retired?.reason ?? goneReason(s.gone)} — back by itself once it is listed again`;
+  if (s.retired !== undefined) return `retired: ${s.retired.reason} — clear with bun wb fleet clear-model ${s.name}`;
+  if (s.cooling !== undefined) return `cooling rung ${s.cooling.rung}/${LADDER_MS.length} until ${new Date(s.cooling.until).toISOString()} (${s.cooling.reason})`;
+  return undefined;
+}
+
 /**
  * Why a model is or is not schedulable right now — the `--status` line.
  */
 export function schedulability(s: ModelState, policy: Pick<SchedulingPolicy, "promoteAtLevel" | "deadminesAtLevel"> = DEFAULT_POLICY): Verdict {
-  const blocked = (why: string): Verdict => ({ verdict: "blocked", why });
-  if (s.gone !== undefined) return blocked(`retired: ${s.retired?.reason ?? goneReason(s.gone)} — back by itself once it is listed again`);
-  if (s.retired !== undefined) return blocked(`retired: ${s.retired.reason} — clear with bun wb fleet clear-model ${s.name}`);
-  if (s.cooling !== undefined) {
-    return blocked(`cooling rung ${s.cooling.rung}/${LADDER_MS.length} until ${new Date(s.cooling.until).toISOString()} (${s.cooling.reason})`);
-  }
-  return ownVerdict(s, policy);
+  const why = unavailableWhy(s);
+  return why !== undefined ? { verdict: "blocked", why } : ownVerdict(s, policy);
 }
 
 /** Attempts an entry still owes on an episode: its target less what counted and what is in flight, under any entry of the model. */

@@ -2,7 +2,7 @@
   "id": "arena",
   "version": 1,
   "question": "Which of two models wins more arena rounds, each driving three characters of the same classes in the same gear against the other?",
-  "note": "One side of an arena match (operator, 2026-12-22), pinned by the id: the three characters, where they are staged, the directive and the leash. Two runs of it are one match, launched together on one world by the match job (infra/arena-job.ts) and never alone. The names are side A's; side B's are ARENA_SIDE_NAMES (runner/src/arena-episode.ts), so both sides carry this one definition and its hash. The rounds and their clocks are ARENA_FORMAT there; the budget's clock is a backstop past the longest match, not the match's.",
+  "note": "One side of an arena match (operator, 2026-12-22), pinned by the id: the three characters, where they are staged, the directive and the leash. Two runs of it are one match, launched together on one world by the match job (infra/run-roster.ts, attemptMatch) and never alone. The names are side A's; side B's are ARENA_SIDE_NAMES (runner/src/arena-episode.ts), so both sides carry this one definition and its hash. The rounds and their clocks are ARENA_FORMAT there; the budget's clock is a backstop past the longest match, not the match's.",
   "cells": [
     {
       "id": "side",
