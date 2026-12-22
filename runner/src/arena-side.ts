@@ -126,6 +126,7 @@ export class ArenaSide {
   private order: ArenaOrder | null = null;
   private tookAt = 0;
   private written = "";
+  private last: Omit<ArenaSideState, "at"> | null = null;
   private writtenAt = 0;
   private readonly rounds = new Map<number, ArenaSideRound>();
   /** The characters that have been inside a round, by the round and the name. */
@@ -216,7 +217,20 @@ export class ArenaSide {
     const text = JSON.stringify(body);
     if (text === this.written && now - this.writtenAt < ARENA_SIDE_BEAT_MS) return;
     writeWhole(join(this.d.runDir, ARENA_SIDE_FILE), { ...body, at: now } satisfies ArenaSideState);
+    this.last = body;
     this.written = text;
+    this.writtenAt = now;
+  }
+
+  /**
+   * Say again what was last said, while a tick waits on the sandbox. A program
+   * that blocks its sandbox is its side's own doing and may cost it the round;
+   * silence would void the match for it.
+   */
+  beat(): void {
+    const now = this.now();
+    if (this.last === null || now - this.writtenAt < ARENA_SIDE_BEAT_MS) return;
+    writeWhole(join(this.d.runDir, ARENA_SIDE_FILE), { ...this.last, at: now } satisfies ArenaSideState);
     this.writtenAt = now;
   }
 }
@@ -224,6 +238,13 @@ export class ArenaSide {
 /** Run a side's orders beside the episode. The returned stop waits for the tick in flight. */
 export function watchArena(side: ArenaSide, log: (line: string) => void): () => Promise<void> {
   let stopped = false;
+  const beat = setInterval(() => {
+    try {
+      side.beat();
+    } catch (e) {
+      log(`arena: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }, ARENA_SIDE_BEAT_MS);
   const loop = (async () => {
     while (!stopped) {
       try {
@@ -236,6 +257,7 @@ export function watchArena(side: ArenaSide, log: (line: string) => void): () => 
   })();
   return () => {
     stopped = true;
+    clearInterval(beat);
     return loop;
   };
 }

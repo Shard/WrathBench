@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { ArenaSide, LEAVE_BY_LOGOUT_MS, readArenaSide, writeArenaOrder } from "../src/arena-side";
+import { ARENA_SIDE_BEAT_MS, ArenaSide, LEAVE_BY_LOGOUT_MS, readArenaSide, writeArenaOrder } from "../src/arena-side";
 import { ARENA_QUEUE_REFUSAL, ArenaSeat, type ArenaSeatState } from "../src/sandbox/arena-seat";
 import { tempDirs } from "./fixtures/temp-dirs";
 
@@ -174,19 +174,24 @@ describe("a side's orders", () => {
     const said: string[] = [];
     const online = new Set(["M", "P", "R"].filter((c) => !(o.offline ?? []).includes(c)));
     const seats = new Map(["M", "P", "R"].map((c) => [c, { phase: "none", map: null, side: null, leader: c === "M", distance: 1, inCombat: false, task: null, stuck: null, log: null } as ArenaSeatState]));
+    let held: Promise<void> | undefined;
+    let free = (): void => {};
     const s = new ArenaSide({
       runDir,
       characters: [{ character: "M", guid: "11" }, { character: "P", guid: "12" }, { character: "R", guid: "13" }],
       online: (c) => online.has(c),
       login: async (c) => (said.push(`login ${c}`), online.add(c), { ok: true }),
       logout: async (c) => void (said.push(`logout ${c}`), online.delete(c)),
-      seat: async (c) => ({ ...seats.get(c)! }),
+      seat: async (c) => {
+        await held;
+        return { ...seats.get(c)! };
+      },
       step: async (step, c) => void said.push(`${step} ${c}`),
       notice: (t) => void said.push(`notice ${t}`),
       log: () => {},
       now: () => now,
     });
-    return { s, runDir, said, set: (p: Partial<ArenaSeatState>) => seats.forEach((v, k) => seats.set(k, { ...v, ...p })), pass: (ms: number) => void (now += ms), read: () => readArenaSide(runDir)! };
+    return { s, runDir, said, set: (p: Partial<ArenaSeatState>) => seats.forEach((v, k) => seats.set(k, { ...v, ...p })), pass: (ms: number) => void (now += ms), hang: (on: boolean) => { if (on) held = new Promise((r) => (free = r)); else { free(); held = undefined; } }, read: () => readArenaSide(runDir)! };
   }
 
   test("an order is taken once, its notice said once, and a character left offline is logged in", async () => {
@@ -244,6 +249,18 @@ describe("a side's orders", () => {
     writeArenaOrder(t.runDir, { seq: 2, do: "enter", round: 2, notice: null });
     await t.s.tick();
     expect(t.said).toEqual(["enter M", "enter P", "enter R"]);
+  });
+
+  test("a sandbox that does not answer leaves the side saying it lives, with what it last saw", async () => {
+    const t = side();
+    await t.s.tick();
+    t.hang(true);
+    const waiting = t.s.tick();
+    t.pass(ARENA_SIDE_BEAT_MS);
+    t.s.beat();
+    expect(t.read()).toMatchObject({ at: 1000 + ARENA_SIDE_BEAT_MS, members: [{ character: "M", online: true }, {}, {}] });
+    t.hang(false);
+    await waiting;
   });
 
   test("a character combat never lets go of is logged out of a capped round and in again", async () => {
