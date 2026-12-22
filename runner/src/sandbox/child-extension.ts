@@ -4,9 +4,10 @@
  * child, latched as events arrive and drained by the runner's host
  * (`host.ts`): the spell combat-log marks, the snippet delta, the turn's
  * event window and the HUD's fields on the state snapshot. Context only: a
- * snippet reaches none of it, with one exception, the pinned start's guard
- * on `createSession` (`pinned-start.ts`), installed only on a run whose host
- * laid a pin beside this module. What the session leaves on the record (the
+ * snippet reaches none of it, with two exceptions, each installed only on a
+ * run whose host laid its file beside this module: the pinned start's guard
+ * on `createSession` (`pinned-start.ts`), and an arena side's on queueing and
+ * on actions while a character is taken in or out of a round (`arena-seat.ts`). What the session leaves on the record (the
  * trace, the units around it, deaths, flights, the party records) is the
  * stack's own recorder, which this child runs ahead of this extension.
  *
@@ -32,6 +33,7 @@ import {
 } from "../context";
 import type { ContextEvents } from "./signals";
 import { SnippetDeltaRecorder } from "./snippet-delta";
+import { ARENA_SEAT_FILE, ArenaSeat } from "./arena-seat";
 import { guardCreateSession, parsePinnedStart, PINNED_START_FILE, type PinnedStart } from "./pinned-start";
 
 /**
@@ -49,6 +51,9 @@ export function benchmarkChildExtension({ client, summarize, forwardClientCache 
   // character yet, a createSession off the pin is refused (`pinned-start.ts`).
   const pin = readPinnedStart();
   if (pin !== undefined) guardCreateSession(client, pin);
+  // On one side of an arena match, the character's way in and out of a round
+  // (`arena-seat.ts`), and with it the guard on the calls that queue.
+  const arena = existsSync(join(import.meta.dir, ARENA_SEAT_FILE)) ? new ArenaSeat(client, JSON.parse(readFileSync(join(import.meta.dir, ARENA_SEAT_FILE), "utf8")) as { size: number }) : undefined;
   // The stack's client-cache forward, here in the listener order, ahead of
   // the spell marks, where the child has always registered it.
   forwardClientCache();
@@ -285,6 +290,13 @@ export function benchmarkChildExtension({ client, summarize, forwardClientCache 
 
   return {
     rpc: {
+      ...(arena !== undefined
+        ? {
+            arena_state: () => toJsonSafe(arena.state(), 6),
+            arena_enter: () => (arena.enter(), true),
+            arena_leave: () => (arena.leave(), true),
+          }
+        : {}),
       context_events: (params) => contextEvents(params.limit ?? CONTEXT_EVENT_CAP),
       snippet_delta: () => snippetDelta.drain(),
       death_cause: () => snippetDelta.takeDeath(),
