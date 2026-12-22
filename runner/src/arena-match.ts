@@ -94,12 +94,15 @@ export type ArenaResult = z.infer<typeof resultSchema>;
  * - `server`: the result the server named, neither side being a draw;
  * - `cap`: the round reached the harness's cap, a draw;
  * - `model-stopped`: `stopped` names who had stopped playing. One side loses
- *   the round; both, and it is a draw.
+ *   the round; both, and it is a draw;
+ * - `absent`: `absent` names who could not be brought into this round, which
+ *   costs it this round alone (operator, 2026-12-22).
  */
 export const arenaRulingSchema = z.discriminatedUnion("reason", [
   z.object({ reason: z.literal("server"), result: resultSchema }).strict(),
   z.object({ reason: z.literal("cap"), result: z.literal("draw") }).strict(),
   z.object({ reason: z.literal("model-stopped"), result: resultSchema, stopped: z.enum(["a", "b", "both"]) }).strict(),
+  z.object({ reason: z.literal("absent"), result: resultSchema, absent: z.enum(["a", "b", "both"]) }).strict(),
 ]);
 export type ArenaRuling = z.infer<typeof arenaRulingSchema>;
 
@@ -108,7 +111,9 @@ const pair = <T extends z.ZodType>(s: T) => z.object({ a: s, b: s }).strict();
 export const arenaRoundSchema = z
   .object({
     round: z.number().int().positive(),
-    /** When the gates opened, or null for a round never entered. */
+    /** When the first character stood in its start room, or null where none did or nobody saw it: a replay's first moment. */
+    enteredAt: msSchema.nullable(),
+    /** When the gates opened, or null for a round never played. */
     startedAt: msSchema.nullable(),
     endedAt: msSchema.nullable(),
     map: mapSchema.nullable(),
@@ -223,6 +228,7 @@ export function serverRead(readings: ArenaRound["readings"]): Pick<ArenaRound, "
 
 /** What the harness saw of a round itself, for one its sides' readings do not cover. */
 export interface RoundObserved {
+  enteredAt?: number | null;
   startedAt: number | null;
   endedAt: number | null;
   map?: ArenaMap | null;
@@ -230,7 +236,10 @@ export interface RoundObserved {
 }
 
 /** Why the harness is ending a round, or `null` to take the server's word for it. */
-export type RoundEnd = null | "cap" | { stopped: "a" | "b" | "both" };
+export type RoundEnd = null | "cap" | { stopped: "a" | "b" | "both" } | { absent: "a" | "b" | "both" };
+
+/** What a round is when `out` is not playing it: the other side's, or a draw between two that are not. */
+const without = (out: "a" | "b" | "both"): ArenaResult => (out === "both" ? "draw" : otherSide(out));
 
 /**
  * A round's row from its two readings and the harness's reason for ending it.
@@ -243,12 +252,15 @@ export function roundOf(round: number, readings: ArenaRound["readings"], seen: R
     end === "cap"
       ? { reason: "cap", result: "draw" }
       : end !== null
-        ? { reason: "model-stopped", result: end.stopped === "both" ? "draw" : otherSide(end.stopped), stopped: end.stopped }
+        ? "absent" in end
+          ? { reason: "absent", result: without(end.absent), absent: end.absent }
+          : { reason: "model-stopped", result: without(end.stopped), stopped: end.stopped }
         : r.server === null
           ? null
           : { reason: "server", result: r.server };
   return {
     round,
+    enteredAt: seen.enteredAt ?? null,
     startedAt: seen.startedAt,
     endedAt: seen.endedAt,
     map: r.map ?? seen.map ?? null,
@@ -308,6 +320,7 @@ function matchIssues(m: ArenaMatch): string[] {
     const at = `round ${r.round}`;
     if (r.round !== i + 1) out.push(`${at} is number ${i + 1} on the row`);
     if (r.startedAt !== null && r.endedAt !== null && r.endedAt < r.startedAt) out.push(`${at} ended before it started`);
+    if (r.enteredAt !== null && r.startedAt !== null && r.startedAt < r.enteredAt) out.push(`${at}: the gates opened before anyone was inside`);
     if (r.start !== null && r.start.a === r.start.b) out.push(`${at}: both sides hold ${r.start.a}`);
     const read = serverRead(r.readings);
     if (r.agreement !== read.agreement || r.server !== read.server) out.push(`${at}: its readings give ${read.agreement}/${read.server ?? "none"}, the row says ${r.agreement}/${r.server ?? "none"}`);
@@ -320,9 +333,9 @@ function matchIssues(m: ArenaMatch): string[] {
     }
     if (k.reason === "server" && k.result !== r.server) out.push(`${at} is ruled ${k.result} on the server's word, which is ${r.server ?? "none"}`);
     if (k.reason === "model-stopped") {
-      const want = k.stopped === "both" ? "draw" : otherSide(k.stopped);
-      if (k.result !== want) out.push(`${at}: ${k.stopped} stopped, so it is ${want}, not ${k.result}`);
+      if (k.result !== without(k.stopped)) out.push(`${at}: ${k.stopped} stopped, so it is ${without(k.stopped)}, not ${k.result}`);
     }
+    if (k.reason === "absent" && k.result !== without(k.absent)) out.push(`${at}: ${k.absent} was absent, so it is ${without(k.absent)}, not ${k.result}`);
     // A side that stopped has stopped for the rest of the match.
     const now = k.reason !== "model-stopped" ? [] : k.stopped === "both" ? ARENA_SIDES : [k.stopped];
     for (const s of stopped) if (!now.includes(s)) out.push(`${at}: side ${s} had stopped in an earlier round`);

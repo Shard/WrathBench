@@ -62,6 +62,8 @@ const memberSchema = z
 const roundSchema = z
   .object({
     round: z.number().int().positive(),
+    /** When this side's first character was inside, or null. */
+    enteredAt: z.number().int().nullable(),
     /** When this side first saw the gates open, or null. */
     openedAt: z.number().int().nullable(),
     endedAt: z.number().int().nullable(),
@@ -139,7 +141,7 @@ export class ArenaSide {
       this.order = next;
       this.tookAt = this.now();
       if (next.notice !== null) this.d.notice(next.notice);
-      if (next.do === "enter") this.rounds.set(next.round, { round: next.round, openedAt: null, endedAt: null, colour: null, map: null, reading: null });
+      if (next.do === "enter") this.rounds.set(next.round, { round: next.round, enteredAt: null, openedAt: null, endedAt: null, colour: null, map: null, reading: null });
     }
     // Side by side: a login or an unanswering sandbox costs its own character, not the other two.
     this.write(await Promise.all(this.d.characters.map((c) => this.member(c.character))));
@@ -178,6 +180,7 @@ export class ArenaSide {
     const r = this.rounds.get(o.round);
     if (r === undefined) return;
     if (INSIDE.has(s.phase)) {
+      r.enteredAt ??= this.now();
       r.map ??= s.map;
       r.colour ??= s.side as ArenaColour | null;
     }

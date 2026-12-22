@@ -15,6 +15,7 @@
  * viewer import it.
  */
 
+import arenaJson from "../episodes/arena.json";
 import deadminesJson from "../episodes/deadmines.json";
 import deadminesSoloJson from "../episodes/deadmines-solo.json";
 import naxxramasSoloJson from "../episodes/naxxramas-solo.json";
@@ -29,6 +30,7 @@ function parse(id: TaskEpisodeId, raw: unknown): CampaignDefinition {
 }
 
 const DEFINITIONS: Record<TaskEpisodeId, CampaignDefinition> = {
+  arena: parse("arena", arenaJson),
   deadmines: parse("deadmines", deadminesJson),
   "deadmines-solo": parse("deadmines-solo", deadminesSoloJson),
   "onyxia-solo": parse("onyxia-solo", onyxiaSoloJson),

@@ -169,6 +169,9 @@ import { smokeEnv } from "./preflight-smoke-run";
 import { effectiveJobs as effectiveTick, type TickIO, type TickMemory } from "./run-fleet-tick";
 import { inFlightProposals, MODULE_RESEARCH_EVERY_MS, readProposals, researchTickRead } from "./module-research-plan";
 import { accountHolders, drainMarkerPath, releaseRunSession } from "./run-roster";
+import { readArenaMatches } from "../runner/src/arena-match";
+import { settleInterrupted } from "./arena-record";
+import { liveOwnerOf } from "../runner/src/models";
 import { readModelListsSidecar } from "../runner/src/model-lists";
 import { K8sClient } from "./k8s-client";
 import { ensureSharedCamera, readCameraTemplate, reapCameras } from "./camera-pods";
@@ -1156,6 +1159,10 @@ async function main(): Promise<void> {
     sweepNames: (sweeps, s) => sweepNames(sweeps, s),
     say,
     record,
+    arena: () => {
+      settleInterrupted(RUNS_DIR, { live: (id) => liveOwnerOf(RUNS_DIR, id) !== null, now: Date.now(), say });
+      return readArenaMatches(RUNS_DIR);
+    },
     research: () => researchTickRead(dirname(RUNS_DIR), Date.now()),
   };
   const effectiveJobs = (read: FleetConfig): JobSpawn[] => {

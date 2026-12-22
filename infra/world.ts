@@ -51,6 +51,7 @@ import { WORLDS_SECRET_ENV } from "./episode-launcher";
 import { worldsOf, type WorldsSetting } from "./run-fleet-credentials";
 import { readCameraTemplate, startWorldCamera } from "./camera-pods";
 import type { FleetWorldView } from "../viewer/api-types-runner";
+import { ARENA_MAPS } from "../runner/src/arena-pool";
 import { dbPassword } from "./db-env";
 import { recordServerChecks, type ServerCharacterRow } from "./server-check";
 
@@ -393,6 +394,8 @@ export interface WorldDb {
   putRealm(realmId: number, id: string): Promise<void>;
   deleteRealm(realmId: number): Promise<void>;
   dropSchema(schema: string): Promise<void>;
+  /** Leave the server only these arenas to draw a round on, by map id; read by a world as it boots. */
+  setArenaMaps?(maps: readonly number[]): Promise<void>;
   /** The characters a world's schema holds on these accounts (`infra/server-check.ts`); absent, no check is made. */
   characterRows?(schema: string, accounts: readonly string[]): Promise<ServerCharacterRow[]>;
   close(): Promise<void>;
@@ -450,6 +453,15 @@ export async function mysqlWorldDb(env: Record<string, string | undefined> = pro
     async dropSchema(schema) {
       checkWorldSchema(schema);
       await sql.unsafe(`DROP DATABASE IF EXISTS \`${schema}\``);
+    },
+    async setArenaMaps(maps) {
+      const kept = maps.flatMap((m) => ARENA_MAPS[m]?.template ?? []);
+      if (kept.length === 0) throw new Error("an arena world needs at least one map");
+      // The world database is every world's, and the draw is over the templates' weights: only the arenas', and only what differs.
+      for (const { template } of Object.values(ARENA_MAPS)) {
+        const weight = kept.includes(template) ? 1 : 0;
+        await sql`UPDATE acore_world.battleground_template SET Weight = ${weight} WHERE ID = ${template} AND Weight <> ${weight}`;
+      }
     },
     async characterRows(schema, accounts) {
       checkWorldSchema(schema);

@@ -93,6 +93,7 @@ import { isOpenCodeGoBase } from "./platform";
 import { billingOf } from "./model-cost";
 import { GoUsageGauge, goUsageUrl } from "./opencode-go";
 import { Trajectory, readMeta, type PauseMark, type RunMeta } from "./trajectory";
+import { ArenaSide, watchArena } from "./arena-side";
 import { startHeartbeat } from "./heartbeat";
 import { partyOwnGuids } from "./party";
 import { fanoutSessionNote, openFanout, writeRoster } from "./fanout-run";
@@ -1195,6 +1196,7 @@ async function main(): Promise<void> {
     clientCache,
     ...(session !== undefined ? { session } : {}),
     ...(config.fanout !== undefined ? { fanout: { maxCharacters: config.fanout.characters }, signals: fanoutSignals } : {}),
+    ...(config.arena !== undefined && config.fanout !== undefined ? { arena: { size: config.fanout.characters } } : {}),
     // A run whose model chooses its start is told the pairs again whenever a createSession names one no character can have;
     // a run with a pinned start is told the pin again whenever a createSession off it is refused (`pinnedStart`, set below).
     ...(config.chooseStart === true
@@ -1208,7 +1210,7 @@ async function main(): Promise<void> {
   /** A fan-out run's roster, on that sandbox: its seats, their leases and their records (`fanout-run.ts`). */
   const roster: CharacterRoster | undefined =
     config.fanout !== undefined && fanoutSignals !== undefined
-      ? openFanout({ fanout: config.fanout, moduleUrl: config.moduleUrl, runDir, runsDir: config.runsDir, ...(config.world !== undefined ? { world: config.world } : {}), sandbox, secrets: trajectory, signals: fanoutSignals, ownGuids: launchContext?.ownGuids ?? [] })
+      ? openFanout({ fanout: config.fanout, moduleUrl: config.moduleUrl, runDir, runsDir: config.runsDir, ...(config.world !== undefined ? { world: config.world } : {}), sandbox, secrets: trajectory, signals: fanoutSignals, ownGuids: [...(launchContext?.ownGuids ?? []), ...(config.arena?.opponents ?? [])] })
       : undefined;
   /** Stop the sandbox, then close the record it was draining into: bounded, and never the reason an exit fails. */
   const stopSandbox = async (): Promise<void> => {
@@ -1710,6 +1712,27 @@ async function main(): Promise<void> {
       watchdogs.noteEndRequest(req);
     },
   });
+  // One side of an arena match: the referee's orders, carried out beside the episode on this run's own characters.
+  const stopArena =
+    config.arena !== undefined && roster !== undefined
+      ? watchArena(
+          new ArenaSide({
+            runDir,
+            characters: (config.fanout?.staged ?? []).map((s) => ({ character: s.character, guid: s.guid })),
+            online: (c) => roster.views().some((v) => v.character === c && v.state === "in"),
+            login: (c) => roster.login({ name: c }),
+            logout: (c) => roster.logout(c),
+            seat: (c) => sandbox.arenaState(c),
+            step: (step, c) => sandbox.arenaStep(step, c),
+            notice: (text) => sandbox.raiseNotice("arena_round", text),
+            log: (line) => {
+              console.error(`[wrathbench] ${line}`);
+              trajectory.append({ t: "harness", kind: "arena", detail: trajectory.scrub(line) });
+            },
+          }),
+          (line) => console.error(`[wrathbench] ${trajectory.scrub(line)}`),
+        )
+      : undefined;
   const episode = (
     driver.runEpisode !== undefined
       ? driver.runEpisode({
@@ -1745,7 +1768,11 @@ async function main(): Promise<void> {
           // The fixed loop alone keeps no earlier turn: the CLI drivers hold the launch note in their own conversation.
           ...(pinnedStart !== undefined ? { pinnedStart } : {}),
         })
-  ).finally(stopEndWatch);
+  ).finally(async () => {
+    stopEndWatch();
+    // Before the sessions are given back: a tick in flight may hold a login.
+    await stopArena?.();
+  });
   let outcome: Awaited<typeof episode>;
   try {
     outcome = await episode;

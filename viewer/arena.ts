@@ -83,6 +83,7 @@ function roundView(r: ArenaRound): ArenaRoundView {
     result: r.ruling?.result ?? null,
     reason: r.ruling?.reason ?? null,
     stopped: r.ruling?.reason === "model-stopped" ? r.ruling.stopped : null,
+    absent: r.ruling?.reason === "absent" ? r.ruling.absent : null,
     server: r.server,
     agreement: r.agreement,
     ...totalsOf(r),
@@ -126,15 +127,16 @@ export interface ArenaInputs {
   matches: readonly ArenaMatch[];
   refused: ArenaResponse["refused"];
   pool: ArenaPool;
-  /** The newest series any run has: what the pool's pairs are owed in. */
+  /** The newest series any run has: the table an owed match will land on. */
   series: string | null;
   /** What a run cost, or null when nothing prices it. */
   costOf: (runId: string) => RunCostReading | null;
 }
 
 export function arenaView(o: ArenaInputs): ArenaResponse {
-  const pairs = arenaPairs(o.pool.entrants, o.matches, o.series);
-  const owed = pairs.filter((p) => p.matchId === null);
+  const pairs = arenaPairs(o.pool, o.matches);
+  // One entry a match owed, so a pair owing two is there twice.
+  const owed = pairs.flatMap((p) => Array.from({ length: p.owed }, () => p));
   const tables = new Map<string, { table: Table; matches: ArenaMatch[] }>();
   for (const m of o.matches) {
     // A match across two tables is listed on side a's.
@@ -153,7 +155,7 @@ export function arenaView(o: ArenaInputs): ArenaResponse {
     provisionalBelow: PROVISIONAL_BELOW,
     format: newest === undefined ? null : { size: newest.format.size, rounds: newest.format.rounds },
     ladders,
-    pool: { series: o.series, entrants: o.pool.entrants.map((e) => e.name), pairs: pairs.length, owed: owed.map(({ a, b }) => ({ a, b })), refused: o.pool.refused },
+    pool: { series: o.series, entrants: o.pool.entrants.map((e) => e.name), wanted: pairs.length * o.pool.matchesPerPair, owed: owed.map(({ a, b }) => ({ a, b })), refused: o.pool.refused },
     refused: [...o.refused],
   };
 }

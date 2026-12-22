@@ -52,6 +52,9 @@ import { EPISODES, isScoredEpisode, isTaskEpisode, type EpisodeId } from "../run
 import { canonicalModelId } from "./model-catalogue";
 import { asProvider, optionOf } from "../runner/src/provider-options";
 import { taskDefinition } from "../runner/src/task-episodes";
+import { arenaRunId, planArena, type ArenaPick, type ArenaRecord } from "./arena-plan";
+import { ARENA_SIDES } from "../runner/src/arena-match";
+import { sideDefinition } from "../runner/src/arena-episode";
 import { taskLaunchFile } from "./task-launch";
 import { classifyLapse, OFFLINE_PAUSE, PARTY_PAUSE, resumesOnPause, staleAfterMs, SUBSCRIPTION_PAUSE } from "../runner/src/lapse";
 import {
@@ -526,6 +529,13 @@ export interface PolicyPlanOptions {
    * task pick is held: it has nowhere to stage.
    */
   drawTask?: (pick: NextJob, jobName: string) => { accounts: string[] } | { held: string };
+  /**
+   * What goes after every scored attempt owed and before any freeplay session:
+   * the arena's matches, placed by the caller on the same book. Asked once.
+   * `evalsWait` is whether a scored attempt is held for a world or for
+   * accounts, which is what a match would take from it.
+   */
+  beforeSessions?: (evalsWait: boolean) => PolicyPick[];
 }
 
 /** Where a pick may start: its credential (null when it needs none) and the keys it spends, or why it may not. */
@@ -557,7 +567,7 @@ export function planPolicyHeld(opts: PolicyPlanOptions): { picks: PolicyPick[]; 
   const free = reserved === undefined ? freePoolAccounts({ pool: opts.pool, maxLive: opts.maxLive, taken, held: opts.held }) : [];
   // A reserved pool still has something to report: the held rows are the
   // whole point of naming the reservation.
-  if (free.length === 0 && reserved === undefined) return { picks: [], held: [] };
+  if (free.length === 0 && reserved === undefined) return { picks: opts.beforeSessions?.(false) ?? [], held: [] };
   /** A pick as it launches: its job, named apart from every other, its credential and its party's accounts. */
   interface Placed {
     pick: NextJob;
@@ -584,6 +594,11 @@ export function planPolicyHeld(opts: PolicyPlanOptions): { picks: PolicyPick[]; 
   const out: Placed[] = [];
   const held: HeldPick[] = [];
   const passed = new Set<string>();
+  let evalsWait = false;
+  let between: PolicyPick[] | undefined;
+  const sessionsNext = (): void => {
+    between ??= opts.beforeSessions?.(evalsWait) ?? [];
+  };
   let kept = 0;
   let accounts = free;
   for (;;) {
@@ -594,7 +609,10 @@ export function planPolicyHeld(opts: PolicyPlanOptions): { picks: PolicyPick[]; 
       passed.add(pickKey(pick));
       held.push({ name: pick.name, episode: pick.episode, why });
       rejected = true;
-      if (isScoredEpisode(pick.episode) && opts.reserve?.(pick) === true && !isTaskEpisode(pick.episode)) kept++;
+      if (isScoredEpisode(pick.episode) && opts.reserve?.(pick) === true) {
+        evalsWait = true;
+        if (!isTaskEpisode(pick.episode)) kept++;
+      }
     };
     for (const pick of plan.jobs) {
       // One attempt of a pair with no room says it for the rest of them.
@@ -602,6 +620,7 @@ export function planPolicyHeld(opts: PolicyPlanOptions): { picks: PolicyPick[]; 
       // Scored work goes first: a session waits until every scored pick has
       // been placed or passed over, which another round settles.
       if (pick.episode === "freeplay" && rejected) break;
+      if (pick.episode === "freeplay") sessionsNext();
       if (pick.episode === "freeplay" && free.length - out.length <= kept) {
         reject(pick, "the accounts left are kept for scored attempts waiting on a world");
         continue;
@@ -645,7 +664,8 @@ export function planPolicyHeld(opts: PolicyPlanOptions): { picks: PolicyPick[]; 
     }
   }
   const picks = out.map((p): PolicyPick => ({ job: p.job, account: p.job.account ?? settled.get(p) ?? takeAccount(pool, undefined, opts.spare)!, why: p.pick.why }));
-  return { picks, held };
+  sessionsNext();
+  return { picks: [...picks, ...between!], held };
 }
 
 /**
@@ -1040,6 +1060,7 @@ export function jobSpawn(
   }
   if (entries.length === 0 && owesNothing(job.owed?.copies)) fail(`job ${job.name}: its repeat is already met by counted runs — nothing to spawn`);
   if (entries.length === 0) fail(`job ${job.name}: no ref of ${job.ref} is eligible for ${job.episode}`);
+  if (job.episode === "arena") return arenaSpawn(job, entries, probeFile, stamp);
   if (job.accounts !== undefined && job.fanout === true) return fanoutSpawn(job, entries, probeFile);
   if (job.accounts !== undefined && probeFile !== undefined && soloStartOf(probeFile.definition) !== null) return soloSpawn(job, entries, probeFile, stamp);
   if (job.accounts !== undefined) return partySpawn(job, entries, probeFile, stamp);
@@ -1194,6 +1215,31 @@ function fanoutSpawn(job: FleetJob, entries: RosterSpec[], probeFile: CampaignFi
   const entry: RosterSpec = { ...entries[0]!, account: accounts[0]!, campaignFile: { ...probeFile, fanout: launch } };
   const spawn: JobSpawn = { name: job.name, enabled: job.enabled, account: accounts[0]!, accounts: [...accounts], loop: false, entries: [entry] };
   return job.resume === undefined ? spawn : withResume(spawn, job.resume);
+}
+
+/**
+ * An arena match's spawn: its two entries, side a's then side b's, each a
+ * one-agent run on its own half of the job's accounts, with a campaign file
+ * that names its side of the match. The match's id is the job's name, the
+ * date and the attempt, and both run ids hang off it (`arenaRunId`).
+ */
+function arenaSpawn(job: FleetJob, entries: RosterSpec[], file: CampaignFile | undefined, stamp: string): JobSpawn {
+  const party = file?.definition.party;
+  if (file === undefined || party === undefined) fail(`job ${job.name}: no arena definition`);
+  const accounts = job.accounts ?? [];
+  if (entries.length !== 2) fail(`job ${job.name}: a match is two entrants' — ${entries.length} entries to place`);
+  if (accounts.length !== party.size * 2) fail(`job ${job.name}: a match takes ${party.size * 2} accounts, the job holds ${accounts.length}`);
+  const match = `fleet-${job.idName ?? job.name}-${stamp}${job.attempt !== undefined && job.attempt > 1 ? `-a${job.attempt}` : ""}`;
+  const sides = ARENA_SIDES.map((side, i): RosterSpec => {
+    const own = accounts.slice(i * party.size, (i + 1) * party.size);
+    return {
+      ...entries[i]!,
+      runId: arenaRunId(match, side),
+      account: own[0]!,
+      campaignFile: { ...file, fanout: fanoutLaunchOf(sideDefinition(file.definition, side).party!, own), arena: { match, side, ...(job.arenaMaps !== undefined ? { maps: [...job.arenaMaps] } : {}) } },
+    };
+  });
+  return { name: job.name, enabled: job.enabled, account: accounts[0]!, accounts: [...accounts], loop: false, entries: sides };
 }
 
 /**
@@ -2840,9 +2886,9 @@ export function nextConfigRejection(
 export function fillEntries(spawn: JobSpawn, stamp: string): RosterSpec[] {
   return spawn.entries.map((e) => ({
     ...e,
-    // A party member keeps its own account (`partySpawn`); every other entry
+    // A party member and a side of a match keep their own (`partySpawn`, `arenaSpawn`); every other entry
     // takes the job's, as it always has.
-    account: e.party !== undefined && e.account !== undefined ? e.account : spawn.account,
+    account: (e.party !== undefined || e.campaignFile?.arena !== undefined) && e.account !== undefined ? e.account : spawn.account,
     runId: e.runId ?? bareRunId(spawn.name, e, stamp),
   }));
 }
@@ -3273,6 +3319,8 @@ export interface TickSnapshot {
    * no run, so nothing else puts it on the book.
    */
   proposerSessions?: readonly { credential: string }[];
+  /** The arena's match rows (`readArenaMatches`); absent, no match launches. */
+  arena?: ArenaRecord;
   /** Today's hosted spend on the research suite, at list, as the last research pass read it (`researchSpendIn`). */
   researchSpend?: ResearchSpend;
 }
@@ -3382,6 +3430,7 @@ export interface TickPlan {
  * count says how many. Pure.
  */
 export function attemptsOf(job: FleetJob, runIds: readonly string[] | undefined): Attempt[] {
+  if (job.episode === "arena") return job.refs.map((ref, i) => ({ ref, episode: job.episode, runIds: runIds?.[i] !== undefined ? [runIds[i]!] : [] }));
   if (job.accounts !== undefined) return [{ ref: job.ref, episode: job.episode, runIds: runIds ?? [] }];
   const copies = (r: string): number => (job.owed !== undefined ? (job.owed.copies[r] ?? 0) : job.repeat === "loop" ? 1 : job.repeat);
   const refs = job.refs.flatMap((r) => Array.from({ length: copies(r) }, () => r));
@@ -3748,7 +3797,7 @@ export function planTick(snap: TickSnapshot): TickPlan {
     const running = sup.liveJobs.get(name);
     const fromFile = byName.get(name);
     if (running?.source === "policy") {
-      const dropped = policyJobDropped(running, cfg.roster[running.ref]);
+      const dropped = running.refs.map((r) => policyJobDropped(running, cfg.roster[r])).find((w) => w !== undefined);
       if (dropped !== undefined) {
         // A disabled stand-in makes diffJobs drain it, and for a freeplay
         // character a drain is an immediate SIGTERM (`pausesOnDrain`): the run
@@ -3995,6 +4044,26 @@ export function planTick(snap: TickSnapshot): TickPlan {
       },
       policy: cfg.policy,
       drawTask: taskDraw(draw)!,
+      beforeSessions: (evalsWait) => {
+        const pool = cfg.arena;
+        if (!snap.evals || snap.arena === undefined || pool === undefined) return [];
+        const plan = planArena({ pool, record: snap.arena, facts: runs, playing: new Set([...sup.running, ...pending.keys()]), now });
+        const hold = (p: ArenaPick, why: string): void => void holds.push({ name: p.name, refs: [p.a, p.b], episode: "arena", why, by: "policy" });
+        for (const p of plan.held) hold(p, p.why);
+        const size = taskDefinition("arena").party!.size * 2;
+        return plan.picks.flatMap((p): PolicyPick[] => {
+          if (scoredGate !== undefined) return hold(p, scoredGate), [];
+          if (evalsWait) return hold(p, "a scored attempt waits on a world or its accounts, and goes first"), [];
+          const job: FleetJob = { refs: [p.a, p.b], ref: `${p.a}+${p.b}`, episode: "arena", repeat: 1, name: p.name, enabled: true, source: "policy", attempt: 1, arenaMaps: pool.maps };
+          // Both sides on the one book, or neither; then the accounts, for both at once.
+          const placed = placeJob({ ...job, fanout: true }, cfg.roster, placing);
+          if (!placed.ok) return hold(p, placed.why), [];
+          const drawn = draw({ name: "arena" }, p.name, size);
+          if ("held" in drawn) return hold(p, drawn.held), [];
+          book.launch(placed.keys);
+          return [{ job: { ...placed.job, account: drawn.accounts[0]!, accounts: drawn.accounts }, account: drawn.accounts[0]!, why: p.why }];
+        });
+      },
       campaigns: unpinnedCampaigns(cfg),
       // A probe whose process has not written its run yet is still its square's attempt.
       probeRuns: [...probes, ...unseenProbes([...sup.running].flatMap((n) => sup.liveJobs.get(n) ?? []), sup, runs)],

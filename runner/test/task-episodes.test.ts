@@ -17,8 +17,10 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { ARENA_FORMAT, sideDefinition } from "../src/arena-episode";
+import { ARENA_QUEUE_SENTENCE } from "../src/arena-text";
 import { campaignDefinitionSchema, campaignHash, type CampaignDefinition } from "../src/campaign-def";
-import { parseCampaignFile, taskFileOf, writeCampaignFile, type CampaignFile } from "../src/campaign-file";
+import { launchedDefinition, parseCampaignFile, taskFileOf, writeCampaignFile, type CampaignFile } from "../src/campaign-file";
 import { comparabilityOf } from "../src/comparability";
 import { loadRunConfig, taskEpisodeRefusal } from "../src/config";
 import { EPISODES, TASK_EPISODE_IDS, isLevelEpisode, isScoredEpisode } from "../src/episodes";
@@ -83,7 +85,7 @@ const directiveOf = (r: (typeof RAIDS)[number]): string => {
 
 describe("the pinned definitions", () => {
   test("each holds together with its row in the episode table", () => {
-    expect([...TASK_EPISODE_IDS].sort()).toEqual([...DEADMINES_IDS, ...RAIDS.map((r) => r.id)].sort());
+    expect([...TASK_EPISODE_IDS].sort()).toEqual([...DEADMINES_IDS, ...RAIDS.map((r) => r.id), "arena" as const].sort());
     for (const id of TASK_EPISODE_IDS) {
       expect(taskDefinitionProblem(id)).toBeNull();
       expect(taskDefinition(id).id).toBe(id);
@@ -147,6 +149,45 @@ describe("the pinned definitions", () => {
     expect(() => parseCampaignFile(rehashed)).toThrow(`not the one --episode deadmines-solo pins (${taskHash("deadmines-solo")})`);
     expect(() => parseCampaignFile({ ...f, source: { commit: "0".repeat(40), path: "x", branch: [] } })).toThrow("never a published campaign's");
     expect(() => parseCampaignFile({ ...f, episode: "deadmines" })).toThrow("not the one --episode deadmines pins");
+  });
+});
+
+describe("the arena's two sides", () => {
+  const file = (side: "a" | "b"): CampaignFile => {
+    const f = taskFileOf("arena");
+    return { ...f, staging: "sha256:0123456789abcdef", fanout: fanoutLaunchOf(sideDefinition(f.definition, side).party!, ACCOUNTS.slice(0, 3)), arena: { match: "fleet-arena-p-vs-q-20261222", side } };
+  };
+
+  test("one definition and hash, and each side its own three names in the party and the directive", () => {
+    const [a, b] = (["a", "b"] as const).map((s) => parseCampaignFile(JSON.parse(JSON.stringify(file(s)))));
+    expect(a!.hash).toBe(b!.hash);
+    const names = (f: CampaignFile) => launchedDefinition(f).party!.members.map((m) => m.character);
+    expect(names(a!)).toEqual(["Magealda", "Priestalda", "Roguealda"]);
+    expect(names(b!)).toEqual(["Magebryn", "Priestbryn", "Roguebryn"]);
+    for (const f of [a!, b!]) for (const n of names(f)) expect(launchedDefinition(f).objective!.split(n).length - 1).toBe(n.startsWith("Mage") ? 2 : 1);
+    for (const n of names(a!)) expect(launchedDefinition(b!).objective).not.toContain(n);
+    expect(launchedDefinition(b!).party!.members.map((m) => ({ ...m, character: "" }))).toEqual(launchedDefinition(a!).party!.members.map((m) => ({ ...m, character: "" })));
+    // Side b's file with side a's names is another match's.
+    expect(() => parseCampaignFile(JSON.parse(JSON.stringify({ ...b!, fanout: a!.fanout })))).toThrow();
+  });
+
+  test("the directive says what the operator approved, and the format is the one it states", () => {
+    const text = taskDefinition("arena").objective!;
+    expect(text.endsWith(` ${ARENA_QUEUE_SENTENCE}`)).toBe(true);
+    expect(text).toContain("three rounds and all three are played. The first starts ten minutes after the run does, and there are two minutes between rounds;");
+    expect(text).toContain("A round still going after five minutes is a draw. If you stop, you lose the rounds that are left.");
+    expect(ARENA_FORMAT).toEqual({ size: 3, rounds: 3, prepMs: 600_000, breakMs: 120_000, roundCapMs: 300_000, mirror: true });
+  });
+
+  test("a launch that names no side is refused: a match is never one run", () => {
+    const dir = tempDir("wb-arena-launch-");
+    const { arena: _none, ...alone } = file("a");
+    writeCampaignFile(dir, alone);
+    expect(refused(["--episode", "arena", "--campaign-file", join(dir, "campaign.json")])).toContain("one side of a match");
+    writeCampaignFile(dir, file("b"));
+    const config = configFromArgs([...MODEL, "--episode", "arena", "--campaign-file", join(dir, "campaign.json")], {});
+    expect(config.arena).toEqual({ match: "fleet-arena-p-vs-q-20261222", side: "b" });
+    expect(steeringOf(config)).toContain("You play every member of a side of three: Magebryn (mage)");
   });
 });
 
@@ -257,10 +298,10 @@ describe("what a task episode's config must be", () => {
       "--episode deadmines-solo is one agent driving the party; a party member is --episode deadmines",
     );
     expect(taskEpisodeRefusal({ episode: "deadmines", directive: "d", fanout })).toBe(
-      "--episode deadmines is 5 agents of one character each; fan-out is --episode deadmines-solo, --episode onyxia-solo or --episode naxxramas-solo",
+      "--episode deadmines is 5 agents of one character each; fan-out is --episode deadmines-solo, --episode onyxia-solo, --episode naxxramas-solo or --episode arena",
     );
     expect(() => loadRunConfig({ ...base, episode: "deadmines", directive: "d", fanout })).toThrow(
-      "fan-out (--max-characters above 1) is a probe's, a freeplay run's, --episode deadmines-solo's, --episode onyxia-solo's or --episode naxxramas-solo's; --episode deadmines is five agents of one character each",
+      "fan-out (--max-characters above 1) is a probe's, a freeplay run's, --episode deadmines-solo's, --episode onyxia-solo's, --episode naxxramas-solo's or --episode arena's; --episode deadmines is five agents of one character each",
     );
   });
 

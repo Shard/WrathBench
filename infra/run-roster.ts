@@ -74,7 +74,7 @@ import { Trajectory, writeMetaFile } from "../runner/src/trajectory";
 import { readRoster } from "../runner/src/fanout-run";
 import { liveOwnerOf, LADDER_MS, parseRunPodsMode, parseWorldsMode, type RunPodsMode, type WorldsMode } from "../runner/src/models";
 import { MODEL_RESPONSE_RECORD, RecordCountScanner, verdictOfTrajectory, type ScanReads } from "../runner/src/run-fact";
-import { CAMPAIGN_FILE, parseCampaignFile, writeCampaignFile, type CampaignFile } from "../runner/src/campaign-file";
+import { CAMPAIGN_FILE, launchedDefinition, parseCampaignFile, writeCampaignFile, type CampaignFile } from "../runner/src/campaign-file";
 import { holdsOnlyLaunchFiles } from "../runner/src/launch-files";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -95,8 +95,14 @@ import { fanoutAccountsOf, partyConfigOf, withFanoutGuids, withMemberGuids, star
 import { soloStartOf } from "../runner/src/campaign-def";
 import { PARTY_END_GRACE_MS, writeEndRequest } from "../runner/src/end-request";
 import { runParty, type MemberVerdict, type PartyMemberRun } from "./party-fate";
+import { ARENA_SIDES, writeArenaMatch, type ArenaMatch, type ArenaMatchSide, type ArenaRound } from "../runner/src/arena-match";
+import { ARENA_FORMAT } from "../runner/src/arena-episode";
+import { ARENA_MAP_IDS } from "../runner/src/arena-pool";
+import { readArenaSide, writeArenaOrder } from "../runner/src/arena-side";
+import { exitKindOf, referee, type SideExit } from "./arena-referee";
+import { dropArenaState, matchRowOf, sideRowOf, writeArenaState } from "./arena-record";
 import { commandStager, STAGER_SCRIPT, type PartyStager, type StagedGuid, type StageRequest } from "./party-stager";
-import { DEFAULT_SOAP_PORT, loadWorldLauncher, moduleUrlOfRun, readWorldPointer, removeWorldPointer, stagingEnvOf, worldAuthHeaders, worldFateOf, worldUsedBy, type WorldLauncher } from "./world";
+import { DEFAULT_SOAP_PORT, loadWorldLauncher, moduleUrlOfRun, mysqlWorldDb, readWorldPointer, removeWorldPointer, stagingEnvOf, worldAuthHeaders, worldFateOf, worldUsedBy, type WorldLauncher } from "./world";
 
 // ------------------------------------------------------------------ types
 
@@ -2676,7 +2682,7 @@ export function fanoutStageRequestOf(spec: Pick<Resolved, "runId" | "campaignFil
     version: file.version,
     scenario: start.staged,
     level: start.level,
-    members: def.party.members.map((m) => {
+    members: launchedDefinition(file).party!.members.map((m) => {
       const rec = launch.members.find((r) => r.member === m.id)!;
       return { member: m.id, role: m.role, ...(m.spec !== undefined ? { spec: m.spec } : {}), race: m.race, class: m.class, character: m.character, account: rec.account, runId: spec.runId };
     }),
@@ -2897,6 +2903,177 @@ async function runPartyOn(party: readonly Attempt[], id: string, resume: boolean
   }
 }
 
+/**
+ * A roster whose two entries are the sides of one arena match, side a first,
+ * or null for any other. Refused when it is anything but one whole match.
+ */
+export function matchOfRoster(specs: readonly Resolved[]): { id: string } | null {
+  const sides = specs.flatMap((s) => s.campaignFile?.arena ?? []);
+  if (sides.length === 0) return null;
+  if (specs.length !== 2 || sides.length !== 2) throw new Error("a match roster holds its two sides and nothing else");
+  if (sides[0]!.match !== sides[1]!.match || sides[0]!.side !== "a" || sides[1]!.side !== "b") throw new Error("a match roster holds side a, then side b, of one match");
+  return { id: sides[0]!.match };
+}
+
+/**
+ * One arena match, as one attempt: both sides on one world, each staged,
+ * launched together, refereed (`arena-referee.ts`) and ended together, and
+ * the row written. Never retried or resumed here: a match cut short is void,
+ * and the supervisor plays the pair again.
+ */
+async function attemptMatch(id: string, specs: readonly Resolved[], opts: { deadline: number | undefined }): Promise<void> {
+  const runs = join(REPO_ROOT, RUNS_DIR);
+  for (const spec of specs) if (!(await awaitAccount(spec, opts.deadline, false))) return;
+  if (worldUsedBy(worldsMode, "arena")) {
+    try {
+      const db = await mysqlWorldDb();
+      try {
+        await db.setArenaMaps!(specs[0]!.campaignFile!.arena!.maps ?? ARENA_MAP_IDS);
+      } finally {
+        await db.close();
+      }
+    } catch (e) {
+      for (const s of specs) noWorld(s, `the match's maps could not be set: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+  }
+  const w = await openWorld(specs, false, { mode: worldsMode, launcher: worldLauncherHere, runDir });
+  if ("refused" in w) {
+    for (const s of specs) noWorld(s, w.refused);
+    return;
+  }
+  try {
+    await playMatch(id, specs, w.world, runs);
+  } finally {
+    await settleWorld(w.world, specs.map((s) => s.runId), `match ${id} is over`);
+  }
+}
+
+async function playMatch(id: string, specs: readonly Resolved[], world: ActiveWorld | undefined, runs: string): Promise<void> {
+  const startedAt = Date.now();
+  const at = (s: ArenaMatchSide): number => (s === "a" ? 0 : 1);
+  const failBoth = (detail: string): void => {
+    say(`match ${id}: ${detail}`);
+    for (const spec of specs) {
+      record({ runId: spec.runId, model: spec.model, outcome: "launch-failed", detail });
+      const dir = join(runs, spec.runId);
+      if (existsSync(join(dir, "meta.json"))) continue;
+      try {
+        writeLaunchFailure(dir, spec, detail, { harnessVersion: launchStamp(spec) });
+      } catch (e) {
+        say(`launch-failed ${spec.runId}: could not record the attempt — ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  };
+  // Both sides before either launches: a side whose opponents are not standing there has no match.
+  const files: CampaignFile[] = [];
+  for (const spec of specs) {
+    say(`stage ${spec.runId}: ${spec.campaignFile!.fanout!.members.map((m) => `${m.character} on ${m.account}`).join(", ")}`);
+    const staged = await partyStager.stage(fanoutStageRequestOf(spec), stagingAbort.signal, world !== undefined ? stagingEnvOf(world.id, soapPort()) : undefined);
+    // A stop is no attempt: nothing was launched, and the pair is played at the next start.
+    if (stopping) return say(`match ${id}: the roster is stopping — nothing launched`);
+    if (!staged.ok) return failBoth(`staging ${spec.runId}: ${staged.reason}`);
+    if (staged.detail !== undefined) say(`staged ${spec.runId}: ${staged.detail}`);
+    files.push(stagedFanoutFile(spec.campaignFile!, staged.members));
+  }
+  const guids = files.map((f) => f.fanout!.members.flatMap((m) => m.guid ?? []));
+  const exits: Partial<Record<ArenaMatchSide, SideExit>> = {};
+  const raw = new Map<string, EpisodeExit>();
+  const handles: EpisodeHandle[] = [];
+  const exited: Promise<void>[] = [];
+  for (const side of ARENA_SIDES) {
+    const spec = specs[at(side)]!;
+    const file = files[at(side)]!;
+    files[at(side)] = { ...file, arena: { ...file.arena!, opponents: guids[1 - at(side)]! } };
+    await freeSession(spec, "pre-launch hygiene", false);
+    writeCampaignFile(runDir(spec.runId), files[at(side)]!);
+  }
+  for (const side of ARENA_SIDES) {
+    const spec = specs[at(side)]!;
+    say(`launch ${spec.model} as ${spec.runId} (match ${id}, side ${side})`);
+    const handle = await startPartyEpisode(spec, false, world);
+    handles.push(handle);
+    exited.push(
+      handle.exited.then((exit) => {
+        raw.set(spec.runId, exit);
+        const v = classify(spec, exit);
+        const reason = v.kind === "terminated" || v.kind === "paused" ? v.reason : v.kind;
+        const detail = v.kind === "paused" ? v.reason : `${reason}${v.detail !== undefined ? `: ${v.detail}` : ""}`;
+        exits[side] = { kind: exitKindOf(reason), detail: `side ${side}'s run ended: ${detail}` };
+        say(`match ${id}: side ${side} (${spec.runId}) exited, ${detail}`);
+      }),
+    );
+  }
+  const rowNow = (rounds: readonly ArenaRound[], voided: ArenaMatch["void"]): ArenaMatch | null => {
+    const [a, b] = specs.map((spec, i) => sideRowOf(runDir(spec.runId), { runId: spec.runId, entrant: spec.ref ?? spec.model, file: files[i]! }));
+    if (a == null || b == null) return null;
+    return matchRowOf({ id, startedAt, endedAt: Date.now(), format: ARENA_FORMAT, staging: files[0]!.staging ?? null, sides: { a, b }, rounds, void: voided });
+  };
+  let stated = false;
+  const state = (rounds: readonly ArenaRound[]): void => {
+    try {
+      const row = rowNow(rounds, { reason: "harness-fault", side: null, detail: "the match's job was gone before it ended" });
+      if (row === null) return;
+      writeArenaState(runs, row);
+      stated = true;
+    } catch (e) {
+      say(`match ${id}: its state could not be written — ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  const result = await referee({
+    format: ARENA_FORMAT,
+    side: (s) => {
+      const st = readArenaSide(runDir(specs[at(s)]!.runId));
+      if (!stated && st !== null) state([]);
+      return st;
+    },
+    order: (s, o) => writeArenaOrder(runDir(specs[at(s)]!.runId), o),
+    exited: (s) => exits[s] ?? null,
+    stopping: () => stopping,
+    progress: state,
+    log: (line) => say(`match ${id}: ${line}`),
+    now: Date.now,
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  });
+  // The row first: whatever is stopping this process may not wait for the runs to wind down.
+  const row = rowNow(result.rounds, result.void);
+  if (row !== null) {
+    try {
+      say(`match ${id}: row ${writeArenaMatch(runs, row)}${row.void !== null ? ` — void, ${row.void.reason}` : ""}`);
+      dropArenaState(runs, id);
+    } catch (e) {
+      // Left beside it, the state file still tells the match as void.
+      say(`match ${id}: its row could not be written — ${e instanceof Error ? e.message : String(e)}`);
+    }
+  } else say(`match ${id}: no row, a side's run never came up`);
+  for (const [i, spec] of specs.entries()) {
+    if (exits[ARENA_SIDES[i]!] !== undefined || stopping) continue;
+    try {
+      writeEndRequest(runDir(spec.runId), { reason: "match-over", detail: result.void !== null ? `the match is void: ${result.void.detail ?? result.void.reason}` : "every round of the match is ruled" });
+    } catch (e) {
+      say(`match ${id}: could not ask ${spec.runId} to end — ${e instanceof Error ? e.message : String(e)}; it is stopped after the grace`);
+    }
+  }
+  const over = Promise.all(exited);
+  const inTime = await Promise.race([over.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), PARTY_END_GRACE_MS).unref())]);
+  if (!inTime) for (const h of handles) void h.stop(CHILD_TERM_GRACE_MS);
+  await over;
+  for (const spec of specs) {
+    const exit = raw.get(spec.runId)!;
+    const v = classify(spec, exit);
+    if (v.kind === "launch-failed") {
+      recordUnlaunched(runDir(spec.runId), spec, exit, `match ${id}: the run never came up`, { resume: false, harnessVersion: launchStamp(spec) });
+    } else if (v.kind !== "terminated") {
+      // Never resumed: a match is played once, so its run ends here whatever paused it.
+      const lapse = classifyLapse({ episode: spec.episode, pause: { reason: v.kind === "paused" ? v.reason : "offline" }, staleForMs: null });
+      endMember(spec.runId, lapse.reason ?? "attempt-failed", lapse.detail);
+    }
+    const level = readLevel(spec.runId);
+    record({ runId: spec.runId, model: spec.model, outcome: "done", ...(level !== undefined ? { level } : {}), detail: `match ${id}${result.void !== null ? ` void: ${result.void.detail ?? result.void.reason}` : ""}; ${v.kind === "terminated" || v.kind === "paused" ? v.reason : v.kind}` });
+    await freeSession(spec, `match ${id} is over`, false);
+  }
+}
+
 function computeDeadline(until: string | undefined, maxHours: number | undefined): number | undefined {
   const now = Date.now();
   const candidates: number[] = [];
@@ -2958,6 +3135,11 @@ async function main(): Promise<void> {
   runPodsMode = args.runPods;
   worldsMode = args.worlds;
   const party = partyOfRoster(specs);
+  const match = matchOfRoster(specs);
+  if (match !== null && args.loop) {
+    console.error(`run-roster: match ${match.id} is one attempt — a match roster does not --loop`);
+    process.exit(2);
+  }
   if (party !== null && args.loop) {
     console.error(`run-roster: party ${party.id} is one attempt — a party roster does not --loop`);
     process.exit(2);
@@ -3122,6 +3304,19 @@ async function main(): Promise<void> {
       for (const a of pending) record({ runId: a.spec.runId, model: a.spec.model, outcome: "skipped", detail: `party ${party.id} not whole: ${states}` });
     } else if (!stopping && !drainSeen() && (deadline === undefined || Date.now() < deadline)) {
       if (await awaitUsageBudget(pending[0]!.spec, deadline)) await attemptParty(pending, { deadline });
+    }
+    say("roster complete");
+    return;
+  }
+
+  // A match is one attempt over its two entries, the same way (`attemptMatch`).
+  if (match !== null) {
+    if (pending.some((a) => a.resume || a.doneCycle1 === true)) {
+      say(`match ${match.id}: it has been played, or cut short — a match is never resumed; nothing launched`);
+    } else if (!stopping && !drainSeen() && (deadline === undefined || Date.now() < deadline)) {
+      if ((await awaitUsageBudget(pending[0]!.spec, deadline)) && (await awaitUsageBudget(pending[1]!.spec, deadline))) {
+        await attemptMatch(match.id, pending.map((a) => a.spec), { deadline });
+      }
     }
     say("roster complete");
     return;

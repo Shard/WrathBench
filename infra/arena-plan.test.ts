@@ -1,0 +1,164 @@
+/** Which matches the tick launches: owed ones, both sides at once, after scored attempts and before freeplay, and none once the pool is played out. */
+
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readArenaMatches, type ArenaMatch } from "../runner/src/arena-match";
+import { parseCampaignFile } from "../runner/src/campaign-file";
+import { match } from "../runner/test/fixtures/arena";
+import { arenaJobName, MAX_UNCOUNTED, REPLAY_WAIT_MS } from "./arena-plan";
+import { arenaStateFile, settleInterrupted, writeArenaState } from "./arena-record";
+import { fillEntries } from "./run-fleet-plan";
+import { parseFleet, type FleetConfig } from "./run-fleet-config";
+import { planOf, type TickFixture } from "./fixtures/tick";
+import type { RunFact } from "../runner/src/run-fact";
+
+const SIX = ["m1", "m2", "m3", "m4", "m5", "m6"];
+const NOW = 1_800_000_000_000;
+const WORLDS = { max: 20 } as unknown as NonNullable<TickFixture["worlds"]>;
+
+function fleet(o: { arena?: Record<string, unknown> | null; slots?: number; evalPool?: number; roster?: Record<string, unknown>; worlds?: string } = {}): FleetConfig {
+  return parseFleet(
+    {
+      _notes: ["n"],
+      accounts: { pool: ["RUNNER", "RUNNER2"] },
+      roster: { ...Object.fromEntries(SIX.map((n) => [n, { tier: "t0", model: `v/${n}:free` }])), ...o.roster },
+      credentials: { "or-free": { provider: "openrouter", secretEnv: "OPENROUTER_KEY", slots: o.slots ?? 40, billing: "free", enabled: true } },
+      policy: { worlds: o.worlds ?? "evals" },
+      ...(o.arena === null ? {} : { arena: o.arena ?? { entrants: SIX } }),
+      queue: [],
+    },
+    { env: { WRATHBENCH_EVAL_POOL_SIZE: String(o.evalPool ?? 99) } },
+  );
+}
+const tick = (cfg: FleetConfig, matches: ArenaMatch[] = [], o: TickFixture = {}) => {
+  const plan = planOf(cfg, { now: NOW, arena: { matches, refused: [] }, ...o });
+  return { plan, launched: plan.picks.filter((p) => p.job.episode === "arena"), held: plan.holds.filter((h) => h.episode === "arena") };
+};
+const counted = (a: string, b: string, id = `${a}-${b}`, over: Partial<ArenaMatch> = {}) => match(id, `v/${a}:free`, `v/${b}:free`, ["a", "a", "a"], over);
+const pairs = (names: string[]) => names.flatMap((a, i) => names.slice(i + 1).map((b) => [a, b] as const));
+const voided = (id: string, endedAt: number) => counted("m1", "m2", id, { endedAt, void: { reason: "provider-refusal", side: "a", detail: "429" } });
+
+describe("what is owed", () => {
+  test("six entrants owe fifteen matches, one a pair, and a pool played out launches nothing", () => {
+    expect(tick(fleet()).launched).toHaveLength(15);
+    const all = pairs(SIX).map(([a, b]) => counted(a, b));
+    expect(all).toHaveLength(15);
+    const done = tick(fleet(), all);
+    expect(done.launched).toEqual([]);
+    expect(done.held).toEqual([]);
+    // Nor on the next harness series: only the operator's row owes more.
+    expect(tick(fleet(), all.map((m) => ({ ...m, sides: { a: { ...m.sides.a, tuple: { ...m.sides.a.tuple, harnessVersion: "harness-0.9-1-gabcdef0" } }, b: m.sides.b } }))).launched).toEqual([]);
+  });
+
+  test("raising matchesPerPair is one setting, 1 when absent, and what brings a played pool back", () => {
+    const all = pairs(SIX).map(([a, b]) => counted(a, b));
+    expect(tick(fleet({ arena: { entrants: SIX, matchesPerPair: 1 } }), all).launched).toEqual([]);
+    expect(tick(fleet({ arena: { entrants: SIX, matchesPerPair: 2 } }), all).launched).toHaveLength(15);
+  });
+
+  test("no row, no rows read, the evals off or scored episodes closed: none", () => {
+    expect(tick(fleet({ arena: null })).launched).toEqual([]);
+    expect(planOf(fleet(), { now: NOW }).picks.filter((p) => p.job.episode === "arena")).toEqual([]);
+    expect(tick(fleet(), [], { evals: false }).launched).toEqual([]);
+    expect(tick(fleet(), [], { scoredWait: "closed for a release" }).launched).toEqual([]);
+  });
+
+  test("a row that does not read holds everything: what is owed is not known", () => {
+    const t = tick(fleet(), [], { arena: { matches: [], refused: [{ file: "arena-match-x.json", reason: "v: bad" }] } });
+    expect(t.launched).toEqual([]);
+    expect(t.held[0]!.why).toContain("arena-match-x.json");
+  });
+
+  test("a void is played again after a wait, and only so many times", () => {
+    const two = { arena: { entrants: ["m1", "m2"] } };
+    expect(tick(fleet(two), [voided("v1", NOW - 60_000)]).held[0]!.why).toContain("played again after");
+    expect(tick(fleet(two), [voided("v1", NOW - REPLAY_WAIT_MS)]).launched).toHaveLength(1);
+    const spent = Array.from({ length: MAX_UNCOUNTED }, (_, i) => voided(`v${i}`, NOW - 10 * REPLAY_WAIT_MS));
+    expect(tick(fleet(two), spent).launched).toEqual([]);
+    expect(tick(fleet(two), spent).held[0]!.why).toContain("did not count");
+  });
+
+  test("a launch that never made a row counts toward that too", () => {
+    const fact = (n: number, side: string) =>
+      ({ runId: `fleet-${arenaJobName("m1", "m2")}-20300314${n > 1 ? `-a${n}` : ""}-side-${side}`, model: "v/m1:free", effort: null, episode: "arena", terminationReason: "launch-failed", startedAt: 1, endedAt: 2, live: false, pause: null, account: null, fanoutAccounts: null, credential: null, character: null }) as unknown as RunFact;
+    const cfg = fleet({ arena: { entrants: ["m1", "m2"] } });
+    const again = tick(cfg, [], { runs: [fact(1, "a"), fact(1, "b")] });
+    expect(again.launched).toHaveLength(1);
+    // Its ids are past the failed attempt's.
+    expect(again.plan.spawns.find((s) => s.name === again.launched[0]!.job.name)!.entries[0]!.runId).toEndWith("-a2-side-a");
+    expect(tick(cfg, [], { runs: [1, 2, 3].flatMap((n) => [fact(n, "a"), fact(n, "b")]) }).launched).toEqual([]);
+  });
+});
+
+describe("the launch", () => {
+  test("one job, two runs: each its own three accounts, names and side, both on the one definition", () => {
+    const t = tick(fleet({ arena: { entrants: ["m1", "m2"], maps: [559, 572] } }));
+    const spawn = t.plan.spawns.find((s) => s.name === "arena-m1-vs-m2")!;
+    const entries = fillEntries(spawn, "20300314");
+    expect(entries.map((e) => e.runId)).toEqual(["fleet-arena-m1-vs-m2-20300314-side-a", "fleet-arena-m1-vs-m2-20300314-side-b"]);
+    expect(new Set(spawn.accounts).size).toBe(6);
+    const files = entries.map((e) => parseCampaignFile(JSON.parse(JSON.stringify(e.campaignFile))));
+    expect(files.map((f) => f.arena)).toEqual([
+      { match: "fleet-arena-m1-vs-m2-20300314", side: "a", maps: [559, 572] },
+      { match: "fleet-arena-m1-vs-m2-20300314", side: "b", maps: [559, 572] },
+    ]);
+    expect(files.flatMap((f) => f.fanout!.members.map((m) => m.account))).toEqual(spawn.accounts!);
+    expect(entries.map((e) => e.account)).toEqual([spawn.accounts![0]!, spawn.accounts![3]!]);
+    expect(files[0]!.staging).toBe(files[1]!.staging!);
+    expect(entries.map((e) => [e.ref, e.model, e.resumeOnPause])).toEqual([["m1", "v/m1:free", false], ["m2", "v/m2:free", false]]);
+  });
+
+  test("both sides have a slot or neither is launched, and nothing is left on the book", () => {
+    const one = tick(fleet({ slots: 1, arena: { entrants: ["m1", "m2"] } }));
+    expect(one.launched).toEqual([]);
+    expect(one.held).toHaveLength(1);
+    // Of five slots two go to the evals the entrants owe, and three are one match and nothing of a second.
+    const five = tick(fleet({ slots: 5 }));
+    expect(five.plan.picks.map((p) => p.job.episode)).toEqual(["e90", "e90", "arena"]);
+  });
+
+  test("six accounts at once, or none; and with worlds off, held", () => {
+    expect(tick(fleet({ evalPool: 5 })).launched).toEqual([]);
+    expect(tick(fleet({ evalPool: 13 })).launched).toHaveLength(2);
+    expect(tick(fleet({ worlds: "off" })).launched).toEqual([]);
+  });
+
+  test("a live match stays its own: kept while it plays, not launched twice, drained when an entrant leaves the roster", () => {
+    const cfg = fleet({ arena: { entrants: ["m1", "m2"] } });
+    const { job, account } = tick(cfg).launched[0]!;
+    const running = [{ name: job.name, account, refs: job.refs, job, accounts: job.accounts!, runIds: ["fleet-arena-m1-vs-m2-20300314-side-a", "fleet-arena-m1-vs-m2-20300314-side-b"] }];
+    const next = tick(cfg, [], { running });
+    expect(next.launched).toEqual([]);
+    expect(next.plan.spawns.find((s) => s.name === job.name)!.enabled).toBe(true);
+    expect(next.plan.drainReasons.size).toBe(0);
+  });
+
+  test("owed scored attempts take their slots first, and freeplay gets what matches leave", () => {
+    const cfg = fleet({ slots: 3, arena: { entrants: ["m1", "m2"] }, roster: { ev: { tier: "t1", model: "v/ev:free" }, fp: { tier: "t0", idle: "unlimited", model: "v/fp:free" } } });
+    const eps = planOf(cfg, { now: NOW, arena: { matches: [], refused: [] } }).picks.map((p) => p.job.episode);
+    expect(eps).toContain("e90");
+    expect(eps).not.toContain("freeplay");
+  });
+});
+
+describe("a match whose job is gone", () => {
+  const dir = () => mkdtempSync(join(tmpdir(), "wb-arena-state-"));
+  const row = () => counted("m1", "m2", "cut", { rounds: counted("m1", "m2").rounds.slice(0, 1), void: { reason: "harness-fault", side: null, detail: "the match's job was gone before it ended" } });
+
+  test("is recorded void as it stood, once nothing plays; one whose job lives is left alone", () => {
+    const runs = dir();
+    writeArenaState(runs, row());
+    const said: string[] = [];
+    const settle = (alive: boolean) => settleInterrupted(runs, { live: () => false, now: 20_000, say: (l) => said.push(l), alive: () => alive });
+    settle(true);
+    expect(readdirSync(runs)).toEqual([arenaStateFile("cut")]);
+    // The state file is no match file: no reader takes it for a row.
+    expect(readArenaMatches(runs)).toEqual({ matches: [], refused: [] });
+    settle(false);
+    expect(readArenaMatches(runs).matches).toMatchObject([{ id: "cut", endedAt: 20_000, void: { reason: "harness-fault" } }]);
+    expect(existsSync(join(runs, arenaStateFile("cut")))).toBe(false);
+    expect(said).toHaveLength(1);
+  });
+});

@@ -17,6 +17,7 @@ import type { Credential } from "../runner/src/credential-slots";
 import type { ModelsSidecar } from "../runner/src/models";
 import type { RunFact, UnstampedRun } from "../runner/src/run-fact";
 import type { ModelListsSidecar } from "../runner/src/model-lists";
+import type { ArenaRecord } from "./arena-plan";
 import type { ResearchTickRead } from "./module-research-plan";
 
 /** The supervisor's memory the tick reads and writes; `main()` owns it. */
@@ -82,6 +83,8 @@ export interface TickIO {
   sweepNames: (sweeps: readonly NameSweep[], say: (s: string) => void) => Promise<void>;
   say: (line: string) => void;
   record: (entry: { job: string; event: string; detail?: string }) => void;
+  /** The arena's match rows, once the matches whose job is gone are settled (`settleInterrupted`). */
+  arena?: () => ArenaRecord;
   /** The module research loop's proposals in flight, the lanes' usage they read, today's hosted spend (`researchTickRead`); absent, none. */
   research?: () => ResearchTickRead;
 }
@@ -134,6 +137,7 @@ export function tickSnapshot(mem: TickMemory, io: TickIO, read: FleetConfig): Ti
     cooling: new Map(poolJobs(read).flatMap((j) => ((why) => (why !== undefined ? [[j.name, why] as const] : []))(io.jobCooling(j)))),
     campaignFiles: new Map(open.map((f) => [f.runId, io.runCampaignFile(join(io.runsDir, f.runId))])),
     imageRecords: new Set(open.filter((f) => io.hasImageRecord(f.runId)).map((f) => f.runId)),
+    ...(io.arena !== undefined ? { arena: io.arena() } : {}),
     ...(research !== undefined ? { proposerSessions: research.sessions, ...(research.spend !== undefined ? { researchSpend: research.spend } : {}) } : {}),
     supervisor: supervisorOf(mem),
   };

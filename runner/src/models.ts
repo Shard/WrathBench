@@ -140,10 +140,10 @@ export const ONYXIA_ATTEMPTS = 3;
 export const NAXXRAMAS_ATTEMPTS = 1;
 
 export const TIER_TABLE: Record<Tier, TierSpec> = {
-  t0: { runsPerEpisode: { e90: 1, e360: 0, deadmines: 0, "deadmines-solo": 0, "onyxia-solo": 0, "naxxramas-solo": 0 }, promotesTo: null, climbsOn: null, label: "trial" },
-  t1: { runsPerEpisode: { e90: 3, e360: 0, deadmines: 0, "deadmines-solo": 0, "onyxia-solo": 0, "naxxramas-solo": 0 }, promotesTo: "t2", climbsOn: "promotion", label: "standard" },
-  t2: { runsPerEpisode: { e90: 3, e360: 1, deadmines: 0, "deadmines-solo": 0, "onyxia-solo": 0, "naxxramas-solo": 0 }, promotesTo: "t3", climbsOn: "deadmines", label: "long" },
-  t3: { runsPerEpisode: { e90: 3, e360: 1, deadmines: 3, "deadmines-solo": 3, "onyxia-solo": ONYXIA_ATTEMPTS, "naxxramas-solo": NAXXRAMAS_ATTEMPTS }, promotesTo: null, climbsOn: null, label: "group" },
+  t0: { runsPerEpisode: { e90: 1, e360: 0, deadmines: 0, "deadmines-solo": 0, "onyxia-solo": 0, "naxxramas-solo": 0, arena: 0 }, promotesTo: null, climbsOn: null, label: "trial" },
+  t1: { runsPerEpisode: { e90: 3, e360: 0, deadmines: 0, "deadmines-solo": 0, "onyxia-solo": 0, "naxxramas-solo": 0, arena: 0 }, promotesTo: "t2", climbsOn: "promotion", label: "standard" },
+  t2: { runsPerEpisode: { e90: 3, e360: 1, deadmines: 0, "deadmines-solo": 0, "onyxia-solo": 0, "naxxramas-solo": 0, arena: 0 }, promotesTo: "t3", climbsOn: "deadmines", label: "long" },
+  t3: { runsPerEpisode: { e90: 3, e360: 1, deadmines: 3, "deadmines-solo": 3, "onyxia-solo": ONYXIA_ATTEMPTS, "naxxramas-solo": NAXXRAMAS_ATTEMPTS, arena: 0 }, promotesTo: null, climbsOn: null, label: "group" },
 };
 
 /**
