@@ -3549,11 +3549,13 @@ export function planTick(snap: TickSnapshot): TickPlan {
   const billed = [...runs, ...snap.unstamped];
   const credGate = credentialGate(cfg.credentials, [...billed.map((f) => f.credentialUsage), ...snap.usage], billed, now, snap.readHolds);
   const book = new SlotBook(cfg.credentials, cfg.policy.maxSessions, snap.runPods, snap.worlds);
-  // A launch no run on disk shows yet is still one of its credential's runs today.
+  // A launch no run on disk shows yet is still one of its credential's runs
+  // today, and of the research suite's.
   for (const name of sup.running) {
     const job = sup.liveJobs.get(name);
     const ids = sup.runIds?.get(name);
     if (job === undefined || ids === undefined || runs.some((f) => ids.includes(f.runId))) continue;
+    suiteLaunch(job.ref, job.probe?.campaign);
     const first = (job.placed ?? sup.placedMemo.get(name))?.[job.refs[0]!];
     if (first != null) book.noteLaunch(first.id, sessionsOf(job));
   }

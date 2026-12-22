@@ -1181,8 +1181,8 @@ last. What the supervisor does with it, per tick:
   kept by every fresh launch on its account, the entry's own included, and
   skipped by the name sweep.
 - **Nothing else deletes it.** Every fresh launch on an account that holds
-  another ref's freeplay character, or an older series' one, gets
-  `--keep-characters`, so a scored run's hygiene leaves it standing (the model
+  a freeplay character it does not continue, the entry's own or another ref's
+  or an older series' one, gets `--keep-characters`, so a scored run's hygiene leaves it standing (the model
   is told the name is taken), and the cross-account name sweep skips freeplay
   characters and the character of every run that has not ended.
 - **Hygiene has a guard of its own.** Before deleting, the runner reads the
@@ -1207,7 +1207,7 @@ on the module) before re-enabling: the continuation finds nothing and starts
 fresh.
 
 Scored episodes are untouched: `--continue-from` is refused on `e90`/`e360`,
-their hygiene still clears everything but another ref's freeplay character,
+their hygiene still clears everything but freeplay characters,
 and a lapsed scored run is still a failed attempt.
 
 ### Backing up and moving a character
@@ -1987,7 +1987,9 @@ campaigns' caps, and nothing else.
   freeplay session whether or not its targets are met, stamped `extra: true`:
   an attempt but never counted. Scored work is picked first, so a session
   starts only on an account and a slot no scored attempt is short of,
-  including one waiting on a world. A session already playing is never
+  including one waiting on a world. A paused session is not in that line: it
+  resumes at the start of the tick, before anything fresh is picked, so after a
+  deploy it takes its slot back first. A session already playing is never
   preempted: on a one-slot credential it holds the slot until it ends, so an
   entry whose evals must come first there stays `idle: "none"` until they are
   done.

@@ -1432,6 +1432,8 @@ export function supervisorFromState(o: {
       episode: j.episode ?? "e90",
       repeat: 1,
       name,
+      // An attempt beside another of its name (`freeJobName`): its run ids carry the base name.
+      ...(j.source === "policy" && /~\d+$/.test(name) ? { idName: name.replace(/~\d+$/, "") } : {}),
       enabled: true,
       source: j.source,
       ...(j.source === "pinned" ? { account: j.account } : {}),

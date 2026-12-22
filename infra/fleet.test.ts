@@ -1,4 +1,4 @@
-import { planOf, type RunningJob } from "./fixtures/tick";
+import { planOf, snapshotOf, type RunningJob } from "./fixtures/tick";
 import { parseCredentials } from "../runner/src/credential-slots";
 import { launchRouting } from "../runner/test/fixtures/launch-routing";
 import { describe, expect, test } from "bun:test";
@@ -98,7 +98,8 @@ import { readRunFacts } from "../runner/src/run-fact";
 import { listRuns } from "../runner/src/run-list";
 import { STALL_PAUSE } from "../runner/src/lapse";
 import { tempDirs } from "./temp-dirs";
-import { formatModels, formatSettledCampaigns, settledCampaignNote } from "./run-fleet-status";
+import { formatModels, formatSettledCampaigns, settledCampaignNote, supervisorFromState } from "./run-fleet-status";
+import { planTick } from "./run-fleet-plan";
 
 const tempDir = tempDirs();
 
@@ -4001,6 +4002,30 @@ describe("a freeplay character beside its model's scored runs (operator, 2026-12
     const third = planOf(config(only, pool), { now: NOW + H + 60_000, stamp: "20261222", runs: [failed], running: live.filter((_, i) => i !== 1) });
     expect(third.picks.map((p) => [p.job.name, p.job.attempt])).toEqual([["opus-e90~2", 4]]);
     expect(fillEntries(third.spawns.find((s) => s.name === "opus-e90~2")!, "20261222")[0]!.runId).toBe(`fleet-opus-e90-${HAIKU}-20261222-a4`);
+  });
+
+  test("a scored launch of the entry, the queue's or the policy's, never deletes its own freeplay character", () => {
+    const only = { opus: { ...haiku, tier: "t0" as const, idle: "unlimited" as const } };
+    const ended = run({ runId: `fleet-opus-freeplay-${HAIKU}-20261220`, ref: "opus", terminationReason: "idle", endedAt: NOW - H });
+    const queued = { ...config(only, ["POOL01"]), jobs: [{ refs: ["opus"], ref: "opus", episode: "e90" as const, repeat: 1, name: "opus-e90", enabled: true, source: "queue" as const }] };
+    for (const cfg of [queued, config(only, ["POOL01"])]) {
+      const plan = planOf(cfg, { runs: [ended], now: NOW, stamp: "20261222" });
+      const spawn = plan.spawns.find((s) => s.name === "opus-e90")!;
+      expect([spawn.account, spawn.entries[0]!.episode, spawn.entries[0]!.keepCharacters]).toEqual(["POOL01", "e90", ["Brannoc"]]);
+    }
+  });
+
+  test("a second attempt read back off fleet-state.json keeps its run id and is not drained", () => {
+    const only = { opus: { ...haiku, tier: "t1" as const, idle: "none" as const } };
+    const id = `fleet-opus-e90-${HAIKU}-20261222-a2`;
+    const row: StateJob = { ref: "opus", episode: "e90", account: "POOL02", source: "policy", attempt: 2, runIds: [id], models: [], pid: 1, rosterPath: "r", jsonl: "j", log: "l", spawnedAt: NOW, exitCode: null, draining: false, alive: true };
+    const view = supervisorFromState({ jobs: new Map([["opus-e90~2", row]]), config: config(only) });
+    const snap = snapshotOf(config(only), { now: NOW, stamp: "20261222" });
+    const plan = planTick({ ...snap, supervisor: view });
+    expect(plan.drainReasons.size).toBe(0);
+    expect(fillEntries(plan.spawns.find((s) => s.name === "opus-e90~2")!, "20261222")[0]!.runId).toBe(id);
+    // Two of the three are left, off its name and its id.
+    expect(plan.picks.map((p) => p.job.name)).toEqual(["opus-e90", "opus-e90~3"]);
   });
 
   test("slots short: a scored attempt takes the last slot, and a session in play is not preempted for one", () => {
