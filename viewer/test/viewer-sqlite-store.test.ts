@@ -490,11 +490,11 @@ describe("which store a process reads, and when the file comes and goes", () => 
     const path = join(dir, "store.sqlite");
     const store = storeFor(RUNS, { WRATHBENCH_STORE_DB: path });
     // Not there yet: not ready, as an unreachable ClickHouse is; never the in-memory twin over the runs.
-    expect(store.runRows()).rejects.toThrow(/is not there yet/);
-    expect(store.runRow("run-a")).rejects.toBeInstanceOf(StoreNotReady);
+    await expect(store.runRows()).rejects.toThrow(/is not there yet/);
+    await expect(store.runRow("run-a")).rejects.toBeInstanceOf(StoreNotReady);
     // There, and its first pass not finished: still not ready, never the short listing it holds so far.
     await collectInto(RUNS, path, false);
-    expect(store.runRows()).rejects.toThrow(/has not finished its first pass/);
+    await expect(store.runRows()).rejects.toThrow(/has not finished its first pass/);
     expect(sqliteStoreNotReady({ WRATHBENCH_STORE_DB: path })).toContain("has not finished its first pass");
     await collectInto(RUNS, path);
     expect(sqliteStoreNotReady({ WRATHBENCH_STORE_DB: path })).toBeNull();
@@ -511,10 +511,10 @@ describe("which store a process reads, and when the file comes and goes", () => 
     const store = sqliteRunStore(path);
     expect((await store.runRows()).length).toBeGreaterThan(0);
     for (const f of ["", "-wal", "-shm"]) rmSync(`${path}${f}`, { force: true });
-    expect(store.runRows()).rejects.toBeInstanceOf(StoreNotReady);
+    await expect(store.runRows()).rejects.toBeInstanceOf(StoreNotReady);
     // The viewer's handler fails as it does when ClickHouse does not answer (serve.ts makes that a 500), never an empty listing.
     const handle = createApi({ runsDir: RUNS, tilesDir: join(RUNS, "..", "no-tiles"), moduleUrl: "http://127.0.0.1:1", store, configDbPath: join(RUNS, "..", "no-config.sqlite") });
-    expect(handle(new Request("http://x/api/runs"))).rejects.toThrow(/is not there yet/);
+    await expect(handle(new Request("http://x/api/runs"))).rejects.toThrow(/is not there yet/);
     const small = tmp("viewer-sqlite-rebuild-runs-");
     writeRun(small, "run-z");
     await collectInto(small, path);
@@ -528,7 +528,7 @@ describe("which store a process reads, and when the file comes and goes", () => 
     db.exec(`PRAGMA user_version = ${SQLITE_STORE_VERSION + 1}`);
     db.close();
     expect(() => openStoreForWrite(path)).toThrow(new RegExp(`layout ${SQLITE_STORE_VERSION + 1}, this build reads layout ${SQLITE_STORE_VERSION}`));
-    expect(sqliteRunStore(path).runRows()).rejects.toThrow(/delete the file/);
+    await expect(sqliteRunStore(path).runRows()).rejects.toThrow(/delete the file/);
     // A file someone else's tool left: no tables, no version.
     const foreign = join(tmp("viewer-sqlite-foreign-"), "store.sqlite");
     const f = new Database(foreign);
@@ -574,7 +574,7 @@ describe("a sealed series", () => {
     await expect(store.moveRows("run-b")).rejects.toBeInstanceOf(SealedSeriesUnreadable);
     // The track fails as for an unreachable store (serve.ts makes that a 500), and never builds off the files.
     const handle = createApi({ runsDir: RUNS, tilesDir: join(RUNS, "..", "no-tiles"), moduleUrl: "http://127.0.0.1:1", store, configDbPath: join(RUNS, "..", "no-config.sqlite") });
-    expect(handle(new Request("http://x/api/run/run-a/track"))).rejects.toBeInstanceOf(SealedSeriesUnreadable);
+    await expect(handle(new Request("http://x/api/run/run-a/track"))).rejects.toBeInstanceOf(SealedSeriesUnreadable);
     // A series still in the tables reads as ever.
     expect((await store.moveRows("run-live-a")).length).toBe((await sql.moveRows("run-live-a")).length);
   });
