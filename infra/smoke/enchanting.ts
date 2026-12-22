@@ -46,7 +46,9 @@ await professionSmoke("enchanting", "En", "stormwind-enchanter", async (a) => {
   const green = c.state.bag().items.find((i) => i.itemId === GREEN) ?? fail("no green");
   await c.castSpell(DISENCHANT, undefined, { targetItem: { bag: green.bag, slot: green.slot } });
   const dust = await c.lootCorpse(green.guid);
-  a.check(dust.ok && dust.items.length > 0 && carried(c, GREEN) === 0, "the green became materials", dust);
+  // The server destroys the item as its window is released, an update behind the loot.
+  const gone = await until(() => carried(c, GREEN) === 0, 3_000);
+  a.check(dust.ok && dust.items.length > 0 && gone, "the green became materials", { dust, gone });
 
   await give(DUST, 3);
   const bare = await refusalOf(a, () => c.castSpell(MINOR_HEALTH, undefined, { targetItem: "Frayed Bracers" }));

@@ -86,7 +86,7 @@ export const carried = (c: WrathClient, itemId: number): number =>
 /** Walk to a point or a unit, or to the nearest ground when it is off the mesh; anything but an arrival ends the smoke. */
 export async function walk(a: Arc, to: { x: number; y: number; z: number }, what: string): Promise<void> {
   let r = await a.client.moveTo({ x: to.x, y: to.y, z: to.z }, { timeout: 90_000 });
-  if (!r.ok && r.status === "target_off_mesh" && r.nearest !== undefined) r = await a.client.moveTo(r.nearest, { timeout: 90_000 });
+  if (!r.ok && r.status === "target_off_mesh" && r.nearest) r = await a.client.moveTo(r.nearest, { timeout: 90_000 });
   if (!r.ok) fail(`the walk to ${what} ended ${JSON.stringify(r)}`);
   a.log(`at ${what}`);
 }

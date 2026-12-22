@@ -1,14 +1,15 @@
 /**
  * Mining, herbalism and smelting through the public SDK, in Dun Morogh.
  *
- * Arc: learn mining from Yarr Hammerstone and buy a pick; gather a herb; mine
- * a vein; mine it again once it is gone; smelt away from a forge and at one.
- * Every refusal is read as the model reads it, off the hint tally.
+ * Arc: buy a pick; gather a herb; mine a vein; mine it again once it is gone;
+ * smelt away from a forge and at one. Every refusal is read as the model reads
+ * it, off the hint tally. The two skills are staged: the skinning and fishing
+ * smokes learn theirs from trainers and watch them rise.
  *
  *   bun wb smoke gathering
  */
 
-import { buy, carried, clearAttackers, learnFrom, professionSmoke, refusalOf, until, walk, type Arc } from "./lib/profession";
+import { buy, carried, clearAttackers, professionSmoke, refusalOf, until, walk, type Arc } from "./lib/profession";
 import { fail } from "./lib/report";
 
 const PICK = 2901;
@@ -20,19 +21,31 @@ const FORGE = { x: -5577.5, y: -433.5, z: 397.5 };
 
 type Spot = { x: number; y: number; z: number };
 
-/** Where the zone's node pools spawn, in walking order: a node taken lately stands empty until its pool fills another. */
+/**
+ * Where the zone's node pools spawn, in the order to look: a node taken lately
+ * stands empty until its pool fills another. The herbs' first spot overlooks
+ * the thickest patch.
+ */
 const HERB_SPOTS: readonly Spot[] = [
-  { x: -5519, y: -560, z: 402 },
+  { x: -5731, y: -400, z: 366 },
+  { x: -5701, y: -345, z: 366 },
   { x: -5519, y: -434, z: 406 },
   { x: -5413, y: -400, z: 399 },
-  { x: -5701, y: -345, z: 366 },
+  { x: -5519, y: -560, z: 402 },
 ];
 const VEIN_SPOTS: readonly Spot[] = [
-  { x: -5518.4, y: -362.1, z: 364.2 },
-  { x: -5553, y: -290, z: 364 },
-  { x: -5463, y: -326, z: 362 },
   { x: -5648, y: -383, z: 371 },
+  { x: -5553, y: -290, z: 364 },
+  { x: -5518.4, y: -362.1, z: 364.2 },
+  { x: -5463, y: -326, z: 362 },
 ];
+
+/** Walk to a spot, by way of the forge in the middle when it is past one awaited move. */
+async function walkTo(a: Arc, spot: Spot, what: string): Promise<void> {
+  const me = a.client.state.self?.position?.value ?? fail("no position");
+  if (Math.hypot(spot.x - me.x, spot.y - me.y) > 190) await walk(a, FORGE, "the forge, on the way");
+  await walk(a, spot, what);
+}
 
 /** Walk to the first node of `name` the spots show and empty it, retrying the roll a low skill may fail. */
 async function gather(a: Arc, name: RegExp, spots: readonly Spot[]): Promise<{ guid: string; items: readonly { itemId: number }[] }> {
@@ -40,7 +53,7 @@ async function gather(a: Arc, name: RegExp, spots: readonly Spot[]): Promise<{ g
   let node = c.state.closest({ name });
   for (const spot of spots) {
     if (node !== undefined) break;
-    await walk(a, spot, `(${spot.x}, ${spot.y}), looking for ${name}`);
+    await walkTo(a, spot, `(${spot.x}, ${spot.y}), looking for ${name}`);
     await until(() => c.state.closest({ name }) !== undefined, 1_500);
     node = c.state.closest({ name });
   }
@@ -58,25 +71,19 @@ async function gather(a: Arc, name: RegExp, spots: readonly Spot[]): Promise<{ g
   return fail(`${node.name} did not open in six casts`);
 }
 
-await professionSmoke("gathering", "Gt", "steelgrill-mining-trainer", async (a) => {
+await professionSmoke("gathering", "Gt", "kharanos-forge", async (a) => {
   const c = a.client;
-  await learnFrom(a, "Yarr Hammerstone");
-  await until(() => c.state.skill("Mining") !== undefined, 5_000);
-  const skill = c.state.skill("Mining");
-  a.check(skill?.value === 1 && skill.max === 75, "Mining stands at 1/75", skill);
   const row = c.state.spell(SMELT_COPPER)?.recipe;
   await until(() => c.state.spell(SMELT_COPPER)?.recipe?.reagents?.[0]?.name !== undefined, 3_000);
   a.check(row?.near === "forge" && row.reagents?.[0]?.itemId === ORE && row.creates?.itemId === BAR, "Smelt Copper reads as a recipe", row);
 
-  await walk(a, { x: -5502, y: -664, z: 395.5 }, "Loslor Rudge");
-  await buy(a, "Loslor Rudge", PICK);
+  await buy(a, "Thrawn Boltar", PICK);
 
   const herb = await gather(a, /^(Peacebloom|Silverleaf)$/, HERB_SPOTS);
   a.check(herb.items.length > 0, "a herb gave its flower", herb.items);
 
   const vein = await gather(a, /^Copper Vein$/, VEIN_SPOTS);
   a.check(vein.items.some((i) => i.itemId === ORE), "the vein gave ore", vein.items);
-  a.check(await until(() => (c.state.skill("Mining")?.value ?? 0) >= 2, 3_000), "Mining rose", c.state.skill("Mining"));
   // A vein gives several digs or one; mine until it leaves view.
   for (let i = 0; i < 5 && c.state.nearby.has(vein.guid); i++) await c.lootCorpse(vein.guid);
   await until(() => !c.state.nearby.has(vein.guid), 3_000);
