@@ -139,6 +139,8 @@ export async function clearAttackers(a: Arc): Promise<void> {
   for (let i = 0; i < 5; i++) {
     const on = a.client.state.units({ type: "unit" }).find((u) => u.targetGuid === a.client.state.self.guid && u.inCombat === true && u.dead === false);
     if (on === undefined) return;
+    // Nothing is fought from the saddle.
+    if (a.client.state.self.mounted?.value === true) await a.client.dismount();
     await a.client.killTarget(on.guid, { timeout: 30_000 });
   }
 }
