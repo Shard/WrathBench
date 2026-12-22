@@ -27,6 +27,12 @@ describe("the pool", () => {
     expect(read.refused.map((r) => r.entrant)).toEqual(["gone", "p-again"]);
   });
 
+  test("an entrant whose wiki setting differs from the first's is refused: their match could rate nobody", () => {
+    const read = arenaPool({ entrants: ["p", "blind", "q"] }, [...ROSTER, entry("blind", { wiki: false })]);
+    expect(read.entrants.map((e) => e.name)).toEqual(["p", "q"]);
+    expect(read.refused).toEqual([{ entrant: "blind", reason: "plays without the wiki and p with it, which share no ladder" }]);
+  });
+
   test("a row that does not read throws nothing and enters nobody", () => {
     for (const raw of ["p", [], { entrants: "p" }, { entrants: ["p"], tier: "t1" }]) expect(arenaPool(raw, ROSTER)).toMatchObject({ entrants: [], refused: [{ entrant: "arena" }] });
   });

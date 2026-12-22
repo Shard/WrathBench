@@ -59,7 +59,13 @@ export function arenaPool(raw: unknown, roster: readonly RosterModel[]): ArenaPo
       continue;
     }
     // Two entries of one model on two providers are one entrant (operator, 2026-11-16).
-    const key = `${modelIdentityOf(entry)}@${entry.wiki === false ? "nowiki" : ""}`;
+    // A run with the wiki and one without share no ladder (docs/METHODOLOGY.md), so a match across them could rate nobody.
+    const lead = out.entrants[0];
+    if (lead !== undefined && (entry.wiki === false) !== (lead.wiki === false)) {
+      out.refused.push({ entrant: name, reason: `plays ${entry.wiki === false ? "without" : "with"} the wiki and ${lead.name} ${lead.wiki === false ? "without" : "with"} it, which share no ladder` });
+      continue;
+    }
+    const key = modelIdentityOf(entry);
     const first = taken.get(key);
     if (first !== undefined) {
       out.refused.push({ entrant: name, reason: `the same model and condition as ${first}` });
