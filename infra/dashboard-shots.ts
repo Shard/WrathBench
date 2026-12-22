@@ -57,6 +57,7 @@ import { createRenderer } from "../viewer/snapshot";
 import { ALL_GROUPS, groupsFromEnv, type Groups } from "../viewer/groups";
 import { ConfigStore } from "../runner/src/config-store";
 import { findChromium, launch, type Browser, type Page, type PageOptions } from "./shots/cdp";
+import { writeArenaFixture } from "./fixtures/arena-ladder";
 import { writeModuleFixture } from "./fixtures/module-ladder";
 import { E90_DUNGEON_RUN, ENDED_RUN, FREEPLAY_FRESH, LIVE_RUN, LONG_RUN, writeFixture, type Fixture } from "./shots/fixture";
 import { describeReport, emptyState, publishPass, type ObjectStore } from "./publish-core";
@@ -101,6 +102,8 @@ export interface RigOptions {
    * default, so every other page shows what it always did.
    */
   modules?: boolean;
+  /** The arena ladder's fixture (`fixtures/arena-ladder.ts`): an invented pool, its matches and their runs, for `/ladder?episode=arena`. Off by default. */
+  arena?: boolean;
   log?: (line: string) => void;
 }
 
@@ -289,6 +292,10 @@ export async function startRig(opts: RigOptions): Promise<Rig> {
   if (opts.modules === true) {
     const m = await writeModuleFixture(runsDir, configDbPath, { now: Date.now() });
     log(`module fixture: ${m.suiteRef}, ${m.runIds.length} counted run(s), ${m.live.length} live`);
+  }
+  if (opts.arena === true) {
+    const a = await writeArenaFixture(runsDir, configDbPath, { now: Date.now() });
+    log(`arena fixture: ${a.pool.length} entrant(s), ${a.matchIds.length} match(es)`);
   }
   const groups = opts.groups ?? ALL_GROUPS;
   // The operator's own viewer, admin switch on unless told otherwise: the rig shows the pages it has.
@@ -535,6 +542,8 @@ interface Cli {
   admin: boolean;
   /** `--modules`, or any `--path` under `/modules`: the module ladder's fixture. */
   modules: boolean;
+  /** `--arena`, or any `--path` naming `episode=arena`: the arena ladder's fixture. */
+  arena: boolean;
   /** `--site-config FILE`: a JSON `site` block for the rig's config store. */
   siteConfig?: string;
   sessions?: string;
@@ -542,7 +551,7 @@ interface Cli {
 
 export const USAGE = `usage: bun infra/dashboard-shots.ts [--out DIR] [--run DIR]... [--path P]... [--site private|public|both]
                                    [--viewport WxH] [--scheme dark|light] [--settle MS] [--real-wowhead] [--serve]
-                                   [--groups runner,evals,viewer] [--seed] [--no-admin] [--modules] [--site-config FILE] [--sessions STORE]`;
+                                   [--groups runner,evals,viewer] [--seed] [--no-admin] [--modules] [--arena] [--site-config FILE] [--sessions STORE]`;
 
 function parseCli(argv: readonly string[], now = new Date()): Cli | { error: string } {
   const c: Cli = {
@@ -558,6 +567,7 @@ function parseCli(argv: readonly string[], now = new Date()): Cli | { error: str
     seed: false,
     admin: true,
     modules: false,
+    arena: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
@@ -567,6 +577,7 @@ function parseCli(argv: readonly string[], now = new Date()): Cli | { error: str
     else if (a === "--seed") c.seed = true;
     else if (a === "--no-admin") c.admin = false;
     else if (a === "--modules") c.modules = true;
+    else if (a === "--arena") c.arena = true;
     else if (["--out", "--run", "--path", "--site", "--viewport", "--scheme", "--settle", "--groups", "--site-config", "--sessions"].includes(a)) {
       const v = val();
       if (v === undefined) return { error: `${a} needs a value` };
@@ -602,6 +613,7 @@ function parseCli(argv: readonly string[], now = new Date()): Cli | { error: str
     } else return { error: `unknown argument ${a}` };
   }
   if (c.paths.some((p) => p === "/modules" || p.startsWith("/modules/") || p.startsWith("/modules?"))) c.modules = true;
+  if (c.paths.some((p) => p.includes("episode=arena"))) c.arena = true;
   return c;
 }
 
@@ -624,6 +636,7 @@ async function main(argv: readonly string[]): Promise<number> {
     seed: c.seed,
     admin: c.admin,
     modules: c.modules,
+    arena: c.arena,
     ...(c.siteConfig !== undefined ? { site: JSON.parse(readFileSync(c.siteConfig, "utf8")) as Record<string, unknown> } : {}),
     ...(c.sessions !== undefined ? { sessions: c.sessions } : {}),
     log: (l) => console.log(l),

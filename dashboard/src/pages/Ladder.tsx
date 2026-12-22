@@ -44,11 +44,14 @@
  * board row is a condition's best attempt, not a mean over an entry's runs,
  * and the chart already names its fronts. The shell's series still applies. The five-agent id has no tab (operator, 2026-11-15), and
  * an old `?episode=deadmines` link lands on this one (`dungeonRedirect`).
+ *
+ * The arena ladder is a last tab, `?episode=arena`, on a private site only
+ * (`components/ArenaBoard.tsx`); anywhere else the address is the default tier's.
  */
 
 import { A, useSearchParams } from "@solidjs/router";
-import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js";
-import { api, type DungeonBoardView, type DungeonRowView, type ResultsResponse, type ResultRun } from "../api/client";
+import { For, Show, createEffect, createMemo, createSignal, lazy, on } from "solid-js";
+import { SNAPSHOT_MODE, api, type DungeonBoardView, type DungeonRowView, type ResultsResponse, type ResultRun } from "../api/client";
 import { DungeonChart } from "../components/DungeonChart";
 import { HarnessTag } from "../components/HarnessTag";
 import { LadderChart } from "../components/LadderChart";
@@ -108,6 +111,9 @@ import {
 } from "../lib/ladderfilter";
 import { resolvedSummary } from "../lib/models";
 import { type ReferenceMark, type ReferenceScale, scriptedReference, scriptedReferenceScale } from "../lib/reference";
+import { ARENA_HINT, ARENA_TAB, arenaParam } from "../lib/arena";
+import { useFeeds } from "../lib/feeds";
+import { privateSite } from "../lib/nav";
 import { effortLabel, fmtDuration, fmtWhen, modelDisplay, shortRunId, titleOf, windowNote } from "../lib/format";
 import { statusTitle, statusTone } from "../lib/runs";
 import { poll } from "../lib/poll";
@@ -115,6 +121,9 @@ import { readBoolPref, writeBoolPref } from "../lib/prefs";
 import { displayError } from "../lib/errors";
 
 const POLL_MS = 30_000;
+
+/* On the build flag as Vite writes it in, so the public bundle folds it to null and emits no chunk of the board (as `main.tsx` does the module ladder). */
+const ArenaBoard = import.meta.env.VITE_WRATHBENCH_SNAPSHOT_BASE ? null : lazy(() => import("../components/ArenaBoard"));
 
 /*
  * Where the controls live, and why they are not all in one place.
@@ -168,6 +177,10 @@ export default function Ladder() {
     const served = servedBoards();
     return d !== null && (served === undefined || served.includes(d)) ? d : null;
   };
+  const feeds = useFeeds();
+  const arenaServed = (): boolean => ArenaBoard !== null && privateSite(SNAPSHOT_MODE, feeds.info.latest);
+  /** The arena tab, taken at its word until `/api/info` says whether this site has one. */
+  const arena = (): boolean => arenaParam(params.episode) && ArenaBoard !== null && (arenaServed() || feeds.info.latest === undefined);
   const board = (): DungeonBoardView | undefined => dungeons.latest?.boards.find((b) => b.episode === dungeon());
   const body = (): ResultsResponse | undefined => feed.latest;
   // The shell's harness series, applied before anything else reads
@@ -387,7 +400,7 @@ export default function Ladder() {
       <div class="chips episodes">
         <For each={EPISODE_CHOICES}>
           {(id) => (
-            <button class={dungeon() === null && id === episode() ? "on" : ""} onClick={() => setParams({ episode: id }, { replace: true })}>
+            <button class={!arena() && dungeon() === null && id === episode() ? "on" : ""} onClick={() => setParams({ episode: id }, { replace: true })}>
               {id}
             </button>
           )}
@@ -399,7 +412,18 @@ export default function Ladder() {
             </button>
           )}
         </For>
+        <Show when={arenaServed()}>
+          <button class={arena() ? "on" : ""} title={ARENA_HINT} onClick={() => setParams({ episode: ARENA_TAB }, { replace: true })}>
+            {ARENA_TAB}
+          </button>
+        </Show>
       </div>
+
+      <Show when={arena()}>
+        <Show when={arenaServed()} fallback={<p class="dim loading-chart">loading…</p>}>
+          {ArenaBoard !== null && <ArenaBoard />}
+        </Show>
+      </Show>
 
       <Show when={dungeon()}>
         {(id) => (
@@ -421,7 +445,7 @@ export default function Ladder() {
         )}
       </Show>
 
-      <Show when={dungeon() === null}>
+      <Show when={dungeon() === null && !arena()}>
 
       {/* One row of controls, immediately above the chart they narrow — the
           chart and the table read the same filtered set, so the two can never

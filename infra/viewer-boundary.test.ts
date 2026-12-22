@@ -69,6 +69,7 @@ const GATED = [
   "viewer/admin-api.ts",
   "viewer/drafts.ts",
   "viewer/api-modules.ts",
+  "viewer/api-arena.ts",
 ] as const;
 /**
  * What a viewer-only process must never load: the agent loop, the drivers,
@@ -91,7 +92,7 @@ const FORBIDDEN: readonly RegExp[] = [
   /^runner\/src\/(models|config-store|campaigns|campaign-def|run-flags|credential-slots|providers|roster-refusal|account-pool|model-lists|run-fact-cache|store-secrets|move-credential|trajectory)\.ts$/,
   /^infra\/run-fleet(-config)?\.ts$/,
   // `models.ts` completes the roster for the runner and evals routes; every handle reads `roster.ts`.
-  /^viewer\/(admin-api|config-api|drafts|api-fleet|tools|api-evals|api-modules|campaigns|dungeons|dungeon-marks|models)\.ts$/,
+  /^viewer\/(admin-api|config-api|drafts|api-fleet|tools|api-evals|api-modules|api-arena|arena|campaigns|dungeons|dungeon-marks|models)\.ts$/,
 ];
 /**
  * How many `runner/src` files a viewer-only process reaches, at most. A

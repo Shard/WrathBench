@@ -67,7 +67,7 @@ import { compressResponse } from "./compress";
 import { hostAllowlist, hostGuard } from "./host-guard";
 import { writeGuard } from "./write-guard";
 import { heldWrite, type WriteHold } from "./write-hold";
-import { ADMIN_API_PREFIX, ALL_GROUPS, allGroupsOn, CONFIG_API_PREFIX, groupOfApiPath, isModulesApiPath, MODULES_API_PREFIX, type Groups } from "./groups";
+import { ADMIN_API_PREFIX, ALL_GROUPS, ARENA_API_PATH, allGroupsOn, CONFIG_API_PREFIX, groupOfApiPath, isModulesApiPath, MODULES_API_PREFIX, type Groups } from "./groups";
 import {
   ART_TILE_CACHE_CONTROL,
   ART_TILE_PUBLIC_CACHE_CONTROL,
@@ -988,6 +988,8 @@ export function createApi(opts: ApiOptions): ApiHandle {
    * routes `withheld()` before anything is read.
    */
   const modulesApi = groups.evals && !publicMode ? import("./api-modules").then((m) => m.createModulesApi(ctx, opts.modules)) : null;
+  // The arena ladder's route (`api-arena.ts`), gated as the module ladder's are.
+  const arenaApi = groups.evals && !publicMode ? import("./api-arena").then((m) => m.createArenaApi(ctx)) : null;
   /*
    * The results builder (`api-results.ts`), built whatever the groups say:
    * `/api/results` is the viewer's and shares its builder with the ladder. The
@@ -1071,6 +1073,11 @@ export function createApi(opts: ApiOptions): ApiHandle {
       if (modulesApi === null) return null;
       if (path === MODULES_API_PREFIX) return await (await modulesApi).modulesResponse();
       return await (await modulesApi).moduleResponse(path.slice(MODULES_API_PREFIX.length + 1));
+    }
+    // The arena ladder: private until the operator says otherwise, so a public handle withholds it whole.
+    if (path === ARENA_API_PATH) {
+      if (publicMode) return withheld();
+      return arenaApi === null ? null : await (await arenaApi)();
     }
     /*
      * `/api/ladder` serves the same projection as `/api/results`. The ladder's own

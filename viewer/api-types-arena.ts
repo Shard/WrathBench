@@ -1,0 +1,121 @@
+/**
+ * The arena ladder's wire shape (`/api/arena`, `api-arena.ts`), private like
+ * the module ladder's: a public handle withholds the route whole and nothing
+ * publishes it. Types only, like the contract it extends (`api-types.ts`).
+ */
+
+import type { HarnessView } from "./api-types";
+
+/** Wins, draws and losses, one side's. */
+export interface ArenaRecordView {
+  w: number;
+  d: number;
+  l: number;
+}
+
+/** One entrant's record against another. Void matches are counted apart and nowhere else. */
+export interface ArenaAgainstView {
+  matches: ArenaRecordView;
+  rounds: ArenaRecordView;
+  void: number;
+}
+
+export interface ArenaRowView {
+  /** Opaque, stable for one condition: what the grid and the matches name a row by. */
+  key: string;
+  model: string;
+  effort: string | null;
+  compactWindow: string | null;
+  harness: HarnessView | null;
+  /** The roster name it is entered in the pool under now, or null. */
+  entrant: string | null;
+  /** Null with no counted match. */
+  rating: { rating: number; lo: number; hi: number } | null;
+  /** The connected set it is rated in, 0 the largest; two sets are never compared. Null unrated. */
+  set: number | null;
+  /** Fewer counted matches than the derivation asks for. */
+  provisional: boolean;
+  matches: ArenaRecordView;
+  rounds: ArenaRecordView;
+  /** Opponents met in a counted match. */
+  met: number;
+  /** Pairs it still owes in the pool, or null when it is not entered. */
+  owed: number | null;
+  /**
+   * Its own runs' cost over its counted matches, read as the ladder reads a
+   * run's (`run-cost.ts`); null when any of them has no price.
+   */
+  cost: { usd: number; perMatch: number; estimated: boolean } | null;
+  /** Its record against each row it has met or had a void with, by key. */
+  against: Record<string, ArenaAgainstView>;
+}
+
+/** A side's totals off a round's scoreboards. */
+export interface ArenaTotalsView {
+  damage: number;
+  healing: number;
+}
+
+export interface ArenaRoundView {
+  round: number;
+  map: string | null;
+  start: { a: "gold" | "green"; b: "gold" | "green" } | null;
+  durationMs: number | null;
+  /** The ruling, or null on a round of a void match that got none. */
+  result: "a" | "b" | "draw" | null;
+  reason: "server" | "cap" | "model-stopped" | null;
+  stopped: "a" | "b" | "both" | null;
+  /** What the server named, kept beside a ruling that overrides it. */
+  server: "a" | "b" | "draw" | null;
+  agreement: "both" | "one" | "disagree" | "none";
+  /** Null where no scoreboard was read. */
+  totals: { a: ArenaTotalsView; b: ArenaTotalsView } | null;
+  /** Characters on the scoreboard, of both sides': fewer when some left early. */
+  scored: number;
+}
+
+export interface ArenaMatchView {
+  id: string;
+  startedAt: number;
+  endedAt: number;
+  a: { key: string; runId: string };
+  b: { key: string; runId: string };
+  rounds: ArenaRoundView[];
+  /** Side a's result over the rounds; null when the match counts nowhere. */
+  result: "a" | "b" | "draw" | null;
+  void: { reason: string; side: "a" | "b" | null; detail: string | null } | null;
+  /** Why a match that is not void still counts nowhere, or null. */
+  excluded: string | null;
+}
+
+/** One table: a series of one episode id, under conditions that may share a chart. */
+export interface ArenaLadderView {
+  episode: string | null;
+  series: string | null;
+  group: { id: string; label: string } | null;
+  /** By connected set, then rating; the unrated last. */
+  rows: ArenaRowView[];
+  /** Newest first. */
+  matches: ArenaMatchView[];
+}
+
+export interface ArenaResponse {
+  now: number;
+  ratingVersion: number;
+  /** An entrant with fewer counted matches is provisional. */
+  provisionalBelow: number;
+  /** Characters a side and rounds a match, off the newest row; null with none. */
+  format: { size: number; rounds: number } | null;
+  /** Newest series first. */
+  ladders: ArenaLadderView[];
+  pool: {
+    /** The series the pairs are owed in: the newest any run has. */
+    series: string | null;
+    entrants: string[];
+    pairs: number;
+    owed: { a: string; b: string }[];
+    refused: { entrant: string; reason: string }[];
+  };
+  /** Match files that do not read, with why. */
+  refused: { file: string; reason: string }[];
+}

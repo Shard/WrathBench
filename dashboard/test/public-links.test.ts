@@ -115,6 +115,33 @@ describe("nothing a public reader clicks needs the live viewer", () => {
     expect(navItems({ admin: false, privateSite: true }).some((n) => n.href === "/modules")).toBe(true);
   });
 
+  /*
+   * The arena ladder is private the same way, as a tab of a page the public
+   * site has: no chunk, no chip, and an address that reads as the default tier.
+   */
+  test("the public build has no arena tab: no chunk of the board, no chip, a client that refuses it", async () => {
+    const page = read("pages/Ladder.tsx");
+    expect(page).toMatch(/const ArenaBoard = import\.meta\.env\.VITE_WRATHBENCH_SNAPSHOT_BASE \? null : lazy\(\(\) => import\("\.\.\/components\/ArenaBoard"\)\);/);
+    const importers = sources().filter((p) => /components\/ArenaBoard"|\.\/ArenaBoard"/.test(readFileSync(p, "utf8")));
+    expect(importers.map((p) => p.slice(SRC.length + 1))).toEqual(["pages/Ladder.tsx"]);
+    // Both the chip and the board wait on a private viewer having said so.
+    expect(page).toContain("const arenaServed = (): boolean => ArenaBoard !== null && privateSite(SNAPSHOT_MODE, feeds.info.latest);");
+    expect(page.match(/<Show when=\{arenaServed\(\)\}/g)?.length).toBe(2);
+    const spelled = sources().filter((p) => readFileSync(p, "utf8").includes("/api/arena"));
+    expect(spelled.map((p) => p.slice(SRC.length + 1))).toEqual(["api/client.ts"]);
+    expect(read("api/snapshot-client.ts")).not.toMatch(/snap<Arena/);
+    const { createSnapshotClient } = await import("../src/api/snapshot-client");
+    const fetched: string[] = [];
+    const client = createSnapshotClient("https://bucket.example", { fetch: (async (u: string) => {
+      fetched.push(String(u));
+      return new Response("{}", { status: 404 });
+    }) as unknown as typeof fetch });
+    await expect(client.arena()).rejects.toMatchObject({ status: 403 });
+    expect(fetched).toEqual([]);
+    const { episodeParam } = await import("../src/lib/episodes");
+    expect(episodeParam("arena")).toBe("e90");
+  });
+
   test("no page links at the API, opens a window, or offers a download", () => {
     for (const path of sources()) {
       const src = readFileSync(path, "utf8");

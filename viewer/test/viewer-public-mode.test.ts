@@ -98,6 +98,8 @@ const WITHHELD_ROUTES = [
   "/api/modules",
   "/api/modules/starter@0123456789ab",
   "/api/modules/anything",
+  // The arena ladder (`api-arena.ts`), private until the operator says otherwise.
+  "/api/arena",
 ] as const;
 
 describe("public mode is projected everywhere", () => {

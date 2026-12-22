@@ -95,6 +95,7 @@ describe("WRATHBENCH_GROUPS", () => {
     expect(groupOfApiPath("/api/modules")).toBe("evals");
     expect(groupOfApiPath("/api/modules/starter@0123456789ab")).toBe("evals");
     expect(groupOfApiPath("/api/modulesx")).toBeNull();
+    expect(groupOfApiPath("/api/arena")).toBe("evals");
     expect(isModulesApiPath("/api/modules/x")).toBe(true);
     expect(isModulesApiPath("/api/module")).toBe(false);
     expect(isPrivatePage("/modules")).toBe(true);

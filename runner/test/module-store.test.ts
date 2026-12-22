@@ -11,6 +11,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { ARENA_POOL_KEY } from "../src/arena-pool";
 import { join } from "node:path";
 import { createApi } from "../../viewer/api";
 import { parseFleet } from "../../infra/run-fleet-config";
@@ -188,7 +189,8 @@ describe("module-defs: written once, by its publish alone", () => {
   });
 
   test("code older than these keys reads a store holding them as if they were absent: they render last, and without them nothing of a suite is scheduled", () => {
-    expect(TOP_LEVEL_KEYS.slice(-2)).toEqual([MODULE_DEFS, MODULE_SUITES]);
+    // The order they were added in, so a build that knows some of them still knows a prefix.
+    expect(TOP_LEVEL_KEYS.slice(-3)).toEqual([MODULE_DEFS, MODULE_SUITES, ARENA_POOL_KEY]);
     const doc = suiteDoc();
     const now = parseFleet(doc, { env: {}, readSuite });
     expect(now.campaigns.map((c) => c.name)).toEqual(["climb"]);
