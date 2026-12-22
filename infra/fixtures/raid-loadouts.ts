@@ -945,7 +945,7 @@ export function defenseSkill(l: RaidLoadout): number {
 }
 
 /** Every equipment slot a raid member fills: all but the shirt and tabard, the off hand empty under a two-hander. */
-export function raidSlots(l: RaidLoadout): number[] {
+export function raidSlots(l: Pick<RaidLoadout, "gear">): number[] {
   const twoHand = l.gear.some((g) => g.twoHand);
   return Object.values(SLOT).filter((s) => !(twoHand && s === SLOT.offHand));
 }
@@ -960,7 +960,7 @@ export function raidSlots(l: RaidLoadout): number[] {
  * enchanting spell puts on that piece, and every socket holding a known gem
  * of its colour, a meta gem only in a meta socket, the set's meta gem active.
  */
-export function raidGearProblems(l: RaidLoadout): string[] {
+export function raidGearProblems(l: Omit<RaidLoadout, "id"> & { id: string }): string[] {
   const out: string[] = [];
   const prof = PROFICIENCY[l.class];
   if (!prof) return [`${l.id}: no proficiency table for class ${l.class}`];

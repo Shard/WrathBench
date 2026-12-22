@@ -3986,10 +3986,15 @@ suite touches them.
      not), or ten named in `MODULE_PARTY_ACCOUNTS` (`bun wb --env
      MODULE_PARTY_ACCOUNTS=… smoke party-staging …`); and a stack release that
      allows `CMSG_GROUP_RAID_CONVERT`. On demand only.
-   - `bun wb smoke arena-staging` stages an arena match's two sides, two
-     level-80 pairs from the same two loadouts on PARTY1..PARTY4, by the
-     arena battlemaster in Gadgetzan, checks that they mirror each other, and
-     deletes them. It starts no match. On demand only, about five minutes.
+   - `bun wb smoke arena-match` stages an arena match's two sides, a frost
+     mage, a discipline priest and a rogue each in the same level-80 arena
+     loadouts, by the arena battlemaster in Gadgetzan, and takes them through
+     3v3 skirmishes: an invitation declined, all six queueing alone and one
+     side walking out, and a fight to the end with its scoreboard. It needs
+     six accounts the module admits, PARTY1..PARTY5 and EVAL01 by default
+     (the shared world's allowlist does not carry EVAL01), or six named in
+     `MODULE_PARTY_ACCOUNTS`; and a stack release with the arena opcodes. On
+     demand only, about ten minutes.
    - Both take every instance the generator registered
      (docs/EPISODES.md, "Defining a dungeon"). The `--scenario` names are the
      registry entries' `staged`. A five-player one stages the five-member

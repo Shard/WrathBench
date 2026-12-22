@@ -6,7 +6,7 @@
  * and the member scenario is what the design says. No database, no module.
  */
 import { describe, expect, test } from "bun:test";
-import { buildStatements, renderStatement } from "./apply";
+import { applyStatements, buildStatements, renderStatement } from "./apply";
 import {
   LEVEL_EXTENSIONS,
   LOADOUTS,
@@ -205,3 +205,27 @@ describe("the member scenario", () => {
   });
 });
 
+
+describe("applyStatements", () => {
+  const db = (errors: string[]) => {
+    const ran: string[] = [];
+    const begin = async (run: (tx: { unsafe: (s: string) => Promise<void> }) => Promise<void>) => {
+      const err = errors.shift();
+      await run({ unsafe: async (s) => { if (err) throw new Error(err); ran.push(s); } });
+    };
+    return { ran, sql: { begin } as unknown as Parameters<typeof applyStatements>[0] };
+  };
+  const two = [{ sql: "a", params: [] }, { sql: "b", params: [] }];
+
+  test("a deadlock's victim is run again, whole", async () => {
+    const d = db(["Deadlock found when trying to get lock; try restarting transaction"]);
+    await applyStatements(d.sql, two);
+    expect(d.ran).toEqual(["a", "b"]);
+  });
+
+  test("any other error is thrown at once", async () => {
+    const d = db(["Duplicate entry", "Duplicate entry"]);
+    await expect(applyStatements(d.sql, two)).rejects.toThrow("Duplicate entry");
+    expect(d.ran).toEqual([]);
+  });
+});

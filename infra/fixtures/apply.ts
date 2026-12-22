@@ -716,11 +716,27 @@ export async function readInventory(sql: SQL, guid: number): Promise<InventoryRo
   return rows.map((r) => ({ bag: Number(r.bag), slot: Number(r.slot), item: Number(r.item), entry: Number(r.entry) }));
 }
 
-/** Run statements in one transaction. */
-export async function applyStatements(sql: SQL, statements: readonly Statement[]): Promise<void> {
-  await sql.begin(async (tx) => {
-    for (const stmt of statements) await tx.unsafe(stmt.sql, stmt.params);
-  });
+/** How often a transaction the database chose as a deadlock's victim is run again. */
+const DEADLOCK_RETRIES = 5;
+
+/**
+ * Run statements in one transaction. Two characters staged at once delete and
+ * insert next to each other in the same tables, and InnoDB now and then breaks
+ * the tie by rolling one of them back whole ("Deadlock found", error 1213):
+ * that one is run again, after a pause that differs between the two.
+ */
+export async function applyStatements(sql: Pick<SQL, "begin">, statements: readonly Statement[]): Promise<void> {
+  for (let tried = 0; ; tried++) {
+    try {
+      await sql.begin(async (tx) => {
+        for (const stmt of statements) await tx.unsafe(stmt.sql, stmt.params);
+      });
+      return;
+    } catch (e) {
+      if (tried >= DEADLOCK_RETRIES || !/deadlock found/i.test(String((e as Error)?.message ?? e))) throw e;
+      await Bun.sleep(50 + Math.random() * 200 * (tried + 1));
+    }
+  }
 }
 
 function describe(row: CharacterRow): string {
