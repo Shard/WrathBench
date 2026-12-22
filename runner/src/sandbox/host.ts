@@ -32,6 +32,7 @@ import type { EndMet } from "../end-conditions";
 import type { RecordSignals, SessionRecord } from "../session-record";
 import type { ContextEvents } from "./signals";
 import type { DeathCause, SnippetDelta } from "./snippet-delta";
+import { ARENA_SEAT_FILE, type ArenaSeatState } from "./arena-seat";
 import { PINNED_START_FILE, type PinnedStart } from "./pinned-start";
 
 export { SANDBOX_FORWARDED_ENV, sandboxChildEnv, STATE_LOSS_RECOVERY } from "@wrathbench/mcp";
@@ -57,6 +58,8 @@ export type HarnessNotice = StackNotice<
   | "compacted"
   // A reflection window closed on its circuit breaker (`reflect.ts`).
   | "reflect_ended"
+  // A round of an arena match starting or over (`arena-side.ts`).
+  | "arena_round"
 >;
 
 /**
@@ -81,6 +84,7 @@ export const SANDBOX_CHILD_MODULES: readonly string[] = [
   "sandbox/child-extension.ts",
   "sandbox/snippet-delta.ts",
   "sandbox/pinned-start.ts",
+  "sandbox/arena-seat.ts",
   "context.ts",
   "characters.ts",
   "ambient-events.ts",
@@ -188,6 +192,8 @@ export type RunnerSandboxHostOptions = Omit<SandboxHostOptions, "record"> & {
    * every driver's `run_snippet` renders.
    */
   resultNote?: ((res: SnippetResult) => string | undefined) | undefined;
+  /** One side of an arena match: the characters a side has, whose seats the harness takes in and out of each round (`arena-seat.ts`). */
+  arena?: { size: number } | undefined;
 };
 
 export class SandboxHost extends StackSandboxHost {
@@ -203,7 +209,7 @@ export class SandboxHost extends StackSandboxHost {
   private pinReleased = false;
 
   constructor(opts: RunnerSandboxHostOptions) {
-    const { session, recordTickMs, signals, resultNote, ...stack } = opts;
+    const { session, recordTickMs, signals, resultNote, arena, ...stack } = opts;
     const tick = recordTickMs !== undefined ? { tickMs: recordTickMs } : {};
     // Never under the runs directory: a run's directory holds its roster's tokens.
     const mirror = mkdtempSync(join(tmpdir(), "wrathbench-sandbox-child-"));
@@ -220,6 +226,34 @@ export class SandboxHost extends StackSandboxHost {
     this.session = session;
     this.signals = session?.signals ?? signals;
     this.resultNote = resultNote;
+    this.arena = arena;
+    this.onHarnessNotice = opts.onNotice;
+  }
+
+  /** The runner's own notices, beside the stack's: raised here, drained with them. */
+  private readonly harnessNotices: HarnessNotice[] = [];
+  private readonly arena: { size: number } | undefined;
+  private readonly onHarnessNotice: ((n: never) => void) | undefined;
+
+  /** Tell the model something of the harness's at its next turn, waking it when it sleeps. */
+  raiseNotice(kind: HarnessNotice["kind"], text: string): void {
+    const n: HarnessNotice = { ts: Date.now(), kind, text };
+    this.harnessNotices.push(n);
+    this.onHarnessNotice?.(n as never);
+  }
+
+  override drainNotices(): ReturnType<StackSandboxHost["drainNotices"]> {
+    return [...super.drainNotices(), ...(this.harnessNotices.splice(0) as ReturnType<StackSandboxHost["drainNotices"]>)].sort((a, b) => a.ts - b.ts);
+  }
+
+  /** One character's place in the arena, read from its seat; null while no child runs. */
+  async arenaState(character: string): Promise<ArenaSeatState | null> {
+    return ((await this.drain("arena_state", {}, character))?.value ?? null) as ArenaSeatState | null;
+  }
+
+  /** Start one character on its way into the round, or out of it. */
+  async arenaStep(step: "enter" | "leave", character: string): Promise<void> {
+    await this.rpc(step === "enter" ? "arena_enter" : "arena_leave", {}, character);
   }
 
   /**
@@ -231,6 +265,9 @@ export class SandboxHost extends StackSandboxHost {
     if (!childMirrorWhole(this.mirror)) childMirror(this.mirror);
     liveMirrors.add(this.mirror);
     this.layPin();
+    // Only while there is none to spare: `start()` runs on nearly every sandbox call.
+    const seat = join(this.mirror, "sandbox", ARENA_SEAT_FILE);
+    if (this.arena !== undefined && !existsSync(seat)) writeFileSync(seat, JSON.stringify({ size: this.arena.size }));
     return super.start();
   }
 

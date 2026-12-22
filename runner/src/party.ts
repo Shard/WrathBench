@@ -50,6 +50,10 @@ export const PARTY_SPECS = [
   "arcane",
   "fire",
   "frost",
+  // The arena sides': the tree in player-versus-player gear (`infra/fixtures/pvp-loadouts.ts`).
+  "frost-pvp",
+  "discipline-pvp",
+  "combat-pvp",
 ] as const;
 export type PartySpec = (typeof PARTY_SPECS)[number];
 

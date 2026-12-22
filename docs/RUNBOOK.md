@@ -686,14 +686,18 @@ module-suites  module suites, `<suite>` → { version, enabled (default false), 
             in module-defs, or a definition a `campaigns` row already sweeps. Both module keys
             are unknown to code older than the release that carries them, which reads a store
             holding them as if they were absent and refuses to write them.
-arena       the arena ladder's pool, { entrants: [<roster name>, …] }, set as one row
-            (`bun wb config set arena '{"entrants":[…]}'`). Absent or empty = nobody: no tier,
-            promotion or default enters a model. Every unique pair owes one match in the newest
-            harness series, so an entrant added owes only its own pairs, and one taken out keeps
-            the matches it played. A write naming an entry the roster lacks, or one twice, is
-            refused; an entrant whose roster entry goes later is refused alone and shown on the
-            private ladder's arena tab. Nothing launches from it yet. Unknown to code older than
-            the release that carries it, as the module keys are.
+arena       the arena ladder's pool, { entrants: [<roster name>, …], matchesPerPair?, maps? }, set
+            as one row (`bun wb config set arena '{"entrants":[…]}'`). Absent or empty = nobody:
+            no tier, promotion or default enters a model. Every unique pair owes `matchesPerPair`
+            matches (absent = 1) over every harness series, so an entrant added owes only its own
+            pairs, one taken out keeps the matches it played, and a pool played out launches
+            nothing until `matchesPerPair` is raised. `maps` is the arenas the server may draw,
+            by map id (559, 562, 572, 617, 618; absent = all). A write naming an entry the roster
+            lacks, or one twice, is refused; an entrant whose roster entry goes later is refused
+            alone and shown on the private ladder's arena tab. A match takes six eval pool
+            accounts, a world and a credential slot a side, so it needs `policy.worlds` on
+            (docs/EPISODES.md, `arena`). Unknown to code older than the release that carries it,
+            as the module keys are.
 queue       jobs, in priority order (never `probing`, never a Deadmines id, which only a tier
             buys): { ref | [refs], episode e90|e360|freeplay,
             repeat n|"loop", enabled, account?, credential? } and nothing else ("Strict keys").
@@ -4016,6 +4020,15 @@ suite touches them.
      not), or ten named in `MODULE_PARTY_ACCOUNTS` (`bun wb --env
      MODULE_PARTY_ACCOUNTS=… smoke party-staging …`); and a stack release that
      allows `CMSG_GROUP_RAID_CONVERT`. On demand only.
+   - `bun wb smoke arena-match` stages an arena match's two sides, a frost
+     mage, a discipline priest and a rogue each in the same level-80 arena
+     loadouts, by the arena battlemaster in Gadgetzan, and takes them through
+     3v3 skirmishes: an invitation declined, all six queueing alone and one
+     side walking out, and a fight to the end with its scoreboard. It needs
+     six accounts the module admits, PARTY1..PARTY5 and EVAL01 by default
+     (the shared world's allowlist does not carry EVAL01), or six named in
+     `MODULE_PARTY_ACCOUNTS`; and a stack release with the arena opcodes. On
+     demand only, about ten minutes.
    - Both take every instance the generator registered
      (docs/EPISODES.md, "Defining a dungeon"). The `--scenario` names are the
      registry entries' `staged`. A five-player one stages the five-member

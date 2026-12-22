@@ -34,7 +34,7 @@
 import { z } from "zod";
 
 /** Every episode tier a run can be launched under. */
-export const EPISODE_IDS = ["e90", "e360", "probing", "freeplay", "deadmines-solo", "onyxia-solo", "naxxramas-solo", "deadmines"] as const;
+export const EPISODE_IDS = ["e90", "e360", "probing", "freeplay", "deadmines-solo", "onyxia-solo", "naxxramas-solo", "deadmines", "arena"] as const;
 export type EpisodeId = (typeof EPISODE_IDS)[number];
 
 /**
@@ -48,7 +48,7 @@ export type EpisodeId = (typeof EPISODE_IDS)[number];
  * with each other or with the level episodes, and none has a level ladder:
  * their runs are read on the dungeon board.
  */
-export const TASK_EPISODE_IDS = ["deadmines-solo", "onyxia-solo", "naxxramas-solo", "deadmines"] as const;
+export const TASK_EPISODE_IDS = ["deadmines-solo", "onyxia-solo", "naxxramas-solo", "deadmines", "arena"] as const;
 export type TaskEpisodeId = (typeof TASK_EPISODE_IDS)[number];
 
 export function isTaskEpisode(id: string | null | undefined): id is TaskEpisodeId {
@@ -259,6 +259,23 @@ export const EPISODES = {
       "never pooled with another episode.",
     task: { agents: 1, characters: 10 },
   },
+  // One side of an arena match (operator, 2026-12-22). The clock is a
+  // backstop: the match's own, about forty minutes at its longest, are the
+  // referee's (`ARENA_FORMAT`), which ends both runs.
+  arena: {
+    id: "arena",
+    minutes: 90,
+    idleMinutes: 20,
+    noXpMinutes: null,
+    toolCalls: 8000,
+    objectiveAllowed: false,
+    scored: true,
+    summary:
+      "One side of an arena match: one agent driving three staged level-80 characters against another agent's " +
+      "three, three rounds, both runs launched together on one world. Its result is the match's row on the arena " +
+      "ladder, never this run's alone, and it is on no other board.",
+    task: { agents: 1, characters: 3 },
+  },
 } as const satisfies Record<EpisodeId, EpisodeTier>;
 
 /**
@@ -267,6 +284,9 @@ export const EPISODES = {
  * read off the table so a new one-agent id needs no list of its own.
  */
 export const FANOUT_EPISODE_IDS: readonly TaskEpisodeId[] = TASK_EPISODE_IDS.filter((id) => EPISODES[id].task.agents === 1);
+
+/** The id two runs play against each other, launched only as a pair by the match job and never owed by a tier. */
+export const ARENA_EPISODE_ID = "arena" satisfies TaskEpisodeId;
 
 /** The task ids a party of agents plays, one character each (`task.agents > 1`). */
 export const PARTY_EPISODE_IDS: readonly TaskEpisodeId[] = TASK_EPISODE_IDS.filter((id) => EPISODES[id].task.agents > 1);

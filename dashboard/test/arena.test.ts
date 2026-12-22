@@ -34,6 +34,7 @@ const round = (over: Partial<ArenaRoundView> = {}): ArenaRoundView => ({
   result: "a",
   reason: "server",
   stopped: null,
+  absent: null,
   server: "a",
   agreement: "both",
   totals: { a: { damage: 52_000, healing: 9000 }, b: { damage: 31_000, healing: 8000 } },

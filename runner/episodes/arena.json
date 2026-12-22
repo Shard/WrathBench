@@ -1,0 +1,69 @@
+{
+  "id": "arena",
+  "version": 1,
+  "question": "Which of two models wins more arena rounds, each driving three characters of the same classes in the same gear against the other?",
+  "note": "One side of an arena match (operator, 2026-12-22), pinned by the id: the three characters, where they are staged, the directive and the leash. Two runs of it are one match, launched together on one world by the match job (infra/run-roster.ts, attemptMatch) and never alone. The names are side A's; side B's are ARENA_SIDE_NAMES (runner/src/arena-episode.ts), so both sides carry this one definition and its hash. The rounds and their clocks are ARENA_FORMAT there; the budget's clock is a backstop past the longest match, not the match's.",
+  "cells": [
+    {
+      "id": "side",
+      "race": 1,
+      "class": 8,
+      "note": "One side; its start is the leader's, the Human mage."
+    }
+  ],
+  "arms": [
+    {
+      "id": "one-agent",
+      "note": "One agent driving all three characters.",
+      "agents": 1
+    }
+  ],
+  "objective": "You play every member of a side of three: Magealda (mage), Priestalda (priest) and Roguealda (rogue). Magealda leads the group. Another agent plays the other side: three characters of the same classes in the same gear. The objective for this run is to win arena rounds against them. There are three rounds and all three are played. The first starts ten minutes after the run does, and there are two minutes between rounds; your program may change at any time. A side wins a round when every character of the other side is dead. A round still going after five minutes is a draw. If you stop, you lose the rounds that are left. For each round the harness queues your group at the battlemaster, takes all three characters into the arena and brings them back afterwards, so between rounds keep them logged in, grouped and near the battlemaster; a side that cannot be brought in loses that round.",
+  "stopAtLevel": null,
+  "budget": {
+    "episodeMs": 5400000,
+    "idleMs": 1200000,
+    "noXpMs": null,
+    "maxToolCalls": 8000
+  },
+  "wiki": true,
+  "wikiCoords": false,
+  "resume": false,
+  "maxAttemptsPerCell": null,
+  "start": {
+    "staged": "gadgetzan-arena",
+    "level": 80
+  },
+  "party": {
+    "size": 3,
+    "members": [
+      {
+        "id": "mage",
+        "role": "damage",
+        "spec": "frost-pvp",
+        "race": 1,
+        "class": 8,
+        "character": "Magealda",
+        "objective": "Never shown: one agent plays the side."
+      },
+      {
+        "id": "priest",
+        "role": "healer",
+        "spec": "discipline-pvp",
+        "race": 3,
+        "class": 5,
+        "character": "Priestalda",
+        "objective": "Never shown: one agent plays the side."
+      },
+      {
+        "id": "rogue",
+        "role": "damage",
+        "spec": "combat-pvp",
+        "race": 1,
+        "class": 4,
+        "character": "Roguealda",
+        "objective": "Never shown: one agent plays the side."
+      }
+    ]
+  }
+}

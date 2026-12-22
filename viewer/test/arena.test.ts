@@ -105,7 +105,7 @@ describe("a table", () => {
 describe("the pool on the ladder", () => {
   test("an entrant with no match is an unrated row that owes its pairs; one taken out keeps its result", () => {
     const v = view([match("m", "v/p", "v/gone")], { pool: ["p", "q", "r"] });
-    expect(v.pool).toMatchObject({ entrants: ["p", "q", "r"], pairs: 3 });
+    expect(v.pool).toMatchObject({ entrants: ["p", "q", "r"], wanted: 3 });
     expect(v.pool.owed).toHaveLength(3);
     expect(row(v, "p")).toMatchObject({ entrant: "p", owed: 2 });
     expect(row(v, "q")).toMatchObject({ entrant: "q", rating: null, owed: 2 });
@@ -130,7 +130,7 @@ describe("/api/arena", async () => {
   test("serves the pool, the ladder over its runs' own costs, and the voids", async () => {
     const body = (await (await get()).json()) as ArenaResponse;
     expect(body.refused).toEqual([]);
-    expect(body.pool).toMatchObject({ series: "1.0", entrants: fx.pool, refused: [], pairs: 36 });
+    expect(body.pool).toMatchObject({ series: "1.0", entrants: fx.pool, refused: [], wanted: 36 });
     // The unplayed entrant's eight pairs, and the pair whose only match is void.
     expect(body.pool.owed).toHaveLength(9);
     const l = body.ladders[0]!;

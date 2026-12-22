@@ -171,7 +171,7 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
         stopped || (t?.onlyRead !== undefined && t.onlyRead !== s)
           ? null
           : { colour: colour[s], winner: t?.disagree === true && s === "b" ? null : colour[winner], map, scoreboard: t?.onlyRead !== undefined ? scoreboard.filter((x) => x.colour === colour[s]) : scoreboard };
-      rounds.push(roundOf(r, { a: reading("a"), b: reading("b") }, { startedAt: stopped ? null : at, endedAt: stopped ? null : Math.round(at + minutes * MIN) }, t?.end ?? null));
+      rounds.push(roundOf(r, { a: reading("a"), b: reading("b") }, { enteredAt: stopped ? null : at - MIN, startedAt: stopped ? null : at, endedAt: stopped ? null : Math.round(at + minutes * MIN) }, t?.end ?? null));
       tracedRounds.push({ map: map.id, from: at, to: Math.round(at + minutes * MIN), first: colour.a === "gold" ? "a" : "b", winner: t?.end === "cap" ? null : winner });
       at = Math.round(at + (minutes + 3) * MIN);
       if (t?.disagree === true) break;

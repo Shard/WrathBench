@@ -68,8 +68,10 @@ export interface ArenaRoundView {
   durationMs: number | null;
   /** The ruling, or null on a round of a void match that got none. */
   result: "a" | "b" | "draw" | null;
-  reason: "server" | "cap" | "model-stopped" | null;
+  reason: "server" | "cap" | "model-stopped" | "absent" | null;
   stopped: "a" | "b" | "both" | null;
+  /** Who could not be brought into the round, which cost it that round. */
+  absent: "a" | "b" | "both" | null;
   /** What the server named, kept beside a ruling that overrides it. */
   server: "a" | "b" | "draw" | null;
   agreement: "both" | "one" | "disagree" | "none";
@@ -121,10 +123,12 @@ export interface ArenaResponse {
   /** Newest series first. */
   ladders: ArenaLadderView[];
   pool: {
-    /** The series the pairs are owed in: the newest any run has. */
+    /** The newest series any run has, whose table an owed match will land on. */
     series: string | null;
     entrants: string[];
-    pairs: number;
+    /** Matches the pool asks for: its unique pairs times its matches a pair. */
+    wanted: number;
+    /** Those not played yet, a pair owing two being there twice. */
     owed: { a: string; b: string }[];
     refused: { entrant: string; reason: string }[];
   };

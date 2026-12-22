@@ -413,9 +413,9 @@ const SNEED_TO = { x: -240.8, y: -489.9, z: 55.3 };
 const SNEED_FLOOR_Z = 50.5;
 /** The route the module plans from the leg's start to the corridor request: 134.9y on harness-1.0-41 and 1.0-49 alike. */
 const SNEED_PATH_YARDS = 134.9;
-/** How many times the walk to the Deadmines leg's start is issued before a stop that is not the route's (`stunned`, `interrupted`, `rooted`) fails it. */
+/** How many times the walk to the Deadmines leg's start is issued before a stop that is not the route's (`stunned`, `interrupted`, `rooted`, `no_control`) fails it. */
 const MESH_WALK_TRIES = 5;
-const WALK_STOPS = new Set(["stunned", "interrupted", "rooted"]);
+const WALK_STOPS = new Set(["stunned", "interrupted", "rooted", "no_control"]);
 
 /**
  * A walk a fight may stop: re-issued from where it stopped, after a pause a

@@ -11,13 +11,13 @@ import { match } from "./fixtures/arena";
 
 const entry = (name: string, over: Partial<RosterModel> = {}): RosterModel => ({ name, model: `v/${name}`, tier: "t0", ...over });
 const ROSTER = [entry("p"), entry("q"), entry("r"), entry("p-high", { model: "v/p", effort: "high" })];
-const pool = (...names: string[]) => arenaPool({ entrants: names }, ROSTER).entrants;
-const owed = (names: string[], matches: Parameters<typeof arenaPairs>[1]) => arenaPairs(pool(...names), matches, "1.0").filter((p) => p.matchId === null).map((p) => `${p.a}-${p.b}`);
+const owed = (names: string[], matches: Parameters<typeof arenaPairs>[1], matchesPerPair?: number) =>
+  arenaPairs(arenaPool({ entrants: names, ...(matchesPerPair !== undefined ? { matchesPerPair } : {}) }, ROSTER), matches).flatMap((p) => Array.from({ length: p.owed }, () => `${p.a}-${p.b}`));
 
 describe("the pool", () => {
   test("no row, and an empty one, enter nobody, whatever the roster holds", () => {
-    expect(arenaPool(undefined, [entry("top", { tier: "t3" })])).toEqual({ entrants: [], refused: [] });
-    expect(arenaPool({ entrants: [] }, ROSTER)).toEqual({ entrants: [], refused: [] });
+    expect(arenaPool(undefined, [entry("top", { tier: "t3" })])).toMatchObject({ entrants: [], refused: [] });
+    expect(arenaPool({ entrants: [] }, ROSTER)).toMatchObject({ entrants: [], refused: [] });
   });
 
   test("a name off the roster, or a second of one entrant, is refused alone", () => {
@@ -46,13 +46,27 @@ describe("the pairs", () => {
     expect(owed(["p", "q", "r"], played)).toEqual(["p-r", "q-r"]);
   });
 
-  test("a void match fills nothing; another series' fills nothing here", () => {
+  test("a void match fills nothing; a match of any series fills its pair, so a release owes nothing again", () => {
     expect(owed(["p", "q"], [match("m", "v/p", "v/q", [], { void: { reason: "harness-fault", side: null, detail: null } })])).toEqual(["p-q"]);
-    expect(owed(["p", "q"], [match("m", { model: "v/p", version: "harness-0.5-9-gabcdef0" }, { model: "v/q", version: "harness-0.5-9-gabcdef0" })])).toEqual(["p-q"]);
+    expect(owed(["p", "q"], [match("m", { model: "v/p", version: "harness-0.5-9-gabcdef0" }, { model: "v/q", version: "harness-0.5-9-gabcdef0" })])).toEqual([]);
   });
 
   test("a match that overrode its episode is unrated, and fills nothing either", () => {
     expect(owed(["p", "q"], [match("m", "v/p", { model: "v/q", tuple: { episodeOverride: true } })])).toEqual(["p-q"]);
+  });
+
+  test("matches a pair is one setting: absent it is 1, and a pool played out owes nothing until it is raised", () => {
+    const all = [match("m1", "v/p", "v/q"), match("m2", "v/p", "v/r"), match("m3", "v/r", "v/q")];
+    expect(arenaPool({ entrants: ["p", "q", "r"] }, ROSTER).matchesPerPair).toBe(1);
+    expect(owed(["p", "q", "r"], all)).toEqual([]);
+    expect(owed(["p", "q", "r"], all, 1)).toEqual([]);
+    expect(owed(["p", "q", "r"], all, 2)).toEqual(["p-q", "p-r", "q-r"]);
+  });
+
+  test("the maps are every arena unless the row names some", () => {
+    expect(arenaPool({ entrants: [] }, ROSTER).maps).toEqual([559, 562, 572, 617, 618]);
+    expect(arenaPool({ entrants: [], maps: [572, 559] }, ROSTER).maps).toEqual([559, 572]);
+    expect(arenaPool({ entrants: ["p"], maps: [1] }, ROSTER)).toMatchObject({ entrants: [], refused: [{ entrant: "arena" }] });
   });
 
   test("an effort is another entrant, so two of one model owe each other", () => {

@@ -40,6 +40,7 @@ import {
 } from "./campaign-def";
 import type { PublishedCampaign } from "./campaigns";
 import { fanoutLaunchProblem, fanoutLaunchSchema, partyLaunchProblem, partyLaunchSchema, soloLaunchSchema, type FanoutLaunch, type PartyLaunch, type SoloLaunch } from "./party";
+import { arenaLaunchSchema, sideDefinition, type ArenaLaunch } from "./arena-episode";
 import { TASK_EPISODE_IDS, type TaskEpisodeId } from "./episodes";
 import { taskDefinition, taskHash } from "./task-episodes";
 
@@ -69,6 +70,8 @@ export const campaignFileSchema = z
     fanout: fanoutLaunchSchema.optional(),
     /** A solo staged start's launch: the drawn account, the character's name, the drawn spot and the staging hash. */
     solo: soloLaunchSchema.optional(),
+    /** One side of an arena match (`arenaLaunchSchema`). */
+    arena: arenaLaunchSchema.optional(),
   })
   .strict();
 
@@ -108,6 +111,13 @@ export interface CampaignFile {
    * before the spawn has drawn its account and named its character.
    */
   solo?: SoloLaunch;
+  /** An arena run's half of its match: absent on every other episode's file, and on an arena one before the match job has paired it. */
+  arena?: ArenaLaunch;
+}
+
+/** The definition as this file's run plays it: an arena side's own names in it (`sideDefinition`). */
+export function launchedDefinition(f: Pick<CampaignFile, "definition" | "arena">): CampaignDefinition {
+  return sideDefinition(f.definition, f.arena?.side);
 }
 
 /** A campaign file that cannot be built or read. The message is the operator's whole notice. */
@@ -192,9 +202,10 @@ export function parseCampaignFile(raw: unknown, where = CAMPAIGN_FILE): Campaign
   }
   if (f.fanout !== undefined) {
     if (def.party === undefined || !isOneAgentArm(def, arm)) throw new CampaignFileError(`${where}: names a one-agent launch, and arm ${arm.id} of ${campaignRef(def)} is not one`);
-    const problem = fanoutLaunchProblem(def.party, f.fanout);
+    const problem = fanoutLaunchProblem(sideDefinition(def, f.arena?.side).party!, f.fanout);
     if (problem !== null) throw new CampaignFileError(`${where}: its characters are not ${campaignRef(def)}'s party — ${problem}`);
   }
+  if (f.arena !== undefined && f.episode !== "arena") throw new CampaignFileError(`${where}: names a side of an arena match, and ${campaignRef(def)} is not one`);
   if (f.solo !== undefined && soloStartOf(def) === null) {
     throw new CampaignFileError(`${where}: names a solo staged character, and ${campaignRef(def)} has no solo staged start (start.kit, no party)`);
   }
@@ -211,6 +222,7 @@ export function parseCampaignFile(raw: unknown, where = CAMPAIGN_FILE): Campaign
     ...(f.party !== undefined ? { party: f.party } : {}),
     ...(f.fanout !== undefined ? { fanout: f.fanout } : {}),
     ...(f.solo !== undefined ? { solo: f.solo } : {}),
+    ...(f.arena !== undefined ? { arena: f.arena } : {}),
   };
 }
 

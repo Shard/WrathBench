@@ -219,7 +219,7 @@ function Matches(props: { matches: ArenaMatchView[]; byKey: ReadonlyMap<string, 
             <tr>
               <th>when</th>
               <th>side a</th>
-              <th title="each round from side a's end: won, drawn or lost; * a capped round, a stopped side, or a scoreboard read from one side only; ? no result">rounds</th>
+              <th title="each round from side a's end: won, drawn or lost; * a capped round, a side that stopped or was not brought in, or a scoreboard read from one side only; ? no result">rounds</th>
               <th>side b</th>
               <th />
               <th />
@@ -280,14 +280,14 @@ function Pool(props: { body: ArenaResponse }) {
     <>
       <h2 class="section">
         pool
-        <InfoHint label="pool" text="The entrants the operator named in the config store's arena row. Every unique pair owes one match in the newest harness series; a void match fills nothing." />
+        <InfoHint label="pool" text="The entrants the operator named in the config store's arena row. Every unique pair owes one match, or as many as the row's matchesPerPair says. A void match fills nothing, and nothing is played past what is owed." />
       </h2>
       <dl class="tuple">
         <dt>entrants</dt>
         <dd>{p().entrants.length === 0 ? "none" : p().entrants.join(", ")}</dd>
         <dt>played</dt>
         <dd class="mono">
-          {p().pairs - p().owed.length} of {p().pairs} pairs
+          {p().wanted - p().owed.length} of {p().wanted} matches
         </dd>
         <Show when={p().owed.length > 0}>
           <dt>owed</dt>
