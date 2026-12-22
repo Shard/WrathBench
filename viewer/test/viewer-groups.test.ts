@@ -228,8 +228,8 @@ describe("bun wb fleet status with evals off", () => {
   });
 
   test("owes no scored run: the models table reads free, and nothing is outstanding", () => {
-    const on = formatModels(states, new Set(), NOW, new Map(), cfg.policy).join("\n");
-    const off = formatModels(states, new Set(), NOW, new Map(), cfg.policy, false).join("\n");
+    const on = formatModels(states, NOW, new Map(), cfg.policy).join("\n");
+    const off = formatModels(states, NOW, new Map(), cfg.policy, false).join("\n");
     expect(on).toMatch(/^ {2}a .* yes: /m);
     expect(off).toMatch(/^ {2}a .* free: the evals group is off/m);
     expect(off).not.toMatch(/ yes: /);
@@ -241,7 +241,7 @@ describe("bun wb fleet status with evals off", () => {
   test("the viewer's models table gives the same verdict", () => {
     const a = states.find((st) => st.name === "a")!;
     expect(rowOf(a, [], "/nowhere").schedulable).toMatchObject({ ok: true });
-    expect(rowOf(a, [], "/nowhere", new Set(), cfg.policy, false).schedulable).toMatchObject({ why: "the evals group is off" });
+    expect(rowOf(a, [], "/nowhere", cfg.policy, false).schedulable).toMatchObject({ why: "the evals group is off" });
   });
 
   test("the dry-run plans no scored pick, only the idle freeplay session", () => {

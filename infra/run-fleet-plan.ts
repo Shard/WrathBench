@@ -76,7 +76,7 @@ import type { ModelListsSidecar } from "../runner/src/model-lists";
 import type { SubscriptionUsage } from "../runner/src/subscription-usage";
 import type { ResumeHoldCode } from "../runner/src/credential-health";
 import type { Credential } from "../runner/src/credential-slots";
-import { byNewestStart, entryOwnsRun, type HeldPick, inSeries, lastActivityOf, type ModelState, newestStarted, type NextJob, planNextJobs, type SchedulingPolicy, staleForMs, ineligibleWhy, liveCredentials, type ModelsSidecar, modelSiblings, modelStates, sameModel, TIER_TABLE } from "../runner/src/models";
+import { byNewestStart, entryOwnsRun, type HeldPick, inSeries, lastActivityOf, type ModelState, newestStarted, type NextJob, planNextJobs, type SchedulingPolicy, staleForMs, ineligibleWhy, liveCredentials, type ModelsSidecar, modelStates, pickKey, TIER_TABLE, withAttempts, type Attempt } from "../runner/src/models";
 import { accountsOfRun, utcDay, type RunFact, type UnstampedRun } from "../runner/src/run-fact";
 import { moduleResearchCaps, type ResearchSpend } from "./module-research-plan";
 import { rosterWindowKey } from "../runner/src/roster-entry";
@@ -126,8 +126,8 @@ export function affinityFrom(runs: readonly RunFact[], roster: Record<string, Fl
   return out;
 }
 
-/** The account a fresh attempt of `ref` would rather have, or undefined. */
-export type AccountAffinity = (ref: string) => string | undefined;
+/** The account a fresh attempt of `ref` on `episode` would rather have, or undefined. */
+export type AccountAffinity = (ref: string, episode: EpisodeId) => string | undefined;
 
 export function affinityOf(map: ReadonlyMap<string, Affinity>): AccountAffinity {
   return (ref) => map.get(ref)?.account;
@@ -135,15 +135,24 @@ export function affinityOf(map: ReadonlyMap<string, Affinity>): AccountAffinity 
 
 /**
  * Take an account off a free list: the preferred one when it is on the list,
- * otherwise the first, exactly as `shift()` gave it. Mutates the list, because
- * every caller is walking one list handing out accounts.
+ * otherwise the first. `spare` names accounts to leave for last, preferred or
+ * not: the ones a freeplay character stands on, which its next session needs
+ * and a scored attempt does not. Mutates the list, because every caller is
+ * walking one list handing out accounts.
  */
-export function takeAccount(free: string[], prefer?: string): string | undefined {
-  if (prefer !== undefined) {
-    const i = free.findIndex((a) => a.toUpperCase() === prefer.toUpperCase());
-    if (i >= 0) return free.splice(i, 1)[0];
-  }
-  return free.shift();
+export function takeAccount(free: string[], prefer?: string, spare: ReadonlySet<string> = new Set()): string | undefined {
+  const open = (a: string): boolean => !spare.has(a.toUpperCase());
+  const wanted = prefer === undefined ? -1 : free.findIndex((a) => a.toUpperCase() === prefer.toUpperCase());
+  const i = wanted >= 0 && open(free[wanted]!) ? wanted : free.findIndex(open);
+  return free.splice(i >= 0 ? i : Math.max(0, wanted), 1)[0];
+}
+
+/** A job name no live, configured or planned job has: the base, else `<base>~2`, `~3`, one per attempt side by side. */
+export function freeJobName(base: string, used: ReadonlySet<string>): string {
+  if (!used.has(base)) return base;
+  let n = 2;
+  while (used.has(`${base}~${n}`)) n++;
+  return `${base}~${n}`;
 }
 
 export interface QueueSkip {
@@ -174,12 +183,12 @@ export interface QueueSkip {
 //    cut (`manual`), a transport failure (`adapter-error`), a harness error and
 //    a launch that never produced a response do not count, and the remainder is
 //    attempted again — the same rerun the policy gives a model.
-//  - A run still in flight does not count yet.
+//  - A run still in flight does not count yet, and is not launched twice either:
+//    the job owes its remainder less the attempts under way (`inFlightFrom`),
+//    and waits for them once they cover it.
 //
-// It is a TOTAL for the (ref, episode, series), not "n more": a policy pick
-// names its job `<ref>-<episode>`, the same name a manual job gets, so there is
-// no telling one's runs from the other's, and a run is worth the same whoever
-// asked for it. `repeat: 3` tops the pair up to three counted runs; to get more,
+// It is a TOTAL for the (ref, episode, series), not "n more": a run is worth
+// the same whoever asked for it. `repeat: 3` tops the pair up to three counted runs; to get more,
 // raise it.
 //
 // What bounds the retries is unchanged: a job whose roster exits while
@@ -197,15 +206,21 @@ export function countedFrom(states: readonly ModelState[]): CountedRuns {
   return (ref, episode) => byName.get(ref)?.perEpisode[episode]?.counted ?? 0;
 }
 
+/** The model's attempts in flight on an episode, off the same projection. */
+export function inFlightFrom(states: readonly ModelState[]): CountedRuns {
+  const byName = new Map(states.map((s) => [s.name, s]));
+  return (ref, episode) => byName.get(ref)?.perEpisode[episode]?.inFlight ?? 0;
+}
+
 /**
  * The copies each of `refs` still owes a config job, or undefined for a job
  * that has no count to meet: a `"loop"`, a policy pick (`attempt`) and a probe
  * are scheduled by their own rules. Pure.
  */
-export function owedCopies(job: Pick<FleetJob, "repeat" | "episode" | "attempt" | "probe">, refs: readonly string[], counted: CountedRuns): Record<string, number> | undefined {
+export function owedCopies(job: Pick<FleetJob, "repeat" | "episode" | "attempt" | "probe">, refs: readonly string[], counted: CountedRuns, inFlight: CountedRuns = () => 0): Record<string, number> | undefined {
   if (job.repeat === "loop" || job.attempt !== undefined || job.probe !== undefined) return undefined;
   const repeat = job.repeat;
-  return Object.fromEntries(refs.map((r) => [r, Math.max(0, repeat - counted(r, job.episode))]));
+  return Object.fromEntries(refs.map((r) => [r, Math.max(0, repeat - counted(r, job.episode) - inFlight(r, job.episode))]));
 }
 
 /** Whether every ref's copies are met: the job is done, and nothing about it is started. */
@@ -234,8 +249,7 @@ export interface QueuePlan {
 /**
  * The pool scheduler, pure. Walks the manual queue in order; every pool job
  * that is enabled, not running, not finished, promoted into its episode's
- * tier, not a second run on a model already running, and not cooling on
- * the defer ladder takes the next free pool account. Free means: in `pool`,
+ * tier and not cooling on the defer ladder takes the next free pool account. Free means: in `pool`,
  * not assigned to a running job, and not held live by anything (the roster's
  * own account-busy inference, injected as `held`). A job carrying an account
  * is pinned and is not this scheduler's: it is skipped here.
@@ -283,14 +297,12 @@ export function planQueue(opts: {
    * history has earned.
    */
   eligible?: Eligible;
-  /** Roster names with a run in flight outside `queue` (policy and pinned jobs). */
-  runningRefs?: ReadonlySet<string>;
-  /**
-   * Those of `runningRefs` whose run in flight holds the model's other
-   * entries: a scored or freeplay one, never a probe (`siblingHolding`).
-   * Absent reads every running ref as holding.
-   */
-  holdingRefs?: ReadonlySet<string>;
+  /** Whether a roster entry's freeplay session is in flight: its character is one, so a freeplay job of it waits. */
+  freeplaying?: (ref: string) => boolean;
+  /** The names of live policy jobs: a queue job of the same name waits for that attempt to end. */
+  policyJobs?: ReadonlySet<string>;
+  /** Accounts to leave for last (`takeAccount`): a freeplay character stands there. */
+  spare?: ReadonlySet<string>;
   /**
    * The account a job's model would rather have (`affinityOf`): the
    * one its last run left its character on. A preference only — a job whose
@@ -299,7 +311,11 @@ export function planQueue(opts: {
   affinity?: AccountAffinity;
   /** Counted runs per (ref, episode) in this series (`countedFrom`); absent reads every job as owing its whole `repeat`. */
   counted?: CountedRuns;
-  /** Every run id on disk, archive included: a remainder copy never reuses one. */
+  /** Attempts in flight per (ref, episode) (`inFlightFrom`), this tick's own launches included as `launched` adds them. */
+  inFlight?: CountedRuns;
+  /** Told of each job as it is assigned, so the next one's `inFlight` and `freeplaying` see it. */
+  launched?: (job: FleetJob) => void;
+  /** Every run id on disk or in flight, archive included: a remainder copy never reuses one. */
   takenRunIds?: ReadonlySet<string>;
   /** Scored episodes closed, and why (`scoredHold`): a scored job is skipped with it. Absent is open. */
   scoredGate?: string;
@@ -307,13 +323,12 @@ export function planQueue(opts: {
   const plan: QueuePlan = { assign: [], waiting: [], skipped: [], done: [] };
   const taken = new Set([...opts.running.values()].map((a) => a.toUpperCase()));
   const free = freePoolAccounts({ pool: opts.pool, maxLive: opts.maxLive, taken, held: opts.held });
-  const runningRefs = new Set<string>(opts.runningRefs ?? []);
-  for (const job of opts.queue) if (opts.running.has(job.name)) for (const r of job.refs) runningRefs.add(r);
-  const holdingRefs = new Set<string>(opts.holdingRefs ?? runningRefs);
-  for (const job of opts.queue) if (opts.running.has(job.name) && job.episode !== "probing") for (const r of job.refs) holdingRefs.add(r);
-  const siblings = modelSiblings(Object.entries(opts.roster).map(([name, e]) => ({ name, ...e })));
   for (const job of opts.queue) {
     if (job.account !== undefined) continue;
+    if (job.enabled && opts.policyJobs?.has(job.name) === true) {
+      plan.skipped.push({ job, reason: `a policy attempt of the same name is in flight — starts when it ends` });
+      continue;
+    }
     if (!job.enabled || opts.running.has(job.name) || opts.finished.has(job.name)) continue;
     const hold = scoredHold(job, opts.scoredGate);
     if (hold !== undefined) {
@@ -332,20 +347,18 @@ export function planQueue(opts: {
       });
       continue;
     }
-    const owed = opts.counted === undefined ? undefined : owedCopies(job, refs, opts.counted);
-    if (owesNothing(owed)) {
+    if (opts.counted !== undefined && owesNothing(owedCopies(job, refs, opts.counted))) {
       plan.done.push(job);
       continue;
     }
-    const clash = refs.find((r) => runningRefs.has(r));
-    if (clash !== undefined) {
-      plan.skipped.push({ job, reason: `${clash} is already running under another job — one character per model` });
+    const owed = opts.counted === undefined ? undefined : owedCopies(job, refs, opts.counted, opts.inFlight);
+    if (owesNothing(owed)) {
+      plan.skipped.push({ job, reason: `attempts in flight cover its repeat — reattempted if one does not count` });
       continue;
     }
-    // The same model on another provider is the same model (operator, 2026-11-16).
-    const sibling = job.episode === "probing" ? undefined : refs.flatMap((r) => siblings.get(r) ?? []).find((r) => holdingRefs.has(r));
-    if (sibling !== undefined) {
-      plan.skipped.push({ job, reason: `${sibling} runs the same model under another job — one character per model` });
+    const playing = job.episode === "freeplay" ? refs.find((r) => opts.freeplaying?.(r) === true) : undefined;
+    if (playing !== undefined) {
+      plan.skipped.push({ job, reason: `${playing}'s freeplay session is in flight — one freeplay character per roster entry` });
       continue;
     }
     const cool = opts.cooling?.(job);
@@ -353,7 +366,7 @@ export function planQueue(opts: {
       plan.skipped.push({ job, reason: cool });
       continue;
     }
-    const account = takeAccount(free, opts.affinity?.(refs[0]!));
+    const account = takeAccount(free, opts.affinity?.(refs[0]!, job.episode), job.episode === "freeplay" ? undefined : opts.spare);
     if (account === undefined) {
       plan.waiting.push(job);
       continue;
@@ -364,10 +377,10 @@ export function planQueue(opts: {
       plan.skipped.push({ job, reason: placed.why });
       continue;
     }
-    for (const r of refs) runningRefs.add(r);
-    if (job.episode !== "probing") for (const r of refs) holdingRefs.add(r);
     const out = placed.job.placed !== undefined ? { ...job, placed: placed.job.placed } : job;
-    plan.assign.push({ job: owed === undefined ? out : { ...out, owed: { copies: owed, taken: opts.takenRunIds ?? new Set() } }, account });
+    const assigned = owed === undefined ? out : { ...out, owed: { copies: owed, taken: new Set(opts.takenRunIds) } };
+    plan.assign.push({ job: assigned, account });
+    opts.launched?.(assigned);
   }
   return plan;
 }
@@ -410,11 +423,18 @@ export function runnableRefs(job: FleetJob, roster: Record<string, FleetRosterEn
 }
 
 /**
- * A policy pick as a job: one ref, one run, named `<ref>-<episode>` — the
- * same name a manual job for that (ref, episode) would get, so its log and
- * defer sidecar accumulate across attempts; the run id is not (`attempt`).
+ * A policy pick as a job: one ref, one run, named `<ref>-<episode>`, so its
+ * log and defer sidecar accumulate across attempts; the run id is not
+ * (`attempt`). An attempt beside another of the same name takes the next free
+ * one (`freeJobName`), as one does beside a config job's, which keeps its own;
+ * its run ids carry the base name all the same (`idName`).
  */
-export function policyJob(pick: NextJob): FleetJob {
+export function policyJob(pick: NextJob, used: ReadonlySet<string> = new Set()): FleetJob {
+  const base =
+    pick.probe !== undefined
+      ? policyCampaignJobName(pick.name, pick.probe.campaign, pick.probe.cell, pick.probe.arm, pick.probe.module)
+      : `${pick.name}-${pick.episode}`;
+  const name = freeJobName(base, used);
   return {
     refs: [pick.name],
     ref: pick.name,
@@ -424,10 +444,8 @@ export function policyJob(pick: NextJob): FleetJob {
     // the defer sidecar hang off, so without it every cell and arm of one
     // sweep would accumulate under one name and a run id would not say which
     // square it was.
-    name:
-      pick.probe !== undefined
-        ? policyCampaignJobName(pick.name, pick.probe.campaign, pick.probe.cell, pick.probe.arm, pick.probe.module)
-        : `${pick.name}-${pick.episode}`,
+    name,
+    ...(name !== base ? { idName: base } : {}),
     enabled: true,
     source: "policy",
     attempt: pick.attempt,
@@ -457,8 +475,8 @@ export interface PolicyPick {
 
 /**
  * What the policy's fill for whatever the queue left free reads
- * (`planPolicyHeld`). Pure: the projection is handed in. Only runs when no manual job is waiting — a manual entry always
- * outranks the policy — and never puts a second run on a model.
+ * (`planPolicyHeld`). Pure: the projection is handed in. Only runs when no
+ * manual job is waiting: a manual entry always outranks the policy.
  *
  * `place` is where a pick may start (`placeRef` over this tick's `SlotBook`:
  * the first credential that serves it and has room under its slots, its
@@ -478,11 +496,19 @@ export interface PolicyPlanOptions {
   running: Map<string, string>;
   held: (account: string) => string | undefined;
   queuePlan: QueuePlan;
-  runningRefs: ReadonlySet<string>;
-  /** Those of `runningRefs` that hold their model's other entries (`PolicyPlanOptions` of `planQueue`); absent, every one does. */
-  holdingRefs?: ReadonlySet<string>;
-  place?: (name: string, episode: EpisodeId) => PlaceOutcome;
-  take?: (keys: readonly string[]) => void;
+  /** Names no pick's job may take: every live, configured and planned job's (`freeJobName`). */
+  usedNames?: ReadonlySet<string>;
+  /** Accounts a scored or probing pick leaves for last (`takeAccount`): a freeplay character stands there. */
+  spare?: ReadonlySet<string>;
+  place?: (pick: NextJob) => PlaceOutcome;
+  take?: (pick: NextJob, keys: readonly string[]) => void;
+  /**
+   * Keep a credential slot, where there is one, for a scored pick held for
+   * something else (a world, a party's accounts): whether one was kept. A
+   * freeplay session never gives its slot back, so without this it would take
+   * the last one and the scored attempt would find none when its world frees.
+   */
+  reserve?: (pick: NextJob) => boolean;
   policy?: SchedulingPolicy;
   /** The enabled, unpinned campaigns the policy may schedule. */
   campaigns?: readonly Campaign[];
@@ -499,7 +525,7 @@ export interface PolicyPlanOptions {
    * as `taskDraw` wraps it), or why there are none this tick. Absent, every
    * task pick is held: it has nowhere to stage.
    */
-  drawTask?: (pick: NextJob) => { accounts: string[] } | { held: string };
+  drawTask?: (pick: NextJob, jobName: string) => { accounts: string[] } | { held: string };
 }
 
 /** Where a pick may start: its credential (null when it needs none) and the keys it spends, or why it may not. */
@@ -532,31 +558,22 @@ export function planPolicyHeld(opts: PolicyPlanOptions): { picks: PolicyPick[]; 
   // A reserved pool still has something to report: the held rows are the
   // whole point of naming the reservation.
   if (free.length === 0 && reserved === undefined) return { picks: [], held: [] };
-  const running = new Set(opts.runningRefs);
-  for (const a of opts.queuePlan.assign) for (const r of a.job.refs) running.add(r);
-  // What holds a model's other entries: a scored or freeplay run in flight, never a probe.
-  const holding = new Set(opts.holdingRefs ?? opts.runningRefs);
-  for (const a of opts.queuePlan.assign) if (a.job.episode !== "probing") for (const r of a.job.refs) holding.add(r);
-  // The credential each pick was placed on, decided by the loop below and
-  // carried onto the job it spawns.
-  const chosen = new Map<string, PlacedCredential | null>();
-  // A task pick's party accounts, drawn once per pick (`drawTask`).
-  const drawn = new Map<string, string[]>();
-  const draw = (pick: NextJob): { ok: true } | { ok: false; why: string } => {
-    if (!isTaskEpisode(pick.episode) || drawn.has(pick.name)) return { ok: true };
-    const d = opts.drawTask?.(pick) ?? { held: `--episode ${pick.episode} stages a party on the eval pool, and this plan draws none` };
-    if ("held" in d) return { ok: false, why: d.held };
-    drawn.set(pick.name, d.accounts);
-    return { ok: true };
+  /** A pick as it launches: its job, named apart from every other, its credential and its party's accounts. */
+  interface Placed {
+    pick: NextJob;
+    job: FleetJob;
+  }
+  const names = new Set([...(opts.usedNames ?? []), ...opts.running.keys(), ...opts.queuePlan.assign.map((a) => a.job.name)]);
+  const named = (pick: NextJob): FleetJob => policyJob(pick, names);
+  const draw = (pick: NextJob, job: FleetJob): { ok: true; job: FleetJob } | { ok: false; why: string } => {
+    if (!isTaskEpisode(pick.episode)) return { ok: true, job };
+    const d = opts.drawTask?.(pick, job.name) ?? { held: `--episode ${pick.episode} stages a party on the eval pool, and this plan draws none` };
+    return "held" in d ? { ok: false, why: d.held } : { ok: true, job: withTaskAccounts(job, d.accounts) };
   };
-  const wrap = (pick: NextJob): PolicyPick => {
-    const job = withTaskAccounts(policyJob(pick), drawn.get(pick.name));
-    const c = chosen.get(pick.name);
-    return { job: c !== undefined ? { ...job, placed: { [pick.name]: c } } : job, account: job.account ?? pick.account, why: pick.why };
-  };
-  const next = (states: readonly ModelState[], accounts: readonly string[], also: readonly NextJob[]): ReturnType<typeof planNextJobs> =>
-    planNextJobs(states, accounts, new Set([...running, ...also.map((p) => p.name)]), {
-      holding: new Set([...holding, ...also.filter((p) => p.episode !== "probing").map((p) => p.name)]),
+  const next = (accounts: readonly string[], picked: readonly NextJob[], passed: ReadonlySet<string>): ReturnType<typeof planNextJobs> =>
+    planNextJobs(opts.states, accounts, {
+      picked,
+      passed,
       ...(opts.policy !== undefined ? { policy: opts.policy } : {}),
       ...(reserved !== undefined ? { poolHeld: reserved } : {}),
       ...(opts.campaigns !== undefined ? { campaigns: opts.campaigns } : {}),
@@ -564,62 +581,71 @@ export function planPolicyHeld(opts: PolicyPlanOptions): { picks: PolicyPick[]; 
       ...(opts.evals !== undefined ? { evals: opts.evals } : {}),
       ...(opts.scoredGate !== undefined ? { scoredGate: opts.scoredGate } : {}),
     });
-  /*
-   * Accounts in preference order over the FINAL picks. Affinity is the one
-   * thing that reorders the pool: a pick whose model left its character on a
-   * free account takes that one instead of the first.
-   */
-  const pool = [...free];
-  // A task pick plays on the eval pool's accounts, never a pool account.
-  const place = (pick: NextJob): PolicyPick => wrap(isTaskEpisode(pick.episode) ? pick : { ...pick, account: takeAccount(pool, opts.affinity?.(pick.name)) ?? pick.account });
-  if (opts.place === undefined) {
-    const plan = next(opts.states, free, []);
-    const held = [...plan.held];
-    const picks = plan.jobs.filter((pick) => {
-      const d = draw(pick);
-      if (!d.ok) held.push({ name: pick.name, episode: pick.episode, why: d.why });
-      return d.ok;
-    });
-    return { picks: picks.map(place), held };
-  }
-  const out: NextJob[] = [];
+  const out: Placed[] = [];
   const held: HeldPick[] = [];
   const passed = new Set<string>();
-  let states = opts.states;
+  let kept = 0;
   let accounts = free;
   for (;;) {
-    const plan = next(states, accounts, out);
-    for (const h of plan.held) if (!held.some((x) => x.name === h.name)) held.push(h);
+    const plan = next(accounts, out.map((p) => p.pick), passed);
+    for (const h of plan.held) if (!held.some((x) => pickKey(x) === pickKey(h))) held.push(h);
     let rejected = false;
     const reject = (pick: NextJob, why: string): void => {
-      passed.add(pick.name);
+      passed.add(pickKey(pick));
       held.push({ name: pick.name, episode: pick.episode, why });
       rejected = true;
+      if (isScoredEpisode(pick.episode) && opts.reserve?.(pick) === true && !isTaskEpisode(pick.episode)) kept++;
     };
     for (const pick of plan.jobs) {
+      // One attempt of a pair with no room says it for the rest of them.
+      if (passed.has(pickKey(pick))) continue;
+      // Scored work goes first: a session waits until every scored pick has
+      // been placed or passed over, which another round settles.
+      if (pick.episode === "freeplay" && rejected) break;
+      if (pick.episode === "freeplay" && free.length - out.length <= kept) {
+        reject(pick, "the accounts left are kept for scored attempts waiting on a world");
+        continue;
+      }
       // Placed before it draws: `place` only asks, nothing is spent until
       // `take`, while a draw takes its party's accounts at once. A pick its
       // credential refuses so draws none, and the next pick this tick can
       // have them; one placed whose draw then fails takes no slot.
-      const r = opts.place(pick.name, pick.episode);
+      const r = opts.place?.(pick) ?? { ok: true as const, credential: undefined, keys: [] };
       if (!r.ok) {
         reject(pick, r.why);
         continue;
       }
-      const d = draw(pick);
+      const d = draw(pick, named(pick));
       if (!d.ok) {
         reject(pick, d.why);
         continue;
       }
-      opts.take?.(r.keys);
-      chosen.set(pick.name, r.credential);
-      out.push(pick);
+      opts.take?.(pick, r.keys);
+      names.add(d.job.name);
+      out.push({ pick, job: r.credential !== undefined ? { ...d.job, placed: { [pick.name]: r.credential } } : d.job });
     }
     if (!rejected) break;
-    states = states.filter((s) => !passed.has(s.name));
-    accounts = free.filter((a) => !out.some((p) => p.account === a));
+    accounts = free.filter((a) => !out.some((p) => p.pick.account === a));
   }
-  return { picks: out.map(place), held };
+  /*
+   * Accounts in preference order over the FINAL picks: a freeplay session's
+   * character is on one account, so those are settled first; every other pick
+   * takes its model's last account, or the first, leaving the ones a character
+   * stands on for last. A task pick plays on the eval pool's accounts, never a
+   * pool account.
+   */
+  const pool = [...free];
+  const settled = new Map<Placed, string>();
+  for (const session of [true, false]) {
+    for (const p of out) {
+      if (isTaskEpisode(p.pick.episode) || (p.pick.episode === "freeplay") !== session) continue;
+      const prefer = opts.affinity?.(p.pick.name, p.pick.episode);
+      if (session && (prefer === undefined || !pool.some((a) => a.toUpperCase() === prefer.toUpperCase()))) continue;
+      settled.set(p, takeAccount(pool, prefer, session ? undefined : opts.spare)!);
+    }
+  }
+  const picks = out.map((p): PolicyPick => ({ job: p.job, account: p.job.account ?? settled.get(p) ?? takeAccount(pool, undefined, opts.spare)!, why: p.pick.why }));
+  return { picks, held };
 }
 
 /**
@@ -646,12 +672,12 @@ export function episodeSessions(episode: EpisodeId): number {
  */
 export function taskDraw(
   draw: ((c: Pick<Campaign, "name">, jobName: string, size: number) => { accounts: string[] } | { held: string }) | undefined,
-): ((pick: NextJob) => { accounts: string[] } | { held: string }) | undefined {
+): ((pick: NextJob, jobName: string) => { accounts: string[] } | { held: string }) | undefined {
   if (draw === undefined) return undefined;
-  return (pick) => {
+  return (pick, jobName) => {
     if (!isTaskEpisode(pick.episode)) return { held: `${pick.episode} draws no party` };
     const size = taskDefinition(pick.episode).party!.size;
-    return draw({ name: pick.episode }, policyJob(pick).name, size);
+    return draw({ name: pick.episode }, jobName, size);
   };
 }
 
@@ -698,8 +724,7 @@ export type OutsideRun = Pick<RunFact, "runId" | "live" | "credential" | "accoun
  * both whatever launched it.
  *
  * Not a `fleet-` run: the fleet's own runs are on the book through their jobs,
- * and one no job of this supervisor owns (`unownedLiveRuns`) holds its model
- * and account only, as it always has. Nor a run one of the supervisor's
+ * and one no job of this supervisor owns (`unownedLiveRuns`) is counted there. Nor a run one of the supervisor's
  * processes holds (`running`) or one on an account a live job holds
  * (`busyAccounts`, upper-cased), which are that job's. Pure.
  */
@@ -994,9 +1019,9 @@ export function jobSpawn(
       ...(job.placed?.[r] != null ? { placedOn: { ...job.placed[r]! } } : {}),
     };
     const idBase =
-      `fleet-${job.name}-${slug(base.model)}${base.effort !== undefined ? `-${slug(base.effort)}` : ""}` +
+      `fleet-${job.idName ?? job.name}-${slug(base.model)}${base.effort !== undefined ? `-${slug(base.effort)}` : ""}` +
       `${stampedCompactWindow(base.compactWindow) !== undefined ? `-${slug(stampedCompactWindow(base.compactWindow)!)}` : ""}-${stamp}`;
-    const attemptStem = (n: number | undefined): string => (n !== undefined && n > 1 ? `${idBase}-a${n}` : bareRunId(job.name, base, stamp));
+    const attemptStem = (n: number | undefined): string => (n !== undefined && n > 1 ? `${idBase}-a${n}` : bareRunId(job.idName ?? job.name, base, stamp));
     // A fresh campaign square numbers past every id on disk (`freshAttempt`).
     // A one-agent arm's attempt is one run, so its id is the stem alone.
     const attempt = freshAttempt(job, attemptStem, job.fanout === true ? undefined : probeFile?.definition.party?.members.map((m) => m.id));
@@ -1009,7 +1034,7 @@ export function jobSpawn(
     const idOf = (k: number): string => (k === 1 ? firstId : `${runId}-r${k}`);
     for (let k = 1, made = 0; made < copies; k++) {
       if (job.owed?.taken.has(idOf(k)) === true) continue;
-      entries.push(k === 1 ? (attempt !== undefined && attempt > 1 ? { ...base, runId } : base) : { ...base, runId: idOf(k) });
+      entries.push(k === 1 ? ((attempt !== undefined && attempt > 1) || job.idName !== undefined ? { ...base, runId } : base) : { ...base, runId: idOf(k) });
       made++;
     }
   }
@@ -1523,13 +1548,13 @@ export interface UnownedRun {
  * heartbeat behind, and its run reads `live` for up to two minutes with no
  * process of the new supervisor behind it. So does a run whose roster exited
  * while its runner, or its run pod, is still unwinding. Such a run holds its
- * account (`accountHeldBy`) and its model: one character per model holds
- * whoever launched the run, and a model left free here was planned a second
- * session on another free account while its character was still mid-run on
- * the first. Freshness is `live` and nothing else, so a run that has truly
+ * account (`accountHeldBy`), and it is an attempt in flight toward its model's
+ * targets, or its entry's freeplay session, whoever launched it: planned
+ * around, it would be launched twice. Freshness is `live` and nothing else, so
+ * a run that has truly
  * stopped lets go once it reads cold. On a lane that resumes,
- * `implicitPauses` then makes it an `offline` pause, which holds the model
- * through the resume path; on a scored lane it waits for the stale sweep, as
+ * `implicitPauses` then makes it an `offline` pause, which the resume path
+ * brings back; on a scored lane it waits for the stale sweep, as
  * before.
  *
  * The guards are `implicitPauses`' guards: a run one of the supervisor's
@@ -1754,11 +1779,13 @@ export function planResumes(opts: {
   credentialHold?: (f: RunFact) => ResumeHold | undefined;
   /**
    * The jobs with a live process, with their refs and episode. A freeplay
-   * resume waits while one of them plays its model on a scored episode or
-   * another freeplay session: one character per model, before the run it
-   * spawned reads live. Absent: only the live runs are asked.
+   * resume waits while one of them plays another freeplay session of its
+   * entry, before the run it spawned reads live: a character is never in two
+   * sessions. Absent: only the live runs are asked.
    */
   inFlight?: readonly { name: string; refs: readonly string[]; episode?: EpisodeId | null | undefined }[];
+  /** The run ids the live processes play: a paused one among them is its own roster's to bring back. */
+  ownRunIds?: ReadonlySet<string>;
 }): { resume: ResumePlan[]; listed: PausedListing[]; end: EndedRun[] } {
   const { config, now } = opts;
   const ownCampaignFile = opts.campaignFileOf ?? ((): CampaignFile | null => null);
@@ -1778,7 +1805,7 @@ export function planResumes(opts: {
   // campaign, below), the one resumed is the one the rest of the supervisor
   // already treats as the character's head.
   const paused = opts.runs.filter((f) => f.pause !== null && f.archived !== true).sort(byNewestStart);
-  const seenModel = new Set<string>();
+  const seen = new Set<string>();
   /** Paused party members whose lane resumes them, by party id: they come back whole, below. */
   const partyPaused = new Map<string, RunFact[]>();
   for (const f of paused) {
@@ -1830,15 +1857,8 @@ export function planResumes(opts: {
     }
     const probeFile = f.episode === "probing" && f.campaign !== null ? pausedProbeFile(f, config.campaigns ?? [], ownCampaignFile) : null;
     const file = probeFile !== null && "file" in probeFile ? probeFile.file : null;
-    // One character per model: an arm's own compaction window is not a
-    // different model, so it does not make a second paused run of one entry
-    // resumable beside the first.
-    // Nor is the driver's default window a different model from its `auto`:
-    // an entry with no window owns both (`entryOwnsWindow`), so a run of each
-    // is still one entry's two paused runs.
+    // An arm's own compaction window is not part of the entry's identity.
     const armWindow = file !== null && armArg(file.arm, "compact-window") !== undefined;
-    const windowKey = armWindow ? "" : rosterWindowKey(f);
-    const modelKey = resumeModelKey(f, windowKey);
     const launchedUnder = refOfRunId(f.runId, f.episode, Object.keys(config.roster));
     const current = launchedUnder === undefined ? undefined : config.roster[launchedUnder];
     if (launchedUnder !== undefined && current !== undefined && !entryOwnsRun(current, f)) {
@@ -1895,22 +1915,17 @@ export function planResumes(opts: {
       partyPaused.set(f.party.id, [...(partyPaused.get(f.party.id) ?? []), f]);
       continue;
     }
-    // One character per model is the policy's rule, and a pinned campaign is
-    // outside it: its square runs on its own account beside whatever else the
-    // model is playing (`pinnedCampaignJobs` asks health, not "running"). So
-    // its paused run is one of the campaign's, not one of the model's: keyed by
-    // the model it claimed the model's single resume, and every other paused
-    // run of that model — another pinned campaign's, its freeplay — was listed
-    // while the campaign's square was offered again and spawned a fresh `-a2`
-    // over the paused run. A campaign's own older attempt still waits behind
-    // its newest-started one.
+    // A freeplay character is one per entry, and a pinned campaign plays on one
+    // account: of several paused runs of either, the newest-started comes back
+    // and the older wait behind it. The policy's own probes each come back:
+    // every paused one is an attempt of its square.
     const pinnedCampaign = file === null ? undefined : config.campaigns?.find((c) => c.name === file.campaign && (c.account !== undefined || c.drawsAccounts === true));
-    const resumeKey = pinnedCampaign !== undefined ? `campaign:${pinnedCampaign.name}` : modelKey;
-    if (seenModel.has(resumeKey)) {
-      list(`a later-started paused run of ${pinnedCampaign !== undefined ? `campaign ${pinnedCampaign.name}` : "this model"} is ahead of it — resume by hand or archive`);
+    const resumeKey = pinnedCampaign !== undefined ? `campaign:${pinnedCampaign.name}` : f.episode === "probing" ? `run:${f.runId}` : resumeModelKey(f);
+    if (seen.has(resumeKey)) {
+      list(`a later-started paused run of ${pinnedCampaign !== undefined ? `campaign ${pinnedCampaign.name}` : "this character"} is ahead of it — resume by hand or archive`);
       continue;
     }
-    seenModel.add(resumeKey);
+    seen.add(resumeKey);
     const refs = Object.entries(config.roster)
       .filter(([, e]) => entryOwnsRun(e, f))
       .map(([name]) => name);
@@ -2089,7 +2104,12 @@ export function planResumes(opts: {
       list(`account ${account} is not in the account pool — resume by hand`);
       continue;
     }
-    if (takenJobs.has(job.name)) continue; // its roster is running; it handles its own pause
+    if (takenJobs.has(job.name)) {
+      // Its own roster is running, and handles its own pause. Another attempt
+      // of a policy probe's square may hold the name instead: this one takes the next.
+      if (opts.ownRunIds?.has(f.runId) !== false || job.source !== "policy" || job.probe === undefined) continue;
+      job = { ...job, name: freeJobName(job.name, takenJobs), idName: job.name };
+    }
     const notBefore = resumeNotBefore(pause);
     if (notBefore === "never") {
       list(`${pause.reason}, ${pause.count} ladder pauses since it last made a turn — past the defer ladder; resume by hand when the provider is back`);
@@ -2113,34 +2133,12 @@ export function planResumes(opts: {
       list(gated.text, null, true, gated.code ?? undefined);
       continue;
     }
-    // One character per model: a paused freeplay run holds none of its model's
-    // scored episodes (`schedulability`), so one may be playing when the
-    // resume comes due, under this entry or another of the model's. The
-    // resume waits for it, as for a busy account. A pinned job is outside the
-    // policy's rule, as a pinned campaign is.
-    // Under another entry of the model (the same model on another provider,
-    // operator 2026-11-16), only a scored run holds it: that entry's freeplay
-    // character is its own.
+    // One freeplay character per roster entry, never in two sessions at once.
     if (f.episode === "freeplay" && job.account === undefined) {
-      const anyProvider = resumeModelKey(f, windowKey, true);
-      const ofThisModel = (g: RunFact): boolean =>
-        resumeModelKey(g, rosterWindowKey(g)) === modelKey || (EPISODES[g.episode].scored && resumeModelKey(g, rosterWindowKey(g), true) === anyProvider);
-      const playing = opts.runs.find((g) => g.live && g.runId !== f.runId && g.episode !== "probing" && ofThisModel(g));
-      if (playing !== undefined) {
-        list(`waiting: ${playing.runId} plays ${f.model} (${playing.episode}) — one character per model`);
-        continue;
-      }
-      const owner = opts.inFlight?.find(
-        (j) =>
-          j.name !== job.name &&
-          j.episode !== "probing" &&
-          j.refs.some((r) => {
-            const e = config.roster[r];
-            return e !== undefined && (entryOwnsRun(e, f) || (j.episode != null && EPISODES[j.episode].scored && sameModel(e, f)));
-          }),
-      );
-      if (owner !== undefined) {
-        list(`waiting: job ${owner.name} plays ${f.model}${owner.episode != null ? ` (${owner.episode})` : ""} — one character per model`);
+      const playing = opts.runs.find((g) => g.live && g.runId !== f.runId && g.episode === "freeplay" && resumeModelKey(g) === resumeModelKey(f));
+      const owner = opts.inFlight?.find((j) => j.name !== job!.name && j.episode === "freeplay" && j.refs.some((r) => config.roster[r] !== undefined && entryOwnsRun(config.roster[r]!, f)));
+      if (playing !== undefined || owner !== undefined) {
+        list(`waiting: ${playing !== undefined ? playing.runId : `job ${owner!.name}`} is this entry's freeplay session — one character per roster entry`);
         continue;
       }
     }
@@ -2203,39 +2201,12 @@ export function planResumes(opts: {
 }
 
 /**
- * The key one character per model groups a run under when resuming: model,
- * effort and the entry's window (`rosterWindowKey`, or "" for an arm's own).
- * A probe-only driver's run is never another entry's (`entryOwnsRun`).
- * `anyProvider` keys the model by its identity across providers
- * (`canonicalModelId`) rather than the id the run recorded.
+ * The roster entry a freeplay run is a character of, as one key: model, effort
+ * and the entry's window (`rosterWindowKey`). A probe-only driver's run is
+ * never another entry's (`entryOwnsRun`).
  */
-function resumeModelKey(f: Pick<RunFact, "model" | "effort" | "driver">, windowKey: string, anyProvider = false): string {
-  const model = anyProvider && f.model !== null ? canonicalModelId(f.model) : f.model;
-  return `${model}@${f.effort ?? ""}@${windowKey}${isProbeOnlyDriver(f.driver) ? "@probe-only" : ""}`;
-}
-
-/**
- * The projection as a tick that resumes freeplay runs reads it: every entry
- * of a resumed run's model reads that run as playing (`ModelState.playing`),
- * so the policy picks none of the model's scored episodes on the tick the
- * character comes back, as it picks none while it plays. Pure.
- */
-export function withResumesPlaying(
-  states: readonly ModelState[],
-  resumes: readonly Pick<ResumePlan, "job" | "runId">[],
-  roster: Readonly<Record<string, FleetRosterEntry>>,
-): ModelState[] {
-  const back = resumes.filter((r) => r.job.episode === "freeplay" && r.job.resume !== undefined);
-  if (back.length === 0) return [...states];
-  return states.map((s) => {
-    const entry = roster[s.name];
-    if (entry === undefined || s.playing?.episode === "freeplay") return s;
-    const r = back.find((x) => entryOwnsRun(entry, x.job.resume!));
-    if (r !== undefined) return { ...s, playing: { runId: r.runId, episode: "freeplay", resuming: true } };
-    // Another entry of the model's character coming back holds this one's scored episodes too.
-    const sib = back.find((x) => sameModel(entry, x.job.resume!));
-    return sib === undefined || s.siblingPlaying !== undefined ? s : { ...s, siblingPlaying: { runId: sib.runId, episode: "freeplay", resuming: true } };
-  });
+function resumeModelKey(f: Pick<RunFact, "model" | "effort" | "driver" | "compactWindow">): string {
+  return `${f.model}@${f.effort ?? ""}@${rosterWindowKey(f)}${isProbeOnlyDriver(f.driver) ? "@probe-only" : ""}`;
 }
 
 /**
@@ -2527,9 +2498,10 @@ function newestCharacterRuns(runs: readonly RunFact[], roster: Record<string, Fl
 
 /**
  * The freeplay characters standing on `account` that a launch of `ref` must
- * keep: the other refs' heads, and every earlier series' character
- * (`formerCharactersFrom`), the ref's own included, since this series never
- * continues one.
+ * keep: every head but `ref`'s own, which the caller names only for the
+ * freeplay session that continues it (a scored launch of the same entry keeps
+ * it too), and every earlier series' character (`formerCharactersFrom`), the
+ * ref's own included, since this series never continues one.
  */
 export function keepFor(account: string, characters: ReadonlyMap<string, Character>, ref?: string, former: readonly Character[] = []): string[] {
   const out: string[] = [];
@@ -2542,9 +2514,9 @@ export function keepFor(account: string, characters: ReadonlyMap<string, Charact
   return out;
 }
 
-/** The account a fresh freeplay session of `ref` must have: its character's, else the model's last. */
+/** The account a fresh freeplay session of `ref` must have: its character's, else the model's last. Any other episode takes the model's last. */
 export function characterAffinity(characters: ReadonlyMap<string, Character>, fallback: AccountAffinity): AccountAffinity {
-  return (ref) => characters.get(ref)?.account ?? fallback(ref);
+  return (ref, episode) => (episode === "freeplay" ? characters.get(ref)?.account : undefined) ?? fallback(ref, episode);
 }
 
 /** Who holds an account this tick, for the character rule: the ref, and whether its session has no boundary. */
@@ -2559,10 +2531,10 @@ export interface Occupant {
  * Pure. `occupants` is keyed by upper-cased account.
  *
  * - `free`: nobody on the head's account — the next pick continues there.
- * - `own`: the ref itself is there (live, or a resume reserving it) — the
- *   run is in flight, nothing to plan.
- * - `boundary`: another ref's BOUNDED run holds it (a scored episode, a
- *   probe, a hand-written job) — it ends at its episode boundary, so the
+ * - `own`: the ref's own session is there (live, or a resume reserving it) —
+ *   the run is in flight, nothing to plan.
+ * - `boundary`: a BOUNDED run holds it, another ref's or its own (a scored
+ *   episode, a probe, a hand-written job) — it ends at its episode boundary, so the
  *   pick is held; a fresh start would trade a whole character for minutes.
  * - `occupied`: another ref's UNLIMITED session holds it — there is no
  *   boundary to wait for, and the wait is the item-94 deadlock: the pick
@@ -2577,7 +2549,7 @@ export type CharacterStanding =
 export function characterStanding(ref: string, head: Character, occupants: ReadonlyMap<string, Occupant>): CharacterStanding {
   const o = occupants.get(head.account.toUpperCase());
   if (o === undefined) return { kind: "free" };
-  if (o.ref === ref) return { kind: "own", occupant: o.ref };
+  if (o.ref === ref && o.unlimited) return { kind: "own", occupant: o.ref };
   return o.unlimited ? { kind: "occupied", occupant: o.ref } : { kind: "boundary", occupant: o.ref };
 }
 
@@ -2638,10 +2610,10 @@ export function planContinuations(
   const waiting: CharacterWait[] = [];
   const dropped: CharacterDrop[] = [];
   for (const p of picks) {
-    const keep = keepFor(p.account, characters, p.job.ref, former);
-    const withKeep = (job: FleetJob): FleetJob => (keep.length > 0 ? { ...job, keepCharacters: keep } : job);
     const head = characters.get(p.job.ref);
     const owns = p.job.source === "policy" && p.job.episode === "freeplay" && roster[p.job.ref]?.idle === "unlimited";
+    const keep = keepFor(p.account, characters, owns ? p.job.ref : undefined, former);
+    const withKeep = (job: FleetJob): FleetJob => (keep.length > 0 ? { ...job, keepCharacters: keep } : job);
     if (!owns || head === undefined) {
       out.push({ ...p, job: withKeep(p.job) });
       continue;
@@ -3218,6 +3190,8 @@ export interface SupervisorView {
   exitedRunIds?: ReadonlySet<string>;
   /** Runs whose settle on that proof could not be written; the stale sweep's from then on. */
   settleRefused?: ReadonlySet<string>;
+  /** The run ids each live process was materialized with, by job name; a name absent is unknown. */
+  runIds?: ReadonlyMap<string, readonly string[]>;
   /** The jobs with a live process. */
   running: ReadonlySet<string>;
   /** The jobs whose process finished and that do not run again until rearmed. */
@@ -3393,14 +3367,53 @@ export interface TickPlan {
   pinnedDone: FleetJob[];
   /** Why the policy left accounts free; absent when there is no policy pool. */
   policyIdle?: { idle: string | undefined };
-  /** The models held while a run no job owns is live on them. */
-  unownedRefs: string[];
   /** The credentials' ledger this tick. */
   credentials: { gate: CredentialGate; book: SlotBook; credentials: readonly Credential[]; runs: readonly (RunFact | UnstampedRun)[] };
   /** What the supervisor remembers after this tick. */
   memory: { pending: Map<string, FleetJob>; placedMemo: Map<string, NonNullable<FleetJob["placed"]>>; unfinished: string[] };
   /** What the tick says and writes, in order. */
   steps: TickStep[];
+}
+
+/**
+ * The attempts a job makes: one per run id, each its ref's, or one for a
+ * party's members together. `runIds` are the ids its process was given, in
+ * entry order (`jobSpawn`: each ref's copies in turn); absent, the job's own
+ * count says how many. Pure.
+ */
+export function attemptsOf(job: FleetJob, runIds: readonly string[] | undefined): Attempt[] {
+  if (job.accounts !== undefined) return [{ ref: job.ref, episode: job.episode, runIds: runIds ?? [] }];
+  const copies = (r: string): number => (job.owed !== undefined ? (job.owed.copies[r] ?? 0) : job.repeat === "loop" ? 1 : job.repeat);
+  const refs = job.refs.flatMap((r) => Array.from({ length: copies(r) }, () => r));
+  if (runIds === undefined) return refs.map((ref) => ({ ref, episode: job.episode, runIds: [] }));
+  return runIds.map((id, i) => ({ ref: refs[i] ?? job.refs.at(-1)!, episode: job.episode, runIds: [id] }));
+}
+
+/**
+ * The attempts of a live job that the runs on disk do not already show in
+ * flight, or over: a process between its spawn and its run's first write, a
+ * queue job's later copies, a run its own process still plays whose files read
+ * quiet. A row from a supervisor that recorded no ids is matched by the run
+ * live on the job's account. Pure.
+ */
+export function unseenAttempts(job: FleetJob, runIds: readonly string[] | undefined, runs: readonly RunFact[], account: string | undefined): Attempt[] {
+  const byId = new Map(runs.map((f) => [f.runId, f]));
+  if (runIds === undefined && account !== undefined && runs.some((f) => f.live && accountsOfRun(f).some((a) => a.toUpperCase() === account.toUpperCase()))) return [];
+  return attemptsOf(job, runIds).filter((a) =>
+    a.runIds.every((id) => {
+      const f = byId.get(id);
+      return f === undefined || (f.terminationReason === null && !f.live && f.pause === null);
+    }),
+  );
+}
+
+/** The probes whose processes have written no run yet, as their squares' live attempts (`campaignSquares`). Pure. */
+function unseenProbes(jobs: readonly FleetJob[], sup: Pick<SupervisorView, "runIds" | "assigned">, runs: readonly RunFact[]): ProbeRun[] {
+  return jobs.flatMap((j) =>
+    j.source !== "policy" || j.probe === undefined || unseenAttempts(j, sup.runIds?.get(j.name), runs, sup.assigned.get(j.name) ?? j.account).length === 0
+      ? []
+      : [{ campaign: j.probe.campaign, version: j.probe.version, cell: j.probe.cell, ref: j.ref, arm: j.probe.arm, ...(j.probe.module !== undefined ? { seed: j.probe.module } : {}), counted: false, live: true, terminationReason: null }],
+  );
 }
 
 /**
@@ -3435,6 +3448,16 @@ export function planTick(snap: TickSnapshot): TickPlan {
     holds.push({ name: `${h.model} (module research)`, refs: [h.model], episode: "probing", why: h.why, by: "policy" });
     steps.push({ kind: "say", key: `research-cap:${utcDay(snap.now)}:${h.model}`, line: `hold ${h.model}: ${h.why}`, record: { job: h.model, event: "research-cap", detail: h.why } });
   }
+  // What the primary subject's daily cap leaves, counted down as this tick
+  // launches: one tick may start several squares.
+  const suite = researchCaps.left;
+  let suiteRuns = 0;
+  const onSuite = (ref: string, campaign: string | undefined): boolean => suite !== undefined && ref === suite.model && campaign !== undefined && suite.campaigns.has(campaign);
+  const suiteLeft = (ref: string, campaign: string | undefined): string | undefined =>
+    onSuite(ref, campaign) && suiteRuns >= suite!.runs ? `module research: this tick's launches bring ${ref} to policy.moduleResearch.localRunsPerDay` : undefined;
+  const suiteLaunch = (ref: string, campaign: string | undefined): void => {
+    if (onSuite(ref, campaign)) suiteRuns++;
+  };
   const drainReasons = new Map<string, string>();
   const scoredGate = snap.scoredWait ?? undefined;
   const pending = new Map<string, FleetJob>();
@@ -3497,8 +3520,22 @@ export function planTick(snap: TickSnapshot): TickPlan {
   // launch on the shared world keeps those on its account, pinned ones
   // included (operator, 2026-11-15).
   const former = formerCharactersFrom(runs, cfg.roster, cfg.policy.series);
+  // The attempts under way that the disk does not show yet, and this tick's own
+  // as they are launched: in flight toward their targets like any other, or two
+  // launches in one tick, or on two ticks a slow start apart, would both be the
+  // last one owed (operator, 2026-12-22).
+  const attempts: Attempt[] = [...sup.running].flatMap((name) => {
+    const job = sup.liveJobs.get(name) ?? pinnedJobs(cfg).find((j) => j.name === name);
+    return job === undefined ? [] : unseenAttempts(job, sup.runIds?.get(name), runs, sup.assigned.get(name) ?? job.account);
+  });
   const project = (facts: readonly RunFact[]): ModelState[] =>
-    modelStates({ runsDir: "", roster: rosterModels(cfg.roster), policy: cfg.policy, runs: facts, now, sidecar: snap.modelsSidecar, modelLists: snap.modelLists });
+    withAttempts(modelStates({ runsDir: "", roster: rosterModels(cfg.roster), policy: cfg.policy, runs: facts, now, sidecar: snap.modelsSidecar, modelLists: snap.modelLists }), attempts);
+  /** An attempt this tick launches: in flight for everything planned after it. */
+  const launched = (job: FleetJob, resuming?: true): void => {
+    const mine = attemptsOf(job, undefined).map((a) => (resuming === true ? { ...a, runIds: job.resume !== undefined ? [job.resume.runId] : [], resuming } : a));
+    attempts.push(...mine);
+    states = withAttempts(states, mine);
+  };
   // Both are re-derived below if this tick's sweep ends anything: a failed
   // attempt ended halfway down a tick has to be in the projection the queue
   // and the policy read at the bottom of it.
@@ -3512,22 +3549,17 @@ export function planTick(snap: TickSnapshot): TickPlan {
   const billed = [...runs, ...snap.unstamped];
   const credGate = credentialGate(cfg.credentials, [...billed.map((f) => f.credentialUsage), ...snap.usage], billed, now, snap.readHolds);
   const book = new SlotBook(cfg.credentials, cfg.policy.maxSessions, snap.runPods, snap.worlds);
+  // A launch no run on disk shows yet is still one of its credential's runs today.
+  for (const name of sup.running) {
+    const job = sup.liveJobs.get(name);
+    const ids = sup.runIds?.get(name);
+    if (job === undefined || ids === undefined || runs.some((f) => ids.includes(f.runId))) continue;
+    const first = (job.placed ?? sup.placedMemo.get(name))?.[job.refs[0]!];
+    if (first != null) book.noteLaunch(first.id, sessionsOf(job));
+  }
   // A module proposal in flight holds its lane's slot as a run would.
   for (const p of snap.proposerSessions ?? []) book.add([credentialKey(p.credential)]);
   const byName = new Map(cfg.jobs.map((j) => [j.name, j]));
-  const runningRefs = new Set<string>();
-  /**
-   * Those of `runningRefs` whose run in flight holds the model's other
-   * entries (operator, 2026-11-16): a scored or freeplay one, or one whose
-   * episode is not known. A probe holds only its own entry, as it always has.
-   */
-  const holdingRefs = new Set<string>();
-  const holdRefs = (refs: readonly string[], episode: EpisodeId | null | undefined): void => {
-    for (const r of refs) {
-      runningRefs.add(r);
-      if (episode !== "probing") holdingRefs.add(r);
-    }
-  };
   const pinnedSkips: QueueSkip[] = [];
   /**
    * The credential each roster entry's live-or-paused run is on, read back
@@ -3546,7 +3578,7 @@ export function planTick(snap: TickSnapshot): TickPlan {
   const placeFresh = (job: FleetJob): { ok: true; job: FleetJob } | { ok: false; why: string } => {
     const r = placeJob(job, cfg.roster, placing);
     if (!r.ok) return r;
-    book.add(r.keys);
+    book.launch(r.keys);
     if (r.job.placed !== undefined) placedMemo.set(job.name, r.job.placed);
     return { ok: true, job: r.job };
   };
@@ -3558,6 +3590,12 @@ export function planTick(snap: TickSnapshot): TickPlan {
   // Every run id on disk, archive included: a job's remainder never reuses
   // one, and a campaign square's fresh attempt numbers past them.
   const takenRunIds = new Set(runs.map((f) => f.runId));
+  // And every id a live process was given or this tick hands out: attempts of
+  // one model launch side by side, and share one stem.
+  const usedRunIds = new Set([...takenRunIds, ...ownRunIds]);
+  const useIds = (spawn: JobSpawn): void => {
+    for (const e of fillEntries(spawn, snap.stamp)) usedRunIds.add(e.runId!);
+  };
   // A party that draws its accounts takes this attempt's from the eval pool:
   // none a run without a verdict or a running job holds (`evalPoolDraw`).
   const drawHeld: { job: FleetJob; why: string }[] = [];
@@ -3604,6 +3642,7 @@ export function planTick(snap: TickSnapshot): TickPlan {
     campaignFileOf: (id) => snap.campaignFiles.get(id) ?? null,
     hasImageRecord: (id) => snap.imageRecords.has(id),
     credentialHold: (f) => resumeHoldOf(f, cfg, credGate),
+    ownRunIds,
     // What each live process plays, before its run reads live.
     inFlight: [...sup.running].flatMap((name) => {
       const job = sup.liveJobs.get(name) ?? pinnedNamed(name);
@@ -3639,24 +3678,29 @@ export function planTick(snap: TickSnapshot): TickPlan {
       pinnedDone.push(job);
       return;
     }
-    const owing = owed === undefined ? job : { ...job, owed: { copies: owed, taken: takenRunIds } };
+    const copies = owed === undefined ? undefined : owedCopies(job, runnableRefs(job, cfg.roster, eligible), countedFrom(states), inFlightFrom(states));
+    if (owesNothing(copies) && !resumingNames.has(job.name)) {
+      pinnedSkips.push({ job, reason: "attempts in flight cover its repeat — reattempted if one does not count" });
+      out.push({ name: job.name, enabled: false, account: job.account!, loop: false, entries: [{ model: "gated" }] });
+      return;
+    }
+    const owing = copies === undefined || owesNothing(copies) ? job : { ...job, owed: { copies, taken: new Set(usedRunIds) } };
     if (sup.running.has(job.name) || !job.enabled) {
       // Live (counted above), or disabled and so a drain or a park.
       out.push(spawnOf(withPlaced(owing), job.account!, eligible));
-      if (sup.running.has(job.name)) holdRefs(job.refs, job.episode);
       return;
     }
     // A pinned job about to resume a paused run is placed with the resume,
     // on the credential that run is on.
     if (resumingNames.has(job.name)) {
       out.push({ ...spawnOf(owing, job.account!, eligible), enabled: false });
-      holdRefs(job.refs, job.episode);
       return;
     }
     // A slot on a credential with room, and a session under the driver's
     // host cap, or it waits with the reason said — a party for all of its
     // members at once. It spends no slot it will not use.
-    const placed = placeFresh(owing);
+    const capped = suiteLeft(job.ref, job.probe?.campaign);
+    const placed = capped !== undefined ? { ok: false as const, why: capped } : placeFresh(owing);
     if (!placed.ok) {
       pinnedSkips.push({ job, reason: placed.why });
       out.push({ ...spawnOf(owing, job.account!, eligible), enabled: false });
@@ -3668,7 +3712,9 @@ export function planTick(snap: TickSnapshot): TickPlan {
     const spawn = spawnOf(launching, job.account!, eligible);
     pinned.push({ job: launching, spawn });
     out.push(spawn);
-    holdRefs(job.refs, job.episode);
+    useIds(spawn);
+    suiteLaunch(job.ref, job.probe?.campaign);
+    launched(launching);
   };
   for (const job of [...pinnedJobs(cfg), ...campaignJobs]) spawnPinned(job);
   // A party that drew its accounts and does not start this tick (held on its
@@ -3711,10 +3757,8 @@ export function planTick(snap: TickSnapshot): TickPlan {
         // why it was counted above with the rest.
         drainReasons.set(name, dropped);
         out.push({ name, enabled: false, account, loop: false, entries: [{ model: "gone" }] });
-        holdRefs([running.ref], running.episode);
       } else {
         out.push(spawnOf(withPlaced(running), account, undefined));
-        holdRefs([running.ref], running.episode);
       }
       continue;
     }
@@ -3725,11 +3769,10 @@ export function planTick(snap: TickSnapshot): TickPlan {
       continue;
     }
     out.push(spawnOf(withPlaced(running ?? fromFile), account, eligible));
-    holdRefs(fromFile.refs, (running ?? fromFile).episode);
   }
   // Live processes the file no longer YIELDS — a completed campaign cell
-  // draining to its episode boundary, a job whose config entry vanished —
-  // hold their model, and the drain line says why. Their sessions were
+  // draining to its episode boundary, a job whose config entry vanished — say
+  // why on the drain line. Their sessions were
   // counted with every live one above.
   {
     const yielded = new Set([...pinnedJobs(cfg), ...campaignJobs].map((j) => j.name));
@@ -3739,25 +3782,19 @@ export function planTick(snap: TickSnapshot): TickPlan {
       if (job === undefined) continue;
       // Words only: what the drain line says about a job nothing yields.
       drainReasons.set(name, unyieldedDrainReason(job, cfg.campaigns, Object.keys(cfg.roster), probes));
-      holdRefs(job.refs, job.episode);
     }
   }
   // A live fleet run none of this supervisor's jobs is playing — the two
   // minutes a killed runner's heartbeat stays warm after a pod recreate, a
   // runner still unwinding under an exited roster, or a run pod playing on
-  // after this container restarted — holds its model as well as its account
-  // (`held`), or the policy plans that model a second session on another
-  // free account while its character is mid-run on the first. It is on its
-  // credential and the run-pod cap (counted above), never on a driver's
-  // host cap. Once it reads cold it lets go, and `implicitPauses` has made
-  // it an `offline` pause on a lane that resumes.
-  const unownedRefs: string[] = [];
+  // after this container restarted — holds its account (`held`), and off its
+  // own files it is an attempt in flight, or its entry's freeplay session. It
+  // is on its credential and the run-pod cap (counted above), never on a
+  // driver's host cap. Once it reads cold it lets go, and `implicitPauses` has
+  // made it an `offline` pause on a lane that resumes.
   for (const u of unowned) {
-    const refs = u.refs.filter((r) => !runningRefs.has(r));
-    if (refs.length === 0) continue;
-    holdRefs(refs, u.episode);
-    unownedRefs.push(...refs);
-    steps.push({ kind: "say", key: `unowned:${u.runId}`, line: `hold ${refs.join("+")}: ${u.runId} is live on ${u.account} and no job of this supervisor owns it — nothing new is planned for it until the run stops or reads cold` });
+    if (u.refs.length === 0) continue;
+    steps.push({ kind: "say", key: `unowned:${u.runId}`, line: `${u.refs.join("+")}: ${u.runId} is live on ${u.account} and no job of this supervisor owns it — counted as in flight until it stops or reads cold` });
   }
 
   // A verdict the runner recorded but could not write into the row: the
@@ -3792,8 +3829,6 @@ export function planTick(snap: TickSnapshot): TickPlan {
     eligible = eligibleFrom(states);
   }
   const reserved = new Map<string, string>();
-  /** The resumes spawned this tick: what holds their models below. */
-  const resumedNow: ResumePlan[] = [];
   const resumed: TickPlan["resumed"] = [];
   for (const r of resumes.resume) {
     const name = r.job.name;
@@ -3820,7 +3855,8 @@ export function planTick(snap: TickSnapshot): TickPlan {
       continue;
     }
     const job = placedResume.job;
-    resumedNow.push(r);
+    // Its character is in session from here on, before the run reads live.
+    launched(job, true);
     const spawn = spawnOf(job, r.account, undefined);
     resumed.push({ plan: r, job, spawn });
     if (r.job.account !== undefined) {
@@ -3834,7 +3870,6 @@ export function planTick(snap: TickSnapshot): TickPlan {
       unfinished.push(name);
       reserved.set(name, r.account);
       out.push(spawn);
-      holdRefs(r.job.refs, r.job.episode);
     }
     // Once per pause, named by its instant: the streak starts over at 1
     // after every segment that made a turn, so it cannot tell two pauses of
@@ -3849,9 +3884,6 @@ export function planTick(snap: TickSnapshot): TickPlan {
       });
     }
   }
-  // A character resuming this tick holds its model's scored episodes under
-  // every entry, as one playing does (`withResumesPlaying`).
-  states = withResumesPlaying(states, resumedNow, cfg.roster);
   const runningAndReserved = new Map([...sup.assigned, ...reserved]);
   // Who holds each account this tick, for the character rule (`characterStanding`):
   // the live pool jobs, the pinned ones, and the resumes reserving theirs.
@@ -3873,6 +3905,9 @@ export function planTick(snap: TickSnapshot): TickPlan {
   // characters and every earlier series' (operator, 2026-11-15).
   const characters = charactersFrom(runs, cfg.roster, cfg.policy.series);
   const affinity = characterAffinity(characters, affinityOf(affinityMap));
+  // A scored attempt leaves those accounts for last, or the character it took
+  // one from would wait out the episode.
+  const spare = new Set([...characters.values()].map((c) => c.account.toUpperCase()));
   const queue = planQueue({
     queue: poolJobs(cfg),
     roster: cfg.roster,
@@ -3885,11 +3920,14 @@ export function planTick(snap: TickSnapshot): TickPlan {
     // A slot on a credential with room, committed as the queue assigns.
     place: placeFresh,
     eligible,
-    runningRefs,
-    holdingRefs,
+    freeplaying: (ref) => states.find((s) => s.name === ref)?.playing !== undefined,
+    policyJobs: new Set([...sup.assigned.keys()].filter((n) => sup.liveJobs.get(n)?.source === "policy")),
     affinity,
+    spare,
     counted: countedFrom(states),
-    takenRunIds,
+    inFlight: (ref, episode) => inFlightFrom(states)(ref, episode),
+    launched: (job) => launched(job),
+    takenRunIds: usedRunIds,
     ...(scoredGate !== undefined ? { scoredGate } : {}),
   });
   queue.skipped.unshift(...pinnedSkips);
@@ -3905,7 +3943,9 @@ export function planTick(snap: TickSnapshot): TickPlan {
     pending.set(a.job.name, a.job);
     // A launch onto a world of its own meets no name of the shared world's.
     if (!worldUsedBy(cfg.policy.worlds, a.job.episode)) for (const r of a.job.refs) freshAssign.push({ ref: r, account });
-    out.push(spawnOf(a.job, account, eligible));
+    const spawn = spawnOf(a.job, account, eligible);
+    useIds(spawn);
+    out.push(spawn);
   }
   // The policy fills what the queue left free. A held spawn is not a
   // problem: the pick is re-made next tick from the same projection.
@@ -3915,6 +3955,8 @@ export function planTick(snap: TickSnapshot): TickPlan {
   let policyIdle: TickPlan["policyIdle"];
   if (scheduledAccounts(cfg).length > 0) {
     const allowed = policyRefs(cfg);
+    /** Slots kept for scored picks held for something other than a slot (`reserve`). */
+    const keptSlots: string[] = [];
     const policy = planPolicyHeld({
       states: states.filter((st) => allowed.has(st.name)),
       pool: cfg.accounts.pool,
@@ -3922,31 +3964,58 @@ export function planTick(snap: TickSnapshot): TickPlan {
       running: runningAndReserved,
       held,
       queuePlan: queue,
-      runningRefs,
-      holdingRefs: new Set([...holdingRefs, ...queue.assign.filter((a) => a.job.episode !== "probing").flatMap((a) => a.job.refs)]),
-      place: (n, ep) => {
-        const r = placeRef(cfg.roster[n], ep, { ...placing, pin: cfg.roster[n]?.credential, sessions: episodeSessions(ep) });
-        return r.ok ? { ok: true, credential: r.placement.credential, keys: r.placement.keys } : r;
+      usedNames: new Set([...cfg.jobs.map((j) => j.name), ...sup.running, ...pending.keys()]),
+      spare,
+      place: (p) => {
+        const cap = suiteLeft(p.name, p.probe?.campaign);
+        if (cap !== undefined) return { ok: false, why: cap };
+        const placed = placeRef(cfg.roster[p.name], p.episode, { ...placing, pin: cfg.roster[p.name]?.credential, sessions: episodeSessions(p.episode) });
+        if (!placed.ok) return placed;
+        // A session takes no slot kept for a scored attempt (`reserve`).
+        const { keys, credential } = placed.placement;
+        const beside = book.clone();
+        beside.add(keptSlots);
+        const full = p.episode === "freeplay" && keptSlots.length > 0 ? beside.fullKey(keys) : undefined;
+        return full === undefined ? { ok: true, credential, keys } : { ok: false, why: `cap: ${beside.describe(full)}, one kept for a scored attempt waiting on a world` };
       },
-      take: (keys) => book.add(keys),
+      take: (p, keys) => {
+        // A party of five holds five sessions from the tick it launches.
+        book.launch(keys, episodeSessions(p.episode));
+        suiteLaunch(p.name, p.probe?.campaign);
+      },
+      reserve: (p) => {
+        // Placed as a session would be, which needs no world: ok means a slot is what this pick is not short of.
+        const beside = book.clone();
+        beside.add(keptSlots);
+        const r = placeRef(cfg.roster[p.name], "freeplay", { ...placing, book: beside, pin: cfg.roster[p.name]?.credential, sessions: episodeSessions(p.episode) });
+        if (r.ok) for (let i = 0; i < episodeSessions(p.episode); i++) keptSlots.push(...r.placement.keys);
+        return r.ok;
+      },
       policy: cfg.policy,
       drawTask: taskDraw(draw)!,
       campaigns: unpinnedCampaigns(cfg),
-      probeRuns: probes,
+      // A probe whose process has not written its run yet is still its square's attempt.
+      probeRuns: [...probes, ...unseenProbes([...sup.running].flatMap((n) => sup.liveJobs.get(n) ?? []), sup, runs)],
       affinity,
       evals: snap.evals,
       // While scored episodes are held: held with the reason rather than picked for a launch run.ts refuses.
       ...(scoredGate !== undefined ? { scoredGate } : {}),
     });
     for (const h of policy.held) holds.push({ ...h, refs: [h.name], by: "policy" });
+    // The accounts this tick's other launches take, for the character rule.
+    for (const a of queue.assign) occupants.set(a.account.toUpperCase(), { ref: a.job.ref, unlimited: false });
+    for (const p of policy.picks) if (p.job.episode !== "freeplay") occupants.set(p.account.toUpperCase(), { ref: p.job.ref, unlimited: false });
     const continued = planContinuations(policy.picks, characters, cfg.roster, occupants, former);
     ({ picks, waiting, dropped } = continued);
-    // Each pick's attempt past every id on disk (`attemptPastTaken`), before
-    // it is remembered, announced or spawned.
-    picks = picks.map((p) => ({
-      ...p,
-      job: attemptPastTaken(p.job, (j) => fillEntries(spawnOf(j, p.account, undefined), snap.stamp).map((e) => e.runId!), takenRunIds),
-    }));
+    // Each pick's attempt past every id on disk, live or handed out this tick
+    // (`attemptPastTaken`), before it is remembered, announced or spawned. The
+    // bare id of a name the config gives a job is that job's.
+    picks = picks.map((p) => {
+      const first = p.job.idName !== undefined && byName.has(p.job.idName) ? { ...p.job, attempt: Math.max(2, p.job.attempt ?? 1) } : p.job;
+      const job = attemptPastTaken(first, (j) => fillEntries(spawnOf(j, p.account, undefined), snap.stamp).map((e) => e.runId!), usedRunIds);
+      useIds(spawnOf(job, p.account, undefined));
+      return { ...p, job };
+    });
     for (const w of waiting) {
       const ref = policy.picks.find((p) => p.job.name === w.name)?.job.ref ?? w.name;
       holds.push({ name: w.name, refs: [ref], episode: "freeplay", why: `${w.why}; not starting fresh on ${w.offered}`, by: "character" });
@@ -3969,8 +4038,8 @@ export function planTick(snap: TickSnapshot): TickPlan {
     // this tick (no free account, the cap, the gate) says so once, so the
     // wait reads as a wait for a free account and not as the item-94 hold.
     for (const [ref, st] of characters) {
-      if (!allowed.has(ref) || runningRefs.has(ref)) continue;
-      if (picks.some((p) => p.job.ref === ref) || waiting.some((w) => w.name === `${ref}-freeplay`)) continue;
+      if (!allowed.has(ref) || states.find((s) => s.name === ref)?.playing !== undefined) continue;
+      if (policy.picks.some((p) => p.job.ref === ref && p.job.episode === "freeplay")) continue;
       const standing = characterStanding(ref, st, occupants);
       if (standing.kind !== "occupied") continue;
       steps.push({ kind: "say", key: `${ref}:character-blocked:${st.runId}:${standing.occupant}`, line: `policy ${ref}: ${describeStanding(st, standing)} — none free this tick` });
@@ -4110,7 +4179,6 @@ export function planTick(snap: TickSnapshot): TickPlan {
     campaignJobs,
     pinnedDone,
     ...(policyIdle !== undefined ? { policyIdle } : {}),
-    unownedRefs,
     credentials: { gate: credGate, book, credentials: cfg.credentials, runs: billed },
     memory: { pending, placedMemo, unfinished },
     steps,

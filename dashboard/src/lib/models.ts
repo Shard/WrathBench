@@ -156,7 +156,7 @@ export function extrasOf(row: ModelRowView): number {
 }
 
 /**
- * `yes: schedulable on e90` / `no: running (one character per model)` — the verdict
+ * `yes: schedulable on e90` / `no: targets covered on e90; 1 attempt in flight` — the verdict
  * as --status prints it. The extras cell's hover, not a column: it is scheduler
  * state, and a reader who wants it is already looking at what has been spent.
  */

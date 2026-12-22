@@ -24,7 +24,6 @@ import {
   implicitPauses,
   OFFLINE_QUIET_MARGIN_MS,
   planResumes,
-  withResumesPlaying,
   planStaleRuns,
   applyEnded,
   endRuns,
@@ -510,7 +509,8 @@ describe("campaigns: probe sweeps as the third lane", () => {
     expect(plan.pinned.map((p) => [p.job.name, p.spawn.account])).toEqual([["solo-probe-coldridge-base", "SOLO"]]);
     expect(plan.picks.map((p) => [p.job.ref, p.job.episode, p.account])).toEqual([
       ["glm", "e90", "RUNNER"],
-      ["ox", "e90", "RUNNER2"],
+      // The campaign's own probe of it, in flight, holds no scored attempt back.
+      ["son", "e90", "RUNNER2"],
     ]);
   });
 
@@ -1243,10 +1243,21 @@ describe("jobs, pinned and pool: one unit of work over the account pool", () => 
     expect(jobSpawn(pair, roster, "RUNNER", "20260101").entries.map((e) => e.model)).toEqual(["stealth/ox-alpha:free"]);
   });
 
-  test("one character per model: a ref already running under one job is not started under another", () => {
+  test("two jobs of one model run side by side, and attempts in flight are not launched twice", () => {
     const queue = [job({ ref: "ox", episode: "e90" }), job({ ref: "ox", episode: "e360" })];
     const plan = planQueue({ ...base, queue, running: new Map([["ox-e90", "RUNNER"]]) });
-    expect(plan.skipped.map((s) => s.reason)).toEqual([expect.stringMatching(/already running under another job/)]);
+    expect(plan.skipped).toEqual([]);
+    expect(plan.assign.map((a) => [a.job.name, a.account])).toEqual([["ox-e360", "RUNNER2"]]);
+    // A repeat of two with one attempt in flight launches one copy, with two waits, and two counted is done.
+    const two = [job({ ref: "ox", repeat: 2 })];
+    const flying = (n: number, done = 0) => planQueue({ ...base, queue: two, running: new Map(), counted: () => done, inFlight: () => n });
+    expect(flying(1).assign[0]!.job.owed?.copies).toEqual({ ox: 1 });
+    expect(flying(2)).toMatchObject({ assign: [], done: [], skipped: [{ reason: "attempts in flight cover its repeat — reattempted if one does not count" }] });
+    expect(flying(0, 2).done.map((j) => j.name)).toEqual(["ox-e90"]);
+    // One freeplay character per roster entry: a hand session waits for the one in flight.
+    const hand = planQueue({ ...base, queue: [job({ ref: "ox", episode: "freeplay" })], running: new Map(), freeplaying: (r) => r === "ox" });
+    expect(hand.assign).toEqual([]);
+    expect(hand.skipped.map((s) => s.reason)).toEqual(["ox's freeplay session is in flight — one freeplay character per roster entry"]);
   });
 
   test("the defer ladder is honoured: a cooling or tainted job does not take an account", () => {
@@ -1290,7 +1301,7 @@ describe("jobs, pinned and pool: one unit of work over the account pool", () => 
   });
 
   test("the models table's header spells the tier budgets of the level episodes and the one-agent task ids", () => {
-    expect(formatModels([], new Set())[0]).toContain("; tiers e90/e360/deadmines-solo/onyxia-solo/naxxramas-solo t0 1/0/0/0/0, t1 3/0/0/0/0, t2 3/1/0/0/0, t3 3/1/3/3/1;");
+    expect(formatModels([])[0]).toContain("; tiers e90/e360/deadmines-solo/onyxia-solo/naxxramas-solo t0 1/0/0/0/0, t1 3/0/0/0/0, t2 3/1/0/0/0, t3 3/1/3/3/1;");
   });
 
   test("a state row's job facts come from the job, and an unknown job says so rather than guessing freeplay", () => {
@@ -1331,12 +1342,12 @@ describe("jobs, pinned and pool: one unit of work over the account pool", () => 
     // whole shape exists to prevent.
     expect(plan.pinned.map((p) => [p.job.name, p.spawn.account])).toEqual([["solo-probe-coldridge-base", "SHAKEOUT"]]);
     expect(plan.queue.assign).toEqual([]);
-    // The campaign holds `son`, so the second claude-code run is `sonlo` —
-    // and the cap counts the probe's run wherever it was scheduled from.
-    expect(plan.picks.map((p) => [p.job.ref, p.account])).toEqual([["sonlo", "RUNNER"], ["glm", "RUNNER2"]]);
+    // The cap counts the probe's run wherever it was scheduled from, so one
+    // claude-code run is left; the second account goes to glm, and so does the third.
+    expect(plan.picks.map((p) => [p.job.ref, p.account])).toEqual([["son", "RUNNER"], ["glm", "RUNNER2"], ["glm", "RUNNER3"]]);
     // Without the cap, the other sonnet goes too.
     const uncapped = planOf({ ...config, policy: { ...config.policy, maxSessions: {} } }, { stamp: "20260101" });
-    expect(uncapped.picks.map((p) => p.job.ref)).toEqual(["sonlo", "glm"]);
+    expect(uncapped.picks.map((p) => p.job.ref)).toEqual(["son", "sonlo", "glm"]);
     // A disabled campaign does not spawn and does not count against the cap.
     const off = { ...config, campaigns: config.campaigns.map((c) => ({ ...c, enabled: false })) };
     const held = planOf(off, { stamp: "20260101", held: (a) => (a === "RUNNER" ? "hand" : undefined) });
@@ -1455,17 +1466,18 @@ describe("scheduling policy: defer ladder and retirement", () => {
     expect(runnableRefs(probe, withProbe)).toEqual(["ds-probe"]);
   });
 
-  test("the policy fills the accounts the queue leaves free, never while a manual job waits, never a second run", () => {
+  test("the policy fills the accounts the queue leaves free, never while a manual job waits, never past what is owed", () => {
     const states = modelStatesOf(rosterModels(roster));
     // Two accounts, one taken by a manual job: the policy gets the other.
-    let picks = planPolicyHeld({ states, pool: ["RUNNER", "RUNNER2"], running: new Map([["glm-e90", "RUNNER"]]), held: () => undefined, queuePlan: empty, runningRefs: new Set(["glm"]) }).picks;
-    expect(picks.map((p) => [p.job.name, p.account, p.job.attempt])).toEqual([["ox-e90", "RUNNER2", 1]]);
+    let picks = planPolicyHeld({ states, pool: ["RUNNER", "RUNNER2"], running: new Map([["glm-e90", "RUNNER"]]), held: () => undefined, queuePlan: empty }).picks;
+    // Three free models owe three each: the one free account goes to the first, under a name of its own beside the manual job's.
+    expect(picks.map((p) => [p.job.name, p.job.idName, p.account])).toEqual([["glm-e90~2", "glm-e90", "RUNNER2"]]);
     // A manual job waiting outranks the policy even with accounts free.
-    picks = planPolicyHeld({ states, pool: ["RUNNER", "RUNNER2"], running: new Map(), held: () => undefined, queuePlan: { ...empty, waiting: [job({ ref: "mimo" })] }, runningRefs: new Set() }).picks;
+    picks = planPolicyHeld({ states, pool: ["RUNNER", "RUNNER2"], running: new Map(), held: () => undefined, queuePlan: { ...empty, waiting: [job({ ref: "mimo" })] } }).picks;
     expect(picks).toEqual([]);
     // Accounts the queue just assigned this tick, or held live by anything, are not free.
-    picks = planPolicyHeld({ states, pool: ["RUNNER", "RUNNER2", "RUNNER3"], running: new Map(), held: (a) => (a === "RUNNER3" ? "hand-run" : undefined), queuePlan: { ...empty, assign: [{ job: job({ ref: "glm" }), account: "RUNNER" }] }, runningRefs: new Set() }).picks;
-    expect(picks.map((p) => [p.job.ref, p.account])).toEqual([["ox", "RUNNER2"]]);
+    picks = planPolicyHeld({ states, pool: ["RUNNER", "RUNNER2", "RUNNER3"], running: new Map(), held: (a) => (a === "RUNNER3" ? "hand-run" : undefined), queuePlan: { ...empty, assign: [{ job: job({ ref: "glm" }), account: "RUNNER" }] } }).picks;
+    expect(picks.map((p) => p.account)).toEqual(["RUNNER2"]);
   });
 
   test("a waiting manual job reserves the pool, and the reservation is named", () => {
@@ -1478,7 +1490,7 @@ describe("scheduling policy: defer ladder and retirement", () => {
     };
     const config = parseFleet(raw, { env: LAN_ENV });
     const states = modelStatesOf(rosterModels(config.roster), [], NOW, config.policy);
-    const args = { states, pool: config.accounts.pool, running: new Map<string, string>(), held: () => undefined, runningRefs: new Set<string>(), policy: config.policy };
+    const args = { states, pool: config.accounts.pool, running: new Map<string, string>(), held: () => undefined, policy: config.policy };
     // Nothing waiting: every model picks, paid, free and local alike, from the one pool.
     const open = planPolicyHeld({ ...args, queuePlan: empty });
     expect(open.picks.map((p) => [p.job.ref, p.account])).toEqual([["glm", "RUNNER"], ["local", "BOX"]]);
@@ -1511,8 +1523,8 @@ describe("scheduling policy: defer ladder and retirement", () => {
       run("z-ai/glm-5.2:free", "e90", 1, { modelResponses: 0, terminationReason: "adapter-error", endedAt: NOW - 30_000 }),
     ];
     const states = modelStatesOf(rosterModels(roster), runs);
-    const picks = planPolicyHeld({ states, pool: ["RUNNER", "RUNNER2", "RUNNER3"], running: new Map(), held: () => undefined, queuePlan: empty, runningRefs: new Set() }).picks;
-    expect(picks.map((p) => [p.job.name, p.account])).toEqual([["mimo-e90", "RUNNER"], ["ox-e360", "RUNNER2"]]);
+    const picks = planPolicyHeld({ states, pool: ["RUNNER", "RUNNER2", "RUNNER3"], running: new Map(), held: () => undefined, queuePlan: empty }).picks;
+    expect(picks.map((p) => [p.job.name, p.account])).toEqual([["mimo-e90", "RUNNER"], ["ox-e360", "RUNNER2"], ["mimo-e90~2", "RUNNER3"]]);
     expect(schedulability(states.find((s) => s.name === "glm")!).why).toContain("cooling rung 1/9");
   });
 
@@ -2699,8 +2711,8 @@ describe("account affinity and cross-account name hygiene", () => {
     expect(map.get("glm")).toEqual({ account: "RUNNER5", character: "Grimjaw" });
     expect(map.get("ox")).toEqual({ account: "RUNNER2", character: "Zeliana" });
     expect(map.get("mimo")).toBeUndefined();
-    expect(affinityOf(map)("glm")).toBe("RUNNER5");
-    expect(affinityOf(map)("mimo")).toBeUndefined();
+    expect(affinityOf(map)("glm", "e90")).toBe("RUNNER5");
+    expect(affinityOf(map)("mimo", "e90")).toBeUndefined();
   });
 
   test("a pi entry and a wrathbench entry of one model never inherit each other's account or character", () => {
@@ -2957,8 +2969,10 @@ describe("freeplay characters are durable (operator ask, 2026-08-29)", () => {
     const fresh = planContinuations([{ job: policyFreeplay("sonlo", 1), account: "RUNNER3", why: "extra" }], characters, roster);
     expect(fresh.picks[0]!.job.continueFrom).toBeUndefined();
     // The freeplay pick's account preference is its character's, not the model's last run's.
-    expect(characterAffinity(characters, () => "RUNNER5")("opuslo")).toBe("RUNNER2");
-    expect(characterAffinity(characters, () => "RUNNER5")("sonlo")).toBe("RUNNER5");
+    expect(characterAffinity(characters, () => "RUNNER5")("opuslo", "freeplay")).toBe("RUNNER2");
+    // A scored attempt has no use for the character's account.
+    expect(characterAffinity(characters, () => "RUNNER5")("opuslo", "e90")).toBe("RUNNER5");
+    expect(characterAffinity(characters, () => "RUNNER5")("sonlo", "freeplay")).toBe("RUNNER5");
   });
 
   test("a character head on another ref's occupied account starts fresh elsewhere; a bounded or own occupant holds", () => {
@@ -3240,7 +3254,7 @@ describe("a run whose runner died before its verdict is paused, not invisible (2
     expect(st.paused?.runId).toBe(stuck.runId);
     expect(schedulability(st).verdict).toBe("eval");
     const met = { ...st, eligible: [] };
-    expect(schedulability(met).why).toContain(`no freeplay session: paused run ${stuck.runId} (quota-exhausted, ?m elapsed) is resumed, never started over`);
+    expect(schedulability(met).why).toContain(`no new freeplay session: paused run ${stuck.runId} (quota-exhausted, ?m elapsed) is resumed, never started over`);
     expect(planNextJobs([met], ["RUNNER2"]).jobs).toEqual([]);
     // And it is still the head, so every other launch on RUNNER2 keeps Aurelian.
     expect(keepFor("RUNNER2", charactersFrom(runs, roster), "ox")).toEqual(["Aurelian"]);
@@ -3564,7 +3578,7 @@ describe("the read-only views read what is running, not every job the supervisor
     expect([...running.keys()]).toEqual(["codex-sol-61-freeplay"]);
     expect([...runningRefsOf(running)]).toEqual(["codex-sol-61"]);
     // Three refusals a day and a half ago are three served rungs now: the model is schedulable again.
-    expect(schedulability(states.find((s) => s.name === "gemma-4-31b")!, runningRefsOf(running)).why).toContain("schedulable on e90");
+    expect(schedulability(states.find((s) => s.name === "gemma-4-31b")!).why).toContain("schedulable on e90");
     // The resume planner reads the exited job's account as free, as the supervisor's own tick does.
     const pausedHere: RunFact = {
       ...failed(4),
@@ -3593,12 +3607,11 @@ describe("the read-only views read what is running, not every job the supervisor
     expect(runningJobs(live, down.isAlive).size).toBe(0);
   });
 
-  describe("a live run no job owns holds its model as well as its account, until it reads cold (pod recreate)", () => {
+  describe("a live run no job owns counts as in flight and holds its account, until it reads cold (pod recreate)", () => {
     // For about two minutes after a fleet pod is recreated, a run whose runner
     // was killed before it wrote its pause reads live, and no job of the new
-    // supervisor owns it. The tick held its account (`accountHeldBy`) and not
-    // its model, so a freeplay model could be planned a second session on
-    // another free account while its character was still mid-run on the first.
+    // supervisor owns it. Its files say it plays: a freeplay character is not
+    // planned a second session, and a scored attempt is not launched again.
     const REF = "codex-sol-61";
     const MODEL = "gpt-6.1-sol";
     const A1 = "fleet-codex-sol-61-freeplay-gpt-6-1-sol-20261001";
@@ -3623,6 +3636,7 @@ describe("the read-only views read what is running, not every job the supervisor
       harnessVersion: `harness-${SERIES}-1030-g9ebf424`,
       harnessSeries: SERIES,
       loop: "program",
+      yield: true,
       extra: false,
       startedAt: NOW - 200 * H,
       endedAt: NOW - 199 * H,
@@ -3662,16 +3676,14 @@ describe("the read-only views read what is running, not every job the supervisor
      * The live tick's own composition, on a supervisor that has spawned
      * nothing yet: the runs as it reads them, the live runs no job owns, the
      * resumes, then the policy and the character rule over what is left.
-     * `holdUnowned: false` is the tick before the fix.
      */
-    const tick = (raw: RunFact[], held: (a: string) => string | undefined, opts: { refs: readonly string[]; holdUnowned?: boolean }) => {
+    const tick = (raw: RunFact[], held: (a: string) => string | undefined, opts: { refs: readonly string[] }) => {
       const c = config(opts.refs);
       const none = new Set<string>();
       const runs = implicitPauses({ runs: raw, campaigns: c.campaigns, running: none, busyAccounts: none, now: NOW });
       const unowned = unownedLiveRuns({ runs, roster: c.roster, campaigns: c.campaigns, running: none, busyAccounts: none });
       const states = modelStatesOf(rosterModels(c.roster), runs, NOW, c.policy);
       const resumes = planResumes({ runs, config: c, running: new Map(), held, now: NOW });
-      const runningRefs = new Set([...resumes.resume.flatMap((r) => r.job.refs), ...(opts.holdUnowned === false ? [] : unowned.flatMap((u) => u.refs))]);
       const characters = charactersFrom(runs, c.roster);
       const affinity = characterAffinity(characters, affinityOf(affinityFrom(runs, c.roster)));
       const picks = planContinuations(
@@ -3681,7 +3693,6 @@ describe("the read-only views read what is running, not every job the supervisor
           running: new Map(resumes.resume.map((r) => [r.job.name, r.account])),
           held,
           queuePlan: { assign: [], waiting: [], skipped: [], done: [] },
-          runningRefs,
           policy: c.policy,
           affinity,
         }).picks,
@@ -3694,21 +3705,14 @@ describe("the read-only views read what is running, not every job the supervisor
     };
     const picked = (picks: readonly { job: FleetJob; account: string }[]) => picks.map((p) => [p.job.ref, p.job.episode, p.account, p.job.continueFrom ?? null]);
 
-    test("a live, unowned freeplay run and a second free account: nothing is planned for its model", () => {
+    test("a live, unowned freeplay run and a second free account: no second session of its character", () => {
       const runs = [...history, a2(WARM)];
-      const before = tick(runs, heldBy(A2), { refs: [REF], holdUnowned: false });
-      // The tick before the fix continued a1 on Thalvorn's free account beside
-      // Brannoc's live a2 — two sessions of one model. The projection now reads
-      // the live run itself (`ModelState.playing`), so even without the hold no
-      // fresh session is picked.
-      expect(picked(before.picks)).toEqual([]);
       const { unowned, states, picks, printed } = tick(runs, heldBy(A2), { refs: [REF] });
       expect(unowned).toEqual([{ runId: A2, account: "RUNNER3", refs: [REF], model: MODEL, episode: "freeplay", credential: null, resumesInPlace: true }]);
       expect(picks).toEqual([]);
       expect(printed.picks).toEqual([]);
-      // The model is held the way a job's is, and says so.
-      expect(schedulability(states.find((s) => s.name === REF)!, new Set([REF])).why).toBe("running (one character per model)");
-      // The free account still goes to a model that owes work.
+      expect(schedulability(states.find((s) => s.name === REF)!).why).toBe(`targets met on e90 — no new freeplay session: ${A2} plays its character`);
+      // The free account goes to a model that owes work.
       expect(picked(tick(runs, heldBy(A2), { refs: [REF, EVAL] }).picks)).toEqual([[EVAL, "e90", "RUNNER", null]]);
     });
 
@@ -3721,18 +3725,18 @@ describe("the read-only views read what is running, not every job the supervisor
       expect(printed.picks).toEqual([]);
     });
 
-    test("a live, unowned scored run holds its model, and the model is free again once the run reads cold", () => {
-      // The same second attempt beside the first, before the fix.
-      expect(picked(tick([e1(WARM)], heldBy(E1), { refs: [EVAL], holdUnowned: false }).picks)).toEqual([[EVAL, "e90", "RUNNER", null]]);
+    test("a live, unowned scored run is one of what its model owes, and owed again once it reads cold", () => {
       const live = tick([e1(WARM)], heldBy(E1), { refs: [EVAL] });
       expect(live.unowned.map((u) => [u.runId, u.refs, u.resumesInPlace])).toEqual([[E1, [EVAL], false]]);
-      expect(live.picks).toEqual([]);
-      expect(live.printed.picks).toEqual([]);
+      // Three owed, one in flight: the free account takes the second.
+      expect(live.states.map((s) => s.perEpisode.e90!.inFlight)).toEqual([1]);
+      expect(live.printed.picks.map((p) => [p.job.episode, p.account, p.why])).toEqual([["e90", "RUNNER", "0/3 on e90, 1 in flight"]]);
       // Cold, a scored run is not resumed and holds nothing until the stale
-      // sweep ends it, as before: the model owes e90s and is planned again.
+      // sweep ends it: the model owes all three.
       const cold = tick([e1(COLD)], heldBy(E1), { refs: [EVAL] });
       expect(cold.unowned).toEqual([]);
       expect(cold.resumes.resume).toEqual([]);
+      expect(cold.states.map((s) => s.perEpisode.e90!.inFlight)).toEqual([0]);
       expect(picked(cold.picks)).toEqual([[EVAL, "e90", "RUNNER", null]]);
     });
 
@@ -3824,11 +3828,11 @@ describe("claude-code's default window leaves an entry's runs its own (operator,
     expect(planResumes({ runs: [at300k], config: optedOut, running: new Map(), held, now: NOW }).end).toHaveLength(1);
   });
 
-  test("one character per model across the two windows: one paused run resumes, the other waits behind it", () => {
+  test("one character per entry across the two windows: one paused run resumes, the other waits behind it", () => {
     const plan = planResumes({ runs: [onAuto, at300k], config: configOf({ opus55: entry }), running: new Map(), held, now: NOW });
     expect(plan.end).toEqual([]);
     expect(plan.resume.map((r) => r.runId)).toEqual([at300k.runId]);
-    expect(plan.listed.map((l) => [l.runId, l.why])).toEqual([[onAuto.runId, "a later-started paused run of this model is ahead of it — resume by hand or archive"]]);
+    expect(plan.listed.map((l) => [l.runId, l.why])).toEqual([[onAuto.runId, "a later-started paused run of this character is ahead of it — resume by hand or archive"]]);
   });
 
   test("the character continues across the window: the head is the newest session, whichever window it ran", () => {
@@ -3843,7 +3847,7 @@ describe("claude-code's default window leaves an entry's runs its own (operator,
   });
 });
 
-describe("one character per model: a paused run holds its own way back, never a scored episode (2026-11-15)", () => {
+describe("a freeplay character beside its model's scored runs (operator, 2026-12-22)", () => {
   const NOW = 1_800_000_000_000;
   const H = 3_600_000;
   const HAIKU = "claude-haiku-5-5";
@@ -3901,7 +3905,7 @@ describe("one character per model: a paused run holds its own way back, never a 
   const operatorPaused = run({ pause: { reason: "operator-pause", at: NOW - 12 * H, count: 1, episodeElapsedMs: 744 * 60_000 } });
   const statesOf = (runs: RunFact[], r: Record<string, FleetRosterEntry> = roster): ModelState[] =>
     modelStates({ runsDir: "/nonexistent", roster: rosterModels(r), policy: config(r).policy, runs, sidecar: { version: 1, cleared: {} }, now: NOW });
-  const verdictOf = (states: ModelState[], name: string, running: ReadonlySet<string> = new Set()) => schedulability(states.find((s) => s.name === name)!, running);
+  const verdictOf = (states: ModelState[], name: string) => schedulability(states.find((s) => s.name === name)!);
 
   test("the Haiku shape: an operator-paused freeplay run out of config is listed as before and blocks no scored episode", () => {
     const runs = [operatorPaused];
@@ -3910,15 +3914,13 @@ describe("one character per model: a paused run holds its own way back, never a 
     expect(plan.end).toEqual([]);
     expect(plan.listed.map((l) => [l.runId, l.why])).toEqual([[operatorPaused.runId, "paused, not in config — resume by hand or archive"]]);
     const states = statesOf(runs);
-    // Every entry of the model still sees the paused run…
-    for (const name of Object.keys(roster)) expect(states.find((s) => s.name === name)!.paused?.runId).toBe(operatorPaused.runId);
-    // …and none is held by it: the scoring entry owes its e90s, the others are a campaign's.
+    // No entry is held by it: the scoring entry owes its e90s, the others are a campaign's.
     expect(verdictOf(states, "sub-haiku-55")).toEqual({ verdict: "eval", why: "schedulable on e90" });
     expect(verdictOf(states, "haiku-shakedown").verdict).toBe("free");
     expect(verdictOf(states, "haiku-longclock").verdict).toBe("free");
     // The tick picks the scored e90.
     const tick = planOf(config(), { runs, now: NOW, stamp: "20261115" });
-    expect(tick.picks.map((p) => [p.job.ref, p.job.episode])).toEqual([["sub-haiku-55", "e90"]]);
+    expect(tick.picks.map((p) => [p.job.ref, p.job.episode])).toEqual([["sub-haiku-55", "e90"], ["sub-haiku-55", "e90"], ["sub-haiku-55", "e90"]]);
   });
 
   test("the same with the long-clock entry deleted from the roster: nothing names the run, and it still blocks nothing", () => {
@@ -3927,77 +3929,91 @@ describe("one character per model: a paused run holds its own way back, never a 
     expect(plan.listed.map((l) => l.runId)).toEqual([operatorPaused.runId]);
     const states = statesOf([operatorPaused], rest);
     expect(verdictOf(states, "sub-haiku-55")).toEqual({ verdict: "eval", why: "schedulable on e90" });
-    expect(planOf(config(rest), { runs: [operatorPaused], now: NOW, stamp: "20261115" }).picks.map((p) => p.job.ref)).toEqual(["sub-haiku-55"]);
+    expect(planOf(config(rest), { runs: [operatorPaused], now: NOW, stamp: "20261115" }).picks.map((p) => p.job.ref)).toEqual(["sub-haiku-55", "sub-haiku-55", "sub-haiku-55"]);
   });
 
-  test("a live freeplay character still blocks a scored run of its model: under its own entry and under another", () => {
-    const longclock: Record<string, FleetRosterEntry> = { ...roster, "haiku-longclock": { ...haiku, tier: "t1", idle: "unlimited" } };
+  const longclock: Record<string, FleetRosterEntry> = { ...roster, "haiku-longclock": { ...haiku, tier: "t0", idle: "unlimited" } };
+  const e90 = run({ runId: `fleet-sub-haiku-55-e90-${HAIKU}-20261115`, ref: "sub-haiku-55", episode: "e90", extra: false, live: true, startedAt: NOW - H, account: "POOL02", character: "Gorvak", episodeMs: 90 * 60_000 });
+  const onPool01 = (a: string): string | undefined => (a === "POOL01" ? operatorPaused.runId : undefined);
+  const picksOf = (plan: ReturnType<typeof planOf>) => plan.picks.map((p) => [p.job.ref, p.job.episode, p.account]);
+
+  test("a scored run launches beside its model's live freeplay character, under its own entry and another", () => {
     const live = run({ live: true });
-    const states = statesOf([live], longclock);
-    // Its own entry, by its live job, as before.
-    expect(verdictOf(states, "haiku-longclock", new Set(["haiku-longclock"])).why).toBe("running (one character per model)");
-    // Another entry of the model, by the live run.
-    expect(verdictOf(states, "sub-haiku-55")).toEqual({ verdict: "blocked", why: `running (one character per model): ${live.runId} plays its freeplay character` });
-    // A campaign's probe entry is not held by it, as before.
-    expect(verdictOf(states, "haiku-shakedown").verdict).toBe("free");
-    const tick = planOf(config(longclock), { runs: [live], now: NOW, stamp: "20261115" });
-    expect(tick.unownedRefs).toEqual(["haiku-longclock"]);
-    expect(tick.picks).toEqual([]);
+    const tick = planOf(config(longclock), { runs: [live], now: NOW, stamp: "20261115", held: onPool01 });
+    expect(picksOf(tick)).toEqual([["haiku-longclock", "e90", "POOL02"], ["sub-haiku-55", "e90", "POOL03"]]);
+    // Never a second session of the character, however many accounts are free.
+    const wide = planOf(config(longclock, ["POOL01", "POOL02", "POOL03", "POOL04", "POOL05", "POOL06", "POOL07"]), { runs: [live], now: NOW, stamp: "20261115", held: onPool01 });
+    expect(wide.picks.filter((p) => p.job.episode === "freeplay")).toEqual([]);
+    expect(wide.picks).toHaveLength(3);
   });
 
-  test("the paused freeplay comes back only when no scored run of its model is playing: it waits, listed, and the tick it resumes picks none", () => {
-    // Back in the freeplay lane: the run is resumable.
-    const longclock: Record<string, FleetRosterEntry> = { ...roster, "haiku-longclock": { ...haiku, tier: "t0", idle: "unlimited" } };
-    const e90 = run({ runId: `fleet-sub-haiku-55-e90-${HAIKU}-20261115`, ref: "sub-haiku-55", episode: "e90", extra: false, live: true, startedAt: NOW - H, account: "POOL02", character: "Gorvak", episodeMs: 90 * 60_000 });
-    // A scored run of the model is playing under another entry: the resume waits.
-    const waiting = planResumes({ runs: [operatorPaused, e90], config: config(longclock), running: new Map(), held, now: NOW });
+  test("a paused freeplay run resumes while a scored run of its model plays, and scored runs launch on the tick it resumes", () => {
+    for (const inFlight of [[], [{ name: "sub-haiku-55-e90", refs: ["sub-haiku-55"], episode: "e90" as const }], [{ name: "haiku-longclock-e90", refs: ["haiku-longclock"], episode: "e90" as const }]]) {
+      const plan = planResumes({ runs: [operatorPaused, e90], config: config(longclock), running: new Map(inFlight.map((j) => [j.name, "POOL02"])), held, now: NOW, inFlight });
+      expect(plan.resume.map((r) => [r.runId, r.account])).toEqual([[operatorPaused.runId, "POOL01"]]);
+    }
+    const tick = planOf(config(longclock), { runs: [operatorPaused, e90], now: NOW, stamp: "20261115", held: (a) => (a === "POOL02" ? e90.runId : undefined) });
+    expect(tick.resumed.map((r) => r.plan.runId)).toEqual([operatorPaused.runId]);
+    // One e90 of the model's three is in flight. The t0 entry's one is covered; the t1 entry owes two, one account is free.
+    expect(picksOf(tick)).toEqual([["sub-haiku-55", "e90", "POOL03"]]);
+  });
+
+  test("a character is never in two sessions: a paused run waits behind its own entry's live session or job, never a sibling's", () => {
+    const other = run({ runId: `fleet-haiku-longclock-freeplay-${HAIKU}-20261115-a2`, live: true, account: "POOL02", startedAt: NOW - H });
+    const waiting = planResumes({ runs: [operatorPaused, other], config: config(longclock), running: new Map(), held, now: NOW });
     expect(waiting.resume).toEqual([]);
-    expect(waiting.listed.map((l) => [l.runId, l.why])).toEqual([[operatorPaused.runId, `waiting: ${e90.runId} plays ${HAIKU} (e90) — one character per model`]]);
-    // Spawned but not yet live: the job holds it too.
+    expect(waiting.listed.map((l) => l.why)).toEqual([`waiting: ${other.runId} is this entry's freeplay session — one character per roster entry`]);
     const spawned = planResumes({
       runs: [operatorPaused],
       config: config(longclock),
-      running: new Map([["sub-haiku-55-e90", "POOL02"]]),
+      running: new Map([["hand-freeplay", "POOL02"]]),
       held,
       now: NOW,
-      inFlight: [{ name: "sub-haiku-55-e90", refs: ["sub-haiku-55"], episode: "e90" }],
+      inFlight: [{ name: "hand-freeplay", refs: ["haiku-longclock"], episode: "freeplay" }],
     });
-    expect(spawned.listed.map((l) => l.why)).toEqual([`waiting: job sub-haiku-55-e90 plays ${HAIKU} (e90) — one character per model`]);
-    // Its own entry's scored run holds it the same way.
-    const own = planResumes({
-      runs: [operatorPaused],
-      config: config(longclock),
-      running: new Map([["haiku-longclock-e90", "POOL02"]]),
-      held,
-      now: NOW,
-      inFlight: [{ name: "haiku-longclock-e90", refs: ["haiku-longclock"], episode: "e90" }],
-    });
-    expect(own.resume).toEqual([]);
-    // A probe of the model is not a wait, as before.
-    const probe = run({ runId: "fleet-probe-run", ref: "haiku-shakedown", episode: "probing", live: true, account: "POOL03", campaign: "program-shakedown", cell: "c1", arm: "a" });
-    expect(planResumes({ runs: [operatorPaused, probe], config: config(longclock), running: new Map(), held, now: NOW }).resume.map((r) => r.runId)).toEqual([operatorPaused.runId]);
-    // Nothing playing: it resumes, and on that tick the scored entry is held behind it.
-    const back = planResumes({ runs: [operatorPaused], config: config(longclock), running: new Map(), held, now: NOW });
-    expect(back.resume.map((r) => [r.runId, r.account])).toEqual([[operatorPaused.runId, "POOL01"]]);
-    const states = statesOf([operatorPaused], longclock);
-    expect(verdictOf(states, "sub-haiku-55").verdict).toBe("eval");
-    const resumed = withResumesPlaying(states, back.resume, longclock);
-    expect(verdictOf(resumed, "sub-haiku-55").why).toBe(`running (one character per model): ${operatorPaused.runId} resumes its freeplay character`);
-    const tick = planOf(config(longclock), { runs: [operatorPaused], now: NOW, stamp: "20261115" });
-    expect(tick.resumed.map((r) => r.plan.runId)).toEqual([operatorPaused.runId]);
-    expect(tick.picks).toEqual([]);
+    expect(spawned.listed.map((l) => l.why)).toEqual(["waiting: job hand-freeplay is this entry's freeplay session — one character per roster entry"]);
   });
 
-  test("a scored run playing holds the model's fresh freeplay session too", () => {
-    const longclock: Record<string, FleetRosterEntry> = { "haiku-longclock": { ...haiku, tier: "t0", idle: "unlimited" }, "sub-haiku-55": roster["sub-haiku-55"]! };
-    const met = [1, 2].map((n) => run({ runId: `fleet-haiku-longclock-e90-${HAIKU}-2026111${n}`, episode: "e90", extra: false, terminationReason: "episode-limit", endedAt: NOW - (20 - n) * H, startedAt: NOW - (21 - n) * H, modelResponses: 90, character: null, episodeMs: 90 * 60_000 }));
-    const e90 = run({ runId: `fleet-sub-haiku-55-e90-${HAIKU}-20261115`, ref: "sub-haiku-55", episode: "e90", extra: false, live: true, startedAt: NOW - H, account: "POOL02", character: "Gorvak", episodeMs: 90 * 60_000 });
-    const before = statesOf(met, longclock);
-    expect(wantsIdle(verdictOf(before, "haiku-longclock"), before.find((s) => s.name === "haiku-longclock")!)).toBe(true);
-    const states = statesOf([...met, e90], longclock);
-    const v = verdictOf(states, "haiku-longclock");
-    expect(v.why).toContain(`no freeplay session: ${e90.runId} plays this model (one character per model)`);
-    expect(wantsIdle(v, states.find((s) => s.name === "haiku-longclock")!)).toBe(false);
+  test("a fresh freeplay session starts beside the scored runs, and takes no account they could use", () => {
+    // One tick on an empty fleet: every e90 owed, then the session; accounts short, the e90s alone.
+    const only = { opus: { ...haiku, tier: "t1" as const, idle: "unlimited" as const } };
+    const pool = ["POOL01", "POOL02", "POOL03", "POOL04", "POOL05", "POOL06"];
+    const first = planOf(config(only, pool), { now: NOW, stamp: "20261222" });
+    expect(first.picks.map((p) => [p.job.name, p.job.episode, p.job.attempt])).toEqual([
+      ["opus-e90", "e90", 1],
+      ["opus-e90~2", "e90", 2],
+      ["opus-e90~3", "e90", 3],
+      ["opus-freeplay", "freeplay", 1],
+    ]);
+    // One run id each, all of one stem, and one account each.
+    const ids = first.spawns.map((s) => fillEntries(s, "20261222")[0]!.runId!);
+    expect(ids).toEqual([`fleet-opus-e90-${HAIKU}-20261222`, `fleet-opus-e90-${HAIKU}-20261222-a2`, `fleet-opus-e90-${HAIKU}-20261222-a3`, `fleet-opus-freeplay-${HAIKU}-20261222`]);
+    expect(new Set(first.picks.map((p) => p.account)).size).toBe(4);
+    expect(planOf(config(only, pool.slice(0, 3)), { now: NOW, stamp: "20261222" }).picks.map((p) => p.job.episode)).toEqual(["e90", "e90", "e90"]);
+
+    // The next tick, their processes up and nothing on disk yet: nothing more is owed.
+    const live = first.picks.map((p, i) => ({ name: p.job.name, account: p.account, refs: p.job.refs, job: p.job, runIds: [ids[i]!] }));
+    const second = planOf(config(only, pool), { now: NOW + 60_000, stamp: "20261222", running: live });
+    expect(second.picks).toEqual([]);
+    expect([...second.drainReasons]).toEqual([]);
+    // The middle one ended refused: it is owed again, under a free name and a new id.
+    const failed = run({ runId: ids[1]!, ref: "opus", episode: "e90", extra: false, terminationReason: "harness-error", startedAt: NOW, endedAt: NOW + H, account: "POOL02" });
+    const third = planOf(config(only, pool), { now: NOW + H + 60_000, stamp: "20261222", runs: [failed], running: live.filter((_, i) => i !== 1) });
+    expect(third.picks.map((p) => [p.job.name, p.job.attempt])).toEqual([["opus-e90~2", 4]]);
+    expect(fillEntries(third.spawns.find((s) => s.name === "opus-e90~2")!, "20261222")[0]!.runId).toBe(`fleet-opus-e90-${HAIKU}-20261222-a4`);
+  });
+
+  test("slots short: a scored attempt takes the last slot, and a session in play is not preempted for one", () => {
+    const only = { opus: { ...haiku, tier: "t0" as const, idle: "unlimited" as const }, son: { ...haiku, model: "sonnet", tier: "t0" as const, idle: "none" as const } };
+    const base = config(only);
+    const withSlots = (slots: number): FleetConfig => ({ ...base, credentials: parseCredentials({ ...OPEN_CREDENTIALS, claude: { ...(OPEN_CREDENTIALS as Record<string, object>)["claude"], slots } }) });
+    const short = planOf(withSlots(2), { now: NOW, stamp: "20261222" });
+    expect(short.picks.map((p) => [p.job.ref, p.job.episode])).toEqual([["opus", "e90"], ["son", "e90"]]);
+    expect(short.holds.find((h) => h.name === "opus")?.why).toContain("2/2 in flight");
+    const session = run({ runId: `fleet-opus-freeplay-${HAIKU}-20261221`, ref: "opus", live: true });
+    const playing = planOf(withSlots(1), { now: NOW, stamp: "20261222", runs: [session] });
+    expect(playing.picks).toEqual([]);
+    expect(playing.ends).toEqual([]);
   });
 });
 
