@@ -559,8 +559,9 @@ describe.skipIf(perl === null)("the byte budget fails closed", () => {
     for (const fifo of ["ready", "go"]) expect(Bun.spawnSync(["mkfifo", join(gate, fifo)]).exitCode).toBe(0);
     // No secret, so no /health: this process blocks on the FIFOs below and could not answer it.
     const pending = run(b.dir, { ...budgetEnv(b, 6), WRATHBENCH_MODULE_SECRET: "", WRATHBENCH_RETENTION_TEST_GATE: gate });
-    // Blocks until the pass has read every proof and reached the budget.
-    closeSync(openSync(join(gate, "ready"), "r"));
+    // Blocks until the pass has read every proof and reached the budget. Read to
+    // its end: closed before the pass writes, the FIFO kills it with SIGPIPE.
+    expect(readFileSync(join(gate, "ready"), "utf8")).toBe("ready\n");
     appendFileSync(b.files.tank!, "y");
     const go = openSync(join(gate, "go"), "w");
     writeFileSync(go, "go\n");
