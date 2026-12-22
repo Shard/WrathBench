@@ -1494,7 +1494,8 @@ The accounts for hand runs:
 
 **A smoke that needs a campaign's accounts holds that campaign, never the
 fleet.** The party smokes (`party-entry`, `party-staging`) stage and delete
-characters on PARTY1–PARTY5, which only the party campaign uses:
+characters on PARTY1–PARTY5, which only the party campaign uses, and
+`arena-match` does on those and PARTY6:
 
 ```
 bun wb config patch campaigns/<id> '{"enabled":false}'
@@ -3965,7 +3966,7 @@ these things, and nothing else:
 - admits 7878 only from the fleet and runner pods, through an ingress policy on
   the worldserver, and adds the matching rule to the fleet's egress when the
   egress policies are on;
-- adds PARTY1 to PARTY5 to the module's allowlist (STAGER is never on it, and
+- adds PARTY1 to PARTY6 to the module's allowlist (STAGER is never on it, and
   the chart refuses to render it there);
 - gives the fleet and runner pods the SOAP URL and STAGER's password. Run
   pods get neither, and `infra/run-pod.ts` refuses any SOAP or STAGER
@@ -3979,12 +3980,13 @@ The compose quickstart keeps SOAP off.
 
 **Turning it on** takes one deploy window, because SOAP, the allowlist and
 the module are all read when the worldserver is recreated. Everything after
-the window runs with the fleet live: PARTY1–PARTY5 are not in the pool and
+the window runs with the fleet live: PARTY1–PARTY6 are not in the pool and
 on no job until a party campaign is enabled, and neither the gate nor the
 suite touches them.
 
 1. Before the window, with the server up, run
-   `bun wb accounts ensure PARTY1 PARTY2 PARTY3 PARTY4 PARTY5`.
+   `bun wb accounts ensure PARTY1 PARTY2 PARTY3 PARTY4 PARTY5 PARTY6`. A party
+   takes the first five; PARTY6 is `arena-match`'s sixth and on no campaign.
 2. Pick STAGER's password: at most 16 characters, and there is no default. Put
    it into the env Secret as `WRATHBENCH_STAGER_PASSWORD`, the way every
    other key gets there, and never in this repository. The key has to be in
@@ -4016,6 +4018,14 @@ suite touches them.
      not), or ten named in `MODULE_PARTY_ACCOUNTS` (`bun wb --env
      MODULE_PARTY_ACCOUNTS=… smoke party-staging …`); and a stack release that
      allows `CMSG_GROUP_RAID_CONVERT`. On demand only.
+   - `bun wb smoke arena-match` stages an arena match's two sides, a frost
+     mage, a discipline priest and a rogue each in the same level-80 arena
+     loadouts, by the arena battlemaster in Gadgetzan, and takes them through
+     3v3 skirmishes: an invitation declined, all six queueing alone and one
+     side walking out, and a fight to the end with its scoreboard. It needs
+     six accounts the module admits, PARTY1..PARTY6 by default, or six
+     named in `MODULE_PARTY_ACCOUNTS`; and a stack release with the arena opcodes. On
+     demand only, about ten minutes.
    - Both take every instance the generator registered
      (docs/EPISODES.md, "Defining a dungeon"). The `--scenario` names are the
      registry entries' `staged`. A five-player one stages the five-member
@@ -4048,7 +4058,7 @@ roster runs `bun infra/fixtures/stage-party.ts --request -` with one request
 on stdin (`infra/party-stager.ts` holds the contract): the party id,
 campaign, version, scenario and level, and per member the member id, role
 word, race, class, character name, account and run id. The first member
-leads. A member's account is PARTY1–PARTY5, or one the attempt drew from the
+leads. A member's account is PARTY1–PARTY6, or one the attempt drew from the
 eval pool (`EVAL01`…); the stager refuses any other before touching anything,
 so a pool, tenant, runner or smoke account is never staged. The definition names the characters and the stager creates them under
 those names. Each member wears the loadout of its race and class

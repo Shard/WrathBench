@@ -338,7 +338,7 @@ export function checkStageRequest(req: StageRequest): string[] {
   for (const n of dupes(ms.map((m) => m.character.toLowerCase()))) errors.push(`character ${n} is named twice`);
   for (const id of dupes(ms.map((m) => m.member))) errors.push(`member ${id} is named twice`);
   for (const m of ms) {
-    if (!isStageableAccount(m.account)) errors.push(`refusing to stage on '${m.account}': only the party accounts (PARTY1..PARTY5) and the eval pool's (EVAL01..) are staged`);
+    if (!isStageableAccount(m.account)) errors.push(`refusing to stage on '${m.account}': only the party accounts (PARTY1..PARTY6) and the eval pool's (EVAL01..) are staged`);
     if (!isValidCharacterName(m.character)) errors.push(`'${m.character}' is not a character name the game accepts`);
     if (!/^[a-z][a-z0-9]{0,15}$/.test(m.member)) errors.push(`member id '${m.member}' is not a member id`);
     const l = loadoutFor(m, levelOk ? req.level : undefined);
@@ -365,7 +365,7 @@ export function checkSoloRequest(req: StageRequest): string[] {
   const spot = req.spot ?? 0;
   if (scenario !== undefined && spot >= soloSpotCount(scenario)) errors.push(`spot ${spot}: scenario '${req.scenario}' has ${soloSpotCount(scenario)} place${soloSpotCount(scenario) === 1 ? "" : "s"} to start`);
   for (const m of req.members) {
-    if (!isStageableAccount(m.account)) errors.push(`refusing to stage on '${m.account}': only the party accounts (PARTY1..PARTY5) and the eval pool's (EVAL01..) are staged`);
+    if (!isStageableAccount(m.account)) errors.push(`refusing to stage on '${m.account}': only the party accounts (PARTY1..PARTY6) and the eval pool's (EVAL01..) are staged`);
     if (!isValidCharacterName(m.character)) errors.push(`'${m.character}' is not a character name the game accepts`);
     if (!/^[a-z][a-z0-9]{0,15}$/.test(m.member)) errors.push(`member id '${m.member}' is not a member id`);
     if (req.kit === "creation") {

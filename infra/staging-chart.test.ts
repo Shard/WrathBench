@@ -76,7 +76,7 @@ describe.skipIf(helm === null)("the chart's party-staging switch", () => {
     expect(env["AC_SOAP_IP"]?.valueFrom?.fieldRef?.fieldPath).toBe("status.podIP");
     expect(env["AC_SOAP_PORT"]?.value).toBe("7878");
     const accounts = env["AC_WRATH_BENCH_ACCOUNTS"]!.value!.split(",");
-    expect(accounts).toEqual([...DEFAULT_ACCOUNTS.split(","), "PARTY1", "PARTY2", "PARTY3", "PARTY4", "PARTY5"]);
+    expect(accounts).toEqual([...DEFAULT_ACCOUNTS.split(","), "PARTY1", "PARTY2", "PARTY3", "PARTY4", "PARTY5", "PARTY6"]);
     expect(accounts).not.toContain("STAGER");
     const svc = find(docs, "Service", "worldserver").spec!.ports!;
     expect(svc.find((p) => p.name === "soap")).toEqual({ name: "soap", port: 7878, targetPort: 7878 });

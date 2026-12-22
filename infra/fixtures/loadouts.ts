@@ -59,6 +59,7 @@ import { accountFixtureName } from "../smoke/lib/fixture";
 import { bracketGearProblems, bracketLoadoutFor, isBracketLoadout, type BracketLoadout, type BracketLoadoutId } from "./bracket-loadouts";
 import { isBracketLevel } from "./brackets";
 import { GLYPH_SLOT_MAJOR, RAID_BAG_RESERVE, RAID_BAG_SLOTS, RAID_LEVEL, RAID_LOADOUTS, isRaidLoadout, raidGearProblems, raidLoadoutOf, supplySlots, type RaidLoadoutId } from "./raid-loadouts";
+import { PVP_LOADOUTS, pvpLoadoutOf, type PvpLoadoutId } from "./pvp-loadouts";
 import { kitSpells, ridingKitProblems, type RidingKit } from "./riding";
 import type { Scenario } from "./scenarios";
 
@@ -150,7 +151,7 @@ export type TalentPick = {
 
 export type Loadout = {
   /** A level-20 loadout's id, a raid loadout's (`raid-loadouts.ts`) or a levelling bracket's (`bracket-loadouts.ts`). */
-  id: LoadoutId | RaidLoadoutId | BracketLoadoutId;
+  id: LoadoutId | RaidLoadoutId | PvpLoadoutId | BracketLoadoutId;
   /**
    * A raid loadout's talent tree: with the class, what a member's `spec`
    * picks it by. Absent on the five level-20 loadouts, which a member picks
@@ -524,9 +525,9 @@ export function loadoutFor(member: { race: number; class: number; role?: string 
   // A levelling bracket's (30 to 75) is its own loadout, keyed by class (`bracket-loadouts.ts`).
   if (level !== undefined && isBracketLevel(level)) return bracketLoadoutFor(member, level);
   if (member.spec !== undefined) {
-    const r = raidLoadoutOf(member.class, member.spec);
+    const r = raidLoadoutOf(member.class, member.spec) ?? pvpLoadoutOf(member.class, member.spec);
     if (!r) {
-      const all = Object.values(RAID_LOADOUTS).map((x) => `${x.label} (class ${x.class}, ${x.spec})`).join(", ");
+      const all = [...Object.values(RAID_LOADOUTS), ...Object.values(PVP_LOADOUTS)].map((x) => `${x.label} (class ${x.class}, ${x.spec})`).join(", ");
       return `no loadout for class ${member.class} with spec ${member.spec}; the loadouts with a spec are ${all}`;
     }
     if (r.race !== member.race) return `the class ${member.class} ${member.spec} loadout is a ${r.label} (race ${r.race}); the member is race ${member.race}`;
