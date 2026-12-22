@@ -39,6 +39,7 @@ import { A, useLocation, useParams, useSearchParams } from "@solidjs/router";
 import {
   For,
   Show,
+  Suspense,
   batch,
   createEffect,
   createMemo,
@@ -48,6 +49,7 @@ import {
   onCleanup,
   onMount,
   runWithOwner,
+  lazy,
 } from "solid-js";
 import { subscribeTail } from "../api/live";
 import {
@@ -82,6 +84,7 @@ import { activeMsUntil } from "@runner/sessions";
 import { characterSeriesLabel, stitchCharacter, type CharacterSeries } from "../lib/ladder";
 import { fmtAge, fmtDuration, fmtItems, fmtTokens, fmtToolCallBudget, fmtTps, modelDisplay, resolvedLabel, shortHarness, shortRunId, stamp } from "../lib/format";
 import { useFeeds } from "../lib/feeds";
+import { privateSite } from "../lib/nav";
 import { groupFeed, type FeedGroup } from "../lib/feedgroup";
 import type { Surface } from "../lib/feedtier";
 import { moveVerdicts, sameVerdicts } from "../lib/actionlog";
@@ -104,6 +107,9 @@ import { statusOf, statusText, statusTitle } from "../lib/runs";
 import { partyHref, partyReplayHref } from "../lib/party";
 
 const WINDOW = ENTRIES_WINDOW;
+
+/** Private, as the arena tab is (`pages/Ladder.tsx`): the public bundle folds it to null and has no chunk of it. */
+const ArenaMatchLink = import.meta.env.VITE_WRATHBENCH_SNAPSHOT_BASE ? null : lazy(() => import("../components/ArenaMatchLink"));
 
 /** How close to the bottom of the feed still counts as its newest entry (px). */
 const FOLLOW_THRESHOLD = 32;
@@ -891,6 +897,9 @@ export default function RunDetail() {
                       party replay
                     </A>
                   )}
+                </Show>
+                <Show when={ArenaMatchLink !== null && d().fanout !== undefined && privateSite(SNAPSHOT_MODE, feeds.info.latest)}>
+                  <Suspense>{ArenaMatchLink !== null && <ArenaMatchLink runId={run().runId} />}</Suspense>
                 </Show>
               </div>
               </div>

@@ -45,8 +45,39 @@ export const END_REASONS: ReadonlySet<string> = new Set(["level-target", "kill-t
 /** A party's colours: one per member slot, as `--member-<n>` tokens and `member-<n>` classes; a ten-player raid's ten each its own. */
 export const MEMBER_SLOTS = 10;
 
+/** An arena match's seats are numbered past any party's, a side apart, and coloured from the side's own family. */
+const MATCH_SEATS = 1000;
+const SIDE_SEATS = 100;
+export const SIDE_SLOTS = 3;
+
+/** A match character's place, as `memberClass` colours it: its side, then its place in the side's roster. */
+export function seatIndex(side: "a" | "b", slot: number): number {
+  return MATCH_SEATS + (side === "a" ? 0 : SIDE_SEATS) + slot;
+}
+
+/** The seat a member index is, or null for a party's or a fan-out run's member. */
+export function seatOf(index: number): { side: "a" | "b"; slot: number } | null {
+  if (index < MATCH_SEATS) return null;
+  const at = index - MATCH_SEATS;
+  return { side: at < SIDE_SEATS ? "a" : "b", slot: at % SIDE_SEATS };
+}
+
+/** Every class `memberClass` gives, for a page that reads the colours up front. */
+export function memberClasses(): string[] {
+  return [
+    ...Array.from({ length: MEMBER_SLOTS }, (_, i) => memberClass(i)),
+    ...(["a", "b"] as const).flatMap((s) => Array.from({ length: SIDE_SLOTS }, (_, i) => memberClass(seatIndex(s, i)))),
+  ];
+}
+
+export function matchReplayHref(id: string): string {
+  return `/map?match=${encodeURIComponent(id)}`;
+}
+
 /** The class that colours a member's swatch, by its place in the party (0 is the leader). */
 export function memberClass(index: number): string {
+  const seat = seatOf(index);
+  if (seat !== null) return `side-${seat.side}-${(seat.slot % SIDE_SLOTS) + 1}`;
   return `member-${(((index % MEMBER_SLOTS) + MEMBER_SLOTS) % MEMBER_SLOTS) + 1}`;
 }
 

@@ -59,11 +59,11 @@ export function bossKillsOf(
   return out;
 }
 
-/** What a timeline draws: the recorded marks' kinds, and the two only an encounter has. */
-export type TimelineKind = MarkKind | "pull" | "wipe";
+/** What a timeline draws: the recorded marks' kinds, the two only an encounter has, and an arena match's rounds. */
+export type TimelineKind = MarkKind | "pull" | "wipe" | "round";
 
 /** The order marks at one instant are drawn in: the recorded kinds', then a pull, then a wipe. */
-const KIND_ORDER: readonly TimelineKind[] = [...MARK_KINDS, "pull", "wipe"];
+const KIND_ORDER: readonly TimelineKind[] = [...MARK_KINDS, "pull", "wipe", "round"];
 
 /** One mark on a run's timeline, at a run time. */
 export interface TimelineMark {
@@ -138,12 +138,12 @@ export function lostLabel(e: Pick<Encounter, "outcome" | "low" | "down" | "membe
   return `${e.outcome === "reset" ? "reset" : "wipe"} at ${e.low}%${e.members > 0 ? ` · ${e.down} of ${e.members} down` : ""}`;
 }
 
-/** A stretch of the timeline one attempt at a boss took. */
+/** A stretch of the timeline one attempt at a boss took, or one arena round, by the side that won it. */
 export interface AttemptBand {
   from: number;
   /** Null while it is still being fought: the band runs to the bar's end. */
   to: number | null;
-  outcome: Encounter["outcome"];
+  outcome: Encounter["outcome"] | "a" | "b" | "draw" | "none";
 }
 
 /**

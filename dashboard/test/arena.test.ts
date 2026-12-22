@@ -26,6 +26,9 @@ const row = (key: string, over: Partial<ArenaRowView> = {}): ArenaRowView => ({
 const round = (over: Partial<ArenaRoundView> = {}): ArenaRoundView => ({
   round: 1,
   map: "Nagrand Arena",
+  mapId: 559,
+  startedAt: 1_000_000,
+  endedAt: 1_090_000,
   start: { a: "gold", b: "green" },
   durationMs: 90_000,
   result: "a",

@@ -126,6 +126,8 @@ export interface Rig {
   untargeted: Fixture["untargeted"] | null;
   /** The fixture's live Onyxia attempt, ten characters of one agent on both sites (`Fixture.liveRaid`); null over copied runs. */
   liveRaid: Fixture["liveRaid"];
+  /** The arena fixture's matches with session records (`ArenaFixture.replayable`), private only; null without `arena`. */
+  arena: { full: string; voided: string } | null;
   /** The live run's character, as the map's sidebar names it. */
   liveCharacter: string | null;
   /** A page on one site, its third parties answered as the rig was told. */
@@ -293,9 +295,11 @@ export async function startRig(opts: RigOptions): Promise<Rig> {
     const m = await writeModuleFixture(runsDir, configDbPath, { now: Date.now() });
     log(`module fixture: ${m.suiteRef}, ${m.runIds.length} counted run(s), ${m.live.length} live`);
   }
+  let arena: Rig["arena"] = null;
   if (opts.arena === true) {
     const a = await writeArenaFixture(runsDir, configDbPath, { now: Date.now() });
-    log(`arena fixture: ${a.pool.length} entrant(s), ${a.matchIds.length} match(es)`);
+    log(`arena fixture: ${a.pool.length} entrant(s), ${a.matchIds.length} match(es), replays ${a.replayable.full} and ${a.replayable.voided}`);
+    arena = a.replayable;
   }
   const groups = opts.groups ?? ALL_GROUPS;
   // The operator's own viewer, admin switch on unless told otherwise: the rig shows the pages it has.
@@ -375,6 +379,7 @@ export async function startRig(opts: RigOptions): Promise<Rig> {
     raid: fixture?.raid ?? null,
     untargeted: fixture?.untargeted ?? null,
     liveRaid: fixture?.liveRaid ?? null,
+    arena,
     liveCharacter: picked.liveCharacter,
     publish,
     async page(site, popts = {}) {
@@ -542,7 +547,7 @@ interface Cli {
   admin: boolean;
   /** `--modules`, or any `--path` under `/modules`: the module ladder's fixture. */
   modules: boolean;
-  /** `--arena`, or any `--path` naming `episode=arena`: the arena ladder's fixture. */
+  /** `--arena`, or any `--path` naming `episode=arena` or a match's replay: the arena ladder's fixture. */
   arena: boolean;
   /** `--site-config FILE`: a JSON `site` block for the rig's config store. */
   siteConfig?: string;
@@ -613,7 +618,7 @@ function parseCli(argv: readonly string[], now = new Date()): Cli | { error: str
     } else return { error: `unknown argument ${a}` };
   }
   if (c.paths.some((p) => p === "/modules" || p.startsWith("/modules/") || p.startsWith("/modules?"))) c.modules = true;
-  if (c.paths.some((p) => p.includes("episode=arena"))) c.arena = true;
+  if (c.paths.some((p) => p.includes("episode=arena") || p.startsWith("/map?match="))) c.arena = true;
   return c;
 }
 

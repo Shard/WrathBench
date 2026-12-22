@@ -59,6 +59,11 @@ export interface ArenaTotalsView {
 export interface ArenaRoundView {
   round: number;
   map: string | null;
+  /** The map's id, which the replay draws; null where the row names none. */
+  mapId: number | null;
+  /** The gates' opening and the round's end; null on a round nobody read. */
+  startedAt: number | null;
+  endedAt: number | null;
   start: { a: "gold" | "green"; b: "gold" | "green" } | null;
   durationMs: number | null;
   /** The ruling, or null on a round of a void match that got none. */
@@ -74,12 +79,19 @@ export interface ArenaRoundView {
   scored: number;
 }
 
+/** One side of a match: its row, its run, and the characters it drove, in roster order. */
+export interface ArenaSideView {
+  key: string;
+  runId: string;
+  characters: string[];
+}
+
 export interface ArenaMatchView {
   id: string;
   startedAt: number;
   endedAt: number;
-  a: { key: string; runId: string };
-  b: { key: string; runId: string };
+  a: ArenaSideView;
+  b: ArenaSideView;
   rounds: ArenaRoundView[];
   /** Side a's result over the rounds; null when the match counts nowhere. */
   result: "a" | "b" | "draw" | null;

@@ -93,7 +93,7 @@ import {
   nearbyFrameDue,
   placeLabel,
 } from "@wrathbench/inspector/views/nearbyplayer";
-import { type LodLayer, ART_LAYER, LOD_MAX, MINIMAP_LAYER } from "@viewer/worldmap";
+import { type LodLayer, ART_LAYER, LOD_MAX, MINIMAP_LAYER, isArenaMap } from "@viewer/worldmap";
 import { fmtAge, fmtItems, fmtMoney, modelDisplay, num, shortHarness, shortRunId } from "../lib/format";
 import {
   IDLE_GAP_MS,
@@ -138,6 +138,7 @@ import {
   type View,
   colorOf as runColorOf,
   decimateRoute,
+  arenaView,
   defaultView,
   drawnPose,
   emptySideNote,
@@ -172,6 +173,7 @@ import {
   worldPerPixel,
   zoomAt,
 } from "../lib/mapview";
+import type { MatchReplay } from "../lib/match";
 import { poll } from "../lib/poll";
 import { liveGroups, runIdOf, type LiveGroup } from "../lib/livegroups";
 import { useClock } from "../lib/clock";
@@ -188,7 +190,7 @@ import {
 } from "@wrathbench/inspector/views/replay";
 import { positionsAt, runParam } from "../lib/replay";
 import { displayError, logError } from "../lib/errors";
-import { MEMBER_SLOTS, fanoutTrack, groupTrack, loadParty, memberClass, memberToken, partyHref, partyParam, type PartyView } from "../lib/party";
+import { MEMBER_SLOTS, fanoutTrack, groupTrack, loadParty, memberClass, memberClasses, partyHref, seatOf, partyParam, type PartyView } from "../lib/party";
 import { CLASS_IDS, classToken, settings } from "../lib/settings";
 
 const POLL_MS = 5000;
@@ -297,12 +299,13 @@ let REST_TINT = "#7b3fd6";
  */
 let FLIGHT = "#bfe6ff";
 /**
- * A party's member colours, the stylesheet's `--member-<n>` (`memberToken`),
+ * A party's member colours, the stylesheet's `--member-<n>`, and an arena
+ * match's by side, `--side-<a|b>-<n>`, by class (`memberClass`),
  * read with the rest of the theme. A party's members of one model share one logo,
  * so in a party's replay the colour is each member's identity: the ring round
  * its puck, its route, its legend row.
  */
-let MEMBER_COLORS: string[] = ["#e69f00", "#56b4e9", "#cc79a7", "#f0e442", "#009e73", "#d55e00", "#b39ddb", "#e0e0e0", "#a6a63a", "#3f6fe0"];
+let MEMBER_COLORS = new Map<string, string>();
 /**
  * The client's class colours by class id, the stylesheet's `--class-<id>`
  * (`classToken`), read with the rest of the theme: a health ring's fill when
@@ -325,6 +328,14 @@ interface TileEntry {
 function tileKey(map: number, layer: LodLayer, z: number, row: number, col: number): string {
   return `${map}/${layer}/${z}/${row}_${col}`;
 }
+
+/**
+ * The arena match's replay (`lib/match.ts`), private: on the build flag as
+ * Vite writes it in, so the public bundle folds it to null and has no chunk of it.
+ */
+const loadMatchReplay = import.meta.env.VITE_WRATHBENCH_SNAPSHOT_BASE ? null : () => import("../lib/match");
+/** How much of its path a character trails in a match: a round's whole path is a scribble over an arena. */
+const MATCH_TRAIL_MS = 8_000;
 
 export default function MapPage() {
   /*
@@ -351,8 +362,10 @@ export default function MapPage() {
    */
   const runId = (): string | undefined => runParam(params.run);
   const partyId = (): string | undefined => (runId() === undefined ? partyParam(params.party) : undefined);
-  /** What the page is replaying, as one key: a run id, or the party's `party:<id>`. Undefined is live. */
-  const replayId = (): string | undefined => runId() ?? (partyId() === undefined ? undefined : `party:${partyId()}`);
+  /** `/map?match=<id>` is an arena match's: both runs' characters on one clock, by side. Never in the public build. */
+  const matchId = (): string | undefined => (loadMatchReplay !== null && runId() === undefined && partyId() === undefined ? partyParam(params.match) : undefined);
+  /** What the page is replaying, as one key: a run id, the party's `party:<id>` or the match's `match:<id>`. Undefined is live. */
+  const replayId = (): string | undefined => runId() ?? (partyId() !== undefined ? `party:${partyId()}` : matchId() !== undefined ? `match:${matchId()}` : undefined);
 
   /* --- sources: the only writable state on the page --- */
   const [single, setSingle] = createSignal<TrackResponse | undefined>(undefined);
@@ -361,6 +374,8 @@ export default function MapPage() {
   const [party, setParty] = createSignal<PartyView | undefined>(undefined);
   /** A fan-out run's replay (one agent, several characters): the run's id, once its characters' tracks are in. */
   const [fanout, setFanout] = createSignal<string | undefined>(undefined);
+  /** The arena match on screen, with what its rounds say; undefined in any other replay. */
+  const [match, setMatch] = createSignal<MatchReplay | undefined>(undefined);
   const [replayError, setReplayError] = createSignal<string | undefined>(undefined);
   const [feedList, setFeedList] = createSignal<readonly AgentPosition[]>([]);
   const [pinnedMap, setPinnedMap] = createSignal<number | null>(null);
@@ -396,6 +411,8 @@ export default function MapPage() {
     const f = fanout();
     // A fan-out run's transport is its characters' points on one clock, remembered under the run's own id.
     if (g !== undefined && f !== undefined) return fanoutTrack(f, g);
+    const m = match();
+    if (g !== undefined && m !== undefined) return m.play;
     const id = partyId();
     return g === undefined || id === undefined ? single() : groupTrack(id, g);
   });
@@ -417,7 +434,9 @@ export default function MapPage() {
    * (replayed, or live with one of its characters picked), by id; undefined
    * for any other run.
    */
-  const memberIndex = createMemo(() => {
+  const memberIndex = createMemo((): ReadonlyMap<string, number> => {
+    const m = match();
+    if (m !== undefined) return m.seats;
     if (fanout() !== undefined) return new Map((group() ?? []).map((t, i) => [t.runId, i]));
     const live = liveFanout();
     if (live !== undefined) return new Map(live.seats.map((p, i) => [p.runId, i]));
@@ -426,7 +445,7 @@ export default function MapPage() {
   /** A run's colour on the canvas: a party member's own, a live fan-out character its run's, any other run's hue. */
   const colorOf = (id: string): string => {
     const i = memberIndex().get(id);
-    return i === undefined ? runColorOf(groupOfSeat().has(id) ? runIdOf(id) : id) : MEMBER_COLORS[i % MEMBER_SLOTS]!;
+    return i === undefined ? runColorOf(groupOfSeat().has(id) ? runIdOf(id) : id) : (MEMBER_COLORS.get(memberClass(i)) ?? theme.fg);
   };
   /**
    * What a pip is named on the canvas. A live fan-out run is one party: its
@@ -435,6 +454,8 @@ export default function MapPage() {
    * named as a replay names them. Null draws no name.
    */
   const labelOf = (p: AgentPosition): string | null => {
+    const seat = seatOf(match()?.seats.get(p.runId) ?? 0);
+    if (seat !== null) return `${seat.side.toUpperCase()}${seat.slot + 1} ${pipName(p)}`;
     const g = groupOfSeat().get(p.runId);
     if (g === undefined || memberIndex().has(p.runId)) return pipName(p);
     return g.lead.runId === p.runId ? `${pipName(p)} +${g.seats.length - 1}` : null;
@@ -526,10 +547,13 @@ export default function MapPage() {
    * a picture of the world right now, so it is not offered here (the shell
    * hides it on this route).
    */
+  /** The match's round under the cursor; null in a break, and in any other replay. */
+  const currentRound = createMemo(() => match()?.roundAt(tl.at()) ?? null);
   const { maps, count, cursorMap, activeMap, selected } = createMapState({
     feed: feedList,
     track,
     group,
+    roundMap: () => currentRound()?.map ?? null,
     pinned: pinnedMap,
     selectedId,
   });
@@ -542,7 +566,10 @@ export default function MapPage() {
     return ts.length === 1 ? replaySpan(ts[0]!.points, ts[0]!.runId, store) : replaySpans(ts, store, (t) => t.runId);
   });
   /** The replay's idle stretches, compressed in playback (`advanceCursor`): where no member moved. Once per load. */
-  const idle = createMemo(() => {
+  const idle = createMemo((): readonly { from: number; to: number }[] => {
+    // A match's are its preparation and its breaks.
+    const m = match();
+    if (m !== undefined) return m.idle;
     const t = playTrack();
     return t === undefined ? [] : idleSpans(t.points);
   });
@@ -629,7 +656,10 @@ export default function MapPage() {
     feed: feedList,
     cursorMap,
     fit: (here) => {
-      view = fitTo({ w: W, h: H }, here);
+      // An arena is framed whole, whoever stands where.
+      const arena = arenaView({ w: W, h: H }, here[0]!.map);
+      framed = arena === null ? null : { view: arena, map: here[0]!.map };
+      view = arena ?? fitTo({ w: W, h: H }, here);
       needsDraw = true;
     },
     onCross: () => {
@@ -638,6 +668,8 @@ export default function MapPage() {
       if (params.map !== undefined) setParams({ map: null }, { replace: true });
     },
   });
+  /* An arena's frame as last made: a stage that changes size under it, before the reader moves it, is framed again. */
+  let framed: { view: View; map: number } | null = null;
   let theme = { ...DEFAULT_THEME };
   /*
    * The art layer is drawn here at full strength and then laid over the map
@@ -748,7 +780,7 @@ export default function MapPage() {
     INTENT_FAIL = get("--err", "#f7768e");
     REST_TINT = get("--xp", "#7b3fd6");
     FLIGHT = get("--flight", "#bfe6ff");
-    MEMBER_COLORS = Array.from({ length: MEMBER_SLOTS }, (_, i) => get(memberToken(i), MEMBER_COLORS[i]!));
+    MEMBER_COLORS = new Map(memberClasses().map((c) => [c, get(`--${c}`, theme.fg)]));
     CLASS_COLORS = new Map(CLASS_IDS.flatMap((id) => {
       const c = get(classToken(id)!, "");
       return c === "" ? [] : [[id, c] as const];
@@ -770,7 +802,11 @@ export default function MapPage() {
      * sidebar under it fills in: without this the party it framed was left
      * where the centre had been, behind the play strip.
      */
-    if (was.w > 1 && was.h > 1 && !mapFit.pending()) view = { ...view, ox: view.ox + (W - was.w) / 2, oy: view.oy + (H - was.h) / 2 };
+    const arena = framed !== null && framed.view === view ? arenaView({ w: W, h: H }, framed.map) : null;
+    if (arena !== null) {
+      view = arena;
+      framed = { ...framed!, view };
+    } else if (was.w > 1 && was.h > 1 && !mapFit.pending()) view = { ...view, ox: view.ox + (W - was.w) / 2, oy: view.oy + (H - was.h) / 2 };
     // Setting a size wipes a canvas even when it does not change, so both
     // layers redraw after this whatever the view does.
     for (const c of [ground, canvas]) {
@@ -1353,12 +1389,13 @@ export default function MapPage() {
    */
   function drawTrails(ctx: CanvasRenderingContext2D, list: Pip[], map: number, t: number): boolean {
     let drew = false;
+    const trailMs = match() === undefined ? TRAIL_MS : MATCH_TRAIL_MS;
     ctx.save();
     ctx.lineWidth = 2;
     ctx.lineCap = "round";
     for (const pip of list) {
       if (pip.o === null) continue;
-      const runs: TrailRun[] = store.trail(pip.runId, t - TRAIL_MS, t);
+      const runs: TrailRun[] = store.trail(pip.runId, t - trailMs, t);
       for (const run of runs) {
         if (run.map !== map) continue;
         ctx.strokeStyle = run.flight ? FLIGHT : colorOf(pip.runId);
@@ -1370,7 +1407,7 @@ export default function MapPage() {
           const p = run.points[i]!;
           const b = project(view, p.x, p.y);
           const age = t - (run.points[i - 1]!.t + p.t) / 2;
-          ctx.globalAlpha = TRAIL_ALPHA * Math.max(0, 1 - age / TRAIL_MS);
+          ctx.globalAlpha = TRAIL_ALPHA * Math.max(0, 1 - age / trailMs);
           ctx.beginPath();
           ctx.moveTo(a.sx, a.sy);
           ctx.lineTo(b.sx, b.sy);
@@ -1574,13 +1611,21 @@ export default function MapPage() {
     ctx.restore();
   }
 
+  /** The maps a pip wears its health on: an instance's, and an arena. */
+  const isFightMap = (map: number): boolean => isInstanceMap(map) || isArenaMap(map);
+  /** A match character whose record had stopped by `t`: it left the match, and its pip stands where it was last seen. */
+  const hasLeft = (runId: string, t: number | null): boolean => {
+    const m = match();
+    return m !== undefined && t !== null && m.leftBy(store.extent(runId)?.to ?? null, t);
+  };
+
   /**
-   * A pip's health ring at playhead `t`, inside an instance and nowhere else:
+   * A pip's health ring at playhead `t`, inside an instance or an arena and nowhere else:
    * the trace's reading where the trace drives, the pip's own otherwise
    * (`gaugesOf`, as the sidebar's bars). Null on any other map.
    */
   function ringOf(pip: Pip, t: number | null): HealthRing | null {
-    if (!isInstanceMap(pip.map)) return null;
+    if (!isFightMap(pip.map)) return null;
     const state = t !== null && traceDrives() ? (store.unitAt(pip.runId, t)?.state ?? null) : null;
     return healthRing(gaugesOf(pip.data, state));
   }
@@ -1692,7 +1737,7 @@ export default function MapPage() {
      */
     const placed = new Map<string, SpreadPoint>();
     if (opts.spreadPins) {
-      const ringed = list.filter((pip) => isInstanceMap(pip.map));
+      const ringed = list.filter((pip) => isFightMap(pip.map));
       const reach = (logoImageOf(ringed[0]?.data.model ?? null) !== null ? PUCK_R : DOT_R_SEL) + RING_GAP + RING_W;
       const gap = 2 * reach * (opts.shrinkClose ? PIN_SCALE_MIN : 1) + 6;
       const spread = spreadStacked(ringed.map((pip) => real.get(pip.runId)!), gap);
@@ -1735,7 +1780,7 @@ export default function MapPage() {
       if (k !== 1) ctx.scale(k, k);
       // A fanned pip on the left of its stack is named on its left, clear of the others.
       const left = at !== undefined && at.side < 0;
-      const stale = positionAgeMs(pip.data.ts, ageRef, feedClock) > STALE_MS;
+      const stale = positionAgeMs(pip.data.ts, ageRef, feedClock) > STALE_MS || hasLeft(pip.runId, cursorNow);
       const on = isOn(pip);
       const ring = rings.get(pip.runId) ?? null;
       const out = ring === null ? 0 : RING_GAP + RING_W;
@@ -1753,9 +1798,15 @@ export default function MapPage() {
        */
       const logo = logoImageOf(pip.data.model);
       const puck = puckOf(pip, on);
-      if (logo !== null) {
+      // One side of a match is square, as its swatches are, so the sides are told apart without colour.
+      const square = seatOf(memberIndex().get(pip.runId) ?? 0)?.side === "b";
+      const outline = (): void => {
         ctx.beginPath();
-        ctx.arc(0, 0, puck, 0, Math.PI * 2);
+        if (square) ctx.roundRect(-puck * 0.85, -puck * 0.85, puck * 1.7, puck * 1.7, 3);
+        else ctx.arc(0, 0, puck, 0, Math.PI * 2);
+      };
+      if (logo !== null) {
+        outline();
         ctx.fillStyle = "#ffffff";
         ctx.fill();
         // A party member's puck is ringed in its own colour: the logo is the
@@ -1774,8 +1825,7 @@ export default function MapPage() {
         const s = on ? LOGO_SEL : LOGO;
         ctx.drawImage(logo, -s / 2, -s / 2, s, s);
       } else {
-        ctx.beginPath();
-        ctx.arc(0, 0, puck, 0, Math.PI * 2);
+        outline();
         ctx.fillStyle = colorOf(pip.runId);
         ctx.fill();
         if (on) {
@@ -2044,6 +2094,7 @@ export default function MapPage() {
         setGroup(undefined);
         setParty(undefined);
         setFanout(undefined);
+        setMatch(undefined);
       },
       setCursor,
       setPlaying,
@@ -2157,6 +2208,31 @@ export default function MapPage() {
           setParty(view);
           setGroup(tracks);
           open(groupTrack(pid, tracks));
+        })
+        .catch(failed);
+      return;
+    }
+    const mid = matchId();
+    if (mid !== undefined && loadMatchReplay !== null) {
+      // A fight is minutes long: it plays in real time, and the reader's own speed comes back with the next replay.
+      const speedBefore = untrack(speed);
+      onCleanup(() => tl.setSpeed(speedBefore));
+      tl.setSpeed(1);
+      void loadMatchReplay()
+        .then(async (lib) => {
+          const m = await lib.loadMatch(api, mid);
+          if (mine !== trackToken) return;
+          if (m === null) throw new Error(`no such match: ${mid}`);
+          ingestTracks(store, m.tracks, (t) => t.runId);
+          for (const t of m.tracks) followTail(t.runId);
+          setMatch(m);
+          setGroup(m.tracks);
+          open(m.play);
+          // With no time linked or remembered, at the first gates rather than in the preparation.
+          if (m.start !== null && followStart) {
+            followStart = false;
+            setCursor(m.start, "url");
+          }
         })
         .catch(failed);
       return;
@@ -2328,7 +2404,7 @@ export default function MapPage() {
      * graveyard, and nineteen of them drawn over each other say nothing about
      * the one being watched. A run with no lost attempt draws all of it.
      */
-    const since = attemptStartAt(encounters(), ts);
+    const since = match() === undefined ? attemptStartAt(encounters(), ts) : ts - MATCH_TRAIL_MS;
     // memberIndex() is read through colorOf: a party's routes take the members' colours.
     const next: RouteRun[] = [];
     for (const t of tracks) {
@@ -2458,7 +2534,7 @@ export default function MapPage() {
    * included, whose bar had no marks): a pull, a wipe and a kill each a mark,
    * each attempt a stretch of the bar.
    */
-  const marks = createMemo(() => withEncounters(runOwnMarks(), encounters(), partyWipes(), creatureName, ENCOUNTER_SETS, partyFalls()));
+  const marks = createMemo(() => match() !== undefined ? { marks: match()!.marks, attempts: match()!.bands } : withEncounters(runOwnMarks(), encounters(), partyWipes(), creatureName, ENCOUNTER_SETS, partyFalls()));
   const startLevel = (): number | null => {
     const t = single();
     const d = replayDetail();
@@ -2795,6 +2871,14 @@ export default function MapPage() {
 
   // The URL is written and the pin follows from it (the effect above), so
   // the address bar is always a link to what is on screen.
+  /** A match's chip: the round it names, from its gates. */
+  const pickRound = (from: number): void => {
+    halt();
+    setPinnedMap(null);
+    if (params.map !== undefined) setParams({ map: null }, { replace: true });
+    seek(from);
+    mapFit.askNow();
+  };
   const pickMap = (map: number): void => {
     if (map === activeMap()) return;
     setSelectedId(null);
@@ -2811,6 +2895,12 @@ export default function MapPage() {
     traceRev();
     const t = sideAt();
     const u = t === null || !traceDrives() ? null : store.unitAt(p.runId, t);
+    if (match() !== undefined && isArenaMap(p.map)) {
+      const g = gaugesOf(p, u?.state ?? null);
+      if (hasLeft(p.runId, t)) return "left";
+      if (u?.state.dead === true || u?.state.ghost === true) return "dead";
+      return typeof g.health === "number" && typeof g.maxHealth === "number" && g.maxHealth > 0 ? `${Math.round((100 * g.health) / g.maxHealth)}%` : mapName(p.map);
+    }
     const state = u?.state.ghost === true ? " · ghost" : u?.state.dead === true ? " · dead" : "";
     return `${mapName(p.map)}${state}`;
   };
@@ -2877,7 +2967,15 @@ export default function MapPage() {
           </For>
         </div>
         <div class="map-chips">
-          <Show when={mapChips(maps(), activeMap()).length > 1}>
+          {/* A match's chips are its rounds: each is an arena, with who won it, and a click goes there. */}
+          <For each={match()?.rounds ?? []}>
+            {(r) => (
+              <button class={r === currentRound() ? "on" : ""} disabled={r.from === null} title={r.title} onClick={() => r.from !== null && pickRound(r.from)}>
+                {r.text}
+              </button>
+            )}
+          </For>
+          <Show when={match() === undefined && mapChips(maps(), activeMap()).length > 1}>
             <For each={mapChips(maps(), activeMap())}>
               {([map, n]) => (
                 <button
@@ -2922,6 +3020,7 @@ export default function MapPage() {
           track={playTrack()}
           party={party() === undefined ? undefined : { id: party()!.id, members: replayed().length }}
           fanout={fanout() === undefined ? undefined : { id: fanout()!, characters: replayed().length }}
+          match={match()}
           replayError={replayError()}
           feedError={feed.error === undefined ? undefined : displayError(feed.error)}
           count={count()}
@@ -2962,6 +3061,29 @@ export default function MapPage() {
                       selectedId={p().runId}
                     />
                   </>
+                )}
+              </Show>
+              {/* A match's: each side under its entrant, which links to its run. */}
+              <Show when={match()}>
+                {(m) => (
+                  <For each={["a", "b"] as const}>
+                    {(s) => (
+                      <>
+                        <h3>
+                          <A href={runPageHref(m().sides[s].runId)} title={m().sides[s].runId}>
+                            {s.toUpperCase()} · {m().sides[s].name}
+                          </A>
+                        </h3>
+                        <LiveList
+                          rows={feedList().filter((x) => seatOf(m().seats.get(x.runId) ?? 0)?.side === s)}
+                          onPick={focusOn}
+                          member={(id) => memberIndex().get(id)}
+                          place={memberPlace}
+                          selectedId={p().runId}
+                        />
+                      </>
+                    )}
+                  </For>
                 )}
               </Show>
               {/* A fan-out run's replay, or a live one's character picked: its characters as the legend, the same way. */}
@@ -3170,7 +3292,7 @@ export default function MapPage() {
             seek(ts);
           }}
           onToggle={() => (videoOn() ? video?.pause() : togglePlay())}
-          steps={steps}
+          steps={match() === undefined ? steps : undefined}
         />
       </Show>
     </div>

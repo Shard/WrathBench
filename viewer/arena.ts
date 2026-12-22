@@ -20,7 +20,7 @@ import { ARENA_SIDES, seriesOfSide, type ArenaMatch, type ArenaMatchSide, type A
 import { arenaPairs, entrantPlayed, type ArenaPool } from "../runner/src/arena-pool";
 import { DEFAULT_DRIVER, driverEntry } from "../runner/src/drivers";
 import type { HarnessView } from "./api-types";
-import type { ArenaAgainstView, ArenaLadderView, ArenaMatchView, ArenaRecordView, ArenaResponse, ArenaRoundView, ArenaRowView } from "./api-types-arena";
+import type { ArenaAgainstView, ArenaLadderView, ArenaMatchView, ArenaRecordView, ArenaResponse, ArenaRoundView, ArenaRowView, ArenaSideView } from "./api-types-arena";
 import { ARENA_RATING_VERSION, PROVISIONAL_BELOW, rate } from "./arena-rating";
 import { chartGroupOf, conditionKey, conditionOf, type ChartGroup, type ConditionFacts, type ConditionTuple } from "./condition";
 import type { RunCostReading } from "./run-cost";
@@ -78,6 +78,9 @@ function roundView(r: ArenaRound): ArenaRoundView {
   return {
     round: r.round,
     map: r.map === null ? null : (r.map.name ?? `map ${r.map.id}`),
+    mapId: r.map?.id ?? null,
+    startedAt: r.startedAt,
+    endedAt: r.endedAt,
     start: r.start,
     durationMs: r.startedAt === null || r.endedAt === null ? null : r.endedAt - r.startedAt,
     result: r.ruling?.result ?? null,
@@ -89,6 +92,10 @@ function roundView(r: ArenaRound): ArenaRoundView {
   };
 }
 
+function sideView(m: ArenaMatch, s: ArenaSideRow): ArenaSideView {
+  return { key: entrantKey(m, s), runId: s.runId, characters: s.roster.map((c) => c.character) };
+}
+
 function matchView(m: ArenaMatch): ArenaMatchView {
   const excluded = exclusionOf(m);
   const share = shareOf(m);
@@ -96,8 +103,8 @@ function matchView(m: ArenaMatch): ArenaMatchView {
     id: m.id,
     startedAt: m.startedAt,
     endedAt: m.endedAt,
-    a: { key: entrantKey(m, m.sides.a), runId: m.sides.a.runId },
-    b: { key: entrantKey(m, m.sides.b), runId: m.sides.b.runId },
+    a: sideView(m, m.sides.a),
+    b: sideView(m, m.sides.b),
     rounds: m.rounds.map(roundView),
     result: m.void !== null || excluded !== null ? null : share > 0.5 ? "a" : share < 0.5 ? "b" : "draw",
     void: m.void,

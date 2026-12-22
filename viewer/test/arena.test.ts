@@ -15,8 +15,10 @@ import type { ArenaMatch } from "../../runner/src/arena-match";
 import type { RosterModel } from "../../runner/src/roster-entry";
 import { match, reading } from "../../runner/test/fixtures/arena";
 import { createApi } from "../api";
+import type { TrackResponse } from "../api-types";
 import type { ArenaResponse } from "../api-types-arena";
 import { arenaView, shareOf } from "../arena";
+import { FIGHT_DOWN } from "../encounters";
 import { createRenderer } from "../snapshot";
 
 const roster = (...names: string[]): RosterModel[] => names.map((n) => ({ name: n, model: `v/${n}`, tier: "t0" }));
@@ -142,6 +144,41 @@ describe("/api/arena", async () => {
     expect(l.matches.flatMap((m) => m.rounds).find((r) => r.reason === "cap" && r.server === "b")).toBeDefined();
   });
 
+  test("a round names its arena's map and when it was fought, and a side its run and roster", async () => {
+    const l = ((await (await get()).json()) as ArenaResponse).ladders[0]!;
+    const full = l.matches.find((m) => m.id === fx.replayable.full)!;
+    expect(full.rounds.map((r) => r.mapId)).toEqual([562, 617, 618]);
+    for (const r of full.rounds) expect(r.endedAt! - r.startedAt!).toBe(r.durationMs!);
+    expect(full.a.characters).toHaveLength(3);
+    expect(fx.runIds).toContain(full.b.runId);
+    // The sides did not agree on the void one's last round, so the row names no arena for it.
+    expect(l.matches.find((m) => m.id === fx.replayable.voided)!.rounds.map((r) => r.mapId)).toEqual([559, 572, null]);
+  });
+
+  test("the fixture's replays: six tracks a match, one that dies and one whose record stops", async () => {
+    const l = ((await (await get()).json()) as ArenaResponse).ladders[0]!;
+    const full = l.matches.find((m) => m.id === fx.replayable.full)!;
+    const tracks = await Promise.all(
+      [full.a, full.b].flatMap((s) => s.characters.map(async (c) => (await (await get({}, `/api/run/${encodeURIComponent(`${s.runId}~${c}`)}/track`)).json()) as TrackResponse)),
+    );
+    expect(tracks.map((t) => t.characterName)).toEqual([...full.a.characters, ...full.b.characters]);
+    const down = tracks.filter((t) => (t.fight?.flags ?? []).some(([, bits]) => (bits & FIGHT_DOWN) !== 0));
+    expect(down.length).toBeGreaterThan(2);
+    const last = (t: TrackResponse): number => t.points.at(-1)!.ts;
+    expect(tracks.filter((t) => last(t) < full.rounds[1]!.endedAt!).map((t) => t.characterName)).toEqual(["Redpriest"]);
+  });
+
+  test("a public handle withholds an arena run and each of its characters", async () => {
+    const l = ((await (await get()).json()) as ArenaResponse).ladders[0]!;
+    const { runId, characters } = l.matches.find((m) => m.id === fx.replayable.full)!.a;
+    for (const id of [runId, `${runId}~${characters[0]}`]) {
+      for (const path of [`/api/run/${encodeURIComponent(id)}/track`, `/api/run/${encodeURIComponent(id)}`]) {
+        expect([path, (await get({}, path)).status]).toEqual([path, 200]);
+        expect([path, (await get({ publicMode: true }, path)).status >= 400]).toEqual([path, true]);
+      }
+    }
+  });
+
   test("a public handle withholds it, and with the evals group off there is no route", async () => {
     expect((await get({ publicMode: true })).status).toBe(403);
     expect((await get({ groups: { runner: true, evals: false, viewer: true } })).status).toBe(404);
@@ -153,6 +190,9 @@ describe("/api/arena", async () => {
     expect(out.artifacts.length).toBeGreaterThan(5);
     const leaks = out.artifacts.filter((f) => `${f.path} ${f.body}`.includes(FX_ARENA_SENTINEL)).map((f) => f.path);
     expect(leaks).toEqual([]);
+    // Nor one of their characters, now that some have session records to publish.
+    const named = out.artifacts.filter((f) => /\b(Red|Blue)(warrior|priest|rogue)\b/i.test(f.body)).map((f) => f.path);
+    expect(named).toEqual([]);
     // What a pass deletes is told by id, and is not published.
     expect(out.withdrawn).toEqual(expect.arrayContaining(fx.runIds));
   });

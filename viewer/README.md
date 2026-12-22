@@ -1021,6 +1021,10 @@ round's scoreboard as each side read it, the winner the server named, and the
 harness's own ruling beside it with its reason, keyed by entrant, because the
 server deals the gold and green rooms anew each round.
 
+The match replay (`/map?match=<id>`, dashboard/README.md) has no route of its
+own: a round's map id and times and each side's run and characters are in this
+body, and the six tracks are the runs' own, so all of it is withheld where these are.
+
 A table is one series of one episode id under conditions that may share a
 chart (`condition.ts`). A void match is listed and counts nowhere. So is one
 whose two sides are one entrant, whose conditions share no table, or whose
