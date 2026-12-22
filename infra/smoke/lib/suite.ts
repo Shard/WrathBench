@@ -56,6 +56,8 @@ export const SUITE_MEMBERS: readonly SuiteMember[] = [
   { name: "chest-loot", account: "SMOKE4" },
   // The module's limits against a lease secret: body size, the subscriber cap, the request rate, /health by credential, one-step binding (`Limsmokee`, `Libsmokee`).
   { name: "module-limits", account: "SMOKE4" },
+  // The auction house between three characters: post, search, bid, outbid, buyout, cancel, the mails, the refusals (`Aucsmokec`, `Aucsmoked`, `Aucsmokee`).
+  { name: "auction", account: "SMOKE2", also: { MODULE_ACCOUNT_B: "SMOKE3", MODULE_ACCOUNT_C: "SMOKE4" } },
 ];
 
 /** Accounts the fleet can hold, and why; a member on one is refused. */
