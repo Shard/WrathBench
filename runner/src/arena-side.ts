@@ -128,6 +128,8 @@ export class ArenaSide {
   private written = "";
   private writtenAt = 0;
   private readonly rounds = new Map<number, ArenaSideRound>();
+  /** The characters that have been inside a round, by the round and the name. */
+  private readonly inside = new Set<string>();
 
   constructor(private readonly d: ArenaSideDeps) {}
 
@@ -161,7 +163,10 @@ export class ArenaSide {
       if (s === null) return out("none", true, "the sandbox is not running");
       if (o !== null) {
         this.note(o, s);
-        const there = o.do === "enter" ? s.phase === "preparing" || s.phase === "in_progress" || this.rounds.get(o.round)?.endedAt != null : s.phase === "none";
+        const been = `${o.round} ${character}`;
+        if (o.do === "enter" && (s.phase === "preparing" || s.phase === "in_progress")) this.inside.add(been);
+        // Once in, out is its own doing (a model's `leaveArena`): queued again it would be bound for a match that is not this one.
+        const there = o.do === "enter" ? this.inside.has(been) || this.rounds.get(o.round)?.endedAt != null : s.phase === "none";
         if (!there && s.task !== o.do) await this.d.step(o.do, character);
         if (o.do === "leave" && s.phase === "in_progress" && this.now() - this.tookAt > LEAVE_BY_LOGOUT_MS) {
           this.d.log(`${character} is held in combat past the round's end: logged out of the arena and in again`);

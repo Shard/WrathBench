@@ -1,7 +1,7 @@
 /** Which matches the tick launches: owed ones, both sides at once, after scored attempts and before freeplay, and none once the pool is played out. */
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readArenaMatches, type ArenaMatch } from "../runner/src/arena-match";
@@ -9,7 +9,7 @@ import { parseCampaignFile } from "../runner/src/campaign-file";
 import { match } from "../runner/test/fixtures/arena";
 import { countedFact } from "../runner/test/fixtures/counted-fact";
 import { arenaJobName, MAX_UNCOUNTED, REPLAY_WAIT_MS } from "./arena-plan";
-import { arenaStateFile, settleInterrupted, writeArenaState } from "./arena-record";
+import { ARENA_BEAT_MS, ARENA_BEAT_STALE_MS, arenaStateFile, beatArenaState, settleInterrupted, writeArenaState } from "./arena-record";
 import { fillEntries } from "./run-fleet-plan";
 import { matchOfRoster } from "./run-roster";
 import { parseFleet, type FleetConfig, type FleetJob } from "./run-fleet-config";
@@ -191,14 +191,23 @@ describe("a match whose job is gone", () => {
     const runs = dir();
     writeArenaState(runs, row());
     const said: string[] = [];
-    const settle = (alive: boolean) => settleInterrupted(runs, { live: () => false, now: 20_000, say: (l) => said.push(l), alive: () => alive });
-    settle(true);
+    const NOW_MS = 1_800_000_000_000;
+    const settle = (live = false) => settleInterrupted(runs, { live: () => live, now: NOW_MS, say: (l) => said.push(l) });
+    beatArenaState(runs, "cut", NOW_MS - ARENA_BEAT_MS);
+    settle();
     expect(readdirSync(runs)).toEqual([arenaStateFile("cut")]);
     // The state file is no match file: no reader takes it for a row.
     expect(readArenaMatches(runs)).toEqual({ matches: [], refused: [] });
-    settle(false);
-    expect(readArenaMatches(runs).matches).toMatchObject([{ id: "cut", endedAt: 20_000, void: { reason: "harness-fault" } }]);
+    // Gone quiet: what still plays of it is asked to end first, once, and the row waits for that.
+    beatArenaState(runs, "cut", NOW_MS - ARENA_BEAT_STALE_MS);
+    for (const s of ["a", "b"] as const) mkdirSync(join(runs, row().sides[s].runId));
+    settle(true);
+    settle(true);
+    expect(said).toHaveLength(2);
+    expect(readArenaMatches(runs).matches).toEqual([]);
+    settle();
+    expect(readArenaMatches(runs).matches).toMatchObject([{ id: "cut", endedAt: NOW_MS, void: { reason: "harness-fault" } }]);
     expect(existsSync(join(runs, arenaStateFile("cut")))).toBe(false);
-    expect(said).toHaveLength(1);
+    expect(said).toHaveLength(3);
   });
 });

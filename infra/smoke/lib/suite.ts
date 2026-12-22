@@ -58,6 +58,10 @@ export const SUITE_MEMBERS: readonly SuiteMember[] = [
   { name: "module-limits", account: "SMOKE4" },
   // The auction house between three characters: post, search, bid, outbid, buyout, cancel, the mails, the refusals (`Aucsmokec`, `Aucsmoked`, `Aucsmokee`).
   { name: "auction", account: "SMOKE2", also: { MODULE_ACCOUNT_B: "SMOKE3", MODULE_ACCOUNT_C: "SMOKE4" } },
+  // Skinning and leatherworking (a throwaway character).
+  { name: "skinning", account: "SMOKE3" },
+  // Cooking, a recipe item, fishing's bite, miss and catch (a throwaway character).
+  { name: "fishing", account: "SMOKE4" },
 ];
 
 /** Accounts the fleet can hold, and why; a member on one is refused. */
