@@ -56,7 +56,7 @@ const fail = (why: string): never => {
   throw new Error(why);
 };
 
-const accounts = (process.env["MODULE_PARTY_ACCOUNTS"] ?? "PARTY1,PARTY2,PARTY3,PARTY4,PARTY5,EVAL01").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+const accounts = (process.env["MODULE_PARTY_ACCOUNTS"] ?? "PARTY1,PARTY2,PARTY3,PARTY4,PARTY5,PARTY6").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
 if (accounts.length !== SIZE * 2) throw new Error(`MODULE_PARTY_ACCOUNTS names ${accounts.length} accounts; the match takes ${SIZE * 2}`);
 
 const MEMBERS = ["mage", "heal", "rogue"] as const;
