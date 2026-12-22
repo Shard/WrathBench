@@ -27,7 +27,7 @@ type Doc = { kind?: string; metadata?: { name?: string }; spec?: { template?: { 
 
 function run(...extra: string[]): { code: number; out: string; err: string } {
   const r = Bun.spawnSync([helm!, "template", "wrathbench", chart, "--namespace", "wrathbench", ...extra], { stdout: "pipe", stderr: "pipe" });
-  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+  return { code: r.exitCode ?? -1, out: r.stdout.toString(), err: r.stderr.toString() };
 }
 
 function render(...extra: string[]): { docs: Doc[]; out: string } {

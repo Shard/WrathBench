@@ -13,7 +13,7 @@
 
 # The dashboard is built with the whole workspace's dev dependencies (Vite,
 # Solid's compiler); the image that serves it keeps only what runs.
-FROM oven/bun:1.4.4 AS build
+FROM oven/bun:1.5.0 AS build
 WORKDIR /wrathbench
 # Every workspace the root package.json lists needs its manifest before a
 # frozen install (infra/image-context.test.ts).
@@ -32,7 +32,7 @@ COPY . .
 # The private viewer's build, not the public snapshot's (docs/PUBLIC-DASHBOARD.md).
 RUN bun run --cwd dashboard build
 
-FROM oven/bun:1.4.4
+FROM oven/bun:1.5.0
 WORKDIR /wrathbench
 COPY package.json bun.lock bunfig.toml tsconfig.base.json ./
 COPY wrath-mcp/sdk/package.json wrath-mcp/sdk/package.json

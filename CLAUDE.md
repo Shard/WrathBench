@@ -36,7 +36,7 @@ data/          Gitignored. Server data directory, wiki dump, runs, sqlite stores
 
 ## Toolchain
 
-- Bun 1.4.x pinned in `.bun-version` and `package.json`. Use Bun built-ins before adding dependencies: `bun:sqlite`, `Bun.serve` (HTTP + WebSocket), `Bun.JSONL`, `Bun.markdown`, `bun test`.
+- Bun 1.5.x pinned in `.bun-version` and `package.json`. Use Bun built-ins before adding dependencies: `bun:sqlite`, `Bun.serve` (HTTP + WebSocket), `Bun.JSONL`, `Bun.markdown`, `bun test`.
 - TypeScript strict. Zod only at external boundaries (module messages, model output, config).
 - The C++ module is wrath-mcp's and follows AzerothCore's module conventions; here it builds only inside the worldserver image, from the pinned `wrath-mcp/module/`.
 - Everything runs in containers: the Helm chart at `infra/chart/wrathbench` for the fleet and any real deployment, `infra/compose.yml` for a single-machine quickstart with no deploy tooling around it. Either way the only host-side prerequisite is the AzerothCore server data directory at `data/client`.
