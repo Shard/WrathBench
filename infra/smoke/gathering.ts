@@ -32,10 +32,12 @@ type Spot = { x: number; y: number; z: number };
  * (`pool_template.max_limit` of its points filled at a time) always holds its
  * limit, less what was taken in the last five minutes, so spots that show more
  * of its points than it leaves empty must show a node. Counted from the world
- * database at a 75y view, with one lately taken: the four vein spots do that
- * for the valley's copper pool (14 of its 16 points, 4 filled), and all six
- * herb spots miss about twice in a thousand over the Peacebloom and Silverleaf
- * pools, before what is seen on the walks between.
+ * database at a 75y view, the four vein spots do that for the valley's copper
+ * pool (14 of its 16 points, 4 filled). The herbs have no such certainty: the
+ * six spots show a third of the Peacebloom and Silverleaf points, which misses
+ * about twice in a thousand in a freshly started world and far more often after
+ * several runs, since each takes a herb here and it regrows anywhere in the
+ * zone. "No … at any of its spots" for a herb is that.
  */
 const VALLEY: Spot = { x: -5703, y: -282, z: 362 };
 const HERB_SPOTS: readonly Spot[] = [
