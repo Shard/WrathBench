@@ -17,6 +17,7 @@ import { configDbPath, readFleetConfig, type FleetRead } from "../runner/src/con
 import { entryOwnsWindow, IDLE_MODES, policyExclusion, TIERS, type PolicyJob, type RosterModel } from "../runner/src/roster-entry";
 import { canonicalModelId } from "../infra/model-catalogue";
 import { entryModelIds } from "../runner/src/provider-options";
+import { servingSchema } from "../runner/src/serving";
 import { siteSettingsOf, type SiteSettings } from "../runner/src/site-settings";
 
 /**
@@ -44,6 +45,8 @@ const rosterEntrySchema = z
     /** The entry's providers (`runner/src/provider-options.ts`): read for what owns a run, and the first is the entry's own. */
     providers: z.array(z.object({ credential: z.string().min(1), apiBase: z.string().min(1).optional(), model: z.string().min(1).optional() }).loose()).min(1).optional(),
     billing: z.enum(["free", "paid"]).optional(),
+    /** A local build, part of what the entry is: without it no run of one is its entry's (`servingMatches`). */
+    serving: servingSchema.optional().catch(undefined),
     /** An objective puts the entry outside the policy (`policyExclusion`). */
     objective: z.string().min(1).optional(),
     // The evidence budget and the idle axis. Validated against the
@@ -193,6 +196,7 @@ export function rosterBaseOf(read: FleetRead): RosterBase {
       ...(e.driver !== undefined ? { driver: e.driver } : {}),
       ...(apiBase !== undefined ? { apiBase } : {}),
       ...(providers !== undefined ? { providers } : {}),
+      ...(e.serving !== undefined ? { serving: e.serving } : {}),
       ...(e.billing !== undefined ? { billing: e.billing } : {}),
       tier: e.tier,
       ...(e.idle !== undefined ? { idle: e.idle } : {}),

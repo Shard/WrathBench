@@ -20,6 +20,7 @@ import { createApi } from "../api";
 import { ConfigStore, splitFleet } from "../../runner/src/config-store";
 import { ERROR_MAX_CHARS, currentSeries, readFleetRoster } from "../models";
 import { rosterNameOf } from "../roster";
+import { sameModel } from "../../runner/src/models";
 import type { RunDetailResponse } from "../api-types";
 import type { ModelsResponse } from "../api-types-runner";
 
@@ -164,6 +165,14 @@ describe("readFleetRoster", () => {
     const read = readFleetRoster(fleetPath);
     expect(read.shape).toBe("roster");
     expect(read.models.map((m) => m.name)).toEqual(["alpha", "alpha-low", "beta"]);
+  });
+
+  test("a local build is part of its entry, so its runs are its own", () => {
+    const serving = { weights: "vendor/local", quant: "fp16", runtime: "vllm" };
+    const { fleetPath } = fixture({ ...ROSTER, roster: { ...ROSTER.roster, local: { model: "vendor/local", tier: "t2", serving } } });
+    const entry = readFleetRoster(fleetPath).models.find((m) => m.name === "local")!;
+    expect(sameModel(entry, { model: "vendor/local", serving })).toBe(true);
+    expect(sameModel(entry, { model: "vendor/local", serving: { ...serving, quant: "q4" } })).toBe(false);
   });
 
   test("an empty store and an unreadable one are labelled, not thrown", () => {
