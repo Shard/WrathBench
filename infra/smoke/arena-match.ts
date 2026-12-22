@@ -263,6 +263,7 @@ try {
     const u = players(f).find((p) => p.guid === fighters[0]!.guid);
     if (!u || Math.hypot((u.x ?? 0) - landed.x, (u.y ?? 0) - landed.y) > 1) fail(`${f.name} has ${fighters[0]!.name} at ${u?.x}, ${u?.y} after its blink to ${landed.x}, ${landed.y}`);
   }
+  if (fighters[0]!.c.events.recent().some((e) => e.opcode === "MSG_MOVE_TELEPORT" && (e.data as { guid: string }).guid === fighters[0]!.guid)) fail(`${fighters[0]!.name} was sent the onlookers' word on its own blink`);
   await ok(`${fighters[0]!.name} walks back`, fighters[0]!.c.moveTo({ x: from.x, y: from.y, z: from.z }, { timeout: 15_000 }));
   log(`the sides mirror each other: ${[0, 1, 2].map((i) => `${MEMBERS[i]} ${health(fighters[i]!)?.max}`).join(", ")} max health`);
   const [one, two] = [fighters.slice(0, SIZE), fighters.slice(SIZE)];
