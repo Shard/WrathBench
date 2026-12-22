@@ -142,6 +142,24 @@ describe("nothing a public reader clicks needs the live viewer", () => {
     expect(episodeParam("arena")).toBe("e90");
   });
 
+  /*
+   * Nor a match's replay or a run's link to it: the map page is the public
+   * site's too, so `?match=` there names nothing, and `lib/match.ts` is in
+   * neither page's static imports, which would put it in the public bundle.
+   */
+  test("the public build has no match replay: no chunk of it, no link to it, and the parameter reads as nothing", () => {
+    const map = read("pages/MapPage.tsx");
+    expect(map).toContain('const loadMatchReplay = import.meta.env.VITE_WRATHBENCH_SNAPSHOT_BASE ? null : () => import("../lib/match");');
+    expect(map).toMatch(/const matchId = [^\n]*loadMatchReplay !== null && /);
+    const run = read("pages/RunDetail.tsx");
+    expect(run).toContain('const ArenaMatchLink = import.meta.env.VITE_WRATHBENCH_SNAPSHOT_BASE ? null : lazy(() => import("../components/ArenaMatchLink"));');
+    expect(run).toMatch(/<Show when=\{ArenaMatchLink !== null && [^\n]*privateSite\(SNAPSHOT_MODE, feeds\.info\.latest\)\}>/);
+    const statics = (what: RegExp): string[] => sources().filter((p) => what.test(readFileSync(p, "utf8"))).map((p) => p.slice(SRC.length + 1));
+    expect(statics(/^import (?!type )[^;]*lib\/match"|^import (?!type )[^;]*"\.\/match"/m)).toEqual(["components/ArenaMatchLink.tsx"]);
+    expect(statics(/^import (?!type )[^;]*ArenaMatchLink"/m)).toEqual([]);
+    expect(statics(/matchReplayHref\(/).sort()).toEqual(["components/ArenaBoard.tsx", "components/ArenaMatchLink.tsx", "lib/party.ts"]);
+  });
+
   test("no page links at the API, opens a window, or offers a download", () => {
     for (const path of sources()) {
       const src = readFileSync(path, "utf8");

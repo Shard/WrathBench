@@ -113,8 +113,9 @@ both sites, and `--site-config FILE` puts a JSON `site` block (a name, theme,
 home or about) in its config store. `--modules`, implied by a `--path` under
 `/modules`, adds the module ladder's invented fixture (`infra/fixtures/module-ladder.ts`:
 a suite row with a module in every status, the research records, and runs of
-every arm); `--arena`, implied by a `--path` naming `episode=arena`, the arena
-ladder's (`infra/fixtures/arena-ladder.ts`). For states that need clicks, import `startRig` and drive
+every arm); `--arena`, implied by a `--path` naming `episode=arena`
+or `/map?match=`, the arena ladder's (`infra/fixtures/arena-ladder.ts`; `rig.arena`
+holds the ids of its two matches with a replay). For states that need clicks, import `startRig` and drive
 `rig.page(...)` from a script.
 
 **Groups and the admin switch** decide which pages exist (`@viewer/groups`):
@@ -275,6 +276,29 @@ is picked, and a chip per map the party visited counts the members on it. The
 party page (`/party/<id>`, `src/pages/Party.tsx`) is the same attempt as a
 table and one timeline across the members; both are assembled by
 `src/lib/party.ts` from the results listing and each member's run detail.
+
+**An arena match's replay** (`/map?match=<id>`, private) is the same thing over
+two runs, three characters each, put together by `src/lib/match.ts` from the
+match's row in `/api/arena` and the six tracks. What differs is that a fight
+lasts one to four minutes and stands in a tenth of a tile:
+
+- It opens at the first round's gates and plays at 1×; the reader's own speed
+  comes back with the next replay. The preparation and the breaks are its idle
+  stretches, which playback passes over as it does any run's.
+- The map is the round's from the first character in its start room (`enteredAt`), whoever is followed, framed to the arena's ground
+  (`ARENA_BOUNDS`, `viewer/worldmap.ts`) and framed again on a resize until the
+  reader moves it. The chips over it are the rounds, and a click goes to that
+  round's gates. The followed member's map decides in a break.
+- A side has a colour family (`--side-a-*` warm, `--side-b-*` cool) and a shade
+  a character. Without colour, side B's marks are square, and each name carries
+  its seat (`A1` to `B3`).
+- A pip trails its last eight seconds; a whole round's path would cover the arena.
+- A character whose record stops well before the match does is listed as having
+  left, and its pip dims where it was last seen.
+
+The arena tab links each match to it and a run's page links to its match
+(`components/ArenaMatchLink.tsx`). All three load lazily behind the same build
+flag as the arena tab, so the public bundle has no chunk of any.
 
 **The unit frame** reads the trace state at the playhead: health, power,
 level and experience (a gauge the trace did not observe stays unobserved

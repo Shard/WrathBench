@@ -72,7 +72,8 @@ bun minimap/src/transcode.ts --root data/minimap --force
 Idempotent: a tile that already exists is skipped unless `--force`. A full
 extraction of the four continents takes about 17 s and produces 3636 tiles /
 ~104 MiB; map 369 adds 12 tiles / 214 KiB on top, map 36 36 tiles / 0.4 MiB,
-and the other 70 dungeons and raids 1394 tiles / 40 MiB. A fresh extraction
+the other 70 dungeons and raids 1394 tiles / 40 MiB, and the five arenas 45
+tiles / 1.1 MiB. A fresh extraction
 of the whole default set takes about 45 s.
 
 The default set is `TILED_MAPS` in `viewer/worldmap.ts`, the same table
@@ -80,7 +81,7 @@ the dashboard names maps from, so a map with tiles is never drawn under a bare
 number and a named map is never a blank lattice. The instances are in it
 rather than in a list baked on demand: they are small, and a default that is
 the whole served set is what lets a fresh `extract` reproduce it (all but the
-two tram tiles described under "Maps that are one building", point 4).
+rooms drawn before "Which way up a group's picture is", below).
 
 Tests: `bun run test minimap/` from the repository root. Typecheck:
 `bun run --cwd minimap typecheck`.
@@ -100,6 +101,7 @@ Tests: `bun run test minimap/` from the repository root. Typecheck:
   names. See "Maps that are one building" below.
 - For a dungeon or raid, its ADTs (`World\Maps\<Dir>\<Dir>_<col>_<row>.adt`)
   and the WMO roots they place. See "Instances: rooms over terrain" below.
+- For an arena with no terrain minimap, which ADTs its WDT lists, and the same of those.
 
 The art bake reads more:
 
@@ -119,7 +121,8 @@ The art bake reads more:
 ## Output and the tile convention
 
 `data/minimap/<mapId>/<tileRow>_<tileCol>.png`, 256×256 RGBA — one tile per
-ADT, the native minimap resolution.
+ADT, the native minimap resolution. The Dalaran and Ring of Valor arenas are
+1024×1024 ("Arenas", below); a reader scales a tile to its cell whatever its size.
 
 The two naming conventions in play are different from each other, so state both:
 
@@ -206,12 +209,14 @@ case for 369; it is what a terrain-less map does.
 each part of it — nothing there came from a spec, all of it was read off the
 archive. The short version: 2 pixels to the yard (128 yards a tile, four times
 the ADT density), tile `a` counting up from the group's `min.x` and tile `b`
-counting *down* from its `max.y`, and world = the model turned 180° about the
-vertical. The extractor then resamples 4:1 into the ordinary
+counting up from its `min.y`, each image's bottom row its lowest y, and world =
+the model turned 180° about the vertical. The extractor then resamples 4:1 into the ordinary
 `<row>_<col>.png` grid, so the viewer, the dashboard and the tile publisher
 cannot tell this path from the other one.
 
-What was verified, and how — the same standard the ADT orientation was held to:
+What was verified, and how. Points 2 and 3 were first read the other way up,
+`b` counting down from `max.y`, which mirrors each group's picture inside its own
+box; "Which way up a group's picture is" below says why they passed regardless.
 
 1. **The scale and the x anchor**, from the art alone. All 20 groups paint from
    image x = 0 to exactly `(max.x − min.x) × 2` with a transparent remainder.
@@ -221,20 +226,45 @@ What was verified, and how — the same standard the ADT orientation was held to
    remainder exactly. Number the strip the other way and the paint comes apart
    at a seam. Composited correctly, the tunnel has no coverage hole anywhere
    between its two stations, and every group's painted span matches its own
-   bounding box to within half a yard.
-3. **The mirror sign**, against our own trajectories. The two freeplay runs
+   bounding box to within half a yard. This fixes the order of the tiles in a
+   strip and says nothing of which end is which.
+3. **The sign of the turn**, against our own trajectories. The two freeplay runs
    that rode the tram (34 state samples between them) sit at world x −45.4
    and 4.5 — symmetric to a quarter yard about the tunnel's centre line under
    `worldX = −x`, and outside the tunnel
    entirely under the other sign. Overlaying all 34 on the finished composite
-   puts every one of them on a track or a station platform.
+   puts every one of them on a track or a station platform. The tunnel is
+   straight and its long groups are their own mirror images, so this says
+   nothing of the picture's y.
 4. **Short images.** Three groups (009, 015, 016: two entrance stubs and a
    small fixture) have images shorter than 256, painted flush against their
    bottom row. Read as 256-row tiles they land 96-112 yards from their own
    boxes; read at their real height they fit them (016 to the pixel on both
-   axes). The tooling now reads them that way, so a `--force` re-extraction
-   of 369 moves those stubs onto the stations they join and changes two of
-   its twelve tiles; the published tiles predate that.
+   axes).
+
+### Which way up a group's picture is
+
+A group's image has model y running *up* it. Read the other way, each group
+stands in its right box with its picture mirrored: rooms next to each other
+stop joining, and an asymmetric one is drawn where it is not. The tiles
+published before this was corrected are drawn that way, and stay so until every
+instance is extracted again.
+
+- **The groups' own geometry.** Overlap of a group's painted pixels with its
+  triangles seen from above, mirrored and corrected: two Deadmines groups 0.37
+  and 0.31 against 0.97 and 1.00, the tram's stations 0.44–0.80 against 1.00.
+  The corrected reading wins or ties on every group of the five models measured.
+- **Recorded positions**, which owe nothing to that geometry. Of the points
+  recorded in eight runs each, the share standing on a painted room goes from
+  84.5% to 100% of 27 273 in Naxxramas, from 75.9% to 81.2% of 19 883 in the
+  Deadmines (the rest are in the open cove and the unpainted passages), and
+  from 99.6% to 100% in Onyxia's Lair.
+
+The checks that passed before could not see it. A mirrored picture stays inside
+its group's box, so box corners, painted spans and the share of spawns near
+paint hardly move, and strips join at the same seams. The tram, which the rule
+was read off, is a straight tunnel whose long groups are symmetric: only its
+stations differ, and there the tracks run through either way.
 
 ## Instances: rooms over terrain
 
@@ -257,8 +287,9 @@ picture there, and the overlay would change maps that are already published.
 
 `src/wmo.ts` holds the placement and the evidence: the corners of each
 model's box land on the world box its `MODF` declares to a tenth of a yard,
-for B at −91° and D at −55.5°. Group images are as small as 32px and sit
-flush at the group's `max.y` (see point 4 above). Against the server's own
+for B at −91° and D at −55.5°. That tests the placement and not the pixels
+inside a box ("Which way up a group's picture is", above). Group images are as
+small as 32px (see point 4 above). Against the server's own
 world data, all 213 of map 36's creature spawns fall on painted rooms, the
 cove or the ship, and the instance's arrival point (−16.4, −383.1) sits at
 the mouth of the entrance tunnel.
@@ -290,14 +321,16 @@ What was verified, and how:
   every other one 84% or more. A sign or anchor error moves a whole model off
   its spawns, and none shows one. Dire Maul is the only one turned (180°) and
   scores 99%; its exit triggers in AreaTrigger.dbc sit in its wings' doorways.
+  The shares were measured with the pictures mirrored, which this test cannot
+  tell, and have not been measured again.
 - **The terrain maps.** A low share on an ADT map is the map being outdoors,
   not a misplacement. Zul'Farrak, the Black Morass, the Ramparts, Durnholde,
   the Oculus, the Pit of Saron, Zul'Gurub, the Ruins of Ahn'Qiraj, Hyjal,
   Zul'Aman, the Sunwell, Ulduar, the Obsidian and Ruby Sanctums and the Eye
   of Eternity are mostly fought in the open, and every spawn on every one of them lands on a terrain
   tile.
-- **Determinism.** Re-extracting map 36 alongside the rest reproduces its
-  published tiles byte for byte.
+- **Determinism.** Re-extracting map 36 alongside the rest reproduced its
+  published tiles byte for byte, until the correction above changed three of them.
 
 What still looks wrong:
 
@@ -317,6 +350,28 @@ What still looks wrong:
   Ruins of Ahn'Qiraj, a tunnel in Naxxramas, and huts and towers elsewhere.
 - **Ahn'kahet** has cave-shell groups with minimaps of their own, which paint
   broad blue sheets around and partly over its rooms.
+
+## Arenas
+
+The five arenas are Map.dbc's instance type 4 with a minimap. Nagrand, Blade's
+Edge and the Ruins of Lordaeron (559, 562, 572) are ordinary ADT tiles, and
+0.48 px to the yard is all the client has of them.
+
+The Dalaran Sewers and the Ring of Valor (617, 618) have ADTs and no trs
+section: their terrain has no minimap, and the building it places
+(`DALARAN_SEWER_ARENA.WMO`, `ORGRIMMARARENA.WMO`) carries its own. The extractor
+takes the ADT list from the WDT and draws those models alone, two ways apart
+from an instance:
+
+- **At four times the density** (`PLACED_ONLY_DENSITY`), the models' own 2 px to
+  the yard. An arena is about 100 yards across, 50 px of a tile at the ADT
+  density, and there is no terrain tile under it to match. The bake shrinks such
+  a native before building levels from it.
+- **The lowest floor wins** a pixel instead of the storeys being averaged:
+  the fight is on the floor, and the Dalaran one has a hall above it.
+
+Checked against AzerothCore's arena scripts: the pipes, doors and the middle of
+Dalaran's land on what the tile draws there.
 
 ## The LOD pyramid
 
@@ -359,7 +414,9 @@ Every level is computed from the one below in memory on every run, and
 `--force` decides only whether existing files are rewritten. Building level
 z + 1 from a skipped file instead would build it on bytes the current natives
 may no longer agree with. The output is byte-deterministic, so a re-bake that
-changed nothing uploads nothing. After a re-extraction, run `bake --force`,
+changed nothing uploads nothing. `extract --force` rewrites tiles and removes
+none, so where a change of rule can leave a tile unpainted, remove the map's
+directory first. After a re-extraction, run `bake --force`,
 then `publish-tiles --upload` (which transcodes first), then purge `/tiles/`
 (`infra/cloudflare/README.md`).
 

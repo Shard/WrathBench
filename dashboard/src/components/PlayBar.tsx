@@ -62,6 +62,8 @@ export interface PlayBarProps {
   party?: { id: string; members: number } | undefined;
   /** A fan-out run's replay: the run's id and how many characters' tracks it plays. */
   fanout?: { id: string; characters: number } | undefined;
+  /** An arena match's replay, private: its id and the two entrants. */
+  match?: { id: string; sides: Record<"a" | "b", { name: string }> } | undefined;
   /** Why the track did not land, already rendered for display. */
   replayError: string | undefined;
   /** The live poll's failure, already rendered for display. */
@@ -129,13 +131,13 @@ export function PlayBar(props: PlayBarProps) {
                     <Show
                       when={props.fanout}
                       fallback={
-                        <>
+                        <Show when={props.match === undefined} fallback={<span class="playbar-title" title={props.match?.id}>{`${props.match?.sides.a.name} v ${props.match?.sides.b.name}`}</span>}>
                           <span class="swatch" style={{ background: colorOf(t().runId) }} />
                           <span class="playbar-title" title={t().runId}>
                             {t().characterName ?? shortRunId(t().runId)}
                           </span>
                           <span class="dim mono">{shortRunId(t().runId)}</span>
-                        </>
+                        </Show>
                       }
                     >
                       {(f) => (

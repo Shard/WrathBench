@@ -31,16 +31,17 @@
  *   of the 20 Subway groups paints its tiles from image x = 0 to exactly
  *   `(max.x - min.x) * 2`, with a transparent margin filling the rest of the
  *   last tile. Twenty independent agreements, to the pixel.
- * - **A group's tiles are one strip that ends flush at its bounding box**, and
- *   `b` counts *backwards* along it: tile `b` covers model y from
- *   `max.y - (b + 1) * 128` to `max.y - b * 128`, so `b = 0` is the band
- *   against the group's maximum. What shows this is where the slack goes. The
- *   strip is longer than the group by `nb * 128 - span`, and that unpainted
- *   remainder sits at the low rows of the *highest*-numbered tile — g000 paints
- *   rows 0-255 of `b0` and only rows 201-255 of `b1`, and 256 - 201 is exactly
- *   its 55px remainder. Nineteen of twenty groups put their remainder there,
- *   to the pixel. Number the strip the other way and the paint comes apart at
- *   a tile seam and leaves a hole the width of the remainder.
+ * - **A group's tiles are one strip that starts flush at its box's `min.y`**,
+ *   seen from above with model y up: tile `b` covers model y from
+ *   `min.y + b * 128` to `min.y + (b + 1) * 128`, its bottom row the low edge.
+ *   The strip is longer than the group by `nb * 128 - span`, and that
+ *   unpainted remainder sits at the top rows of the *highest*-numbered tile.
+ *   The art alone cannot tell this from the strip hung off `max.y` with y
+ *   running down, which is the same picture mirrored, and that was the rule
+ *   until the groups' own triangles were rasterised beside their images: of
+ *   53 groups in five models (the tram, two of the Deadmines', two arenas')
+ *   every one fits this way up at least as well, most to 97% overlap or
+ *   better, where the mirrored reading of an irregular room falls to 30-70%.
  * - **World x is negated, not mirrored.** `worldX = -x` together with
  *   `worldY = -y` is a 180° turn about the vertical, which is what a rigid
  *   placement can produce; leaving world x unnegated would be a reflection.
@@ -58,12 +59,10 @@
  *   smaller power-of-two image at the same 2 px to the yard, painted flush
  *   against its bottom row and left column: Subway groups 009 and 015 are
  *   256x64 and 016 is 64x32, and every Deadmines tile is 32 to 256 on a side.
- *   The band a tile covers ends `height / 2` yards below `max.y`, not 128;
- *   counted that way, Deadmines group B000's 64x64 image paints rows 18-63
- *   for its 23.2-yard span, and 33 of the 34 B and D groups start painting
- *   at row `height - 2 * span` to within three pixels. Read with 128, every
- *   image shorter than 256 lands 64 to 112 yards off. A shorter image with
- *   `b > 0` has not been seen.
+ *   The band a tile covers is `height / 2` yards, not 128: Deadmines group
+ *   B000's 64x64 image paints rows 18-63 for its 23.2-yard span, and 33 of
+ *   the 34 B and D groups start painting at row `height - 2 * span` to within
+ *   three pixels. A shorter image with `b > 0` has not been seen.
  *
  * ## Placing a model
  *
@@ -186,6 +185,27 @@ export function parseWdtGlobalWmo(wdt: Uint8Array): WmoPlacement | null {
   return readModf(view, modf.at, names[0] as string);
 }
 
+/** Tiles along one side of a WDT's `MAIN` grid. */
+const WDT_GRID = 64;
+
+/**
+ * The ADTs a map has, off its WDT's `MAIN` grid: eight bytes a tile, row by
+ * row, bit 0 of the first word set where the file exists. The list for a map
+ * the trs names no terrain tile of.
+ */
+export function parseWdtAdts(wdt: Uint8Array): { row: number; col: number }[] {
+  const view = new DataView(wdt.buffer, wdt.byteOffset, wdt.byteLength);
+  const out: { row: number; col: number }[] = [];
+  for (const chunk of chunks(wdt)) {
+    if (chunk.magic !== "MAIN" || chunk.size < WDT_GRID * WDT_GRID * 8) continue;
+    for (let i = 0; i < WDT_GRID * WDT_GRID; i++) {
+      if ((view.getUint32(chunk.at + i * 8, true) & 1) === 0) continue;
+      out.push({ row: Math.floor(i / WDT_GRID), col: i % WDT_GRID });
+    }
+  }
+  return out;
+}
+
 /**
  * Every WMO one ADT places: `MODF` entries, each naming its model through
  * `MWID` (an offset into the `MWMO` string block). A model that straddles
@@ -271,13 +291,13 @@ export function placementToWorld(p: WmoPlacement, frame: "wdt" | "adt"): ModelTo
 }
 
 /**
- * The model coordinate a pixel of a group tile stands on.
+ * The model coordinate the middle of a group tile's pixel stands on.
  *
- * `a` counts up from the group's `min.x` and `b` counts down from its
- * `max.y`, and within an image x runs with model x and y with model y. The
- * image is `height` pixels tall and its bottom row is flush against the
- * band's top: a 256px tile spans the whole 128-yard band, and a group small
- * enough for one shorter image sits flush at `max.y`.
+ * The picture is the group seen from above with model y up: `a` counts up
+ * from the group's `min.x` left to right, and `b` counts up from its `min.y`
+ * bottom to top. An image `height` pixels tall has its bottom row flush
+ * against the low edge of its band, so a group small enough for one shorter
+ * image sits flush at `min.y`.
  */
 export function groupPixelToModel(
   box: WmoGroupBox,
@@ -287,8 +307,8 @@ export function groupPixelToModel(
   sy: number,
 ): { x: number; y: number } {
   return {
-    x: box.min[0] + tile.a * WMO_TILE_SIZE + sx / WMO_PX_PER_YARD,
-    y: box.max[1] - tile.b * WMO_TILE_SIZE - (height - sy) / WMO_PX_PER_YARD,
+    x: box.min[0] + tile.a * WMO_TILE_SIZE + (sx + 0.5) / WMO_PX_PER_YARD,
+    y: box.min[1] + tile.b * WMO_TILE_SIZE + (height - sy - 0.5) / WMO_PX_PER_YARD,
   };
 }
 

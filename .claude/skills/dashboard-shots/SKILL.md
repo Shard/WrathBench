@@ -15,6 +15,7 @@ bun wb dashboard shots --serve                             # the stack only: URL
 bun wb dashboard shots --out <dir> --seed --site private --path /admin/providers    # an admin page over a seeded store
 bun wb dashboard shots --out <dir> --path /modules         # the private module ladder over its invented fixture (--modules, implied)
 bun wb dashboard shots --out <dir> --path "/ladder?episode=arena"   # the private arena tab over its invented fixture (--arena, implied)
+bun wb dashboard shots --out <dir> --site private --path "/map?match=fxarena-m16"   # an arena match's replay over the same fixture; fxarena-m28 is its void one
 ```
 
 The private viewer has the admin switch on (`--no-admin` drops it, as the
@@ -43,7 +44,7 @@ page threw or a state was not reached.
 | `map-raid-fight`, `map-raid-wipe` | private only: a ten-character fan-out raid stacked on one spot, its pips shrunk where they stand (fanned out only with the reader's spread setting on) |
 | `map-untargeted-fight`, `map-untargeted-kill` | private only: the party's fight with nobody's target on the boss, the bar from its combat with no health, then the kill |
 
-`rig.party`, `rig.raid` and `rig.untargeted` carry those runs' ids and moments for a script.
+`rig.arena` (with `arena: true`), `rig.party`, `rig.raid` and `rig.untargeted` carry those runs' ids and moments for a script.
 
 The rig is self-contained (`infra/dashboard-shots.ts`; `dashboard/README.md`,
 "Screenshots", says what it stands up): invented fixture runs, or copies of

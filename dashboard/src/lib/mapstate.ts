@@ -34,6 +34,8 @@ export interface MapSources {
    * Absent or undefined is a single run's replay, or live.
    */
   group?: Accessor<readonly TrackResponse[] | undefined>;
+  /** The arena of the round under the cursor, in a match's replay: shown whoever is followed. Null otherwise. */
+  roundMap?: Accessor<number | null>;
   /** The map an operator clicked a chip for, or null for "whatever fits". */
   pinned: Accessor<number | null>;
   /** The run whose pip was clicked. An id, not a reading: identity is stable. */
@@ -103,6 +105,8 @@ export function createMapState(src: MapSources): MapState {
   /** The map the followed character stands on: the one a replay shows. */
   const cursorMap = createMemo<number | null>(() => {
     if (src.track() === undefined) return null;
+    const round = src.roundMap?.() ?? null;
+    if (round !== null) return round;
     if (src.group?.() !== undefined) return selected()?.map ?? null;
     return src.feed()[0]?.map ?? null;
   });

@@ -45,6 +45,13 @@
   --member-8: #e0e0e0;
   --member-9: #a6a63a;
   --member-10: #3f6fe0;
+  /* An arena match's two sides: one warm family, one cool, a shade a character. */
+  --side-a-1: #ff6b4a;
+  --side-a-2: #ffc53d;
+  --side-a-3: #ff9ecb;
+  --side-b-1: #4cc2ff;
+  --side-b-2: #35d6c0;
+  --side-b-3: #8f8cff;
   /* The client's own class colours by class id (`lib/settings.ts`, `classToken`),
      for the class-colour health setting. One set for both themes: they are
      drawn on the bar's track, which is dark in both. */
@@ -138,6 +145,12 @@
     --member-8: #4d4d4d;
     --member-9: #6b6b1f;
     --member-10: #1f45b0;
+    --side-a-1: #c2330f;
+    --side-a-2: #9a6700;
+    --side-a-3: #b83280;
+    --side-b-1: #0b6fb8;
+    --side-b-2: #007a70;
+    --side-b-3: #4a46c9;
   }
 }
 
@@ -435,6 +448,13 @@ tr.character td:nth-child(2) { box-shadow: inset 2px 0 0 var(--accent); padding-
 .swatch.member-8 { background: var(--member-8); }
 .swatch.member-9 { background: var(--member-9); }
 .swatch.member-10 { background: var(--member-10); }
+/* An arena match's characters: a round swatch for one side, a square one for the other. */
+.swatch.side-a-1 { background: var(--side-a-1); }
+.swatch.side-a-2 { background: var(--side-a-2); }
+.swatch.side-a-3 { background: var(--side-a-3); }
+.swatch.side-b-1 { background: var(--side-b-1); border-radius: 2px; }
+.swatch.side-b-2 { background: var(--side-b-2); border-radius: 2px; }
+.swatch.side-b-3 { background: var(--side-b-3); border-radius: 2px; }
 
 /* A model's logo beside its name; the fallback is a monogram disc.
    The box is 1em so the mark rides the text it labels at any font size, and the
@@ -770,6 +790,12 @@ pre.block.diff > .dl.add .dw { background: color-mix(in srgb, var(--diff-add) 35
 .timeline-attempt { position: absolute; bottom: 0; height: 5px; min-width: 2px; pointer-events: none; background: var(--err); opacity: .6; }
 .timeline-attempt.kill { background: var(--warn); }
 .timeline-attempt.open { background: var(--fg); }
+/* An arena round: its gates a tick, and the stretch it took in the winning side's colour. */
+.timeline-mark.round { background: var(--fg); }
+.timeline-tip-mark.round { color: var(--fg); }
+.timeline-attempt.a { background: var(--side-a-1); opacity: 1; }
+.timeline-attempt.b { background: var(--side-b-1); opacity: 1; }
+.timeline-attempt.draw, .timeline-attempt.none { background: var(--dim); }
 /* What of the run the feed holds, as a rule under the bar. */
 .timeline-feed { position: absolute; top: 34px; height: 2px; min-width: 2px; border-radius: 1px; background: var(--accent); opacity: .7; pointer-events: none; }
 .timeline-axis { position: absolute; left: 0; right: 0; top: 38px; height: 14px; overflow: hidden; pointer-events: none;
@@ -1275,6 +1301,7 @@ button.update:hover { background: var(--panel); }
    crowded, then the name; the level never does. Both classes, because the
    inspector's `.inv-list` rule comes after this file. */
 .inv-list.live-list { max-width: none; }
+.live-list + h3 { margin-top: 14px; }
 .live-row { padding: 3px 6px; align-items: center; }
 .live-name { flex: 0 1 auto; font-weight: 700; }
 .live-model { flex: 1 1 0; }

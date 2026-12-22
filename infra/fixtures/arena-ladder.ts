@@ -10,6 +10,11 @@
  * stopped, a round only one side read, an entrant with no match yet, and two
  * entrants connected to nobody else.
  *
+ * Two of its matches carry their six characters' session records
+ * (`arena-traces.ts`), for the match replay: between them the five arenas, a
+ * capped round, one read from one side only, a void one, characters that die
+ * and one whose record stops in the middle of a round.
+ *
  * For the arena route's tests and the screenshot rig's `?episode=arena`
  * (`dashboard-shots.ts`).
  */
@@ -21,6 +26,8 @@ import { ARENA_POOL_KEY } from "../../runner/src/arena-pool";
 import { comparabilityOf } from "../../runner/src/comparability";
 import { loadRunConfig } from "../../runner/src/config";
 import { ConfigStore } from "../../runner/src/config-store";
+import { TILED_MAPS } from "../../viewer/worldmap";
+import { writeArenaSessions, type TracedRound } from "./arena-traces";
 import { Trajectory } from "../../runner/src/trajectory";
 
 const MIN = 60_000;
@@ -82,6 +89,8 @@ export interface ArenaFixture {
   pool: string[];
   matchIds: string[];
   runIds: string[];
+  /** The matches with session records. */
+  replayable: { full: string; voided: string };
 }
 
 export async function writeArenaFixture(runsDir: string, configDbPath: string, o: { now: number }): Promise<ArenaFixture> {
@@ -96,7 +105,7 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
   }
 
   const rand = generator(0xa7e4a);
-  const out: ArenaFixture = { pool: POOL.map((e) => e.name), matchIds: [], runIds: [] };
+  const out: ArenaFixture = { pool: POOL.map((e) => e.name), matchIds: [], runIds: [], replayable: { full: "", voided: "" } };
   let n = 0;
 
   const writeRun = async (runId: string, e: Entrant, startedAt: number, minutes: number) => {
@@ -128,7 +137,7 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
 
   /** What happens to a round beyond its two sides playing it out. */
   type Twist = { round: number; end?: RoundEnd; onlyRead?: ArenaMatchSide; disagree?: true; serverSays?: ArenaMatchSide };
-  const play = async (a: Entrant, b: Entrant, twist: { rounds?: Twist[]; void?: ArenaMatch["void"]; sweep?: true } = {}) => {
+  const play = async (a: Entrant, b: Entrant, twist: { rounds?: Twist[]; void?: ArenaMatch["void"]; sweep?: true; traced?: { maps: number[]; leaves?: string } } = {}) => {
     const k = n++;
     const id = `${FX_ARENA_SENTINEL}-m${String(k + 1).padStart(2, "0")}`;
     const startedAt = o.now - (40 - k) * 55 * MIN;
@@ -137,13 +146,16 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
     const p = 1 / (1 + 10 ** ((b.strength - a.strength) / 400));
     const rounds: ArenaMatch["rounds"] = [];
     let at = startedAt + 11 * MIN;
+    const tracedRounds: TracedRound[] = [];
     for (let r = 1; r <= 3; r++) {
       const t = twist.rounds?.find((x) => x.round === r);
       if (twist.void?.reason === "provider-refusal" && r > 1) break;
       const minutes = t?.end === "cap" ? 5 : 0.6 + 2.5 * rand();
       const colour: Record<ArenaMatchSide, ArenaColour> = rand() < 0.5 ? { a: "gold", b: "green" } : { a: "green", b: "gold" };
       const winner: ArenaMatchSide = t?.serverSays ?? (twist.sweep === true || rand() < p ? "a" : "b");
-      const map = MAPS[Math.floor(rand() * MAPS.length)]!;
+      const drawn = MAPS[Math.floor(rand() * MAPS.length)]!;
+      const mapId = twist.traced?.maps[r - 1];
+      const map = mapId === undefined ? drawn : { id: mapId, name: TILED_MAPS[mapId]! };
       const stopped = t?.end !== undefined && t.end !== null && t.end !== "cap";
       const scoreboard = (["a", "b"] as const).flatMap((s) =>
         rosters[s].map((c) => ({
@@ -160,6 +172,7 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
           ? null
           : { colour: colour[s], winner: t?.disagree === true && s === "b" ? null : colour[winner], map, scoreboard: t?.onlyRead !== undefined ? scoreboard.filter((x) => x.colour === colour[s]) : scoreboard };
       rounds.push(roundOf(r, { a: reading("a"), b: reading("b") }, { enteredAt: stopped ? null : at - MIN, startedAt: stopped ? null : at, endedAt: stopped ? null : Math.round(at + minutes * MIN) }, t?.end ?? null));
+      tracedRounds.push({ map: map.id, from: at, to: Math.round(at + minutes * MIN), first: colour.a === "gold" ? "a" : "b", winner: t?.end === "cap" ? null : winner });
       at = Math.round(at + (minutes + 3) * MIN);
       if (t?.disagree === true) break;
     }
@@ -167,6 +180,10 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
     for (const [s, e] of [["a", a], ["b", b]] as const) {
       const runId = `${id}-${e.name.slice(FX_ARENA_SENTINEL.length + 1)}`;
       sides[s] = { runId, entrant: e.name, model: e.model, platform: "openrouter", tuple: await writeRun(runId, e, startedAt, (at - startedAt) / MIN), roster: rosters[s] };
+    }
+    if (twist.traced !== undefined) {
+      const { leaves } = twist.traced;
+      await writeArenaSessions(runsDir, { rosters, runIds: { a: sides.a.runId, b: sides.b.runId }, startedAt, endedAt: at, rounds: tracedRounds, ...(leaves !== undefined ? { leaves } : {}) });
     }
     writeArenaMatch(runsDir, {
       v: ARENA_MATCH_VERSION,
@@ -181,6 +198,7 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
       void: twist.void ?? null,
     } satisfies ArenaMatch);
     out.matchIds.push(id);
+    return id;
   };
 
   await play(APART[0]!, APART[1]!);
@@ -194,8 +212,8 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
         await play(a, b, { void: { reason: "provider-refusal", side: "b", detail: "429 from the provider" } });
         await play(a, b, { rounds: [{ round: 2, end: "cap", serverSays: "b" }] });
       } else if (a === dune && b === ember) await play(a, b, { rounds: [{ round: 1, serverSays: "b" }, { round: 2, end: { stopped: "a" } }, { round: 3, end: { stopped: "a" } }] });
-      else if (a === cirrus && b === dune) await play(a, b, { rounds: [{ round: 1, end: "cap" }, { round: 2, serverSays: "a" }, { round: 3, serverSays: "b", onlyRead: "b" }] });
-      else if (a === fjord && b === glade) await play(a, b, { rounds: [{ round: 1, disagree: true }], void: { reason: "harness-fault", side: null, detail: "round 1: the two sides read different results" } });
+      else if (a === cirrus && b === dune) out.replayable.full = await play(a, b, { traced: { maps: [562, 617, 618], leaves: "Redpriest" }, rounds: [{ round: 1, end: "cap" }, { round: 2, serverSays: "a" }, { round: 3, serverSays: "b", onlyRead: "b" }] });
+      else if (a === fjord && b === glade) out.replayable.voided = await play(a, b, { traced: { maps: [559, 572, 559] }, rounds: [{ round: 3, disagree: true }], void: { reason: "harness-fault", side: null, detail: "round 3: the two sides read different results" } });
       else await play(a, b);
     }
   }

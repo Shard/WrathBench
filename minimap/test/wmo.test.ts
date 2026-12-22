@@ -5,6 +5,7 @@ import {
   groupPixelToModel,
   isUprightPlacement,
   parseAdtWmoPlacements,
+  parseWdtAdts,
   parseWdtGlobalWmo,
   parseWmoGroupBoxes,
   placementToWorld,
@@ -151,28 +152,38 @@ describe("placementToWorld", () => {
 });
 
 describe("groupPixelToModel", () => {
-  // Group 000 of the Deeprun Tram: two tiles on the b axis over 155.2 yards,
-  // so the strip is 256 yards and 100.8 of it is the transparent remainder.
-  const box = { min: [-16.8, -348.3, -54.5], max: [57.7, -193.1, 14] } as const;
+  const box = { min: [-16.8, -260.4, -20], max: [58.1, -193.1, 40] } as const;
 
-  test("a counts up from min.x, b counts down from max.y", () => {
-    expect(groupPixelToModel(box, { a: 0, b: 0 }, 256, 0, 0)).toEqual({ x: -16.8, y: -193.1 - 128 });
-    expect(groupPixelToModel(box, { a: 1, b: 0 }, 256, 0, 0).x).toBeCloseTo(-16.8 + 128, 6);
-    expect(groupPixelToModel(box, { a: 0, b: 1 }, 256, 0, 0).y).toBeCloseTo(-193.1 - 256, 6);
+  test("a counts up from min.x and b up from min.y", () => {
+    const at = groupPixelToModel(box, { a: 0, b: 0 }, 256, 0, 255);
+    expect(at.x).toBeCloseTo(-16.8 + 0.25, 6);
+    expect(at.y).toBeCloseTo(-260.4 + 0.25, 6);
+    expect(groupPixelToModel(box, { a: 1, b: 0 }, 256, 0, 255).x).toBeCloseTo(-16.8 + 128.25, 6);
+    expect(groupPixelToModel(box, { a: 0, b: 1 }, 256, 0, 255).y).toBeCloseTo(-260.4 + 128.25, 6);
   });
 
-  test("the strip ends flush at the group's own bound", () => {
-    // Last painted pixel of tile b=0 is half a yard short of the box edge,
-    // which is what "flush" means at two pixels to the yard.
-    expect(groupPixelToModel(box, { a: 0, b: 0 }, 256, 0, 255).y).toBeCloseTo(-193.1 - 0.5, 6);
+  test("a row further up the image is further along model y: seen from above, not from below", () => {
+    const low = groupPixelToModel(box, { a: 0, b: 0 }, 256, 0, 255).y;
+    expect(groupPixelToModel(box, { a: 0, b: 0 }, 256, 0, 0).y).toBeCloseTo(low + 127.5, 6);
   });
 
-  test("a short image sits flush at max.y too, not 128 yards below it", () => {
-    // AZ_Deadmines_B group 000 is a 64x64 image over a 23.2-yard span: its
-    // paint fills rows 18-63, so row 63 is half a yard short of max.y.
-    const g0 = { min: [241.2, -7.5, 26.2], max: [261.2, 15.7, 36.4] } as const;
-    expect(groupPixelToModel(g0, { a: 0, b: 0 }, 64, 0, 63).y).toBeCloseTo(15.7 - 0.5, 6);
-    expect(groupPixelToModel(g0, { a: 0, b: 0 }, 64, 0, 18).y).toBeCloseTo(15.7 - 23, 6);
+  test("a short image sits flush at min.y too", () => {
+    expect(groupPixelToModel(box, { a: 0, b: 0 }, 64, 0, 63).y).toBeCloseTo(-260.4 + 0.25, 6);
+    expect(groupPixelToModel(box, { a: 0, b: 0 }, 64, 0, 0).y).toBeCloseTo(-260.4 + 31.75, 6);
+  });
+});
+
+describe("parseWdtAdts", () => {
+  test("lists the grid's flagged tiles, row by row", () => {
+    const main = new Uint8Array(64 * 64 * 8);
+    main[(29 * 64 + 30) * 8] = 1;
+    main[(30 * 64 + 32) * 8] = 1;
+    main[(31 * 64 + 1) * 8] = 2;
+    expect(parseWdtAdts(chunk("MAIN", main))).toEqual([
+      { row: 29, col: 30 },
+      { row: 30, col: 32 },
+    ]);
+    expect(parseWdtAdts(chunk("MAIN", new Uint8Array(8)))).toEqual([]);
   });
 });
 

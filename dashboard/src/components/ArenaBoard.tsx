@@ -31,6 +31,7 @@ import {
 } from "../lib/arena";
 import { displayError } from "../lib/errors";
 import { effortLabel, fmtWhen, modelDisplay, stamp, titleOf, windowNote } from "../lib/format";
+import { matchReplayHref } from "../lib/party";
 import { poll } from "../lib/poll";
 import { HarnessTag } from "./HarnessTag";
 import { InfoHint } from "./InfoHint";
@@ -221,6 +222,7 @@ function Matches(props: { matches: ArenaMatchView[]; byKey: ReadonlyMap<string, 
               <th title="each round from side a's end: won, drawn or lost; * a capped round, a side that stopped or was not brought in, or a scoreboard read from one side only; ? no result">rounds</th>
               <th>side b</th>
               <th />
+              <th />
             </tr>
           </thead>
           <tbody>
@@ -244,6 +246,13 @@ function Matches(props: { matches: ArenaMatchView[]; byKey: ReadonlyMap<string, 
                   </td>
                   <td>
                     <Side side={m.b} won={m.result === "b"} />
+                  </td>
+                  <td>
+                    <Show when={m.rounds.some((r) => r.startedAt !== null)}>
+                      <A href={matchReplayHref(m.id)} title={m.id}>
+                        replay
+                      </A>
+                    </Show>
                   </td>
                   <td>
                     <Show when={matchBadge(m, name(m.a.key), name(m.b.key))}>
