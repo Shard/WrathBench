@@ -84,7 +84,9 @@ describe("a five-agent attempt", () => {
     const refused = party("p1", "attempt-failed", at(2));
     expect(stats(refused)).toMatchObject({ attempts: 1, counted: 0 });
     expect(ladder(refused)).toBe(1);
-    expect(ladder([...refused, ...party("p2", "attempt-failed", at(1))])).toBe(2);
+    expect(ladder([...refused, ...party("p2", "attempt-failed", (m) => ({ ...at(1)(m), startedAt: NOW - 1.5 * 3_600_000 }))])).toBe(2);
+    // Two parties under way at once and refused together met one outage.
+    expect(ladder([...refused, ...party("p2", "attempt-failed", at(1))])).toBe(1);
   });
 
   test("staging that failed numbers an attempt, and neither counts nor cools", () => {
@@ -104,7 +106,7 @@ describe("the cooling walk", () => {
   test("a party whose five members failed on their own is one rung, not five", () => {
     const failed = party("p1", "adapter-error", (m) => ({ terminationReason: "adapter-error", endedAt: NOW - 3_600_000 + MEMBERS.indexOf(m) }));
     expect(projectModel(ENTRY, failed, DEFAULT_POLICY, { now: NOW }).ladder).toBe(1);
-    const two = [...failed, ...party("p2", "adapter-error", () => ({ terminationReason: "adapter-error", endedAt: NOW - 1_000 }))];
+    const two = [...failed, ...party("p2", "adapter-error", () => ({ terminationReason: "adapter-error", startedAt: NOW - 60_000, endedAt: NOW - 1_000 }))];
     expect(projectModel(ENTRY, two, DEFAULT_POLICY, { now: NOW }).ladder).toBe(2);
   });
 });

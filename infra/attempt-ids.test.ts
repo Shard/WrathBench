@@ -101,6 +101,43 @@ describe("a policy pick's attempt never names a run on disk", () => {
   });
 });
 
+describe("attempts of one model and episode launched on one tick (operator, 2026-12-22)", () => {
+  const wide = (over: Record<string, unknown> = {}): FleetConfig =>
+    parseFleet({ _notes: ["n"], accounts: { pool: ["R1", "R2", "R3", "R4", "R5"] }, credentials: CREDENTIALS, roster: ROSTER, queue: [], ...over }, { env: {} });
+  const launches = (plan: ReturnType<typeof planOf>) => plan.spawns.filter((s) => s.enabled).map((s) => [s.name, s.account, ...fillEntries(s, STAMP).map((e) => e.runId)]);
+
+  test("each has a name, an account and a run id of its own, past a hole on disk", () => {
+    const cfg = wide();
+    // Another series' runs: three e90s owed, a1 and a3 on disk, a2 deleted.
+    const plan = planOf(cfg, { now: NOW, stamp: STAMP, runs: [e90(STEM, "0.0"), e90(`${STEM}-a3`, "0.0")] });
+    expect(launches(plan)).toEqual([
+      ["glm-e90", "R1", `${STEM}-a4`],
+      ["glm-e90~2", "R2", `${STEM}-a5`],
+      ["glm-e90~3", "R3", `${STEM}-a6`],
+    ]);
+  });
+
+  test("a live process's id is taken before its run is on disk", () => {
+    const cfg = wide();
+    const first = planOf(cfg, { now: NOW, stamp: STAMP });
+    const pick = first.picks[0]!;
+    const plan = planOf(cfg, { now: NOW, stamp: STAMP, running: [{ name: pick.job.name, account: pick.account, refs: ["glm"], job: pick.job, runIds: [STEM] }] });
+    expect(plan.picks.map((p) => p.job.name)).toEqual(["glm-e90~2", "glm-e90~3"]);
+    const ids = launches(plan).flatMap((l) => l.slice(2));
+    expect(ids.sort()).toEqual([STEM, `${STEM}-a2`, `${STEM}-a3`]);
+  });
+
+  test("beside a queue job of the same name, the policy's attempt keeps off its name and its ids", () => {
+    const cfg = wide({ queue: [{ ref: "glm", episode: "e90", repeat: 2 }] });
+    const plan = planOf(cfg, { now: NOW, stamp: STAMP });
+    // Three owed: two are the queue job's, one after the other on one account, and one is the policy's.
+    expect(launches(plan)).toEqual([
+      ["glm-e90", "R1", STEM, `${STEM}-r2`],
+      ["glm-e90~2", "R2", `${STEM}-a2`],
+    ]);
+  });
+});
+
 describe("no spawn whose every run id already ended", () => {
   const spawn = (over: Partial<JobSpawn> = {}): JobSpawn => ({
     name: "glm-e90",

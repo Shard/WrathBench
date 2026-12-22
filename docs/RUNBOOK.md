@@ -448,12 +448,13 @@ roster      name -> entry. The keys an entry may carry are `ROSTER_ENTRY_KEYS`
               `localModelHosts` lists) and REFUSED on any other: `{ weights, quant, runtime }`,
               a key of the run's tuple (infra/README.md, "Local (self-hosted) models").
               `servingLabels` `{ machine, runtimeVersion }` ride beside it, labels only.
-            `idle` — what it does with an account once its tier is spent. `none` (default, and
-              what a paid model wants) or `unlimited` (one continuous freeplay session at a time,
-              with no episode wall clock — the idle watchdog is what ends it). Flipping
+            `idle` — what it does beside its tier's runs. `none` (default, and what a paid model
+              wants) or `unlimited` (one continuous freeplay session at a time, beside its scored
+              runs whenever an account and a slot are left over, with no episode wall clock — the
+              idle watchdog is what ends it). Flipping
               `unlimited` → `none` pauses the live session at once; flipping it back brings the
               same character back ("Freeplay characters are durable"). A `campaignOnly` entry's
-              tier buys nothing, so `unlimited` on it is freeplay at once and nothing scored.
+              tier buys nothing, so `unlimited` on it is freeplay and nothing scored.
             `routing` — which backend behind OpenRouter may serve this entry. Three spellings:
               a provider name (`"Z.AI"`), a list in preference order (`["Z.AI", "Together"]`), or
               the object `{ order, sort, allowFallbacks, requireParameters }`. `sort`
@@ -538,7 +539,7 @@ roster      name -> entry. The keys an entry may carry are `ROSTER_ENTRY_KEYS`
               started on: while that credential has no room it waits, as any paused run waits for
               its credential, and once the provider is dropped from the list the run is ended, as a
               run whose ref no longer names its model is; a freeplay character carries on in its
-              next session. Targets, one character per model and the freeplay character are the
+              next session. Targets and the freeplay character are the
               entry's, whichever provider ran it. Each provider is checked as the entry it launches
               as, and one that cannot be refuses the entry, named by its credential. The admin page
               shows the list read-only; edit it with `bun wb config set roster/<name>` (operator,
@@ -646,7 +647,7 @@ campaigns   probe campaigns (docs/EPISODES.md, `probing`): the DYNAMIC half only
             alone: everything else loads. Every run is an unscored `probing` episode.
             `account` — PINS the campaign, under the pinned-job account rules. Without it the
               policy schedules it between the evals and the idle work, on a model that owes no
-              eval and holds no live or paused run.
+              eval beyond the attempts in flight, as many squares at once as there is room for.
             `accounts` — a PARTY definition's pin, never `account`: one per member, member order,
               the leader first; any other count, a shared account or a clash refuses the whole
               pin. Its square launches one roster of all members together, after the stager,
@@ -1027,8 +1028,9 @@ the operator.
 A run with **no verdict at all** — no termination, no pause, no live process —
 is a runner that was killed before it could write. On the lanes that resume,
 the supervisor reads it as paused `offline` as of its last activity and
-resumes it like an `operator-pause`, once the run provably has no owner. It
-holds its model, and every other launch on its account keeps its character.
+resumes it like an `operator-pause`, once the run provably has no owner. No
+fresh session starts over it, and every other launch on its account keeps its
+character.
 The scored lanes are left to the
 stale sweep: a lapsed `e90` is a failed attempt either way.
 
@@ -1130,9 +1132,8 @@ last. What the supervisor does with it, per tick:
   lists the run as `paused, not in config` while the ref stays `none`.
 - **Re-enable**, however much later: the paused run is resumed in place: same
   run id, account, character, scratchpad. A freeplay pause never goes stale:
-  while it sits it is listed by `--status`, it holds its model (the policy
-  starts nothing for that ref, scored or not), and it is never continued
-  from. A pause the supervisor will not resume by itself (a provider pause
+  while it sits it is listed by `--status`, the policy starts no fresh
+  freeplay session for that ref, and it is never continued from. A pause the supervisor will not resume by itself (a provider pause
   past the defer ladder, a ref no longer in the unlimited lane) waits for the
   operator: resume it by hand, or end it.
 - **After an ended session** (the watchdog, or the operator's kill): the next
@@ -1149,10 +1150,10 @@ last. What the supervisor does with it, per tick:
 - **The account is the character's.** A freeplay pick prefers its character's
   account over the model's last run. If that account is busy, who holds it
   decides (`characterStanding`):
-  - the ref itself (its own live run, or its resume reserving the account):
+  - the ref's own session (live, or its resume reserving the account):
     nothing to plan;
-  - another ref's **bounded** run (a scored episode, a probe, a hand-written
-    job) ends at its episode boundary, so the pick is **held**, never started
+  - a **bounded** run, another ref's or the ref's own (a scored episode, a
+    probe, a hand-written job) ends at its episode boundary, so the pick is **held**, never started
     fresh elsewhere;
   - another ref's **unlimited session** has no boundary to wait for, so the
     pick starts **fresh on the free account it was offered**, lineage dropped:
@@ -1162,39 +1163,34 @@ last. What the supervisor does with it, per tick:
     orphaned character stays protected while the fresh session is live; once
     that session ends having named a character it is the head, and the next
     fresh launch on the old account wipes the orphan in ordinary hygiene.
-- **One character per model+effort.** An `unlimited` ref has exactly one
-  character at a time. Two refs of one model on two providers (`deepseek-v4.1-flash`
-  on Go, `deepseek/deepseek-v4.1-flash` on OpenRouter) keep a character each:
-  the character is the ref's, resumed on the credential its run recorded, and
-  one's freeplay holds the other's scored episodes but not its freeplay
-  ("The scheduling policy"). The older ended sessions of a character are parked
-  with `archive.ts --run-ids` ("Archiving runs"), which is a decision about
-  listings and nothing else: the character is untouched and the scheduler
-  still reads the archived runs.
-- **A paused character holds only its way back.** The rule is about play
-  at once, across every entry of the model: a freeplay character playing (or
-  resuming that tick) holds the model's scored episodes, and a scored run
-  playing holds its freeplay. A paused run plays nothing, so it holds no
-  scored episode of its model, under any entry, whether the supervisor will
-  resume it or the operator took it out of config; it only keeps a fresh
-  freeplay session from starting over it (a scored run that paused is not
-  coming back: it is ended as a failed attempt on the next tick). When it
-  comes due while a scored
-  run of the model is playing, its resume waits, listed under "paused runs
-  not resumed" with the run it waits for. A probe is outside this, as before.
+
+  Scored and probing picks take the accounts characters stand on last, so a
+  character seldom waits out an episode.
+- **One character per roster entry.** An `unlimited` ref has exactly one
+  character, in one session at a time. That is what the character is, not a
+  limit on the model: its scored runs, its probes and its siblings' sessions
+  play beside it, and a paused session comes back while they do (operator,
+  2026-12-22). Only another session of the same entry holds a resume, listed
+  under "paused runs not resumed" with the run it waits for. Two refs of one
+  model on two providers (`deepseek-v4.1-flash` on Go,
+  `deepseek/deepseek-v4.1-flash` on OpenRouter) keep a character each, resumed
+  on the credential its run recorded. The older ended sessions of a character
+  are parked with `archive.ts --run-ids` ("Archiving runs"), which is a
+  decision about listings and nothing else: the character is untouched and the
+  scheduler still reads the archived runs. A scored run that paused is not
+  coming back: it is ended as a failed attempt on the next tick.
 - **A character does not carry across a harness series** (operator,
   2026-11-15). A run of another series is neither a head nor a predecessor,
   so a series' first session of a model starts fresh, with no
   `--continue-from`, on whatever pool account it is offered. A paused run of
   an older series is never resumed by this supervisor (listed while fresh, as
-  every other series' pause is) and holds nothing: not its model, not the
-  fresh session. Its character, and the newest character of every roster
+  every other series' pause is) and does not hold the fresh session. Its character, and the newest character of every roster
   entry in every older series, stays in the realm (`formerCharactersFrom`):
   kept by every fresh launch on its account, the entry's own included, and
   skipped by the name sweep.
 - **Nothing else deletes it.** Every fresh launch on an account that holds
-  another ref's freeplay character, or an older series' one, gets
-  `--keep-characters`, so a scored run's hygiene leaves it standing (the model
+  a freeplay character it does not continue, the entry's own or another ref's
+  or an older series' one, gets `--keep-characters`, so a scored run's hygiene leaves it standing (the model
   is told the name is taken), and the cross-account name sweep skips freeplay
   characters and the character of every run that has not ended.
 - **Hygiene has a guard of its own.** Before deleting, the runner reads the
@@ -1219,7 +1215,7 @@ on the module) before re-enabling: the continuation finds nothing and starts
 fresh.
 
 Scored episodes are untouched: `--continue-from` is refused on `e90`/`e360`,
-their hygiene still clears everything but another ref's freeplay character,
+their hygiene still clears everything but freeplay characters,
 and a lapsed scored run is still a failed attempt.
 
 ### Backing up and moving a character
@@ -1952,22 +1948,20 @@ pool accounts from the roster by policy — each model's tier budget
 or on a declared `t2`/`t3`,
 the Deadmines evals once a counted `e360` reaches `deadminesAtLevel` on a tier
 that buys them,
-models with no counted run yet first, then shorter episode first, fewest
-counted runs first and roster order, one character per model, each pick on
-the first credential with room ("Credentials"), or for an entry with `providers` on
+models with no counted run yet first, then the model with the fewest attempts
+under way, then shorter episode first, fewest runs toward the target first and
+roster order, each pick on the first credential with room ("Credentials"), or for an entry with `providers` on
 the first provider whose credential has room ("Config reference"). A model is one model whichever
 provider serves it (operator, 2026-11-16): roster entries that name it in two
 providers' spellings, at one effort and window (`modelSiblings`,
 `runner/src/models.ts`), count each other's runs toward their targets, each
-under its own tier, and launch one scored episode toward them at a time. Of
-two such entries that both owe, the pick goes to the first in priority and
-roster order; when its credential has no room it is held, with why, and the
-next entry of the model takes the pick on that tick. While one entry plays
-the model, scored or freeplay, the other launches no scored episode beside
-it; a probe holds only its own entry, as before. What stays per entry: the attempt numbers in its run ids, its defer
+under its own tier, the attempts in flight included. Of
+two such entries that both owe, the picks go to the first in roster order;
+when its credential has no room it is held, with why, and the
+next entry of the model takes the rest on that tick. What stays per entry: the attempt numbers in its run ids, its defer
 ladder (a refusal is evidence about its endpoint, not the model), its paused
 runs and its freeplay character, which is resumed only on the entry and
-credential it recorded. A sibling's freeplay holds no other entry's freeplay.
+credential it recorded.
 `--status` and `--dry-run` print such a model as one row, its first entry
 with the counts, and a `└` line per other entry with what is its own. Scored episodes can be held
 by one line, `SCORED_EPISODES_WAIT` in `runner/src/config.ts`, set to the
@@ -1978,16 +1972,44 @@ reason rather than spawned for `run.ts` to refuse. Only runs from the running bu
 of `harness-1.0-12-g…`) count; a minor bump starts every model's evidence
 over, a fix commit does not. How many paid runs are in flight at once is the
 paid credentials' slots — never a budget: how much a paid model runs is its
-tier. A model whose entry
-says `idle: "unlimited"` takes one continuous freeplay session at a time once
-its targets are met (a `campaignOnly` entry has none, so at once), stamped
-`extra: true`: an attempt but never counted.
+tier.
+
+Nothing limits how many runs of one model play at once (operator, 2026-12-22):
+limits are for resources, so that no provider is hit too hard and the hardware
+holds what is running. What limits launches is a credential's slots and
+budget, `policy.maxSessions`, `runPods.maxPods`, the account pool,
+`worlds.max`, the cooling and defer ladders, tiers and targets, and the
+campaigns' caps, and nothing else.
+
+- **Targets are not overshot.** An attempt in flight counts against what is
+  owed, under any entry of the model, from the tick that launches it, so a
+  model owing three `e90` launches three at once where there is room and no
+  fourth. One that fails is owed again on the next tick. A run of
+  another condition or series than the entry launches now is not in flight
+  toward its target.
+- **Names.** The first attempt is the job `<ref>-<episode>`; one beside it is
+  `<ref>-<episode>~2`, `~3`, as is one beside a queue job of that name. Run
+  ids carry no `~`: they are numbered `-a<n>` past every id on disk, in flight
+  or handed out that tick.
+- **Freeplay beside evals.** An `idle: "unlimited"` entry takes its one
+  freeplay session whether or not its targets are met, stamped `extra: true`:
+  an attempt but never counted. Scored work is picked first, so a session
+  starts only on an account and a slot no scored attempt is short of,
+  including one waiting on a world. A paused session is not in that line: it
+  resumes at the start of the tick, before anything fresh is picked, so after a
+  deploy it takes its slot back first. A session already playing is never
+  preempted: on a one-slot credential it holds the slot until it ends, so an
+  entry whose evals must come first there stays `idle: "none"` until they are
+  done.
+- **Cooling.** Attempts under way together when the provider refused them are
+  one rung of the ladder; the next attempt launched after the refusal is the
+  next.
 
 Everything it decides is derived from `data/runs/` each tick; nothing is
 stored except an operator's clear.
 
 ```
-bun wb fleet status                       # models table: status, counted/target per episode, why (not) schedulable
+bun wb fleet status                       # models table: status, counted/target per episode (`>n` in flight), why (not) schedulable
 bun wb fleet dry-run                      # what the next tick launches, holds and ends, and why
 bun wb fleet clear-model <roster-name>    # forgive a retired/cooling model (not one gone from its provider's list); picked up on the next tick
 ```
@@ -2006,13 +2028,13 @@ neither its row nor its run says its square or its accounts.
 Both read what is running as the supervisor does: a job whose process
 is alive, never a row `fleet-state.json` keeps for a roster that has exited.
 `--dry-run` plans the next tick around that: a job in flight keeps its account
-and its model, and its row says what a restart does to its run; a paused run
+and counts against what is owed, and its row says what a restart does to its run; a paused run
 the supervisor would bring back reads `resumes <run id> in place`. A live
 fleet run no job owns (a killed runner's heartbeat stays warm for two minutes
 after a pod recreate; a run pod plays on after a supervisor container restart)
-keeps its account and its model, so nothing launches a second session for
-that model, and its credential slot and, a run pod, its place under
-`runPods.maxPods`. Once it reads cold, on a resuming lane it is an
+keeps its account, its credential slot and, a run pod, its place under
+`runPods.maxPods`, and counts as in flight, so neither its attempt nor its
+character's session is launched twice. Once it reads cold, on a resuming lane it is an
 `offline` pause and resumes in place, and a scored run waits for the stale
 sweep. With the pause switch set the dry-run leads with the switch, and the
 plan is what launches once it is cleared.
@@ -2111,9 +2133,9 @@ published `id@version` is refused. Which commits may publish is
 2. Enable the row.
 3. To queue more data later, raise an assignment's `runsPerCell` or append
    another assignment.
-4. An entry runs one square at a time. To run arms side by side, give each
-   arm its own `campaignOnly` copy of the entry and an assignment with
-   `arms: ["<arm>"]`; nothing scored is bought for the copies. To move to a new version, point `version` at it; work
+4. An entry runs as many squares at once as there is room for, and each
+   square no more often than it owes; a pinned campaign plays one at a time on
+   its account. To move to a new version, point `version` at it; work
    is counted per version, so the new one starts from nothing. A run in flight
    on the old version plays to its end and is recorded against the version it
    launched on, as it is if the row is deleted.

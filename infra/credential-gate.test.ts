@@ -117,6 +117,8 @@ function fact(over: Partial<RunFact>): RunFact {
     episodeOverride: false,
     harnessVersion: null,
     harnessSeries: null,
+    loop: "program",
+    yield: true,
     extra: false,
     startedAt: NOW - H,
     endedAt: null,
@@ -151,11 +153,25 @@ describe("a run takes a slot on the first credential that serves it and has room
 
   test("a live run holds its recorded credential's slot across a restart, so the next pick skips it", () => {
     // A live opus run on claude-1, read back off the run: the book counts it.
-    const live = fact({ runId: "fleet-opus-e90", model: "opus", credential: "claude-1", account: "RUNNER4" });
+    const live = fact({ runId: "fleet-opus-e90", model: "opus", credential: "claude-1", account: "RUNNER4", harnessSeries: fleet().policy.series ?? null });
     const { on, held } = picks(fleet(), [live]);
     expect(on["opus"]).toBeUndefined();
     expect(on["sonnet"]).toBe("claude-2");
     expect(held["haiku"]).toContain("credential claude-1 1/1 in flight");
+  });
+
+  test("a runs-per-day budget holds however many launches one tick makes, and for launches no run on disk shows yet (operator, 2026-12-22)", () => {
+    const cfg = fleet({
+      credentials: { "or-free": { provider: "openrouter", secretEnv: "OPENROUTER_KEY", slots: 4, budget: { kind: "runs", perDay: 2 }, billing: "free", enabled: true } },
+      roster: { glm: { tier: "t1", model: "z-ai/glm-5.3-flash:free" } },
+    });
+    const { plan, held } = picks(cfg);
+    expect(plan.picks.map((p) => p.job.name)).toEqual(["glm-e90", "glm-e90~2"]);
+    expect(held["glm"]).toContain("this tick's launches use its runs for the day");
+    // The next tick, one process up with no run on disk: one launch is left.
+    const first = plan.picks[0]!;
+    const next = planOf(cfg, { now: NOW, stamp: STAMP, running: [{ name: first.job.name, account: first.account, refs: ["glm"], job: first.job, runIds: ["fleet-glm-e90-spawned"] }] });
+    expect(next.picks.map((p) => p.job.name)).toEqual(["glm-e90~2"]);
   });
 
   test("a disabled credential is no candidate, and with none left the pick says so", () => {

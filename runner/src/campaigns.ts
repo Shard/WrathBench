@@ -62,9 +62,7 @@ export const campaignAssignmentSchema = z
     model: z.string().min(1),
     runsPerCell: z.number().int().positive().default(1),
     /**
-     * The arms this assignment sweeps, by id. Absent: every arm. An entry runs
-     * one square at a time, so arms meant to run side by side are given to
-     * separate entries, one arm each.
+     * The arms this assignment sweeps, by id. Absent: every arm.
      */
     arms: z.array(z.string().min(1)).min(1).optional(),
   })
@@ -855,6 +853,8 @@ export interface CampaignWork {
   want: number;
   /** Launches already made for this square, counted or not. */
   attempts: number;
+  /** Of those, the ones in flight or paused. */
+  live: number;
   /** The definition's `maxAttemptsPerCell`, when it set one. */
   maxAttempts?: number;
   /** Declaration order of the campaign, for tie-breaks. */
@@ -917,6 +917,7 @@ export function campaignWork(
         done: s.done,
         want: s.want,
         attempts: s.attempts,
+        live: s.live,
         ...(c.maxAttemptsPerCell !== undefined ? { maxAttempts: c.maxAttemptsPerCell } : {}),
         order,
         modelDone: modelDone.get(s.ref) ?? 0,

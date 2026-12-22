@@ -501,8 +501,9 @@ describe("the caps the tick holds a suite's subjects by", () => {
 
   test("the tick says the hold and launches the subject nothing new; under the cap it would", () => {
     const runs: RunFact[] = [{ ...countedFact({ model: ROSTER.qwen.model }, "probing", 2, { now: NOW }), runId: "r1", campaign: "climb", campaignVersion: 1, cell: "a", arm: "control", ref: "qwen", startedAt: NOW - 1000, endedAt: NOW - 500 }];
-    const pickedRefs = (cap: number) => {
-      const plan = planOf(fleetOf(rowWith("validating"), { moduleResearch: { suite: "ml", localRunsPerDay: cap } }), { runs, now: NOW, runPods: { probes: true } as never });
+    const pickedRefs = (cap: number, pool?: string[]) => {
+      const cfg = fleetOf(rowWith("validating"), { moduleResearch: { suite: "ml", localRunsPerDay: cap } });
+      const plan = planOf(pool === undefined ? cfg : { ...cfg, accounts: { ...cfg.accounts, pool, max: pool.length } }, { runs, now: NOW, runPods: { probes: true } as never });
       return { plan, refs: plan.picks.flatMap((p) => p.job.refs) };
     };
     const capped = pickedRefs(1);
@@ -510,6 +511,16 @@ describe("the caps the tick holds a suite's subjects by", () => {
     expect(capped.plan.steps.some((s) => s.kind === "say" && s.line.startsWith("hold qwen: module research"))).toBe(true);
     expect(capped.refs).not.toContain("qwen");
     expect(pickedRefs(60).refs).toContain("qwen");
+    // One run left of the day's: one launch, however many squares and accounts are open.
+    const wide = Array.from({ length: 9 }, (_, i) => `RUNNER${i + 1}`);
+    expect(pickedRefs(2, wide).refs.filter((r) => r === "qwen")).toHaveLength(1);
+    expect(pickedRefs(60, wide).refs.filter((r) => r === "qwen").length).toBeGreaterThan(1);
+    // And none on the next tick, while that launch has written no run yet.
+    const cfg = fleetOf(rowWith("validating"), { moduleResearch: { suite: "ml", localRunsPerDay: 2 } });
+    const base = { ...cfg, accounts: { ...cfg.accounts, pool: wide, max: wide.length } };
+    const pick = pickedRefs(2, wide).plan.picks.find((p) => p.job.ref === "qwen")!;
+    const next = planOf(base, { runs, now: NOW, runPods: { probes: true } as never, running: [{ name: pick.job.name, account: pick.account, refs: ["qwen"], job: pick.job, runIds: ["fleet-qwen-spawned"] }] });
+    expect(next.picks.filter((p) => p.job.ref === "qwen")).toEqual([]);
   });
 });
 

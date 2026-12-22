@@ -134,7 +134,12 @@ describe("the schema", () => {
 describe("the scheduler", () => {
   test("a launch takes the first provider with room, and runs as that provider", () => {
     const plan = planOf(fleet({ ds: { ...MERGED, idle: "none" } }), { now: NOW, stamp: STAMP });
-    expect(plan.picks.map((p) => [p.job.name, p.job.placed?.["ds"]?.id])).toEqual([["ds-e90", "opencodego"]]);
+    expect(plan.picks.map((p) => [p.job.name, p.job.placed?.["ds"]?.id])).toEqual([
+      ["ds-e90", "opencodego"],
+      ["ds-e90~2", "opencodego"],
+      // The first provider's two slots are full: the third attempt owed takes the next.
+      ["ds-e90~3", "openrouter-1"],
+    ]);
     const entry = plan.spawns.find((s) => s.name === "ds-e90")!.entries[0]!;
     expect([entry.model, entry.apiBase, entry.routing, entry.placedOn?.id]).toEqual(["deepseek-v4.1-flash", GO, undefined, "opencodego"]);
     expect("providers" in entry).toBe(false);
