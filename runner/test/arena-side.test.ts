@@ -233,6 +233,19 @@ describe("a side's orders", () => {
     expect(join(t.runDir, "arena-side.json")).toBeTruthy();
   });
 
+  test("a character that walked out of the running round is not queued again; the next round takes it in", async () => {
+    const t = side();
+    writeArenaOrder(t.runDir, { seq: 1, do: "enter", round: 1, notice: null });
+    t.set({ phase: "in_progress", map: { id: 572 }, side: "gold" });
+    await t.s.tick();
+    t.set({ phase: "none" });
+    await t.s.tick();
+    expect(t.said).toEqual([]);
+    writeArenaOrder(t.runDir, { seq: 2, do: "enter", round: 2, notice: null });
+    await t.s.tick();
+    expect(t.said).toEqual(["enter M", "enter P", "enter R"]);
+  });
+
   test("a character combat never lets go of is logged out of a capped round and in again", async () => {
     const t = side();
     writeArenaOrder(t.runDir, { seq: 1, do: "leave", round: 1, notice: null });
