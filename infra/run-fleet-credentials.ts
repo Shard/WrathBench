@@ -95,9 +95,9 @@ export interface CredentialGate {
   holdReasonOf(id: string, episode: string | null | undefined, model?: string | null): (CredentialHold & { text: string }) | undefined;
   /**
    * Launches on `id` since 00:00 UTC, as the runs on disk record them: fresh
-   * starts and the segments resumes started. A tick's own starts count from
-   * the next tick, so one tick may pass the budget by what it starts at once,
-   * at most the credential's free slots.
+   * starts and the segments resumes started. Launches the disk does not show
+   * yet, the tick's own included, are the book's (`SlotBook.launchesOn`), and
+   * `placeRef` adds the two.
    */
   runsToday(id: string): number;
   /** The provider's reported charge on `id`'s runs since 00:00 UTC, in dollars. */
@@ -245,6 +245,8 @@ export interface WorldsSetting {
  */
 export class SlotBook {
   private readonly count = new Map<string, number>();
+  /** Launches per credential that no run on disk shows yet: this tick's, and a live process's before its first write. */
+  private readonly launches = new Map<string, number>();
   private readonly slots: ReadonlyMap<string, number>;
 
   constructor(
@@ -294,6 +296,21 @@ export class SlotBook {
     for (const k of keys) this.count.set(k, this.inUse(k) + perKey(k, n));
   }
 
+  /** A launch this tick makes: its slots, and one more run of its credential's day per session. */
+  launch(keys: readonly string[], sessions = 1): void {
+    this.add(keys, sessions);
+    for (const k of keys) if (k.startsWith("credential:")) this.noteLaunch(k.slice("credential:".length), sessions);
+  }
+
+  /** A launch on `id` that no run on disk shows yet. */
+  noteLaunch(id: string, n = 1): void {
+    this.launches.set(id, (this.launches.get(id) ?? 0) + n);
+  }
+
+  launchesOn(id: string): number {
+    return this.launches.get(id) ?? 0;
+  }
+
   remove(keys: readonly string[], n = 1): void {
     for (const k of keys) this.count.set(k, Math.max(0, this.inUse(k) - perKey(k, n)));
   }
@@ -317,7 +334,7 @@ export class SlotBook {
 
   clone(): SlotBook {
     const b = Object.create(SlotBook.prototype) as SlotBook;
-    Object.assign(b, { count: new Map(this.count), slots: this.slots, maxSessions: this.maxSessions, runPods: this.runPods, worlds: this.worlds });
+    Object.assign(b, { count: new Map(this.count), launches: new Map(this.launches), slots: this.slots, maxSessions: this.maxSessions, runPods: this.runPods, worlds: this.worlds });
     return b;
   }
 }
@@ -400,6 +417,11 @@ export function placeRef(
     const held = o.gate?.holdOf(c.id, episode, entry.model);
     if (held !== undefined) {
       whys.push(held);
+      continue;
+    }
+    // The gate counts the runs on disk; what was launched since is on the book.
+    if (c.budget?.kind === "runs" && o.gate !== undefined && o.gate.runsToday(c.id) + o.book.launchesOn(c.id) >= c.budget.perDay) {
+      whys.push(`credential ${c.id}: this tick's launches use its runs for the day — held until 00:00 UTC`);
       continue;
     }
     const keys = o.book.keysOf(entry.driver, c.id, episode);

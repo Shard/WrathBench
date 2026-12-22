@@ -174,7 +174,7 @@ describe("a hand launch with no episode", () => {
     // holds, is that job's and on the book through it.
     expect(outsideRuns(all, { running: new Set([SINGLE]) }).map((f) => f.runId)).toEqual([FANOUT]);
     expect(outsideRuns(all, { busyAccounts: new Set(["POOL02"]) }).map((f) => f.runId)).toEqual([SINGLE]);
-    // A paused one holds no slot; nor does a fleet run no job owns, which holds its model and account only.
+    // A paused one holds no slot; nor does a fleet run no job owns, which is counted there.
     const paused = { ...unstamped[1]!, live: false, pause: { reason: "rate-limited", at: NOW, count: 1, episodeElapsedMs: null } } satisfies UnstampedRun;
     expect(outsideRuns([paused, { ...facts[0]!, live: true, terminationReason: null, credential: CRED }])).toEqual([]);
   });
@@ -184,7 +184,7 @@ describe("a hand launch with no episode", () => {
     const cfg = fleet({ credentials: { [CRED]: { provider: "openrouter", secretEnv: "OPENROUTER_KEY", slots: 2, billing: "free", enabled: true } } });
     const { unstamped } = readFleetRuns(root, NOW, { includeArchived: true });
     const plan = (outside: readonly UnstampedRun[]) => planOf(cfg, { unstamped: outside, now: NOW });
-    expect(plan([]).picks.map((p) => p.job.ref)).toEqual(["glm"]);
+    expect(plan([]).picks.map((p) => p.job.ref)).toEqual(["glm", "glm"]);
     const held = plan(unstamped);
     expect(held.picks).toEqual([]);
     expect(held.holds.map((h) => h.why).join(" ")).toContain(`credential ${CRED} 2/2 in flight`);

@@ -499,7 +499,8 @@ as a probe campaign (operator, 2026-11-15).
 An attempt ends cleared only on the kill. A member that goes idle or reaches
 its call ceiling makes the attempt not cleared, since the model stopped; a
 provider's refusal is one rung of the cooling ladder per attempt, however
-many members met it.
+many members met it, and attempts of one model refused side by side share one
+rung, since they met one outage (operator, 2026-12-22).
 
 **The raid evals are two more one-agent task ids, never pooled** (operator,
 2026-12-07). `onyxia-solo` and `naxxramas-solo` are one agent driving a staged
@@ -701,6 +702,20 @@ that did not kill her are ordered by the lowest health any member's client
 read her at across the attempt's pulls, lower first; that reading orders no
 other board. Deaths and wipes are shown and never order a row. No milestone
 rung reads either.
+
+**The arena ladder ranks models by playing them against each other** (operator,
+2026-12-22). It is a ranked ladder of head-to-head matches, three characters a
+side, in mirror matchups for its first round: the same classes in the same gear
+on both sides. Each unique pair of entrants plays one match of three rounds,
+all three played. The operator picks by name which models enter; nothing else
+puts one in. It orders on one derived rating, in the manner of Elo or MMR, over
+the pooled games, and it is the only ladder of models ordered on an aggregate.
+The others read a signal a run has by itself, a level or a boss killed, so
+their rows order without one. A round is won against somebody: three wins over
+a weak field and three over a strong one are the same record and not the same
+result, and only a figure that weighs who was met can put entrants in order.
+The rating is a derivation over the recorded rounds like any other, never
+recorded in their place, and a match is never counted in another ladder.
 
 **The character is the universal unit, and a scored run is a character of one
 attempt** (2026-09-16). Every run belongs to a character, so the scored case is

@@ -93,6 +93,7 @@ export function supervisorOf(mem: TickMemory): SupervisorView {
     ownRunIds,
     exitedRunIds: new Set([...mem.procs.values()].filter((p) => p.exited && p.settledAtExit === true).flatMap((p) => p.runIds.filter((id) => !ownRunIds.has(id)))),
     settleRefused: mem.settleRefused,
+    runIds: new Map([...mem.procs].filter(([, p]) => !p.exited).map(([name, p]) => [name, p.runIds])),
     running: mem.sets.running,
     finished: mem.sets.finished,
     finishedRepeat: mem.finishedRepeat,

@@ -319,12 +319,9 @@ export function rowOf(
   state: ModelState,
   runs: readonly RunFact[],
   runsDir: string,
-  running: ReadonlySet<string> = new Set(),
   policy: SchedulingPolicy = DEFAULT_POLICY,
   /** The evals group (`viewer/groups.ts`): off, owing a counted run reads as free, as the supervisor treats it. */
   evals = true,
-  /** Those of `running` that hold the model's other entries (`schedulability`); absent, every one does. */
-  holding: ReadonlySet<string> = running,
 ): ModelRowView {
   const mine = runs
     .filter((f) => entryOwnsRun(state, f))
@@ -339,7 +336,7 @@ export function rowOf(
     // `stillborn` stays a scheduler-side stat (it feeds the defer ladder and
     // `--status`); it is not part of the API, because a zero-response run is
     // archived at exit and the viewer never has one to show.
-    const { stillborn: _archived, ...rest } = stats;
+    const { stillborn: _archived, inFlight: _flying, ...rest } = stats;
     perEpisode[ep] = { ...rest, runIds: tier.filter((f) => isCounted(f) && countsTowardTarget(f, state)).map((f) => f.runId) };
   }
   // The newest run that actually failed, not the newest run: a model whose last
@@ -372,7 +369,7 @@ export function rowOf(
     earnedPromotion: state.earnedPromotion,
     earnedDeadmines: state.earnedDeadmines,
     idle: state.idle,
-    schedulable: schedulableView(verdictForGroups(schedulability(state, running, policy, holding), evals), state),
+    schedulable: schedulableView(verdictForGroups(schedulability(state, policy), evals), state),
     runs: mine.map(runView),
     newestRunId: mine.length > 0 ? mine[0]!.runId : null,
     lastError,
@@ -387,10 +384,6 @@ export function modelsResponse(opts: {
   now?: number;
   /** Optional harness filter; "all" or absent lists every row. */
   harness?: HarnessView | "all";
-  /** Roster refs with a job in flight (the supervisor's state), for the verdict. */
-  running?: ReadonlySet<string>;
-  /** Those whose job holds the model's other entries: scored or freeplay, never a probe (`schedulability`). */
-  holding?: ReadonlySet<string>;
   /** The evals group; absent is on. */
   evals?: boolean;
 }): ModelsResponse {
@@ -407,7 +400,7 @@ export function modelsResponse(opts: {
   const states = byHarness.filter((s) => !outside.has(s.name));
   // A sibling the page lists no row for (excluded, or another harness) is not named.
   const listed = new Set(states.map((s) => s.name));
-  const rows = states.map((s) => rowOf(s, opts.runs, opts.runsDir, opts.running ?? new Set(), opts.roster.policy, opts.evals ?? true, opts.holding));
+  const rows = states.map((s) => rowOf(s, opts.runs, opts.runsDir, opts.roster.policy, opts.evals ?? true));
   for (const row of rows) {
     if (row.siblings === undefined) continue;
     const kept = row.siblings.filter((n) => listed.has(n));

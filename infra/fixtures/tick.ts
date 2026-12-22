@@ -112,6 +112,7 @@ export function snapshotOf(config: FleetConfig, o: TickFixture = {}): TickSnapsh
     imageRecords: new Set(o.imageRecords ?? []),
     supervisor: {
       ownRunIds: new Set(running.flatMap((j) => j.runIds ?? [])),
+      runIds: new Map(running.flatMap((j) => (j.runIds !== undefined ? [[j.name, j.runIds] as const] : []))),
       running: new Set(running.map((j) => j.name)),
       finished: new Set(o.finished ?? []),
       finishedRepeat: new Map(Object.entries(o.finishedRepeat ?? {})),

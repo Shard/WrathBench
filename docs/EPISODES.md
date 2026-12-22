@@ -228,7 +228,7 @@ episodes. Everything above holds for them but what follows.
   `policy.rehearsed` naming `codex`. A raid takes ten of the eval pool's
   accounts (the chart's `worlds.pool.size`) and a world, so as many run at
   once as the pool holds tens and `maxWorlds` allows, each on its model's
-  credential slot, one attempt per model at a time.
+  credential slot, attempts of one model included (operator, 2026-12-22).
 - **Scoring.** Each a tab of the ladder beside the Deadmines one
   (`?episode=onyxia-solo`, `?episode=naxxramas-solo`). Naxxramas orders as
   the Deadmines board does: cleared first by time to clear, the rest by
@@ -821,9 +821,9 @@ standing sandbox that never finishes. Duration separates neither pair.
   here; the default `none` buys nothing, and those are the only two values
   the axis has — a race/class sweep is a probe campaign, not an idle mode,
   because it is an unscored question and would otherwise be asked in the scored
-  lane. Once a model has met its tier's targets the
-  policy gives it one continuous freeplay session at a time, with **no episode
-  wall-clock cap and no tool-call ceiling** — a runaway guard sized in calls per
+  lane. The policy gives it one continuous freeplay session at a time, beside
+  its scored runs and after them in line for an account or a slot (operator,
+  2026-12-22), with **no episode wall-clock cap and no tool-call ceiling** — a runaway guard sized in calls per
   thirty minutes means nothing on a session with no minutes, and it was ending
   these sessions in its own right: four of the first six `sub-opus-low`
   freeplay runs terminated `tool-call-limit` at 500 calls, after which the fleet
@@ -839,11 +839,10 @@ standing sandbox that never finishes. Duration separates neither pair.
   `continued_from` (docs/RUNBOOK.md, "Freeplay characters are durable"). Such a run is stamped `extra: true` — an attempt, shown as an extra
   on the Models page and counted under `freeplay` on the About page, never counted
   toward an `e90`/`e360` target. A new harness series re-arms the scheduled runs
-  first (counting is series-keyed), and freeplay starts again once they are met,
-  on a fresh character: a character does not carry across a series, and the
+  (counting is series-keyed), and freeplay starts again on a fresh character: a
+  character does not carry across a series, and the
   earlier series' characters stay in the realm untouched. A held (`campaignOnly`)
-  entry has no scored runs to re-arm, so with `idle: "unlimited"` it plays
-  freeplay at once.
+  entry has no scored runs, so with `idle: "unlimited"` it plays freeplay alone.
 - **Pins in the tuple.** `episode: "freeplay"` and the unscored reason. The
   other fields are recorded but carry no comparability claim.
 

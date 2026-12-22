@@ -25,10 +25,11 @@ export const CONFIG_DB_BUSY_TIMEOUT_MS = 5000;
  * unknown top-level keys, and silently round-tripping something nothing reads
  * would make the store a place to hide config that does nothing.
  *
- * The module collections come last (`module-store.ts`): private, and the
- * reason an older build reads a store holding them as if they were not there.
+ * The module collections (`module-store.ts`) and the arena pool
+ * (`arena-pool.ts`) come last: private, and an older build reads a store
+ * holding them as if they were not there.
  */
-export const TOP_LEVEL_KEYS = ["_notes", "preflight", "accounts", "credentials", "roster", "policy", "site", "campaign-defs", "campaigns", "queue", "module-defs", "module-suites"] as const;
+export const TOP_LEVEL_KEYS = ["_notes", "preflight", "accounts", "credentials", "roster", "policy", "site", "campaign-defs", "campaigns", "queue", "module-defs", "module-suites", "arena"] as const;
 
 /** The keys whose entries get a row each. Everything else is a singleton row. */
 export const COLLECTION_KEYS = ["credentials", "roster", "campaign-defs", "campaigns", "queue", "module-defs", "module-suites"] as const;

@@ -11,6 +11,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { ARENA_POOL_KEY } from "../src/arena-pool";
 import { join } from "node:path";
 import { createApi } from "../../viewer/api";
 import { parseFleet } from "../../infra/run-fleet-config";
@@ -188,7 +189,8 @@ describe("module-defs: written once, by its publish alone", () => {
   });
 
   test("code older than these keys reads a store holding them as if they were absent: they render last, and without them nothing of a suite is scheduled", () => {
-    expect(TOP_LEVEL_KEYS.slice(-2)).toEqual([MODULE_DEFS, MODULE_SUITES]);
+    // The order they were added in, so a build that knows some of them still knows a prefix.
+    expect(TOP_LEVEL_KEYS.slice(-3)).toEqual([MODULE_DEFS, MODULE_SUITES, ARENA_POOL_KEY]);
     const doc = suiteDoc();
     const now = parseFleet(doc, { env: {}, readSuite });
     expect(now.campaigns.map((c) => c.name)).toEqual(["climb"]);
@@ -304,7 +306,7 @@ describe("module-keyed squares: control shared, seeded and alone multiplied", ()
     expect(new Set(work.filter((w) => w.arm.id !== "control").map((w) => w.module))).toEqual(new Set([ref(A), ref(B)]));
     const policy = { ...DEFAULT_POLICY, series: "0.9" };
     const states = [projectModel({ name: "alone", model: "module-alone", tier: "t1", driver: "module" }, [], policy, { now: 10 })];
-    const plan = planNextJobs(states, ["RUNNER1"], new Set(), { campaigns: [camp], probeRuns: [], policy });
+    const plan = planNextJobs(states, ["RUNNER1"], { campaigns: [camp], probeRuns: [], policy });
     const [pick] = plan.jobs;
     expect(pick!.probe).toEqual({ campaign: "climb", version: 1, cell: "a", arm: "alone", module: ref(A) });
     const job = policyJob(pick!);
