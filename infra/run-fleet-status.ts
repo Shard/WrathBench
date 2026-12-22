@@ -139,6 +139,7 @@ function formatCharacters(
   roster: Record<string, FleetRosterEntry>,
   characters: ReadonlyMap<string, Character>,
   occupants: ReadonlyMap<string, Occupant>,
+  /** The refs with a live freeplay job. */
   running: ReadonlySet<string>,
   live: ReadonlyMap<string, Character> = new Map(),
 ): string[] {
@@ -607,14 +608,14 @@ function formatAccounts(rows: readonly AccountRow[], max?: number): string[] {
 
 /**
  * --status / --dry-run rendering of the projection as a table: one row per
- * roster model — status, counted/target per episode, best level, why it is or
+ * roster model — status, counted/target per episode with `>n` attempts in
+ * flight toward it, best level, why it is or
  * is not schedulable — and a model on two providers as one row, its first
  * entry's, with a `└` line per other entry (operator, 2026-11-16). `excluded` names roster entries outside the policy
  * (pinned, or a probe) and why. Pure.
  */
 export function formatModels(
   states: readonly ModelState[],
-  running: ReadonlySet<string>,
   now = Date.now(),
   excluded: ReadonlyMap<string, string> = new Map(),
   policy: SchedulingPolicy = { ...DEFAULT_POLICY_FOR_FORMAT },
@@ -622,8 +623,6 @@ export function formatModels(
   evals = true,
   /** What the tick does with each model this time (`plannedVerdicts`), said after its verdict. */
   planned: ReadonlyMap<string, PlannedVerdict> = new Map(),
-  /** Those of `running` whose run holds the model's other entries: scored or freeplay, never a probe (`schedulability`). */
-  holding: ReadonlySet<string> = running,
 ): string[] {
   // One model, one row (operator, 2026-11-16): an entry's siblings — the
   // same model on another provider (`ModelState.siblings`) — follow it as
@@ -666,7 +665,7 @@ export function formatModels(
   const cell = (s: ModelState, ep: "e90" | "e360"): string => {
     const st = s.perEpisode[ep]!;
     if (!s.eligible.includes(ep)) return "-";
-    return `${st.counted}/${st.target}${st.stillborn > 0 ? `+${st.stillborn}sb` : ""}${st.bestLevel !== null ? ` L${st.bestLevel}` : ""}`;
+    return `${st.counted}/${st.target}${st.inFlight > 0 ? `>${st.inFlight}` : ""}${st.stillborn > 0 ? `+${st.stillborn}sb` : ""}${st.bestLevel !== null ? ` L${st.bestLevel}` : ""}`;
   };
   for (const { s, sibling } of rows) {
     const ex = excluded.get(s.name);
@@ -678,7 +677,7 @@ export function formatModels(
     // the whole reason the verdict stopped being a pair of booleans: `free` is
     // where probe campaigns and idle work draw from.
     const verdictWord = { eval: "yes", free: "free", blocked: "no" } as const;
-    const verdict = verdictForGroups(schedulability(s, running, policy, holding), evals);
+    const verdict = verdictForGroups(schedulability(s, policy), evals);
     const decided = planned.get(s.name);
     // The tick's own decision wins the word: a model the projection would schedule but the tick holds is held.
     const word = decided?.held === true && verdict.verdict !== "blocked" ? "held" : verdictWord[verdict.verdict];
@@ -726,15 +725,12 @@ function plannedVerdicts(plan: TickPlan): Map<string, PlannedVerdict> {
   for (const p of plan.pinned) if (launches.has(p.job.name)) say(p.job.refs, `next tick: ${p.job.name} on ${p.job.account}`);
   for (const a of plan.queue.assign) if (launches.has(a.job.name)) say(a.job.refs, `next tick: ${a.job.name} on ${a.account}`);
   for (const p of plan.picks) if (launches.has(p.job.name)) say(p.job.refs, `next tick: ${p.job.episode} on ${p.account}`);
-  for (const h of plan.holds) say(h.refs, `${h.episode ?? "a launch"} held — ${h.why}`, true);
-  // The model's other entries: one scored launch toward its one target (operator, 2026-11-16).
+  // The model's other entries: this launch is toward their target too (operator, 2026-11-16).
   for (const p of plan.picks) {
     if (!launches.has(p.job.name) || !EPISODES[p.job.episode].scored) continue;
-    for (const ref of p.job.refs) {
-      const sibs = plan.states.find((st) => st.name === ref)?.siblings ?? [];
-      say(sibs, `${p.job.episode} launches under ${ref} next tick (one model)`, true);
-    }
+    for (const ref of p.job.refs) say((plan.states.find((st) => st.name === ref)?.siblings ?? []).filter((n) => !plan.picks.some((x) => x.job.ref === n)), `${p.job.episode} launches under ${ref} next tick (one model)`, true);
   }
+  for (const h of plan.holds) say(h.refs, `${h.episode ?? "a launch"} held — ${h.why}`, true);
   return out;
 }
 
@@ -898,10 +894,8 @@ export function stateLiveness(
  * (`stateLiveness`). Pure.
  *
  * `fleet-state.json`'s `jobs` is cumulative — an exited roster keeps its row,
- * `alive: false` — and `--status` once read every row as running. A model
- * whose last roster had exited then read "running (one character per model)",
- * which hid the real reason it was not scheduled: three tainted models read
- * that way for thirty-odd hours with nothing in flight. The supervisor's own
+ * `alive: false` — and `--status` once read every row as running, which hid
+ * the real reason a model was not scheduled for thirty-odd hours. The supervisor's own
  * plan never had the fault: it takes running from its live processes and
  * releases the account at reap.
  */
@@ -1230,20 +1224,14 @@ export function printStatus(groups: Groups = groupsFromEnv(process.env)): void {
 
   // (c) models: the projection, every roster entry, with why (not) schedulable.
   if (config !== undefined && Object.keys(config.roster).length > 0) {
-    // Only a job whose process is alive is running: an exited one's model
-    // reads its real reason (tainted, cooling, free), not "running". A live
-    // fleet run no alive job owns holds its model too, as on the tick.
-    const running = new Set([...runningRefsOf(aliveJobs), ...(plan?.unownedRefs ?? [])]);
-    // A probe in flight holds only its own entry, never the model's others.
-    const holding = new Set([...runningRefsOf(new Map([...aliveJobs].filter(([, j]) => j.episode !== "probing"))), ...(plan?.unownedRefs ?? [])]);
-    // The projection the tick plans with: after its ends, its resumes holding their models' scored episodes.
+    // The projection the tick plans with: after its ends, with the attempts its live jobs and its launches have in flight.
     const states = plan?.states ?? projected;
     const excluded = new Map<string, string>();
     for (const name of Object.keys(config.roster)) {
       const why = policyExclusion(config, name);
       if (why !== undefined) excluded.set(name, why);
     }
-    for (const line of formatModels(states, running, Date.now(), excluded, config.policy, groups.evals, plan !== undefined ? plannedVerdicts(plan) : undefined, holding)) console.log(`  ${line}`);
+    for (const line of formatModels(states, Date.now(), excluded, config.policy, groups.evals, plan !== undefined ? plannedVerdicts(plan) : undefined)) console.log(`  ${line}`);
     // What the next tick holds back, beside what it launches (the table above): the queue's own skips are in its block below.
     for (const line of formatHeld(plan?.holds.filter((h) => h.by !== "queue") ?? [])) console.log(`  ${line}`);
     for (const line of formatModelLists(readModelListsSidecar(RUNS_DIR), Date.now())) console.log(`  ${line}`);
@@ -1262,7 +1250,8 @@ export function printStatus(groups: Groups = groupsFromEnv(process.env)): void {
       occupants.set(r.account.toUpperCase(), { ref: r.job.ref, unlimited: pausesOnDrain(r.job) && config.roster[r.job.ref]?.idle === "unlimited" });
     }
     const characters = charactersFrom(facts, config.roster, config.policy.series);
-    for (const line of formatCharacters(config.roster, characters, occupants, running, liveCharactersFrom(facts, config.roster))) console.log(`  ${line}`);
+    const inSession = runningRefsOf(new Map([...aliveJobs].filter(([, j]) => j.episode === "freeplay")));
+    for (const line of formatCharacters(config.roster, characters, occupants, inSession, liveCharactersFrom(facts, config.roster))) console.log(`  ${line}`);
     for (const line of formatStartKeys(config.roster)) console.log(`  ${line}`);
     /*
      * How much of the schedule is left, bounded by whether anything else
@@ -1350,7 +1339,7 @@ interface InFlightRun {
  * The supervisor's own live jobs (`jobs`, the alive ones), and every live
  * fleet run on disk that none of them is playing (`unownedLiveRuns`): one
  * whose roster is gone, or one inside the two minutes a killed runner's warm
- * heartbeat outlives it. Both hold their account and their model, as on the
+ * heartbeat outlives it. Both hold their account and count in flight, as on the
  * live tick; the dry-run used to plan as if nothing were running, so it
  * predicted codex-sol-61 a second character (`-a3`, on another account)
  * beside its live `-a2`. A run no job owns is on its credential and the
@@ -1422,12 +1411,14 @@ export function supervisorFromState(o: {
   runIdOf?: (name: string, j: StateJob) => string | undefined;
 }): SupervisorView {
   const ownRunIds = new Set<string>();
+  const runIds = new Map<string, readonly string[]>();
   const assigned = new Map<string, string>();
   const liveJobs = new Map<string, FleetJob>();
   const placedMemo = new Map<string, NonNullable<FleetJob["placed"]>>();
   for (const [name, j] of o.jobs) {
     const ids = j.runIds ?? [j.resuming, o.runIdOf?.(name, j)].filter((id): id is string => id !== undefined);
     for (const id of ids) ownRunIds.add(id);
+    if (ids.length > 0) runIds.set(name, ids);
     const configured = o.config.jobs.find((x) => x.name === name);
     const refs = j.ref.split("+");
     // What the row does not carry, its runs do: the square a probe plays, and every account a party or fan-out holds.
@@ -1441,6 +1432,8 @@ export function supervisorFromState(o: {
       episode: j.episode ?? "e90",
       repeat: 1,
       name,
+      // An attempt beside another of its name (`freeJobName`): its run ids carry the base name.
+      ...(j.source === "policy" && /~\d+$/.test(name) ? { idName: name.replace(/~\d+$/, "") } : {}),
       enabled: true,
       source: j.source,
       ...(j.source === "pinned" ? { account: j.account } : {}),
@@ -1456,6 +1449,7 @@ export function supervisorFromState(o: {
   }
   return {
     ownRunIds,
+    runIds,
     running: new Set(o.jobs.keys()),
     finished: new Set(o.finished ?? []),
     assigned,
@@ -1559,8 +1553,8 @@ export interface DryRunPlan {
  * --dry-run's account rows over the tick's plan (`planTick`). A row says what
  * its account does next: keeps a run in flight, resumes a paused run in
  * place, spawns one, or stays free and why. `inFlight` is what the rows show
- * as running (`inFlightRuns`); the plan holds the same runs' accounts and
- * models because its snapshot names them. Pure.
+ * as running (`inFlightRuns`); the plan holds the same runs' accounts because
+ * its snapshot names them. Pure.
  */
 function planDryRun(opts: {
   plan: TickPlan;
@@ -1619,11 +1613,11 @@ function planDryRun(opts: {
           free: true,
           held: true,
           // Said plainly: nothing here knows when this run stops. The plan
-          // holds its model while it is live, and its lane decides what
+          // counts it in flight while it is live, and its lane decides what
           // comes after.
           note:
             `held by run ${r.runId ?? r.name} — live, and no job of a running supervisor owns it` +
-            (r.refs.length > 0 ? `; ${r.refs.join("+")} is held while it stays live` : "") +
+            (r.refs.length > 0 ? `; it counts as ${r.refs.join("+")}'s attempt in flight while it stays live` : "") +
             `; ${r.resumesInPlace ? "if it stops without a verdict, the supervisor resumes it in place here" : "once it lapses it is ended, not resumed"}`,
         };
   // What launches: a spawn the credential gate held is planned but does not start.
@@ -1725,7 +1719,7 @@ export function printDryRun(
   // entry point has already said which group is off.
   const { config, offByGroup } = forGroups(read, groups);
   // The running supervisor, read the way --status reads it: this is the next
-  // tick's plan, so what it already has in flight keeps its account and model.
+  // tick's plan, so what it already has in flight keeps its account.
   const state = readStateFile();
   const now = Date.now();
   const jobs = runningJobs(liveJobsFromState(state), stateLiveness(state, now).isAlive);
@@ -1773,9 +1767,7 @@ export function printDryRun(
     const why = policyExclusion(config, name);
     if (why !== undefined) excluded.set(name, why);
   }
-  // Every run in flight holds its model, owned or not, as the plan does.
-  const holding = new Set(inFlight.filter((r) => r.episode !== "probing").flatMap((r) => r.refs));
-  for (const line of formatModels(plan.states, new Set(inFlight.flatMap((r) => r.refs)), now, excluded, config.policy, groups.evals, plannedVerdicts(plan), holding)) console.log(line);
+  for (const line of formatModels(plan.states, now, excluded, config.policy, groups.evals, plannedVerdicts(plan))) console.log(line);
   for (const line of formatHeld(plan.holds.filter((h) => h.by !== "pinned" && h.by !== "queue"))) console.log(line);
   for (const line of formatPaused(plan.resumes.listed, pauseDetailOf())) console.log(line);
   for (const line of formatEnded(plan.ends, false)) console.log(line);

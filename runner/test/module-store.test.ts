@@ -306,7 +306,7 @@ describe("module-keyed squares: control shared, seeded and alone multiplied", ()
     expect(new Set(work.filter((w) => w.arm.id !== "control").map((w) => w.module))).toEqual(new Set([ref(A), ref(B)]));
     const policy = { ...DEFAULT_POLICY, series: "0.9" };
     const states = [projectModel({ name: "alone", model: "module-alone", tier: "t1", driver: "module" }, [], policy, { now: 10 })];
-    const plan = planNextJobs(states, ["RUNNER1"], new Set(), { campaigns: [camp], probeRuns: [], policy });
+    const plan = planNextJobs(states, ["RUNNER1"], { campaigns: [camp], probeRuns: [], policy });
     const [pick] = plan.jobs;
     expect(pick!.probe).toEqual({ campaign: "climb", version: 1, cell: "a", arm: "alone", module: ref(A) });
     const job = policyJob(pick!);

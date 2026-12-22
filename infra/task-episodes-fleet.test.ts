@@ -279,6 +279,32 @@ describe("a raid pick", () => {
   });
 });
 
+describe("a scored pick held for a world, beside freeplay (operator, 2026-12-22)", () => {
+  const idle = (slots: number): FleetConfig =>
+    parseFleet(
+      {
+        _notes: ["n"],
+        accounts: { pool: ["RUNNER", "RUNNER2"] },
+        roster: { son: { ...SON, idle: "unlimited", credential: "claude-2" } },
+        credentials: { ...CREDENTIALS, "claude-2": { ...CREDENTIALS["claude-2"], slots } },
+        policy: { worlds: "evals" },
+        queue: [],
+      },
+      { env: ENV },
+    );
+  const tick = (slots: number) => {
+    const cfg = idle(slots);
+    return planOf(cfg, { runs: owing({ name: "son", model: "sonnet", driver: "claude-code", effort: "max", tier: "t3" }, cfg.policy), now: NOW, stamp: STAMP, worlds: { max: 0 } });
+  };
+
+  test("the session takes no slot the held attempt would need, and starts where one is left over", () => {
+    const short = tick(1);
+    expect(short.picks).toEqual([]);
+    expect(short.holds.map((h) => h.why).join(" ")).toContain("one kept for a scored attempt waiting on a world");
+    expect(tick(8).picks.map((p) => p.job.episode)).toEqual(["freeplay"]);
+  });
+});
+
 describe("a deadmines-solo pick, the tick after it spawned", () => {
   const cfg = fleet({ son: SON });
   const runs = owing({ name: "son", model: "sonnet", driver: "claude-code", effort: "max", tier: "t3" }, cfg.policy);
@@ -305,10 +331,10 @@ describe("a deadmines-solo pick, the tick after it spawned", () => {
       const spawns = p.spawns.filter((s) => s.name === pick.job.name);
       expect(spawns).toHaveLength(1);
       expect(spawns[0]).toMatchObject({ enabled: true, account: "EVAL01", accounts: party });
-      // No second party drawn for it, and nothing re-planned for its model.
-      expect(p.picks).toEqual([]);
+      // Its party is its own: the next attempt owed draws another, beside it.
+      expect(p.picks.map((x) => [x.job.name, x.why, x.job.accounts?.some((a) => party.includes(a))])).toEqual([["son-deadmines-solo~2", "0/3 on deadmines-solo, 1 in flight", false]]);
       expect(p.holds.filter((h) => h.name === "son")).toEqual([]);
-      expect(p.spawns.flatMap((s) => s.accounts ?? [s.account]).filter((a) => a.startsWith("EVAL"))).toEqual(party);
+      expect(p.spawns.flatMap((s) => s.accounts ?? [s.account]).filter((a) => a.startsWith("EVAL")).slice(0, 5)).toEqual(party);
     });
   }
 });

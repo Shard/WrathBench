@@ -499,7 +499,8 @@ as a probe campaign (operator, 2026-11-15).
 An attempt ends cleared only on the kill. A member that goes idle or reaches
 its call ceiling makes the attempt not cleared, since the model stopped; a
 provider's refusal is one rung of the cooling ladder per attempt, however
-many members met it.
+many members met it, and attempts of one model refused side by side share one
+rung, since they met one outage (operator, 2026-12-22).
 
 **The raid evals are two more one-agent task ids, never pooled** (operator,
 2026-12-07). `onyxia-solo` and `naxxramas-solo` are one agent driving a staged

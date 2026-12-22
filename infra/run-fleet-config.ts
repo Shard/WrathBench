@@ -268,6 +268,11 @@ export interface FleetJob {
    */
   attempt?: number;
   /**
+   * Set on a policy job whose name another job has (`freeJobName`): the base
+   * name, which its run ids carry in place of the name.
+   */
+  idName?: string;
+  /**
    * Set by `planResumes`: this job's spawn resumes the paused run
    * named here, on the account it was on, before anything fresh is launched.
    * `model`/`effort`/`compactWindow` pick the entry that carries the run id.

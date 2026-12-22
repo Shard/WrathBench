@@ -6,7 +6,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { countsTowardTarget, DEFAULT_POLICY, LADDER_MS, isCounted, isNoProgress, isStaleRun, isStandingPause, modelStates, nextJobs, planNextJobs, TIER_TABLE, effectiveTier, type SchedulingPolicy, parseModelsSidecar, projectModel, schedulability, schedulableView, wantsIdle, serializeModelsSidecar, type ModelState, outstandingWork, liveCredentials, parsePolicyBlock, DEFAULT_MODULE_RESEARCH, entryOwnsRun, matchesRoster, modelSiblings, sameModel } from "../src/models";
+import { countsTowardTarget, DEFAULT_POLICY, LADDER_MS, isCounted, isNoProgress, isStaleRun, isStandingPause, modelStates, nextJobs, planNextJobs, TIER_TABLE, effectiveTier, type SchedulingPolicy, parseModelsSidecar, projectModel, schedulability, schedulableView, wantsIdle, serializeModelsSidecar, type ModelState, outstandingWork, liveCredentials, parsePolicyBlock, DEFAULT_MODULE_RESEARCH, entryOwnsRun, matchesRoster, modelSiblings, sameModel, withAttempts } from "../src/models";
 import { countModelResponses, stillbornOf, readRunFacts, type RunFact } from "../src/run-fact";
 import { type RosterModel, entryOwnsWindow, ownedWindows, rosterWindowKey } from "../src/roster-entry";
 import { billingOf } from "../src/model-cost";
@@ -267,7 +267,7 @@ describe("the ladder", () => {
     expect(s.status).toBe("new");
   });
 
-  test("a paused run is an attempt, never counted, never a rung, and holds the model", () => {
+  test("a paused run is an attempt, never counted, never a rung, and is in flight until it goes stale", () => {
     const paused: RunFact = {
       ...fail(9, NOW - 1000, null, 30),
       pause: { reason: "operator-pause", at: NOW - 1000, count: 1, episodeElapsedMs: 41 * 60_000 },
@@ -278,13 +278,12 @@ describe("the ladder", () => {
     // (rung 2, still cooling? no — long ago) and the pause neither adds nor resets.
     const runs = [fail(1, NOW - 10 * HOUR), fail(2, NOW - 9 * HOUR), paused];
     const s = projectModel(m, runs, DEFAULT_POLICY, { now: NOW });
-    expect(s.perEpisode.e90).toMatchObject({ attempts: 3, counted: 0, stillborn: 2 });
+    expect(s.perEpisode.e90).toMatchObject({ attempts: 3, counted: 0, stillborn: 2, inFlight: 1 });
     expect(s.ladder).toBe(2);
-    expect(s.paused).toMatchObject({ runId: "f-9", episode: "e90", reason: "operator-pause", episodeElapsedMs: 41 * 60_000, episodeMs: 90 * 60_000 });
-    const v = schedulability(s);
-    expect(v.verdict).toBe("blocked");
-    expect(v.why).toContain("paused run f-9 (operator-pause, 41m of 90m elapsed)");
-    expect(nextJobs([s], ["A"])).toEqual([]);
+    expect(s.paused).toBeUndefined();
+    // It is one of the three owed; the other two go.
+    expect(schedulability(s)).toEqual({ verdict: "eval", why: "schedulable on e90; 1 attempt in flight" });
+    expect(nextJobs([s], ["A", "B", "C"]).map((j) => j.account)).toEqual(["A", "B"]);
     expect(isCounted(paused)).toBe(false);
     expect(isNoProgress(paused)).toBe(false);
     expect(stillbornOf(paused)).toBeNull();
@@ -320,16 +319,16 @@ describe("the ladder", () => {
     expect(isStaleRun({ ...old, episode: "e90" }, NOW)).toBe(true);
     expect(isStandingPause({ ...old, episode: "e90" }, NOW)).toBe(false);
     const s = projectModel({ ...m, idle: "unlimited" }, [old], DEFAULT_POLICY, { now: NOW });
-    expect(s.paused).toMatchObject({ runId: "f-9", episode: "freeplay", reason: "quota-exhausted" });
+    expect(s.paused).toMatchObject({ runId: "f-9", reason: "quota-exhausted" });
     // It owes e90s, and the paused run plays nothing: the e90 is picked.
-    expect(schedulability(s)).toEqual({ verdict: "eval", why: "schedulable on e90" });
-    expect(nextJobs([s], ["A"]).map((j) => [j.name, j.episode])).toEqual([["m", "e90"]]);
+    expect(schedulability(s)).toEqual({ verdict: "eval", why: "schedulable on e90 — no new freeplay session: paused run f-9 (quota-exhausted, ?m elapsed) is resumed, never started over" });
+    expect(nextJobs([s], ["A", "B", "C", "D"]).map((j) => [j.name, j.episode])).toEqual([["m", "e90"], ["m", "e90"], ["m", "e90"]]);
     // Targets met: free, but no fresh freeplay session over the paused character.
     const counted = [1, 2, 3].map((n) => fail(n, NOW - (10 - n) * HOUR, "episode-limit", 90));
     const met = projectModel({ ...m, idle: "unlimited" }, [...counted, old], DEFAULT_POLICY, { now: NOW });
     const v = schedulability(met);
     expect(v.verdict).toBe("free");
-    expect(v.why).toBe("targets met on e90 — no freeplay session: paused run f-9 (quota-exhausted, ?m elapsed) is resumed, never started over");
+    expect(v.why).toBe("targets met on e90 — no new freeplay session: paused run f-9 (quota-exhausted, ?m elapsed) is resumed, never started over");
     expect(wantsIdle(v, met)).toBe(false);
     expect(nextJobs([met], ["A"])).toEqual([]);
     // Without the pause the same entry takes its unlimited session.
@@ -389,6 +388,25 @@ describe("the ladder", () => {
       clearedAt: NOW - 2.5 * 60_000,
     });
     expect(cleared.ladder).toBe(2);
+  });
+
+  test("attempts refused together are one rung; the next one launched into the outage is the second (operator, 2026-12-22)", () => {
+    const at = (i: number, startedAt: number, endedAt: number, reason = "attempt-failed"): RunFact => ({ ...fail(i, endedAt, reason, 12), startedAt });
+    // Three launched on one tick, refused seconds apart.
+    const together = [1, 2, 3].map((i) => at(i, NOW - 60_000, NOW - 10_000 * (4 - i)));
+    const one = projectModel(m, together, DEFAULT_POLICY, { now: NOW });
+    expect(one.ladder).toBe(1);
+    // Cooling runs from the last refusal.
+    expect(one.cooling).toMatchObject({ rung: 1, until: NOW - 10_000 + LADDER_MS[0]! });
+    // They still number three attempts, and all three are owed again.
+    expect(one.perEpisode.e90).toMatchObject({ attempts: 3, counted: 0, inFlight: 0 });
+    // One under way since long before the outage met it too: no rung of its own.
+    expect(projectModel(m, [at(0, NOW - HOUR, NOW - 5_000), ...together], DEFAULT_POLICY, { now: NOW }).ladder).toBe(1);
+    // Two launched together once the rung was served: one more rung, not two.
+    const again = [at(4, NOW - 9_000, NOW - 2_000), at(5, NOW - 9_000, NOW - 1_000)];
+    expect(projectModel(m, [...together, ...again], DEFAULT_POLICY, { now: NOW }).ladder).toBe(2);
+    // What ended last is what the provider last said: a run that outlived the refusals resets the ladder.
+    expect(projectModel(m, [...together, at(6, NOW - HOUR, NOW - 1_000, "episode-limit")], DEFAULT_POLICY, { now: NOW }).ladder).toBe(0);
   });
 
   test("at the ceiling one more no-progress attempt retires the model; a clear forgives it", () => {
@@ -456,7 +474,7 @@ describe("nextJobs", () => {
     credential: null,
   });
 
-  test("priority: never-run first, then e90 before e360, then fewest counted, then roster order", () => {
+  test("priority: never-run first, then one attempt a model before a second, then e90 before e360, then fewest counted, then roster order", () => {
     const a = st("a", [good("a", "e90", 1), good("a", "e90", 2)]); // 2/3 on e90
     const b = st("b", []); // new
     const c = st("c", [good("c", "e90", 1, 5)]); // promoted: 1/3 e90, 0/3 e360
@@ -469,17 +487,31 @@ describe("nextJobs", () => {
       ["c", "e90", "R3"], // 1 counted on e90 beats a's 2
       ["a", "e90", "R4"],
       ["d", "e360", "R5"], // the only model whose open episode is e360
+      ["b", "e90", "R6"], // every model has one: the second round, in the same order
     ]);
     expect(picks[0]!.attempt).toBe(1);
     expect(picks[3]!.attempt).toBe(3);
     expect(picks[4]!.why).toContain("promoted");
   });
 
-  test("one job per model, accounts are the limit, running models and met targets are skipped", () => {
+  test("accounts are the limit, not the model: it takes every attempt it owes, and none past its target", () => {
     const c = st("c", [good("c", "e90", 1, 5)]);
     const b = st("b", []);
     expect(nextJobs([c, b], ["R1"]).map((p) => p.name)).toEqual(["b"]);
-    expect(nextJobs([c, b], ["R1", "R2"], new Set(["b"])).map((p) => p.name)).toEqual(["c"]);
+    // c owes two e90s and its e360, b three e90s: one each, then the second round.
+    const all = nextJobs([c, b], Array.from({ length: 12 }, (_, i) => `R${i}`));
+    expect(all.slice(0, 4).map((p) => [p.name, p.episode, p.attempt])).toEqual([["b", "e90", 1], ["c", "e90", 2], ["b", "e90", 2], ["c", "e90", 3]]);
+    expect(all.length).toBe(6);
+    // Attempts in flight are owed no second time, whoever knows of them.
+    const flying = withAttempts([c, b], [{ ref: "b", episode: "e90", runIds: [] }, { ref: "b", episode: "e90", runIds: [] }]);
+    expect(nextJobs(flying, ["R1", "R2", "R3", "R4"]).filter((p) => p.name === "b")).toHaveLength(1);
+    const live = st("l", [{ ...good("l", "e90", 1), live: true, endedAt: null, terminationReason: null }]);
+    expect(live.perEpisode.e90).toMatchObject({ counted: 0, inFlight: 1 });
+    expect(nextJobs([live], ["R1", "R2", "R3"])).toHaveLength(2);
+    // All three in flight: nothing owed, and the verdict says what it waits on.
+    const covered = withAttempts([b], Array.from({ length: 3 }, () => ({ ref: "b", episode: "e90" as const, runIds: [] })));
+    expect(schedulability(covered[0]!)).toEqual({ verdict: "free", why: "targets covered on e90; 3 attempts in flight" });
+    expect(nextJobs(covered, ["R1"])).toEqual([]);
     expect(nextJobs([c, b], [])).toEqual([]);
     const met = st("m", [good("m", "e90", 1), good("m", "e90", 2), good("m", "e90", 3)]);
     expect(schedulability(met)).toEqual({ verdict: "free", why: "targets met on e90" });
@@ -487,7 +519,6 @@ describe("nextJobs", () => {
     // `ok` still means exactly "owes a counted run".
     expect(schedulableView(schedulability(met), met)).toEqual({ ok: false, extras: false, why: "targets met on e90" });
     expect(nextJobs([met], ["R1"])).toEqual([]);
-    expect(schedulability(b, new Set(["b"])).why).toContain("running");
   });
 
   test("a stillborn attempt does not count toward the target but does number the next attempt", () => {
@@ -569,9 +600,9 @@ describe("paid and free", () => {
     expect(moved.status).toBe("promoted");
     const met = st({ name: "p", model: "vendor/big", tier: "t0" }, [good("vendor/big", "e90", 1)]);
     // Free, not blocked: it owes nothing and its idle axis buys nothing either.
-    expect(schedulability(met, new Set(), policy).verdict).toBe("free");
-    expect(wantsIdle(schedulability(met, new Set(), policy), met)).toBe(false);
-    expect(planNextJobs([met], ["R1"], new Set(), { policy })).toEqual({ jobs: [], held: [] });
+    expect(schedulability(met, policy).verdict).toBe("free");
+    expect(wantsIdle(schedulability(met, policy), met)).toBe(false);
+    expect(planNextJobs([met], ["R1"], { policy })).toEqual({ jobs: [], held: [] });
   });
 
   test("effectiveTier: t0 holds the ladder, t1 climbs a rung per witness, a declared t2 or t3 is a pin (operator, 2026-11-20)", () => {
@@ -594,17 +625,17 @@ describe("paid and free", () => {
     const owing = st({ name: "o", model: "v/owing", tier: "t1", idle: "unlimited" }, []);
     // run.ts refuses the launch before a run directory exists: no fact, so the
     // next tick's projection is this one, and the pick is the same pick.
-    const first = planNextJobs([owing], ["R1"], new Set(), { policy });
+    const first = planNextJobs([owing], ["R1"], { policy });
     expect(first.jobs.map((j) => [j.name, j.episode])).toEqual([["o", "e90"]]);
-    expect(planNextJobs([owing], ["R1"], new Set(), { policy }).jobs).toEqual(first.jobs);
+    expect(planNextJobs([owing], ["R1"], { policy }).jobs).toEqual(first.jobs);
     // Closed: held with the reason, and the model does what one owing nothing does.
     const gate = "scored episodes are held for this test";
-    const closed = planNextJobs([owing], ["R1"], new Set(), { policy, scoredGate: gate });
+    const closed = planNextJobs([owing], ["R1"], { policy, scoredGate: gate });
     expect(closed.held).toEqual([{ name: "o", episode: "e90", why: gate }]);
     expect(closed.jobs.map((j) => [j.name, j.episode])).toEqual([["o", "freeplay"]]);
     // A model that owes nothing is not held by it.
     const quiet = st({ name: "q", model: "v/quiet", tier: "t0" }, [good("v/quiet", "e90", 1)]);
-    expect(planNextJobs([quiet], ["R1"], new Set(), { policy, scoredGate: gate })).toEqual({ jobs: [], held: [] });
+    expect(planNextJobs([quiet], ["R1"], { policy, scoredGate: gate })).toEqual({ jobs: [], held: [] });
   });
 
   test("one pool: paid, free and local picks all draw from it, in priority order; a reserved pool says why", () => {
@@ -613,7 +644,7 @@ describe("paid and free", () => {
     const f1 = st({ name: "f1", model: "v/three:free" }, []);
     // Which credential carries a pick, and whether it has a slot, is the
     // caller's (`planPolicyHeld`); the projection only hands out accounts.
-    const plan = planNextJobs([p1, l1, f1], ["R1", "R2", "R3"], new Set(), { policy });
+    const plan = planNextJobs([p1, l1, f1], ["R1", "R2", "R3"], { policy });
     expect(plan.jobs.map((j) => [j.name, j.account])).toEqual([
       ["p1", "R1"],
       ["l1", "R2"],
@@ -621,9 +652,9 @@ describe("paid and free", () => {
     ]);
     expect(plan.held).toEqual([]);
     // Fewer accounts than picks: the rest wait in silence, as a busy pool always has.
-    expect(planNextJobs([p1, l1, f1], ["R1"], new Set(), { policy }).jobs.map((j) => j.name)).toEqual(["p1"]);
+    expect(planNextJobs([p1, l1, f1], ["R1"], { policy }).jobs.map((j) => j.name)).toEqual(["p1"]);
     // A pool a waiting manual job reserves names the reservation.
-    const reserved = planNextJobs([p1], [], new Set(), { policy, poolHeld: "pool reserved for waiting manual job(s): q-e90" });
+    const reserved = planNextJobs([p1], [], { policy, poolHeld: "pool reserved for waiting manual job(s): q-e90" });
     expect(reserved.held).toEqual([{ name: "p1", episode: "e90", why: "pool reserved for waiting manual job(s): q-e90" }]);
   });
 
@@ -631,12 +662,12 @@ describe("paid and free", () => {
     const owes = st({ name: "u1", model: "v/u", idle: "unlimited" }, []);
     const none = st({ name: "n1", model: "v/n" }, []);
     // On: both owe an e90, and that is what they get.
-    expect(planNextJobs([owes, none], ["R1", "R2"], new Set(), { policy }).jobs.map((j) => [j.name, j.episode])).toEqual([
+    expect(planNextJobs([owes, none], ["R1", "R2"], { policy }).jobs.map((j) => [j.name, j.episode])).toEqual([
       ["u1", "e90"],
       ["n1", "e90"],
     ]);
     // Off: nothing scored, the unlimited one plays freeplay, the other idles.
-    const off = planNextJobs([owes, none], ["R1", "R2"], new Set(), { policy, evals: false });
+    const off = planNextJobs([owes, none], ["R1", "R2"], { policy, evals: false });
     expect(off.jobs.map((j) => [j.name, j.episode, j.account])).toEqual([["u1", "freeplay", "R1"]]);
     // The counts are untouched: owing is a fact about the runs, not the group.
     expect(owes.perEpisode.e90!.counted).toBe(0);
@@ -652,15 +683,20 @@ describe("paid and free", () => {
     };
     const met = st(local, [good("qwen/q", "e90", 1, 3), good("qwen/q", "e90", 2, 4), good("qwen/q", "e90", 3, 2)].map(onBox));
     expect(met.eligible).toEqual(["e90"]);
-    const v = schedulability(met, new Set(), policy);
+    const v = schedulability(met, policy);
     expect(v.verdict).toBe("free");
     expect(wantsIdle(v, met)).toBe(true);
-    expect(v.why).toContain("unlimited sessions");
-    const plan = planNextJobs([met], ["R1"], new Set(), { policy });
+    expect(v.why).toContain("its freeplay session starts once there is room");
+    const plan = planNextJobs([met], ["R1"], { policy });
     expect(plan.jobs.map((j) => [j.name, j.episode, j.account])).toEqual([["l1", "freeplay", "R1"]]);
     expect(plan.jobs[0]!.why).toContain("unlimited session");
-    // One at a time: a running model is not picked again.
-    expect(planNextJobs([met], ["R1"], new Set(["l1"]), { policy }).jobs).toEqual([]);
+    // One at a time: a character in session is not started a second time, live or on its way.
+    expect(planNextJobs([met], ["R1", "R2"], { policy }).jobs).toHaveLength(1);
+    expect(planNextJobs(withAttempts([met], [{ ref: "l1", episode: "freeplay", runIds: [] }]), ["R1"], { policy }).jobs).toEqual([]);
+    // It waits for no target: owing two e90s it takes them first, then its session beside them.
+    const owes = st(local, [onBox(good("qwen/q", "e90", 1, 3))]);
+    expect(planNextJobs([owes], ["R1", "R2", "R3", "R4"], { policy }).jobs.map((j) => j.episode)).toEqual(["e90", "e90", "freeplay"]);
+    expect(planNextJobs([owes], ["R1", "R2"], { policy }).jobs.map((j) => j.episode)).toEqual(["e90", "e90"]);
     // Freeplay runs are attempts, never counted, and they number the next one.
     const after = st(local, [
       good("qwen/q", "e90", 1, 3),
@@ -671,20 +707,20 @@ describe("paid and free", () => {
     expect(after.perEpisode.freeplay).toMatchObject({ counted: 0, attempts: 1, extras: 1, target: 0 });
     expect(after.perEpisode.e90!.counted).toBe(3);
     expect(after.eligible).toEqual(["e90"]);
-    const next = planNextJobs([after], ["R1"], new Set(), { policy }).jobs[0]!;
+    const next = planNextJobs([after], ["R1"], { policy }).jobs[0]!;
     expect(next).toMatchObject({ episode: "freeplay", attempt: 2, account: "R1" });
     expect(next.why).toContain("extra #2");
     // A new harness series re-arms the scheduled runs first, freeplay after.
     const series = { ...policy, series: "0.5" };
     const rearmed = st(local, [good("qwen/q", "e90", 1, 3), good("qwen/q", "freeplay", 2, 5, true)], series);
     expect(rearmed.perEpisode.e90).toMatchObject({ counted: 0, otherSeries: 1 });
-    expect(planNextJobs([rearmed], ["R1"], new Set(), { policy: series }).jobs[0]).toMatchObject({
+    expect(planNextJobs([rearmed], ["R1"], { policy: series }).jobs[0]).toMatchObject({
       episode: "e90",
       account: "R1",
     });
     // The axis is per model, so a non-local model may take unlimited sessions too.
     const pooled = st({ name: "f1", model: "v/f:free", idle: "unlimited" }, [good("v/f:free", "e90", 1, 3), good("v/f:free", "e90", 2), good("v/f:free", "e90", 3)]);
-    expect(planNextJobs([pooled], ["R1"], new Set(), { policy }).jobs[0]).toMatchObject({ episode: "freeplay", account: "R1" });
+    expect(planNextJobs([pooled], ["R1"], { policy }).jobs[0]).toMatchObject({ episode: "freeplay", account: "R1" });
   });
 });
 
@@ -928,8 +964,8 @@ describe("probe campaigns in the schedule", () => {
     expect(v.verdict).toBe("free");
     expect(v.why).toContain("driver pi is probe-only");
     expect(wantsIdle(v, pi)).toBe(false);
-    expect(planNextJobs([pi], ["R1"], new Set()).jobs).toEqual([]);
-    const plan = planNextJobs([pi], ["R1"], new Set(), { campaigns: [campaign] });
+    expect(planNextJobs([pi], ["R1"]).jobs).toEqual([]);
+    const plan = planNextJobs([pi], ["R1"], { campaigns: [campaign] });
     expect(plan.jobs.map((j) => ({ episode: j.episode, probe: j.probe?.campaign }))).toEqual([{ episode: "probing", probe: "class-probe" }]);
   });
 
@@ -962,8 +998,8 @@ describe("probe campaigns in the schedule", () => {
     expect(v).toEqual({ verdict: "free", why: "campaignOnly: it runs only as a probe campaign's assignment" });
     expect(wantsIdle(v, states[0]!)).toBe(false);
     // Nothing scored is bought: no campaign, no job.
-    expect(planNextJobs(states, ["R1", "R2", "R3"], new Set()).jobs).toEqual([]);
-    const plan = planNextJobs(states, ["R1", "R2", "R3"], new Set(), { campaigns: [probe] });
+    expect(planNextJobs(states, ["R1", "R2", "R3"]).jobs).toEqual([]);
+    const plan = planNextJobs(states, ["R1", "R2", "R3"], { campaigns: [probe] });
     expect(plan.jobs.map((j) => [j.name, j.episode, j.probe?.arm, j.account])).toEqual([
       ["ds-snippet", "probing", "snippet", "R1"],
       ["ds-program", "probing", "program", "R2"],
@@ -972,7 +1008,7 @@ describe("probe campaigns in the schedule", () => {
     // The same entries without the flag owe their t0 e90 first: one model, so
     // one e90 toward its one target, by the first entry (operator, 2026-11-16).
     const scored = ["ds-snippet", "ds-program", "ds-yield"].map((name) => projectModel({ name, model: "deepseek/deepseek-v4.1-flash", tier: "t0" }, [], DEFAULT_POLICY, { now: NOW2 }));
-    expect(planNextJobs(scored, ["R1", "R2", "R3"], new Set(), { campaigns: [probe] }).jobs.map((j) => [j.name, j.episode])).toEqual([["ds-snippet", "e90"]]);
+    expect(planNextJobs(scored, ["R1", "R2", "R3"], { campaigns: [probe] }).jobs.map((j) => [j.name, j.episode])).toEqual([["ds-snippet", "e90"]]);
   });
 
   test("a campaignOnly entry with idle unlimited plays freeplay and nothing scored; a probe-only driver's still plays nothing", () => {
@@ -980,11 +1016,11 @@ describe("probe campaigns in the schedule", () => {
     expect(held).toMatchObject({ probeOnly: true, campaignOnly: true, eligible: [], idle: "unlimited" });
     const v = schedulability(held);
     // Free, with no scored hold reason: no "targets met", no Deadmines wait.
-    expect(v).toEqual({ verdict: "free", why: "campaignOnly: no scored runs — unlimited sessions while its account is idle" });
+    expect(v).toEqual({ verdict: "free", why: "campaignOnly: no scored runs — its freeplay session starts once there is room" });
     expect(wantsIdle(v, held)).toBe(true);
-    const plan = planNextJobs([held], ["R1", "R2"], new Set());
+    const plan = planNextJobs([held], ["R1", "R2"]);
     expect(plan.jobs.map((j) => [j.name, j.episode, j.account, j.why])).toEqual([
-      ["held", "freeplay", "R1", "extra #1: unlimited session (campaignOnly: no targets; one continuous session, idle watchdog only)"],
+      ["held", "freeplay", "R1", "extra #1: unlimited session (one continuous session, idle watchdog only)"],
     ]);
     expect(plan.held).toEqual([]);
     // Unchanged: a probe-only driver's entry, campaignOnly or not, has no idle work.
@@ -992,7 +1028,7 @@ describe("probe campaigns in the schedule", () => {
       const pi = projectModel({ name: "pi", model: "deepseek/deepseek-v4.1-flash", driver: "pi", tier: "t1", idle: "unlimited", ...(campaignOnly ? { campaignOnly } : {}) }, [], DEFAULT_POLICY, { now: NOW2 });
       expect(pi.idle).toBe("none");
       expect(wantsIdle(schedulability(pi), pi)).toBe(false);
-      expect(planNextJobs([pi], ["R1"], new Set()).jobs).toEqual([]);
+      expect(planNextJobs([pi], ["R1"]).jobs).toEqual([]);
     }
   });
 
@@ -1009,9 +1045,9 @@ describe("probe campaigns in the schedule", () => {
     // The scored wrathbench e90 is wrathbench's; the pi entry counts nothing of it.
     expect(dsState.perEpisode.e90!.counted).toBe(1);
     expect(piState.perEpisode.e90!.attempts).toBe(0);
-    // A paused wrathbench run holds wrathbench only, and the pi probe holds pi only.
-    expect(dsState.paused?.runId).toBe(paused.runId);
-    expect(piState.paused?.runId).toBe(probe.runId);
+    // The paused wrathbench run is in flight for wrathbench only, and the pi probe is pi's.
+    expect([dsState.perEpisode.e90!.inFlight, piState.perEpisode.e90!.inFlight]).toEqual([1, 0]);
+    expect(piState.perEpisode.probing!.attempts).toBe(1);
     expect(dsState.perEpisode.probing!.attempts).toBe(0);
     // The viewer's row is the same match.
     expect(rowOf(piState, runs, "/nowhere").runs.map((r) => r.runId)).toEqual([probe.runId]);
@@ -1026,7 +1062,7 @@ describe("probe campaigns in the schedule", () => {
   });
 
   test("a model that owes nothing takes a probe, stamped with its campaign and cell", () => {
-    const plan = planNextJobs([spent("a")], ["R1"], new Set(), { campaigns: [campaign] });
+    const plan = planNextJobs([spent("a")], ["R1"], { campaigns: [campaign] });
     expect(plan.jobs.length).toBe(1);
     expect(plan.jobs[0]).toMatchObject({
       name: "a",
@@ -1040,15 +1076,13 @@ describe("probe campaigns in the schedule", () => {
   test("an eval outranks a probe for the same free account", () => {
     // One account, one model owing and one spent: the owed run wins, and the
     // probe simply does not happen this tick.
-    const plan = planNextJobs([spent("a"), owing("b")], ["R1"], new Set(), { campaigns: [campaign] });
+    const plan = planNextJobs([spent("a"), owing("b")], ["R1"], { campaigns: [campaign] });
     expect(plan.jobs.map((j) => [j.name, j.episode])).toEqual([["b", "e90"]]);
   });
 
-  test("with two accounts the eval and the probe both go, eval first", () => {
-    const plan = planNextJobs([spent("a"), owing("b")], ["R1", "R2"], new Set(), { campaigns: [campaign] });
-    expect(plan.jobs.map((j) => j.name)).toEqual(["b", "a"]);
-    expect(plan.jobs[0]!.episode).toBe("e90");
-    expect(plan.jobs[1]!.episode).toBe("probing");
+  test("with accounts for both, the evals and the probe all go, evals first", () => {
+    const plan = planNextJobs([spent("a"), owing("b")], ["R1", "R2", "R3", "R4"], { campaigns: [campaign] });
+    expect(plan.jobs.map((j) => [j.name, j.episode])).toEqual([["b", "e90"], ["b", "e90"], ["b", "e90"], ["a", "probing"]]);
   });
 
   test("a probe outranks idle work for the same account", () => {
@@ -1060,7 +1094,7 @@ describe("probe campaigns in the schedule", () => {
       DEFAULT_POLICY,
       { now: NOW2 },
     );
-    const plan = planNextJobs([idle], ["R1"], new Set(), { campaigns: [campaign] });
+    const plan = planNextJobs([idle], ["R1"], { campaigns: [campaign] });
     expect(plan.jobs.length).toBe(1);
     expect(plan.jobs[0]!.episode).toBe("probing");
   });
@@ -1072,7 +1106,7 @@ describe("probe campaigns in the schedule", () => {
       DEFAULT_POLICY,
       { now: NOW2 },
     );
-    const plan = planNextJobs([idle], ["R1"], new Set(), {
+    const plan = planNextJobs([idle], ["R1"], {
       campaigns: [{ ...campaign, enabled: false }],
     });
     expect(plan.jobs[0]!.episode).toBe("freeplay");
@@ -1080,13 +1114,13 @@ describe("probe campaigns in the schedule", () => {
 
   test("a completed cell is not re-run, and the next cell is taken instead", () => {
     const probeRuns = [probeRun("human-warrior")];
-    const plan = planNextJobs([spent("a")], ["R1"], new Set(), { campaigns: [campaign], probeRuns });
+    const plan = planNextJobs([spent("a")], ["R1"], { campaigns: [campaign], probeRuns });
     expect(plan.jobs[0]!.probe).toEqual({ campaign: "class-probe", version: 2, cell: "dwarf-rogue", arm: "base" });
   });
 
   test("a campaign with every cell done schedules nothing at all", () => {
     const probeRuns = [probeRun("human-warrior"), probeRun("dwarf-rogue")];
-    expect(planNextJobs([spent("a")], ["R1"], new Set(), { campaigns: [campaign], probeRuns }).jobs).toEqual([]);
+    expect(planNextJobs([spent("a")], ["R1"], { campaigns: [campaign], probeRuns }).jobs).toEqual([]);
   });
 
   test("excludeUnhealthy: false widens the work list, never the schedule", () => {
@@ -1103,12 +1137,17 @@ describe("probe campaigns in the schedule", () => {
     );
     expect(schedulability(cooling).verdict).toBe("blocked");
     const wide = { ...campaign, excludeUnhealthy: false };
-    expect(planNextJobs([cooling], ["R1"], new Set(), { campaigns: [wide] }).jobs).toEqual([]);
+    expect(planNextJobs([cooling], ["R1"], { campaigns: [wide] }).jobs).toEqual([]);
   });
 
-  test("one job per model: a model cannot take two cells in one tick", () => {
-    const plan = planNextJobs([spent("a")], ["R1", "R2"], new Set(), { campaigns: [campaign] });
-    expect(plan.jobs.length).toBe(1);
+  test("a model takes as many squares as it owes, each once, and none past its launches", () => {
+    const cellsOf = (accounts: number, probeRuns: ProbeRun[] = []) =>
+      planNextJobs([spent("a")], Array.from({ length: accounts }, (_, i) => `R${i}`), { campaigns: [campaign], probeRuns }).jobs.map((j) => [j.probe!.cell, j.attempt]);
+    expect(cellsOf(5)).toEqual([["human-warrior", 1], ["dwarf-rogue", 2]]);
+    // One in flight is its square's, and the other square goes beside it.
+    expect(cellsOf(5, [{ ...probeRun("human-warrior"), counted: false, live: true }])).toEqual([["dwarf-rogue", 1]]);
+    // Two models share the round: a second square of one never goes before the other's first.
+    expect(planNextJobs([spent("a"), spent("b")], ["R1", "R2"], { campaigns: [campaign] }).jobs.map((j) => j.name)).toEqual(["a", "b"]);
   });
 });
 
@@ -1479,18 +1518,18 @@ describe("promotion and the Deadmines witness", () => {
   test("the verdict says what the Deadmines evals wait on, and stops once they are open", () => {
     const e90 = countedFact(entry, "e90", 5, { i: 1 });
     const waiting = at([e90, countedFact(entry, "e360", 7, { i: 2 })]);
-    expect(schedulability(waiting, new Set(), policy).why).toContain(
+    expect(schedulability(waiting, policy).why).toContain(
       "not yet on deadmines-solo, onyxia-solo, naxxramas-solo: the group evals are t3's: a t1 climbs to t3 on level 8 in a counted e360",
     );
     // A declared t3 waits on the same witness; a declared t2 is a pin and waits on nothing.
-    expect(schedulability(at([e90, countedFact(entry, "e360", 7, { i: 2 })], "t3"), new Set(), policy).why).toContain(
+    expect(schedulability(at([e90, countedFact(entry, "e360", 7, { i: 2 })], "t3"), policy).why).toContain(
       "not yet on deadmines-solo, onyxia-solo, naxxramas-solo: the group evals open on level 8 in a counted e360",
     );
-    expect(schedulability(at([e90, countedFact(entry, "e360", 7, { i: 2 })], "t2"), new Set(), policy).why).not.toContain("deadmines");
+    expect(schedulability(at([e90, countedFact(entry, "e360", 7, { i: 2 })], "t2"), policy).why).not.toContain("deadmines");
     const open = at([e90, countedFact(entry, "e360", 8, { i: 2 })]);
-    expect(schedulability(open, new Set(), policy).why).not.toContain("not yet on deadmines-solo");
+    expect(schedulability(open, policy).why).not.toContain("not yet on deadmines-solo");
     // A t1 model's tier buys none, so it has nothing to wait on there.
-    expect(schedulability(at([countedFact(entry, "e90", 3)]), new Set(), policy).why).not.toContain("deadmines");
+    expect(schedulability(at([countedFact(entry, "e90", 3)]), policy).why).not.toContain("deadmines");
   });
 });
 
@@ -1532,7 +1571,7 @@ describe("one model served by two providers fills one target (operator, 2026-11-
     ]);
   });
 
-  test("two entries owing one target launch one e90 between them, the first in roster order", () => {
+  test("two entries owing one target launch what is owed between them, the first in roster order", () => {
     const states = statesOf([goRun(1), orRun(2)]);
     const plan = planNextJobs(states, ["A1", "A2"]);
     expect(plan.jobs.map((j) => [j.name, j.episode, j.why])).toEqual([["ds-go", "e90", "2/3 on e90"]]);
@@ -1542,38 +1581,42 @@ describe("one model served by two providers fills one target (operator, 2026-11-
     expect(planNextJobs(states.filter((st) => st.name !== "ds-go"), ["A1"]).jobs.map((j) => j.name)).toEqual(["ds-or"]);
   });
 
-  test("while one entry runs the model, the other launches no scored episode beside it", () => {
+  test("an attempt in flight under one entry is one the other does not owe", () => {
     const states = statesOf([goRun(1)]);
-    // In flight under the supervisor, before its run reads live.
-    expect(schedulability(states[1]!, new Set(["ds-go"]))).toEqual({ verdict: "blocked", why: "running (one character per model): ds-go runs it" });
-    expect(planNextJobs(states, ["A1", "A2"], new Set(["ds-go"])).jobs).toEqual([]);
-    // Live on disk.
+    // Two owed between them, not two each.
+    expect(planNextJobs(states, ["A1", "A2", "A3", "A4"]).jobs.map((j) => j.name)).toEqual(["ds-go", "ds-go"]);
+    // In flight under the supervisor, before its run reads live: one left, for whichever entry has room.
+    const spawned = withAttempts(states, [{ ref: "ds-or", episode: "e90", runIds: [] }]);
+    expect(spawned.map((st) => st.perEpisode.e90!.inFlight)).toEqual([1, 1]);
+    expect(planNextJobs(spawned, ["A1", "A2"]).jobs.map((j) => j.name)).toEqual(["ds-go"]);
+    expect(planNextJobs(spawned, ["A1", "A2"], { passed: new Set(["ds-go:e90"]) }).jobs.map((j) => j.name)).toEqual(["ds-or"]);
+    // Live on disk, the same.
     const live = statesOf([goRun(1), goRun(2, { live: true, endedAt: null, terminationReason: null })]);
-    expect(live[1]!.siblingPlaying).toEqual({ runId: "go-2", episode: "e90" });
-    expect(schedulability(live[1]!).why).toBe("running (one character per model): go-2 plays it under another entry");
+    expect(live.map((st) => st.perEpisode.e90!.inFlight)).toEqual([1, 1]);
+    // It fails: owed again.
+    const failed = statesOf([goRun(1), goRun(2, { terminationReason: "harness-error" })]);
+    expect(planNextJobs(failed, ["A1", "A2", "A3"]).jobs).toHaveLength(2);
+    // Another effort is another model's target.
+    const low = statesOf([goRun(1)], [go, { ...or, effort: "low" }]);
+    expect(withAttempts(low, [{ ref: "ds-or", episode: "e90", runIds: [] }]).map((st) => st.perEpisode.e90!.inFlight)).toEqual([0, 1]);
   });
 
-  test("a sibling's probe in flight holds nothing of this entry: a probe was never one character per model", () => {
-    const states = statesOf([goRun(1)]);
-    // ds-or plays a probe: running, but not holding.
-    expect(schedulability(states[0]!, new Set(["ds-or"]), policy, new Set()).verdict).toBe("eval");
-    expect(planNextJobs(states, ["A1"], new Set(["ds-or"]), { holding: new Set() }).jobs.map((j) => [j.name, j.episode])).toEqual([["ds-go", "e90"]]);
-    // A probe on disk, live, is not `siblingPlaying` either.
+  test("a probe in flight is no attempt toward a target", () => {
     const probing = statesOf([goRun(1), orRun(2, { episode: "probing", live: true, endedAt: null, terminationReason: null })]);
-    expect(probing[0]!.siblingPlaying).toBeUndefined();
+    expect(probing.map((st) => st.perEpisode.e90!.inFlight)).toEqual([0, 0]);
+    expect(probing.map((st) => st.playing)).toEqual([undefined, undefined]);
   });
 
-  test("freeplay stays one character per entry: a sibling's freeplay holds this entry's scored episodes, never its freeplay", () => {
+  test("freeplay is one character per entry: a sibling's session, or a scored run of either, holds no other", () => {
     const idle = (r: RosterModel): RosterModel => ({ ...r, idle: "unlimited" });
     const met = [goRun(1), goRun(2), goRun(3)];
     const fp = goRun(4, { episode: "freeplay", extra: true, live: true, endedAt: null, terminationReason: null });
     const states = statesOf([...met, fp], [idle(go), idle(or)]);
-    expect(states[1]!.siblingPlaying).toEqual({ runId: "go-4", episode: "freeplay" });
-    expect(wantsIdle(schedulability(states[1]!), states[1]!)).toBe(true);
-    expect(planNextJobs(states, ["A1"]).jobs.map((j) => [j.name, j.episode])).toEqual([["ds-or", "freeplay"]]);
-    // A sibling's scored run does hold it.
+    expect(states[0]!.playing).toEqual({ runId: "go-4" });
+    expect(states[1]!.playing).toBeUndefined();
+    expect(planNextJobs(states, ["A1", "A2"]).jobs.map((j) => [j.name, j.episode])).toEqual([["ds-or", "freeplay"]]);
     const scored = statesOf([goRun(1), goRun(2, { live: true, endedAt: null, terminationReason: null })], [idle(go), idle(or)]);
-    expect(wantsIdle(schedulability(scored[1]!), scored[1]!)).toBe(false);
+    expect(planNextJobs(scored, ["A1", "A2", "A3", "A4"]).jobs.map((j) => [j.name, j.episode])).toEqual([["ds-go", "e90"], ["ds-go", "freeplay"], ["ds-or", "freeplay"]]);
   });
 
   test("the outstanding figure owes the model's runs once, not once per entry", () => {

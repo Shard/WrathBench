@@ -80,7 +80,7 @@ describe("the head of a character is its newest-started run, at every site", () 
     const plan = planResumes({ runs, config, running: new Map(), held, now: NOW });
     expect(plan.resume.map((r) => r.runId)).toEqual([newer.runId]);
     expect(plan.listed.map((l) => [l.runId, l.why])).toEqual([
-      [older.runId, "a later-started paused run of this model is ahead of it — resume by hand or archive"],
+      [older.runId, "a later-started paused run of this character is ahead of it — resume by hand or archive"],
     ]);
   });
 });
