@@ -282,6 +282,7 @@ const MOVE_REFUSED: ReadonlySet<string> = new Set([
   "cannot_fly",
   "rooted",
   "stunned",
+  "no_control",
 ]);
 
 export function moveRefused(status: unknown): boolean {
