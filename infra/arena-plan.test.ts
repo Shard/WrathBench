@@ -11,6 +11,7 @@ import { countedFact } from "../runner/test/fixtures/counted-fact";
 import { arenaJobName, MAX_UNCOUNTED, REPLAY_WAIT_MS } from "./arena-plan";
 import { arenaStateFile, settleInterrupted, writeArenaState } from "./arena-record";
 import { fillEntries } from "./run-fleet-plan";
+import { matchOfRoster } from "./run-roster";
 import { parseFleet, type FleetConfig } from "./run-fleet-config";
 import { planOf, type TickFixture } from "./fixtures/tick";
 import type { RunFact } from "../runner/src/run-fact";
@@ -109,6 +110,17 @@ describe("the launch", () => {
     expect(entries.map((e) => e.account)).toEqual([spawn.accounts![0]!, spawn.accounts![3]!]);
     expect(files[0]!.staging).toBe(files[1]!.staging!);
     expect(entries.map((e) => [e.ref, e.model, e.resumeOnPause])).toEqual([["m1", "v/m1:free", false], ["m2", "v/m2:free", false]]);
+  });
+
+  test("the roster takes the two sides as one match, and refuses half of one or two halves of different ones", () => {
+    const spawn = tick(fleet({ arena: { entrants: ["m1", "m2"] } })).plan.spawns.find((s) => s.name === "arena-m1-vs-m2")!;
+    const [a, b] = fillEntries(spawn, "20300314") as unknown as Parameters<typeof matchOfRoster>[0];
+    expect(matchOfRoster([a!, b!])).toEqual({ id: "fleet-arena-m1-vs-m2-20300314" });
+    expect(() => matchOfRoster([a!])).toThrow("its two sides and nothing else");
+    expect(() => matchOfRoster([b!, a!])).toThrow("side a, then side b");
+    const other = { ...b!, campaignFile: { ...b!.campaignFile!, arena: { ...b!.campaignFile!.arena!, match: "another" } } };
+    expect(() => matchOfRoster([a!, other])).toThrow("of one match");
+    expect(matchOfRoster([{ ...a!, campaignFile: undefined } as unknown as typeof a & object])).toBeNull();
   });
 
   test("both sides have a slot or neither is launched, and nothing is left on the book", () => {

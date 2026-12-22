@@ -323,10 +323,10 @@ describe("the launch file's staging hash", () => {
 });
 
 describe("the public projection of the task episodes", () => {
-  test("names deadmines-solo on the episode list and a model row, and not the five-agent id", async () => {
+  test("names deadmines-solo on the episode list and a model row, and neither the five-agent id nor the arena's", async () => {
     const { projectEpisodes, projectModels } = await import("../../viewer/public-projection");
     const tier = (id: string) => ({ id, minutes: 240, idleMinutes: 20, noXpMinutes: null, toolCalls: 8000, objectiveAllowed: true, scored: true, summary: id, members: 1, overrides: 0, lapsed: 0, derived: 0 });
-    const episodes = projectEpisodes({ episodes: ["e90", "deadmines-solo", "deadmines"].map(tier), untiered: 0, now: 1 } as unknown as Parameters<typeof projectEpisodes>[0]);
+    const episodes = projectEpisodes({ episodes: ["e90", "deadmines-solo", "deadmines", "arena"].map(tier), untiered: 0, now: 1 } as unknown as Parameters<typeof projectEpisodes>[0]);
     expect(episodes.episodes.map((e) => e.id)).toEqual(["e90", "deadmines-solo"]);
     // What a t3 model's Deadmines eval waits on is as public as the eval (operator, 2026-11-15).
     const wait = "; not yet on deadmines-solo: the group evals open on level 8 in a counted e360, on a tier that buys them";
