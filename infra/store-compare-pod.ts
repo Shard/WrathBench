@@ -140,7 +140,7 @@ export function comparePod(o: { deployment: CollectorDeployment; release: string
 
 function kubectl(args: string[], input?: string): { code: number; out: string; err: string } {
   const r = Bun.spawnSync(["kubectl", ...args], { stdin: input === undefined ? "ignore" : new TextEncoder().encode(input), stdout: "pipe", stderr: "pipe" });
-  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+  return { code: r.exitCode ?? -1, out: r.stdout.toString(), err: r.stderr.toString() };
 }
 
 async function main(argv: string[]): Promise<number> {
