@@ -61,6 +61,8 @@ export interface ArenaRoundView {
   map: string | null;
   /** The map's id, which the replay draws; null where the row names none. */
   mapId: number | null;
+  /** When the first character stood in its start room; null where nobody saw it. */
+  enteredAt: number | null;
   /** The gates' opening and the round's end; null on a round nobody read. */
   startedAt: number | null;
   endedAt: number | null;

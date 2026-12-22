@@ -285,7 +285,7 @@ lasts one to four minutes and stands in a tenth of a tile:
 - It opens at the first round's gates and plays at 1×; the reader's own speed
   comes back with the next replay. The preparation and the breaks are its idle
   stretches, which playback passes over as it does any run's.
-- The map is the round's, whoever is followed, framed to the arena's ground
+- The map is the round's from the first character in its start room (`enteredAt`), whoever is followed, framed to the arena's ground
   (`ARENA_BOUNDS`, `viewer/worldmap.ts`) and framed again on a resize until the
   reader moves it. The chips over it are the rounds, and a click goes to that
   round's gates. The followed member's map decides in a break.

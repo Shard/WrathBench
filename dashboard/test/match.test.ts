@@ -13,6 +13,7 @@ const round = (n: number, over: Partial<ArenaRoundView> = {}): ArenaRoundView =>
   round: n,
   map: "Nagrand Arena",
   mapId: 559,
+  enteredAt: n * 100_000 - 20_000,
   startedAt: n * 100_000,
   endedAt: n * 100_000 + 60_000,
   start: null,
@@ -20,6 +21,7 @@ const round = (n: number, over: Partial<ArenaRoundView> = {}): ArenaRoundView =>
   result: "a",
   reason: "server",
   stopped: null,
+  absent: null,
   server: "a",
   agreement: "both",
   totals: null,
@@ -57,7 +59,10 @@ describe("a match's replay", () => {
     const m = matchReplayOf({ match: match([round(1), round(2)]), a: "p", b: "q" }, sides(), 3);
     expect(m.start).toBe(100_000);
     expect(m.idle).toEqual([{ from: 0, to: 95_000 }, { from: 164_000, to: 195_000 }, { from: 264_000, to: 400_000 }]);
-    expect([m.roundAt(96_000)?.round, m.roundAt(180_000)?.round, m.roundAt(263_000)?.round]).toEqual([1, undefined, 2]);
+    // The start room is the round's, though playback passes over it; a round with nobody seen entering begins just before its gates.
+    expect([m.roundAt(79_000)?.round, m.roundAt(81_000)?.round, m.roundAt(170_000)?.round, m.roundAt(263_000)?.round]).toEqual([undefined, 1, undefined, 2]);
+    const unseen = matchReplayOf({ match: match([round(1, { enteredAt: null })]), a: "p", b: "q" }, sides(), 3);
+    expect([unseen.roundAt(94_000), unseen.roundAt(96_000)?.round]).toEqual([null, 1]);
     expect(breaksOf([{ from: null, to: null }], 0, 10)).toEqual([]);
   });
 

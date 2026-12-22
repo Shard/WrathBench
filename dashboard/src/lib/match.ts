@@ -25,6 +25,8 @@ const LEFT_MS = 15_000;
 
 export interface MatchRound {
   round: number;
+  /** The first character in its start room, or the lead before the gates where nobody saw one. */
+  entered: number | null;
   /** The gates' opening and the end; null where the row has none, and there is nowhere to jump. */
   from: number | null;
   to: number | null;
@@ -54,7 +56,7 @@ export interface MatchReplay {
   start: number | null;
   /** What the transport steps over; its id is the page's key for the match. */
   play: TrackResponse;
-  /** The round under a time, its lead and tail included; null in a break. */
+  /** The round under a time, its start room and tail included; null in a break. */
   roundAt: (ts: number) => MatchRound | null;
   /** Whether a character's record had stopped by `ts`, well before the match did: it left. */
   leftBy: (recordEnd: number | null, ts: number) => boolean;
@@ -105,7 +107,7 @@ export function breaksOf(rounds: readonly Pick<MatchRound, "from" | "to">[], sta
 }
 
 export function roundAt(rounds: readonly MatchRound[], ts: number): MatchRound | null {
-  return rounds.find((r) => r.from !== null && r.to !== null && ts >= r.from - LEAD_MS && ts <= r.to + TAIL_MS) ?? null;
+  return rounds.find((r) => r.entered !== null && r.to !== null && ts >= r.entered && ts <= r.to + TAIL_MS) ?? null;
 }
 
 /** When a character went down inside the rounds, off its own fight track (`FightTrack.flags`). */
@@ -140,6 +142,7 @@ export function matchReplayOf(found: { match: ArenaMatchView; a: string; b: stri
     const map = r.mapId ?? (r.startedAt === null || r.endedAt === null ? null : mapFromTracks(tracks, r.startedAt, r.endedAt));
     return {
       round: r.round,
+      entered: r.enteredAt ?? (r.startedAt === null ? null : r.startedAt - LEAD_MS),
       from: r.startedAt,
       to: r.endedAt,
       map,

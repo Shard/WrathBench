@@ -79,6 +79,7 @@ function roundView(r: ArenaRound): ArenaRoundView {
     round: r.round,
     map: r.map === null ? null : (r.map.name ?? `map ${r.map.id}`),
     mapId: r.map?.id ?? null,
+    enteredAt: r.enteredAt,
     startedAt: r.startedAt,
     endedAt: r.endedAt,
     start: r.start,
