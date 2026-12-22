@@ -45,6 +45,10 @@ describe("the pairs", () => {
     expect(owed(["p", "q"], [match("m", { model: "v/p", version: "harness-0.5-9-gabcdef0" }, { model: "v/q", version: "harness-0.5-9-gabcdef0" })])).toEqual(["p-q"]);
   });
 
+  test("a match that overrode its episode is unrated, and fills nothing either", () => {
+    expect(owed(["p", "q"], [match("m", "v/p", { model: "v/q", tuple: { episodeOverride: true } })])).toEqual(["p-q"]);
+  });
+
   test("an effort is another entrant, so two of one model owe each other", () => {
     expect(owed(["p", "p-high", "q"], [match("m", { model: "v/p", effort: "high" }, "v/q")])).toEqual(["p-p-high", "p-q"]);
   });

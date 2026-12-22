@@ -90,11 +90,11 @@ export interface ArenaPair {
 
 /**
  * Every unique pair of the pool, each filled by a match of theirs in `series`
- * that is not void. A void match fills nothing, so its pair owes it again; a
- * new series starts every pair over.
+ * that is not void and did not override its episode: neither of those counts,
+ * so the pair owes it again. A new series starts every pair over.
  */
 export function arenaPairs(entrants: readonly RosterModel[], matches: readonly ArenaMatch[], series: string | null): ArenaPair[] {
-  const played = matches.filter((m) => m.void === null && ARENA_SIDES.every((s) => seriesOfSide(m.sides[s]) === series));
+  const played = matches.filter((m) => m.void === null && ARENA_SIDES.every((s) => seriesOfSide(m.sides[s]) === series && m.sides[s].tuple["episodeOverride"] !== true));
   return entrants.flatMap((x, i) =>
     entrants.slice(i + 1).map((y): ArenaPair => {
       const hit = played.find(
