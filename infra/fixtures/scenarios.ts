@@ -87,6 +87,8 @@ export type Scenario = {
      */
     counted?: QuestProgress[];
   };
+  /** Deliver the mail still on its way to the character: the core holds a sale's money, and items between accounts, for `MailDeliveryDelay`. */
+  mailDue?: boolean;
   /** Wipe the quest log and the rewarded list first. Makes the scenario a reset. */
   clearQuests?: boolean;
   /**
@@ -288,6 +290,14 @@ const COLDRIDGE_PASS_MOUTH = { x: -6049.4, y: 383.6 };
 // inn's innkeeper and vendors are a few yards further along.
 const GOLDSHIRE_MAILBOX = { x: -9455.99, y: 45.82, z: 56.44 };
 const GOLDSHIRE_MAILBOX_FRONT = { x: -9457.8, y: 44.6, z: 56.5 };
+
+/**
+ * Auctioneer Fitch (entry 8719, the Stormwind Trade District house), from
+ * acore_world.creature, and a spot on the floor before the counter within
+ * reach of him and of the mailbox outside the door.
+ */
+const FITCH = { x: -8821.5, y: 659.9 };
+const FITCH_FRONT = { x: -8817.6, y: 658.6, z: 95.8 };
 
 // Bailey Stonemantle, entry 2461, banker in Ironforge's Vault; spawn from
 // acore_world.creature (guid 1754): (-4886.55, -997.594, 504.024), o 2.23402.
@@ -646,6 +656,31 @@ export const SCENARIOS = {
       zone: 12,
       ...GOLDSHIRE_MAILBOX_FRONT,
       o: facing(GOLDSHIRE_MAILBOX_FRONT, GOLDSHIRE_MAILBOX),
+    },
+    homebind: { map: HUMAN_START.map, zone: HUMAN_START.zone, x: HUMAN_START.x, y: HUMAN_START.y, z: HUMAN_START.z },
+  },
+  "auction-stormwind": {
+    description: "level 1, 1g, at Auctioneer Fitch's counter in Stormwind within reach of a mailbox (for the auction smoke: deposits and bids)",
+    level: 1,
+    money: 10000,
+    position: {
+      map: 0,
+      zone: 1519,
+      ...FITCH_FRONT,
+      o: facing(FITCH_FRONT, FITCH),
+    },
+    homebind: { map: HUMAN_START.map, zone: HUMAN_START.zone, x: HUMAN_START.x, y: HUMAN_START.y, z: HUMAN_START.z },
+  },
+  "auction-stormwind-mail-due": {
+    description: "auction-stormwind with every mail still on its way delivered now, where a sale's money takes an hour (for the auction smoke)",
+    level: 1,
+    money: 10000,
+    mailDue: true,
+    position: {
+      map: 0,
+      zone: 1519,
+      ...FITCH_FRONT,
+      o: facing(FITCH_FRONT, FITCH),
     },
     homebind: { map: HUMAN_START.map, zone: HUMAN_START.zone, x: HUMAN_START.x, y: HUMAN_START.y, z: HUMAN_START.z },
   },
