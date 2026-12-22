@@ -64,6 +64,9 @@ async function ride(a: Arc): Promise<void> {
 
 /** One awaited move's reach, with room to spare. */
 const LEG = 190;
+/** What a leg costs: one that climbs more than this goes the long way round the forge's hill, so it is the last choice. */
+const CLIMB = 34;
+const cost = (p: Spot, q: Spot): number => apart(p, q) + (Math.abs(p.z - q.z) > CLIMB ? 1_000 : 0);
 
 /** The shortest way to `to` over the spots above and the forge, no leg past one awaited move: the far spots are several from the forge. */
 function route(from: Spot, to: Spot): Spot[] {
@@ -71,7 +74,7 @@ function route(from: Spot, to: Spot): Spot[] {
   const best = stops.map((_, i) => ({ far: i === 0 ? 0 : Infinity, way: [] as Spot[] }));
   for (let round = 1; round < stops.length; round++) {
     stops.forEach((p, i) => stops.forEach((q, j) => {
-      const far = best[i]!.far + apart(p, q);
+      const far = best[i]!.far + cost(p, q);
       if (apart(p, q) <= LEG && far < best[j]!.far) best[j] = { far, way: [...best[i]!.way, q] };
     }));
   }
