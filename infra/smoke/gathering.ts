@@ -6,14 +6,15 @@
  * it, off the hint tally. The two skills are staged: the skinning and fishing
  * smokes learn theirs from trainers and watch them rise.
  *
- * It walks to where the nodes can be, since every low herb and vein spawns from
- * a pool; at one to three minutes past the staging it is run by name, not in
- * the suite.
+ * It goes to where the nodes can be, since every low herb and vein spawns from
+ * a pool, and passes over one it cannot walk up to. At two to four minutes past
+ * the staging it is run by name, not in the suite; two at once on one world
+ * take each other's vein.
  *
  *   bun wb smoke gathering
  */
 
-import { buy, carried, clearAttackers, professionSmoke, refusalOf, until, walk, type Arc } from "./lib/profession";
+import { buy, carried, clearAttackers, professionSmoke, refusalOf, tryWalk, until, walk, type Arc } from "./lib/profession";
 import { fail } from "./lib/report";
 
 const PICK = 2901;
@@ -82,42 +83,67 @@ function route(from: Spot, to: Spot): Spot[] {
   return found.far === Infinity ? fail(`no way from ${JSON.stringify(from)} to ${JSON.stringify(to)} in legs of ${LEG}y`) : found.way;
 }
 
-/** Get to a spot, riding when it is far. */
-async function walkTo(a: Arc, spot: Spot, what: string): Promise<void> {
+/** Get to a spot, riding when it is far; how the last leg ended when it did not arrive. */
+async function rideTo(a: Arc, spot: Spot, what: string): Promise<string | undefined> {
   const me = a.client.state.self?.position?.value ?? fail("no position");
   if (apart(me, spot) > 60) await ride(a);
   const way = route(me, spot);
-  for (const [i, stop] of way.entries()) await walk(a, stop, i === way.length - 1 ? what : `(${stop.x}, ${stop.y}), on the way`);
+  for (const stop of way.slice(0, -1)) await walk(a, stop, `(${stop.x}, ${stop.y}), on the way`);
+  return tryWalk(a, spot, what);
 }
 
-/** Walk to the first node of `name` the spots show and empty it, retrying the roll a low skill may fail. */
+async function walkTo(a: Arc, spot: Spot, what: string): Promise<void> {
+  const ended = await rideTo(a, spot, what);
+  if (ended !== undefined) fail(`the walk to ${what} ended ${ended}`);
+}
+
+type Node = NonNullable<ReturnType<Arc["client"]["state"]["closest"]>>;
+
+/** Get beside a node, first fighting off what would break the cast; false when there is no way up to it, as for some on a ledge. */
+async function beside(a: Arc, node: Node): Promise<boolean> {
+  await clearAttackers(a);
+  const at = node as Spot;
+  const ended = await rideTo(a, at, node.name ?? "the node");
+  const me = a.client.state.self?.position?.value ?? fail("no position");
+  if (ended === undefined && Math.hypot(apart(me, at), me.z - at.z) <= 5) return true;
+  a.log(`  passing over ${node.name} at (${at.x}, ${at.y}): ${ended ?? "arrived below or above it"}`);
+  return false;
+}
+
+/** Walk to the first node of `name` the spots show that can be reached and empty it, retrying the roll a low skill may fail. */
 async function gather(a: Arc, name: RegExp, spots: readonly Spot[]): Promise<{ guid: string; items: readonly { itemId: number }[] }> {
   const c = a.client;
-  let node = c.state.closest({ name });
+  const passed = new Set<string>();
+  const seen = (): Node | undefined =>
+    c.state.units({ type: "gameObject", name }).filter((u) => !passed.has(u.guid)).sort((p, q) => (p.distance ?? Infinity) - (q.distance ?? Infinity))[0];
+  const left = [...spots];
+  let node = seen();
   // Kept from the walk too: one passed on the way is out of view on arrival.
-  const watch = setInterval(() => (node ??= c.state.closest({ name })), 250);
+  const watch = setInterval(() => (node ??= seen()), 250);
   try {
-    for (const spot of spots) {
-      if (node !== undefined) break;
-      await walkTo(a, spot, `(${spot.x}, ${spot.y}), looking for ${name}`);
-      await until(() => node !== undefined, 1_500);
+    for (;;) {
+      if (node === undefined) {
+        const spot = left.shift() ?? fail(`no ${name} that can be reached at any of its spots`);
+        await walkTo(a, spot, `(${spot.x}, ${spot.y}), looking for ${name}`);
+        await until(() => node !== undefined, 1_500);
+        continue;
+      }
+      const found: Node = node;
+      a.check(found.requiresSkill !== undefined, `${found.name} says what it takes (${found.requiresSkill?.name})`, found);
+      for (let i = 0; await beside(a, found); i++) {
+        if (i === 6) fail(`${found.name} did not open in six casts`);
+        await c.dismount();
+        const loot = await c.lootCorpse(found.guid);
+        if (loot.ok) return { guid: found.guid, items: loot.items };
+        a.log(`  ${JSON.stringify(loot)}`);
+        if (loot.status !== "not_opened") fail(`${found.name}: ${JSON.stringify(loot)}`);
+      }
+      passed.add(found.guid);
+      node = seen();
     }
   } finally {
     clearInterval(watch);
   }
-  if (node === undefined) return fail(`no ${name} at any of its spots`);
-  a.check(node.requiresSkill !== undefined, `${node.name} says what it takes (${node.requiresSkill?.name})`, node);
-  for (let i = 0; i < 6; i++) {
-    // Whatever is fought off first may have drawn us away from the node.
-    await clearAttackers(a);
-    await walkTo(a, node as Spot, node.name ?? "the node");
-    await c.dismount();
-    const loot = await c.lootCorpse(node.guid);
-    if (loot.ok) return { guid: node.guid, items: loot.items };
-    a.log(`  ${JSON.stringify(loot)}`);
-    if (loot.status !== "not_opened") fail(`${node.name}: ${JSON.stringify(loot)}`);
-  }
-  return fail(`${node.name} did not open in six casts`);
 }
 
 await professionSmoke("gathering", "Gt", "kharanos-forge", async (a) => {

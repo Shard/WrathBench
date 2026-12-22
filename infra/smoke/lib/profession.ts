@@ -85,10 +85,17 @@ export const carried = (c: WrathClient, itemId: number): number =>
 
 /** Walk to a point or a unit, or to the nearest ground when it is off the mesh; anything but an arrival ends the smoke. */
 export async function walk(a: Arc, to: { x: number; y: number; z: number }, what: string): Promise<void> {
+  const ended = await tryWalk(a, to, what);
+  if (ended !== undefined) fail(`the walk to ${what} ended ${ended}`);
+}
+
+/** `walk`, for a place there may be no way to: how it ended when it did not arrive. */
+export async function tryWalk(a: Arc, to: { x: number; y: number; z: number }, what: string): Promise<string | undefined> {
   let r = await a.client.moveTo({ x: to.x, y: to.y, z: to.z }, { timeout: 90_000 });
   if (!r.ok && r.status === "target_off_mesh" && r.nearest) r = await a.client.moveTo(r.nearest, { timeout: 90_000 });
-  if (!r.ok) fail(`the walk to ${what} ended ${JSON.stringify(r)}`);
+  if (!r.ok) return JSON.stringify(r);
   a.log(`at ${what}`);
+  return undefined;
 }
 
 /** An NPC by name, once its name has answered. */
