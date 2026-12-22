@@ -2,7 +2,7 @@
  * The auction house between three players: A posts, B finds and bids, C
  * outbids, B buys out and collects the item, A cancels one and collects the
  * gold of the other, and the refusals come back in words — a soulbound item,
- * the auctioneer out of reach, a bid the server drops in silence, too little
+ * the auctioneer out of reach (known to the client, and dropped by the server), a bid the server drops in silence, too little
  * money for a buyout and for a deposit, an own auction, another player's.
  *
  * Asserted on what the server did: money and bags before and after, the rows
@@ -22,7 +22,7 @@
 
 import { connect, type AuctionListResult, type AuctionRow, type WrathClient } from "@wrathbench/sdk";
 import { MODULE_SECRET } from "./lib/auth";
-import { accountFixtureName, applyScenario, deleteFixtureCharacters, ensureFixtureCharacter, type FixtureContext } from "./lib/fixture";
+import { accountFixtureName, applyScenario, characterNames, deleteFixtureCharacters, ensureFixtureCharacter, type FixtureContext } from "./lib/fixture";
 import { moduleBase, moduleHealth } from "./lib/module";
 import { fail, stampedLog } from "./lib/report";
 import { sdkCreateAndLogout } from "./lib/sdk";
@@ -149,6 +149,12 @@ log(`health ok: build=${health.build ?? "?"}; ${people.map((p) => `${p.character
 
 const inWorld: WrathClient[] = [];
 try {
+  // A run that was killed leaves characters with goods in their bags; each run starts from fresh ones.
+  await Promise.all(
+    people.map(async (p) => {
+      if ((await characterNames(p.ctx)).includes(p.character)) await deleteFixtureCharacters({ ...p.ctx, token: `${p.ctx.token}-old` }, [p.character]);
+    }),
+  );
   const entered = await Promise.allSettled(people.map((p) => enter(p, SCENARIO)));
   for (const e of entered) if (e.status === "fulfilled") inWorld.push(e.value.client);
   for (const e of entered) if (e.status === "rejected") throw e.reason;
@@ -167,6 +173,13 @@ try {
   const stock = a.state.lastVendorList(grocer.guid)!.items.find((i) => i.itemId === MILK) ?? fail("the grocer sells no milk");
   await a.buyItem(grocer, MILK, stock.slot, 4);
   await until("the milk in A's bags", () => milk(a) >= 10);
+  // Past the server's reach and inside the distance the SDK is sure of: the call goes out and the server drops it.
+  const part = 16 / Math.hypot(GROCER.x - counter.x, GROCER.y - counter.y);
+  await walk(a, { ...counter, x: counter.x + (GROCER.x - counter.x) * part, y: counter.y + (GROCER.y - counter.y) * part });
+  const off = auctioneer(a)?.distance ?? fail("the auctioneer is not in view");
+  if (off < 10 || off > 28) fail(`A stands ${off}y from the auctioneer, expected about 16-20`);
+  refused(`a search from ${off.toFixed(1)}y`, await a.searchAuctions({ timeout: 3_000 }), "no_answer", "the auctioneer is not within");
+  refused(`a post from ${off.toFixed(1)}y`, await a.postAuction("Hearthstone", { bid: 100, timeout: 3_000 }), "no_answer", "the auctioneer is not within");
   await walk(a, counter);
   const bought = milk(a);
 
