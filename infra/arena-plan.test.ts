@@ -12,7 +12,7 @@ import { arenaJobName, MAX_UNCOUNTED, REPLAY_WAIT_MS } from "./arena-plan";
 import { arenaStateFile, settleInterrupted, writeArenaState } from "./arena-record";
 import { fillEntries } from "./run-fleet-plan";
 import { matchOfRoster } from "./run-roster";
-import { parseFleet, type FleetConfig } from "./run-fleet-config";
+import { parseFleet, type FleetConfig, type FleetJob } from "./run-fleet-config";
 import { planOf, type TickFixture } from "./fixtures/tick";
 import type { RunFact } from "../runner/src/run-fact";
 
@@ -130,6 +130,20 @@ describe("the launch", () => {
     // Of five slots two go to the evals the entrants owe, and three are one match and nothing of a second.
     const five = tick(fleet({ slots: 5 }));
     expect(five.plan.picks.map((p) => p.job.episode)).toEqual(["e90", "e90", "arena"]);
+  });
+
+  test("an entrant's freeplay session keeps its slot: a match beside it takes the credential's other two, or waits", () => {
+    const at = (slots: number) => {
+      const cfg = fleet({ slots, arena: { entrants: ["m1", "m2"] }, roster: { m1: { tier: "t0", idle: "unlimited", model: "v/m1:free" } } });
+      const played = SIX.map((m) => countedFact({ model: `v/${m}:free` }, "e90", 1, { now: NOW, ...(cfg.policy.series !== null ? { series: cfg.policy.series } : {}) }));
+      const session = { name: "m1-freeplay", account: "RUNNER", refs: ["m1"], episode: "freeplay" as const, placed: { m1: { id: "or-free", env: "OPENROUTER_KEY" } } as unknown as FleetJob["placed"] };
+      return tick(cfg, [], { runs: played, running: [session] });
+    };
+    expect(at(3).launched.map((p) => p.job.name)).toEqual(["arena-m1-vs-m2"]);
+    expect(at(2).launched).toEqual([]);
+    expect(at(2).held[0]!.why).toContain("cap:");
+    // The session is not drained to make room.
+    expect(at(2).plan.drainReasons.size).toBe(0);
   });
 
   test("an entrant the roster refuses, keeps for campaigns, or that is cooling holds its own matches and no more", () => {

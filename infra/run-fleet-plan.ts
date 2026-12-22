@@ -721,7 +721,7 @@ export function placeJob(
     const r = placeRef(roster[ref], job.episode, { ...o, book, pin: job.credential ?? roster[ref]?.credential, sessions });
     if (!r.ok) {
       const why = sessions > 1 ? `a party of ${sessions} starts whole or not at all: ${r.why}` : job.refs.length > 1 ? `${ref}: ${r.why}` : r.why;
-      return { ok: false, why: job.fanout === true ? `one agent on ${job.accounts?.length ?? 1} accounts: ${why}` : why };
+      return { ok: false, why: job.fanout === true && job.refs.length === 1 ? `one agent on ${job.accounts?.length ?? 1} accounts: ${why}` : why };
     }
     book.add(r.placement.keys, sessions);
     for (let i = 0; i < sessions; i++) keys.push(...r.placement.keys);
