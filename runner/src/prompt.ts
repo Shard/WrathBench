@@ -422,6 +422,9 @@ export function episodeSection(episode: EpisodeId | undefined): string | undefin
       // names none: a sentence naming a default the run may not be under would
       // be a false fact rather than a missing one.
       return undefined;
+    case "arena":
+      // The directive states the match's own clocks; the tier's is a backstop past them.
+      return undefined;
     case "deadmines":
     case "deadmines-solo":
     case "onyxia-solo":

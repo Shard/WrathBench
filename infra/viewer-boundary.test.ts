@@ -99,9 +99,10 @@ const FORBIDDEN: readonly RegExp[] = [
  * ceiling, not a target: lower it when a cut lands, and a change that raises
  * it is a change that pulls more of the runner into the viewer. 41 with the
  * dungeon registry (`dungeons.ts`, zod and its data alone), which the
- * timeline's boss marks and the publisher's board read.
+ * timeline's boss marks and the publisher's board read. 42 with the arena's
+ * launch half (`arena-episode.ts`, zod alone), which the run config parses.
  */
-const RUNNER_SRC_CEILING = 41;
+const RUNNER_SRC_CEILING = 42;
 
 interface Edge {
   path: string;

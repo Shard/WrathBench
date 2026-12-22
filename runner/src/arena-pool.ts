@@ -3,26 +3,47 @@
  * entries the operator has entered by name. Empty unless he has: no tier,
  * promotion or default puts a model in.
  *
- * Every unique pair of entrants owes one match (operator, 2026-12-22), so a
- * new entrant owes only its own pairs, and one taken out owes none. The pool
- * says what is owed, never what is rated: a match played stays on the ladder
- * whoever is in the pool now.
+ * Every unique pair of entrants owes `matchesPerPair` matches, one unless the
+ * row says more (operator, 2026-12-22), so a new entrant owes only its own
+ * pairs, and one taken out owes none. **A pool played out is over**: nothing
+ * is owed and nothing launches until the operator changes this row, and a
+ * release is no such change, so a match counts here whatever harness series
+ * played it. The pool says what is owed, never what is rated: a match played
+ * stays on the ladder whoever is in the pool now.
  *
- * Read by the viewer and checked by the store on a write; `parseFleet` does
- * not read it, so a bad row can never reject the fleet's config.
+ * Read by the viewer and the fleet's tick, and checked by the store on a
+ * write. Reading never throws, so a bad row can never reject the fleet's config.
  */
 
 import { z } from "zod";
-import { ARENA_SIDES, seriesOfSide, type ArenaMatch, type ArenaSideRow } from "./arena-match";
+import { ARENA_SIDES, type ArenaMatch, type ArenaMatchSide, type ArenaSideRow } from "./arena-match";
 import { modelIdentityOf, sameModel } from "./models";
 import type { RosterIdentity, RosterModel } from "./roster-entry";
 
 /** The config store's key. */
 export const ARENA_POOL_KEY = "arena";
 
-const poolSchema = z.object({ entrants: z.array(z.string().min(1)) }).strict();
+/** The arenas the server can draw, by map id: its battleground template each. */
+export const ARENA_MAPS: Readonly<Record<number, { name: string; template: number }>> = {
+  559: { name: "Nagrand Arena", template: 4 },
+  562: { name: "Blade's Edge Arena", template: 5 },
+  572: { name: "Ruins of Lordaeron", template: 8 },
+  617: { name: "Dalaran Sewers", template: 10 },
+  618: { name: "The Ring of Valor", template: 11 },
+};
+export const ARENA_MAP_IDS: readonly number[] = Object.keys(ARENA_MAPS).map(Number);
 
-const SHAPE = 'arena must be an object like { "entrants": ["<roster name>", …] }';
+const poolSchema = z
+  .object({
+    entrants: z.array(z.string().min(1)),
+    /** Counted matches every pair is to have. Raising it is how more is asked for; one when absent. */
+    matchesPerPair: z.number().int().min(1).max(20).optional(),
+    /** The maps the server may draw a round on, by id; every arena when absent. */
+    maps: z.array(z.number().int().refine((id) => id in ARENA_MAPS)).min(1).optional(),
+  })
+  .strict();
+
+const SHAPE = `arena must be an object like { "entrants": ["<roster name>", …], "matchesPerPair": 1, "maps": [${ARENA_MAP_IDS.join(", ")}] }, the last two optional`;
 
 /**
  * Why an `arena` row may not be written, or null. Judged only on a write of
@@ -41,16 +62,19 @@ export function arenaPoolProblem(raw: unknown, rosterNames: readonly string[] | 
 
 export interface ArenaPool {
   entrants: RosterModel[];
+  matchesPerPair: number;
+  maps: readonly number[];
   /** What the row names and the pool leaves out, with why. */
   refused: { entrant: string; reason: string }[];
 }
 
 /** The pool as it reads now. Never throws: an entrant that does not read is refused by name, and the rest stand. */
 export function arenaPool(raw: unknown, roster: readonly RosterModel[]): ArenaPool {
-  if (raw === undefined || raw === null) return { entrants: [], refused: [] };
+  const none = { entrants: [], matchesPerPair: 1, maps: ARENA_MAP_IDS };
+  if (raw === undefined || raw === null) return { ...none, refused: [] };
   const p = poolSchema.safeParse(raw);
-  if (!p.success) return { entrants: [], refused: [{ entrant: ARENA_POOL_KEY, reason: SHAPE }] };
-  const out: ArenaPool = { entrants: [], refused: [] };
+  if (!p.success) return { ...none, refused: [{ entrant: ARENA_POOL_KEY, reason: SHAPE }] };
+  const out: ArenaPool = { entrants: [], refused: [], matchesPerPair: p.data.matchesPerPair ?? 1, maps: [...new Set(p.data.maps ?? ARENA_MAP_IDS)].sort((x, y) => x - y) };
   const taken = new Map<string, string>();
   for (const name of new Set(p.data.entrants)) {
     const entry = roster.find((r) => r.name === name);
@@ -86,27 +110,39 @@ export function entrantPlayed(entry: RosterModel, side: ArenaSideRow): boolean {
   );
 }
 
-/** One unique pair of the pool, in pool order, and the match that filled it. */
+/** One unique pair of the pool, in pool order, and what it has played. */
 export interface ArenaPair {
   a: string;
   b: string;
-  /** The match that counts for the pair in this series, or null: it owes one. */
-  matchId: string | null;
+  /** The matches that count for the pair, oldest first. */
+  played: string[];
+  /** Its void ones: they count nowhere, and the scheduler replays only so many (`infra/arena-plan.ts`). */
+  voids: { id: string; endedAt: number }[];
+  /** Matches it still owes. */
+  owed: number;
+  /** The side sent in first in round one of its next match, which is gold in two of the three rounds. */
+  first: ArenaMatchSide;
 }
 
 /**
- * Every unique pair of the pool, each filled by a match of theirs in `series`
- * that is not void and did not override its episode: neither of those counts,
- * so the pair owes it again. A new series starts every pair over.
+ * Every unique pair of the pool with the matches of theirs, in either seat. A
+ * void match and one that overrode its episode fill nothing, so the pair
+ * owes it again.
  */
-export function arenaPairs(entrants: readonly RosterModel[], matches: readonly ArenaMatch[], series: string | null): ArenaPair[] {
-  const played = matches.filter((m) => m.void === null && ARENA_SIDES.every((s) => seriesOfSide(m.sides[s]) === series && m.sides[s].tuple["episodeOverride"] !== true));
-  return entrants.flatMap((x, i) =>
-    entrants.slice(i + 1).map((y): ArenaPair => {
-      const hit = played.find(
-        ({ sides: { a, b } }) => (entrantPlayed(x, a) && entrantPlayed(y, b)) || (entrantPlayed(x, b) && entrantPlayed(y, a)),
-      );
-      return { a: x.name, b: y.name, matchId: hit?.id ?? null };
+export function arenaPairs(pool: Pick<ArenaPool, "entrants" | "matchesPerPair">, matches: readonly ArenaMatch[]): ArenaPair[] {
+  return pool.entrants.flatMap((x, i) =>
+    pool.entrants.slice(i + 1).map((y, k): ArenaPair => {
+      const theirs = matches.filter(({ sides: { a, b } }) => (entrantPlayed(x, a) && entrantPlayed(y, b)) || (entrantPlayed(x, b) && entrantPlayed(y, a)));
+      const played = theirs.filter((m) => m.void === null && ARENA_SIDES.every((s) => m.sides[s].tuple["episodeOverride"] !== true)).map((m) => m.id);
+      return {
+        a: x.name,
+        b: y.name,
+        played,
+        voids: theirs.filter((m) => m.void !== null).map((m) => ({ id: m.id, endedAt: m.endedAt })),
+        owed: Math.max(0, pool.matchesPerPair - played.length),
+        // By the pair's place in the pool, which shares the extra gold out; a pair's next match gives it to the other.
+        first: (i + (i + 1 + k) + played.length) % 2 === 0 ? "a" : "b",
+      };
     }),
   );
 }

@@ -30,7 +30,7 @@
  * never comes through here.
  */
 
-import { readCampaignFile, CampaignFileError, type CampaignFile } from "./campaign-file";
+import { launchedDefinition, readCampaignFile, CampaignFileError, type CampaignFile } from "./campaign-file";
 import { armTakesModule, campaignRef, cellDimensions, isOneAgentArm, soloStartOf } from "./campaign-def";
 import { fanoutConfigOf, partyConfigOf, startLabelOf, type PartyMember } from "./party";
 import { isTaskEpisode } from "./episodes";
@@ -135,7 +135,10 @@ export function campaignLaunch(
     if (file.fanout === undefined) {
       throw new CampaignLaunchError(`arm ${file.arm.id} of ${campaignRef(def)} drives a party's staged characters, and this campaign file names none — it launches through the fleet's roster`);
     }
-    const dims = cellDimensions(def, file.cell);
+    if (file.episode === "arena" && file.arena === undefined) {
+      throw new CampaignLaunchError("--episode arena is one side of a match, and this campaign file names none — two sides launch together through the fleet's roster");
+    }
+    const dims = cellDimensions(launchedDefinition(file), file.cell);
     return {
       ...probeStamp(file, rosterRef),
       race: dims.race,
@@ -149,6 +152,7 @@ export function campaignLaunch(
       ...(dims.end !== undefined ? { end: dims.end } : {}),
       // The grant, and every staged character with where it lives.
       fanout: fanoutConfigOf(file.fanout),
+      ...(file.arena !== undefined ? { arena: file.arena } : {}),
     };
   }
   if (!staged && character !== undefined) {

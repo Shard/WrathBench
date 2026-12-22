@@ -87,9 +87,11 @@ export type EndCondition = z.infer<typeof endConditionSchema>;
 /**
  * The terminations that say a run reached its definition's end: a verdict
  * that counts, and the one a party's other members inherit when a member's
- * run ends on it (`infra/party-fate.ts`).
+ * run ends on it (`infra/party-fate.ts`). `match-over` is no condition of a
+ * definition's: an arena match's referee asks both sides' runs for it once
+ * every round is ruled (`infra/arena-referee.ts`).
  */
-export const END_REASONS = ["level-target", "kill-target", "quest-target", "area-target", "spell-target", "taxi-target", "reach-target"] as const;
+export const END_REASONS = ["level-target", "kill-target", "quest-target", "area-target", "spell-target", "taxi-target", "reach-target", "match-over"] as const;
 export type EndReason = (typeof END_REASONS)[number];
 
 export function isEndReason(reason: string | null | undefined): reason is EndReason {

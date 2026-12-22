@@ -617,8 +617,8 @@ describe("paid and free", () => {
     expect(effectiveTier("t3", all)).toBe("t3");
     expect(TIER_TABLE[effectiveTier("t1", all)].promotesTo).toBeNull();
     // t2 buys the e360 and no group eval; t3 buys both, the raids among them.
-    expect(TIER_TABLE.t2.runsPerEpisode).toEqual({ e90: 3, e360: 1, deadmines: 0, "deadmines-solo": 0, "onyxia-solo": 0, "naxxramas-solo": 0 });
-    expect(TIER_TABLE.t3.runsPerEpisode).toEqual({ e90: 3, e360: 1, deadmines: 3, "deadmines-solo": 3, "onyxia-solo": 3, "naxxramas-solo": 1 });
+    expect(TIER_TABLE.t2.runsPerEpisode).toEqual({ e90: 3, e360: 1, deadmines: 0, "deadmines-solo": 0, "onyxia-solo": 0, "naxxramas-solo": 0, arena: 0 });
+    expect(TIER_TABLE.t3.runsPerEpisode).toEqual({ e90: 3, e360: 1, deadmines: 3, "deadmines-solo": 3, "onyxia-solo": 3, "naxxramas-solo": 1, arena: 0 });
   });
 
   test("a refused scored launch leaves the projection as it was, so an open gate re-picks it every tick; a closed one holds it and says why", () => {

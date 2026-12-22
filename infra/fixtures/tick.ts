@@ -50,6 +50,7 @@ export interface TickFixture {
   cooling?: Readonly<Record<string, string>>;
   campaignFiles?: Readonly<Record<string, CampaignFile>>;
   imageRecords?: readonly string[];
+  arena?: TickSnapshot["arena"];
 }
 
 export function snapshotOf(config: FleetConfig, o: TickFixture = {}): TickSnapshot {
@@ -110,6 +111,7 @@ export function snapshotOf(config: FleetConfig, o: TickFixture = {}): TickSnapsh
     cooling: new Map(Object.entries(o.cooling ?? {})),
     campaignFiles: new Map(Object.entries(o.campaignFiles ?? {})),
     imageRecords: new Set(o.imageRecords ?? []),
+    ...(o.arena !== undefined ? { arena: o.arena } : {}),
     supervisor: {
       ownRunIds: new Set(running.flatMap((j) => j.runIds ?? [])),
       runIds: new Map(running.flatMap((j) => (j.runIds !== undefined ? [[j.name, j.runIds] as const] : []))),

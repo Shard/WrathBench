@@ -1016,7 +1016,8 @@ stays out of that list. It reads three things: the match rows beside the runs
 (`arena-match-<id>.json`, one file a match, written once;
 `runner/src/arena-match.ts`), the runs' own records for what each side cost,
 and the config store's `arena` row for the pool and what it owes
-(`runner/src/arena-pool.ts`). A row holds the signals, never a rating: each
+(`runner/src/arena-pool.ts`): a match on any series fills its pair, so the
+series a table shows and what the pool still owes are two questions. A row holds the signals, never a rating: each
 round's scoreboard as each side read it, the winner the server named, and the
 harness's own ruling beside it with its reason, keyed by entrant, because the
 server deals the gold and green rooms anew each round.

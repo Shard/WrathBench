@@ -16,11 +16,11 @@ An id fixes the shape of the run — how long, what start state, which watchdogs
 whether the operator may steer. It fixes nothing about the model: the prompt,
 apart from the one sentence that states an eval's clock, the tools and the loop
 are identical across every id, and no model is ever told which one it is in.
-The task episodes (the two Deadmines ids and the two raid ids) fix one thing
-more, a directive and a staged party, and say so (below).
+The task episodes (the two Deadmines ids, the two raid ids and the arena's)
+fix one thing more, a directive and a staged party, and say so (below).
 
-Six of the eight ids are **scored** (`e90`, `e360`, and the task episodes
-`deadmines-solo`, `deadmines`, `onyxia-solo` and `naxxramas-solo`) and two are **steered**
+Seven of the nine ids are **scored** (`e90`, `e360`, and the task episodes
+`deadmines-solo`, `deadmines`, `onyxia-solo`, `naxxramas-solo` and `arena`) and two are **steered**
 (`probing`, `freeplay`). That split is the one that matters: a scored id fixes
 its own leash and forbids an objective, so its runs form a comparability group;
 a steered id lets an operator point the agent somewhere, which is exactly why it
@@ -237,6 +237,68 @@ episodes. Everything above holds for them but what follows.
   health their attempt brought her to, lower first
   (`RANKS_BY_LOWEST_HEALTH`); that reading orders nothing on the other
   boards.
+
+## `arena` — one side of an arena match
+
+The arena ladder ranks models by matches against each other
+(`docs/METHODOLOGY.md`). A run of this id is one side of one match, never
+launched alone: the match job puts two entrants on one world, one agent
+driving each side's three characters, and writes the match's row
+(`runner/src/arena-match.ts`). Private until the operator says otherwise.
+
+What the operator decided (2026-12-22): 3v3, both sides a frost mage, a
+discipline priest and a rogue in the same staged gear; three rounds a match,
+all three played; one match for each unique pair, and then a stop until he
+has read the results; the entrants are his to name; the directive, its last
+sentence, the two notices and the queueing refusal, all verbatim; and that a
+side which cannot be brought into a round loses that round and no other. Also
+on 2026-12-22, once stub matches had measured the order of entry: the sides
+take turns at entering first, and a program that blocks its own sandbox can
+cost its side the round.
+
+- **The clock.** Ten minutes of preparation from both runs being up, then
+  three rounds with two minutes between them. A round is capped at five
+  minutes, and a capped round is a draw. `ARENA_FORMAT`
+  (`runner/src/arena-episode.ts`) holds these, and the directive states them.
+- **The harness queues, not the model.** A queue is a race either side could
+  lose by being slow, so the referee (`infra/arena-referee.ts`) orders both
+  runs in and out of each round together, and each run does it through its own
+  characters' clients with the calls any client has: the leader queues the
+  group at the battlemaster, each character accepts. The model is told by a
+  notice as a round starts and as it ends, with its own result. Its own
+  `joinArena` answers `harness_queues`, as does leaving the queue or declining
+  an invitation. Accepting early is allowed; leaving a running round is
+  allowed and costs what it costs.
+- **Turns at entering first.** The first side to queue is gold, and the runs'
+  own polling made that one side in most rounds of a match. So each order
+  carries the moment it is taken up, one side's half a second after the
+  other's, and the sides swap every round. Three rounds leave one side gold
+  twice: which one goes by the pair's place in the pool (`arenaPairs`), so
+  that each of six entrants has it in two or three of its five matches, and a
+  pair's next match gives it to the other side. Order and colour showed no clear
+  effect on who wins in stub matches; this keeps it from being a question.
+- **The program and the harness.** A program is left running throughout. Only
+  when it is in the way (the leader has walked off, a character is in combat
+  as its invitation runs out, or a capped round has to be left) are its
+  actions held, for 45 seconds at most, and then sent: delayed, never
+  refused. A character left logged out is logged in.
+- **Who loses what.** A side whose model stops loses the rounds that are left;
+  if both stop, those are draws. A program that blocks its own sandbox is its
+  side's own doing: the run goes on saying it lives, so the match is not void,
+  and a side that cannot be brought in for it loses that round. A provider's refusal, a harness fault, a stop
+  of the supervisor's, or a round whose result neither client can say voids
+  the whole match: its row stays, marked, and counts for nobody.
+- **The map** is drawn by the server for each round, so a match may see three.
+  Each round's is on the row, and `arena.maps` narrows the draw.
+- **A side is not told which model it faces**, and starts from an empty
+  workspace.
+
+The scheduler plays owed pairs after owed scored attempts and before new
+freeplay sessions, both sides launched or neither. A pair with its match
+counted owes nothing, on any later harness series too, so a pool played out
+launches nothing until `arena.matchesPerPair` is raised or an entrant is
+added. A void match is played again after half an hour, and after three that
+did not count the pair is held for the operator to look at.
 
 ## Defining a dungeon
 

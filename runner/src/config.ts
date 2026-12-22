@@ -22,6 +22,7 @@ import { PARTY_PAUSE, STALL_PAUSE, SUBSCRIPTION_PAUSE } from "./lapse";
 import { routingSchema } from "./routing";
 import { agentSchema, servingLabelsSchema, servingSchema } from "./serving";
 import { CHARACTER_NAME_RULE, isValidCharacterName } from "./character-name";
+import { arenaLaunchSchema } from "./arena-episode";
 import { partyConfigSchema, startLabelSchema } from "./party";
 import { endConditionSchema } from "./end-conditions";
 import { tenantAccountRefusal } from "../../infra/tenant-accounts";
@@ -118,6 +119,8 @@ export const TERMINATION_REASONS = [
   "spell-target",
   "taxi-target",
   "reach-target",
+  // An arena match's end: its referee ruled the last round, or voided it (the detail says which).
+  "match-over",
   "snippet-runaway", // watchdog: sandbox kept getting killed for blocking
   "turn-limit", // config maxTurns reached (smoke/dev runs)
   "tool-call-limit", // config maxToolCallsPerEpisode reached (bounds an external scaffold's inner loop)
@@ -784,6 +787,9 @@ export const runConfigSchema = z.object({
    */
   fanout: fanoutConfigSchema.optional(),
 
+  /** One side of an arena match (`arena-side.ts`), from its campaign file: on `--episode arena` alone, and always there. */
+  arena: arenaLaunchSchema.optional(),
+
   /**
    * The episode tier this run was launched under (`runner/src/episodes.ts`).
    *
@@ -1178,7 +1184,7 @@ function orList(items: readonly string[]): string {
  * fan-out over the party's characters and no party stamp, `deadmines` one
  * member of a party with no fan-out.
  */
-export function taskEpisodeRefusal(config: Pick<RunConfig, "episode" | "directive" | "objective" | "fanout" | "party" | "continuedFrom" | "task">): string | null {
+export function taskEpisodeRefusal(config: Pick<RunConfig, "episode" | "directive" | "objective" | "fanout" | "party" | "continuedFrom" | "task" | "arena">): string | null {
   const ep = config.episode;
   if (!isTaskEpisode(ep)) {
     if (config.task !== undefined) return `task pins are a task episode's (${TASK_EPISODE_IDS.join(", ")}); --episode ${ep ?? "(none)"} has none`;
@@ -1187,6 +1193,7 @@ export function taskEpisodeRefusal(config: Pick<RunConfig, "episode" | "directiv
   if (config.objective !== undefined) return `--episode ${ep} is scored: its directive is pinned by the id, and an operator objective would steer it`;
   if (config.directive === undefined) return `--episode ${ep} carries the directive its id pins, and this launch has none — it launches from the fleet's file for the id`;
   if (config.continuedFrom !== undefined) return `--episode ${ep} starts on a staged party; it continues no run`;
+  if ((config.arena !== undefined) !== (ep === "arena")) return ep === "arena" ? "--episode arena is one side of a match, and this launch names none" : `--episode ${ep} is no side of an arena match`;
   const want = EPISODES[ep].task;
   if (want.agents === 1) {
     if (config.party !== undefined) return `--episode ${ep} is one agent driving the party${PARTY_EPISODE_IDS.length > 0 ? `; a party member is ${orList(PARTY_EPISODE_IDS.map((id) => `--episode ${id}`))}` : ""}`;

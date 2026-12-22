@@ -99,7 +99,8 @@ export function roundTitle(r: ArenaRoundView, a: string, b: string, perSide: num
     `round ${r.round}: ${r.result === null ? "no result" : r.result === "draw" ? "a draw" : `${who(r.result)} won`}`,
     r.reason === "cap" ? `reached the time cap${r.server !== null && r.server !== "draw" ? `, where the server named ${who(r.server)}` : ""}` : null,
     r.stopped === null ? null : r.stopped === "both" ? "both had stopped" : `${who(r.stopped)} had stopped`,
-    r.reason === "model-stopped" ? null : r.agreement === "one" ? "read from one side only" : r.agreement === "disagree" ? "the two sides read different results" : r.agreement === "none" ? "no scoreboard read" : null,
+    r.absent === null ? null : r.absent === "both" ? "neither could be brought into the arena" : `${who(r.absent)} could not be brought into the arena`,
+    r.reason === "model-stopped" || r.reason === "absent" ? null : r.agreement === "one" ? "read from one side only" : r.agreement === "disagree" ? "the two sides read different results" : r.agreement === "none" ? "no scoreboard read" : null,
     r.map,
     r.durationMs === null ? null : fmtDuration(r.durationMs),
   ];

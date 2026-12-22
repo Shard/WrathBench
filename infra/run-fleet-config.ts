@@ -37,6 +37,7 @@ import type { RunFact } from "../runner/src/run-fact";
 import { EPISODE_IDS, EPISODES, isScoredEpisode, isTaskEpisode, watchdogsFor, type EpisodeId } from "../runner/src/episodes";
 import { credentialCandidates, isCredentialId, parseCredentials, type Credential } from "../runner/src/credential-slots";
 import { evalPoolAccountNames, evalPoolSizeOf, isEvalPoolAccountName, isPoolAccountName, POOL_SIZE_ENV, poolAccountNames, poolSizeOf } from "../runner/src/account-pool";
+import { arenaPool, type ArenaPool } from "../runner/src/arena-pool";
 import { tenantAccountRefusal } from "./tenant-accounts";
 import type { PlacedCredential } from "./run-fleet-credentials";
 import { harnessVersion } from "../runner/src/version";
@@ -250,6 +251,10 @@ export interface FleetJob {
    * entry (`sessionsOf`, `jobSpawn`).
    */
   accounts?: string[];
+  /** Set on an arena match's job, whose `refs` are its two sides' and `accounts` side a's then side b's: the maps its world may draw (`arena.maps`). */
+  arenaMaps?: readonly number[];
+  /** The side sent in first in round one of an arena job's match (`ArenaPair.first`). */
+  arenaFirst?: "a" | "b";
   /** Set with `accounts` on a one-agent arm's job: one run on every account. Never from the file. */
   fanout?: true;
   /**
@@ -398,6 +403,8 @@ export interface FleetConfig {
    * on a clean config; `--status` and the supervisor log name every entry.
    */
   refusals: ConfigRefusal[];
+  /** The arena ladder's entrant pool (`arena`), empty with no row; read here, it refuses nothing of the rest. */
+  arena?: ArenaPool;
   /** The scheduling policy's run targets; `policy.runsPerEpisode` in the file, defaults apply. */
   policy: SchedulingPolicy;
 }
@@ -1014,6 +1021,7 @@ export function parseFleet(raw: unknown, opts: ParseFleetOptions = {}): FleetCon
     "campaign-defs"?: unknown;
     "module-defs"?: unknown;
     "module-suites"?: unknown;
+    arena?: unknown;
   };
   if (o.lanes !== undefined) {
     fail("fleet config: `lanes` is not a 0.4 key — a job goes in `queue` ({ ref, episode, repeat, account? }) over a `roster` map (see docs/RUNBOOK.md)");
@@ -1182,7 +1190,7 @@ export function parseFleet(raw: unknown, opts: ParseFleetOptions = {}): FleetCon
       ...(opts.onCluster !== undefined ? { onCluster: opts.onCluster } : {}),
     }),
   ];
-  return { notes, preflight, accounts, credentials, roster, jobs, campaigns, campaignDefs, modules, campaignRefusals, policy, refusals };
+  return { notes, preflight, accounts, credentials, roster, jobs, campaigns, campaignDefs, modules, campaignRefusals, policy, refusals, arena: arenaPool(o.arena, rosterModels(roster)) };
 }
 
 /** Refuse the config when `account` is a hosted tenant's (infra/tenant-accounts.ts), enabled or not. */

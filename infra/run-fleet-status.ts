@@ -74,7 +74,7 @@ import { resolveSmoke } from "./preflight-smoke";
 import { readMeta } from "../runner/src/trajectory";
 import { maskCredentialShapes } from "../runner/src/secret-scan";
 import { accountHeldBy, accountHolders } from "./run-roster";
-import { EPISODE_LIST, EPISODES, FANOUT_EPISODE_IDS, type EpisodeId, type ScoredEpisodeId } from "../runner/src/episodes";
+import { ARENA_EPISODE_ID, EPISODE_LIST, EPISODES, FANOUT_EPISODE_IDS, type EpisodeId, type ScoredEpisodeId } from "../runner/src/episodes";
 import { className as classNameOf, raceName as raceNameOf } from "../runner/src/characters";
 import { readImageRecord, runPodsHere } from "./run-pod";
 import { runCampaignFile } from "../runner/src/campaign-file";
@@ -96,6 +96,7 @@ import {
 import type { CredentialRead } from "../runner/src/credential-health";
 import { worldsHere } from "./world";
 import { formatModelLists } from "./run-fleet-model-lists";
+import { readArenaMatches } from "../runner/src/arena-match";
 import { readModelListsSidecar } from "../runner/src/model-lists";
 import { readCredentialUsage, type SubscriptionUsage } from "../runner/src/subscription-usage";
 import { providerById } from "../runner/src/credential-slots";
@@ -538,9 +539,10 @@ export interface JobRow {
  * The tier budgets the models table's header spells out: the level episodes,
  * then the one-agent task ids (`FANOUT_EPISODE_IDS`), so a new one-agent
  * eval joins the line with its row in the tier table. The five-agent id is
- * left out, as its runs also wait on the roster entry's opt-in.
+ * left out, as its runs also wait on the roster entry's opt-in, and so is the
+ * arena's, which no tier buys.
  */
-const TIER_COLUMNS: readonly ScoredEpisodeId[] = ["e90", "e360", ...FANOUT_EPISODE_IDS];
+const TIER_COLUMNS: readonly ScoredEpisodeId[] = ["e90", "e360", ...FANOUT_EPISODE_IDS.filter((id) => id !== ARENA_EPISODE_ID)];
 
 const STUCK_MARK = "!! STUCK:";
 
@@ -1425,7 +1427,7 @@ export function supervisorFromState(o: {
     const mine = (o.runs ?? []).filter((f) => ids.includes(f.runId));
     const lead = mine[0];
     const probe = lead?.campaign != null && lead.campaignVersion != null && lead.cell != null && lead.arm != null ? { campaign: lead.campaign, version: lead.campaignVersion, cell: lead.cell, arm: lead.arm } : undefined;
-    const accounts = lead?.fanoutAccounts != null ? [...lead.fanoutAccounts] : mine.length > 1 && lead?.party != null ? mine.flatMap((f) => (f.account !== null ? [f.account] : [])) : undefined;
+    const accounts = lead?.fanoutAccounts != null ? mine.flatMap((f) => f.fanoutAccounts ?? []) : mine.length > 1 && lead?.party != null ? mine.flatMap((f) => (f.account !== null ? [f.account] : [])) : undefined;
     const job: FleetJob = configured ?? {
       refs,
       ref: j.ref,
@@ -1502,6 +1504,7 @@ export function readerSnapshot(o: {
     cooling: new Map(poolJobs(config).flatMap((j) => ((why) => (why !== undefined ? [[j.name, why] as const] : []))(jobCoolingOf(j, coolingStamp, now)))),
     campaignFiles: new Map(open.map((f) => [f.runId, runCampaignFile(join(RUNS_DIR, f.runId))])),
     imageRecords: new Set(open.filter((f) => runHasImageRecord(f.runId)).map((f) => f.runId)),
+    arena: readArenaMatches(RUNS_DIR),
     proposerSessions: research.sessions,
     ...(research.spend !== undefined ? { researchSpend: research.spend } : {}),
     supervisor: supervisorFromState({
