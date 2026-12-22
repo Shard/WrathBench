@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LOD_MAX, MINIMAP_LAYER, TILE_PX, lodTileName } from "../../viewer/worldmap";
-import { bakeMap, downsampleQuad } from "../src/bake";
+import { bakeMap, downsampleQuad, shrinkToTile } from "../src/bake";
 import { decodePng, encodePng } from "../src/png";
 
 const scratch = mkdtempSync(join(tmpdir(), "wrathbench-bake-"));
@@ -108,6 +108,25 @@ describe("bakeMap", () => {
     expect(at(world, TILE_PX, 31 * 4 + 1, 43 * 4 + 1)).toEqual(RED);
     expect(at(world, TILE_PX, 32 * 4 + 1, 48 * 4 + 1)).toEqual(BLUE);
     expect(at(world, TILE_PX, 32 * 4 + 1, 43 * 4 + 1)).toEqual(CLEAR);
+  });
+
+  test("a denser native is shrunk to a tile first, and one of any other size is refused", () => {
+    const n = TILE_PX * 4;
+    const dense = new Uint8Array(n * n * 4);
+    // Red on the west half, green on the east.
+    for (let i = 0; i < n * n; i++) dense.set(i % n < n / 2 ? RED : GREEN, i * 4);
+    const small = shrinkToTile(dense, n);
+    expect(small.length).toBe(TILE_PX * TILE_PX * 4);
+    expect(at(small, TILE_PX, 10, 200)).toEqual(RED);
+    expect(at(small, TILE_PX, 200, 10)).toEqual(GREEN);
+    const dir = join(scratch, "dense");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "30_30.png"), encodePng(dense, n, n));
+    bakeMap(dir, { force: false });
+    expect(at(read(dir, 1, 15, 15), TILE_PX, 10, 100)).toEqual(RED);
+    expect(at(read(dir, 1, 15, 15), TILE_PX, 100, 10)).toEqual(GREEN);
+    writeFileSync(join(dir, "30_30.png"), encodePng(new Uint8Array(300 * 300 * 4), 300, 300));
+    expect(() => bakeMap(dir, { force: true })).toThrow(/300x300/);
   });
 
   test("a re-run skips everything, and --force rewrites the same bytes", () => {

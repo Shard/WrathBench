@@ -5,14 +5,14 @@
  *
  * Reads the WoW 3.3.5a client archives on the host, decodes the minimap BLP2
  * tiles and writes `data/minimap/<mapId>/<tileRow>_<tileCol>.png` (256x256
- * RGBA). Idempotent: existing tiles are skipped unless `--force`.
+ * RGBA, four times that a side for `PLACED_ONLY_DENSITY`'s maps). Idempotent: existing tiles are skipped unless `--force`.
  *
  *   bun run minimap/src/extract.ts [--map 0,1,36,...] [--force] [--limit N]
  *                                  [--data <dir>] [--out <tile root>] [--client <client Data dir>]
  *
  * Without `--map` it extracts every map in `TILED_MAPS`
- * (`viewer/worldmap.ts`): the continents, the tram and every dungeon
- * and raid with a minimap, the same table the dashboard names maps from.
+ * (`viewer/worldmap.ts`): the continents, the tram, every dungeon and raid
+ * with a minimap and the arenas, the same table the dashboard names maps from.
  *
  * `--data` is the data directory the other inputs default under (`data/`):
  * the archives in `<data>/client-source/Data`, Map.dbc in `<data>/client/dbc`
@@ -35,6 +35,7 @@ import {
   groupPixelToModel,
   isUprightPlacement,
   parseAdtWmoPlacements,
+  parseWdtAdts,
   parseWdtGlobalWmo,
   parseWmoGroupBoxes,
   placementToWorld,
@@ -180,6 +181,14 @@ export function extractMap(
   return stats;
 }
 
+/**
+ * How many times an ADT tile's density a map drawn only from its placed
+ * models is written at: the models' own 2 px to the yard, so nothing the
+ * source has is averaged away. Two arenas are such maps, and each is under a
+ * fifth of one tile across.
+ */
+export const PLACED_ONLY_DENSITY = 4;
+
 /** One placed model: its tiles, its groups' boxes, and where it stands. */
 export interface PlacedWmo {
   tiles: TrsWmoTile[];
@@ -190,7 +199,7 @@ export interface PlacedWmo {
 /**
  * WMO paint resampled onto the world tile grid, per `<row>_<col>` key: the
  * sum of every source pixel that landed on each destination pixel, and how
- * many did.
+ * many did. A tile is `TILE_PX` times the density it was painted at on a side.
  */
 export type WmoPaint = Map<string, { sum: Float64Array; hits: Uint32Array }>;
 
@@ -201,17 +210,32 @@ export type WmoPaint = Map<string, { sum: Float64Array; hits: Uint32Array }>;
  * ADT tile is 0.48, and its axes are turned against the world grid, so every
  * source pixel is placed individually and the ~17 that share a destination
  * pixel are averaged. See `wmo.ts` for where the numbers come from.
+ *
+ * `lowestFloor` keeps a pixel to the lowest group over it instead of averaging
+ * the storeys: an arena is fought on its floor, and the Dalaran one has a hall above.
  */
 export function paintWmos(
   chain: MpqChain,
   placed: PlacedWmo[],
-  opts: { limit: number },
+  opts: { limit: number; density?: number; lowestFloor?: boolean },
   stats: ExtractStats,
 ): WmoPaint {
   const dest: WmoPaint = new Map();
+  const density = opts.density ?? 1;
+  const size = WORLD_TILE_PX * density;
   let budget = opts.limit;
+  /** Per tile, which group painted each pixel first, counted from 1. */
+  const owners = new Map<string, Uint16Array>();
+  let owner = 0;
   for (const model of placed) {
-    for (const tile of model.tiles) {
+    const floor = (t: TrsWmoTile): number => model.boxes[t.group]?.min[2] ?? 0;
+    const tiles = opts.lowestFloor === true ? [...model.tiles].sort((a, b) => floor(a) - floor(b) || a.group - b.group) : model.tiles;
+    let group = -1;
+    for (const tile of tiles) {
+      if (tile.group !== group) {
+        group = tile.group;
+        owner++;
+      }
       if (budget-- <= 0) return dest;
       const box = model.boxes[tile.group];
       if (box === undefined) {
@@ -246,21 +270,27 @@ export function paintWmos(
           const m = groupPixelToModel(box, tile, img.height, sx, sy);
           const world = model.toWorld(m.x, m.y);
           const p = worldToPixel(world.x, world.y);
-          const px = Math.floor(p.px);
-          const py = Math.floor(p.py);
-          const row = Math.floor(py / WORLD_TILE_PX);
-          const col = Math.floor(px / WORLD_TILE_PX);
+          const px = Math.floor(p.px * density);
+          const py = Math.floor(p.py * density);
+          const row = Math.floor(py / size);
+          const col = Math.floor(px / size);
           if (row < 0 || row >= GRID || col < 0 || col >= GRID) continue;
           const key = `${row}_${col}`;
           let acc = dest.get(key);
           if (acc === undefined) {
             acc = {
-              sum: new Float64Array(WORLD_TILE_PX * WORLD_TILE_PX * 3),
-              hits: new Uint32Array(WORLD_TILE_PX * WORLD_TILE_PX),
+              sum: new Float64Array(size * size * 3),
+              hits: new Uint32Array(size * size),
             };
             dest.set(key, acc);
           }
-          const to = (py - row * WORLD_TILE_PX) * WORLD_TILE_PX + (px - col * WORLD_TILE_PX);
+          const to = (py - row * size) * size + (px - col * size);
+          if (opts.lowestFloor === true) {
+            let own = owners.get(key);
+            if (own === undefined) owners.set(key, (own = new Uint16Array(size * size)));
+            if (own[to] === 0) own[to] = owner;
+            else if (own[to] !== owner) continue;
+          }
           const sum = acc.sum;
           sum[to * 3] = (sum[to * 3] as number) + (img.rgba[at] as number);
           sum[to * 3 + 1] = (sum[to * 3 + 1] as number) + (img.rgba[at + 1] as number);
@@ -312,9 +342,11 @@ export function writeWmoPaint(
       stats.bytes += statSync(outPath).size;
       continue;
     }
-    const rgba = new Uint8Array(WORLD_TILE_PX * WORLD_TILE_PX * 4);
-    paintOver(rgba, paint.get(key) as { sum: Float64Array; hits: Uint32Array });
-    const png = encodePng(rgba, WORLD_TILE_PX, WORLD_TILE_PX);
+    const tile = paint.get(key) as { sum: Float64Array; hits: Uint32Array };
+    const size = Math.sqrt(tile.hits.length);
+    const rgba = new Uint8Array(size * size * 4);
+    paintOver(rgba, tile);
+    const png = encodePng(rgba, size, size);
     writeFileSync(outPath, png);
     stats.written++;
     stats.bytes += png.byteLength;
@@ -330,7 +362,7 @@ export function compositeWmoMap(
   chain: MpqChain,
   placed: PlacedWmo[],
   outDir: string,
-  opts: { force: boolean; limit: number },
+  opts: { force: boolean; limit: number; density?: number; lowestFloor?: boolean },
 ): ExtractStats {
   const stats = zero();
   writeWmoPaint(paintWmos(chain, placed, opts, stats), outDir, opts, stats);
@@ -384,7 +416,7 @@ function readGlobalWmo(chain: MpqChain, dir: string, wmoTrs: TrsWmoIndex): Place
 function readPlacedWmos(
   chain: MpqChain,
   dir: string,
-  tiles: TrsTile[],
+  tiles: readonly { row: number; col: number }[],
   wmoTrs: TrsWmoIndex,
 ): PlacedWmo[] {
   const seen = new Set<number>();
@@ -476,11 +508,18 @@ function main(): void {
       // No ADT section: the map may still be one big WMO, which has a minimap
       // of its own filed under the model rather than the map.
       const wmo = readGlobalWmo(chain, dir, wmoTrs);
-      if (wmo === null) {
-        console.log(`map ${mapId} (${dir}): no minimap tiles in md5translate.trs`);
-        continue;
+      if (wmo !== null) {
+        stats = compositeWmoMap(chain, [wmo], out, opts);
+      } else {
+        // Or ADTs whose terrain has no minimap, with the building they place carrying its own.
+        const wdt = chain.read(`World\\Maps\\${dir}\\${dir}.wdt`);
+        const placed = wdt ? readPlacedWmos(chain, dir, parseWdtAdts(wdt), wmoTrs) : [];
+        if (placed.length === 0) {
+          console.log(`map ${mapId} (${dir}): no minimap tiles in md5translate.trs`);
+          continue;
+        }
+        stats = compositeWmoMap(chain, placed, out, { ...opts, density: PLACED_ONLY_DENSITY, lowestFloor: true });
       }
-      stats = compositeWmoMap(chain, [wmo], out, opts);
     }
     console.log(
       `map ${mapId} (${dir}): ${stats.written} written, ${stats.skipped} skipped, ` +

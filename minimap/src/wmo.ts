@@ -185,6 +185,27 @@ export function parseWdtGlobalWmo(wdt: Uint8Array): WmoPlacement | null {
   return readModf(view, modf.at, names[0] as string);
 }
 
+/** Tiles along one side of a WDT's `MAIN` grid. */
+const WDT_GRID = 64;
+
+/**
+ * The ADTs a map has, off its WDT's `MAIN` grid: eight bytes a tile, row by
+ * row, bit 0 of the first word set where the file exists. The list for a map
+ * the trs names no terrain tile of.
+ */
+export function parseWdtAdts(wdt: Uint8Array): { row: number; col: number }[] {
+  const view = new DataView(wdt.buffer, wdt.byteOffset, wdt.byteLength);
+  const out: { row: number; col: number }[] = [];
+  for (const chunk of chunks(wdt)) {
+    if (chunk.magic !== "MAIN" || chunk.size < WDT_GRID * WDT_GRID * 8) continue;
+    for (let i = 0; i < WDT_GRID * WDT_GRID; i++) {
+      if ((view.getUint32(chunk.at + i * 8, true) & 1) === 0) continue;
+      out.push({ row: Math.floor(i / WDT_GRID), col: i % WDT_GRID });
+    }
+  }
+  return out;
+}
+
 /**
  * Every WMO one ADT places: `MODF` entries, each naming its model through
  * `MWID` (an offset into the `MWMO` string block). A model that straddles

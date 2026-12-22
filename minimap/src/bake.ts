@@ -110,12 +110,28 @@ function nativeTiles(mapDir: string): Map<string, string> {
   return out;
 }
 
+/** RGBA `size` square halved to `TILE_PX`, by the filter the levels themselves use. */
+export function shrinkToTile(rgba: Pixels, size: number): Pixels {
+  let px = rgba;
+  for (let n = size; n > TILE_PX; n /= 2) {
+    // `downsampleQuad` writes its first child into the top-left quarter of a tile its own size.
+    const quarter = downsampleQuad([px, null, null, null], n);
+    const half = n / 2;
+    const out = new Uint8Array(half * half * 4);
+    if (quarter !== null) for (let y = 0; y < half; y++) out.set(quarter.subarray(y * n * 4, (y * n + half) * 4), y * half * 4);
+    px = out;
+  }
+  return px;
+}
+
+/** A native tile at `TILE_PX`: a denser one (`PLACED_ONLY_DENSITY`, `extract.ts`) shrunk to it. */
 function decodeTile(file: string): Pixels {
   const img = decodePng(new Uint8Array(readFileSync(file)));
-  if (img.width !== TILE_PX || img.height !== TILE_PX) {
-    throw new Error(`${file} is ${img.width}x${img.height}, expected ${TILE_PX}x${TILE_PX}`);
+  const times = img.width / TILE_PX;
+  if (img.width !== img.height || times < 1 || !Number.isInteger(Math.log2(times))) {
+    throw new Error(`${file} is ${img.width}x${img.height}, expected ${TILE_PX}x${TILE_PX} or that doubled`);
   }
-  return img.rgba;
+  return shrinkToTile(img.rgba, img.width);
 }
 
 /** Write via a temp name, so a reader never sees half a tile. */

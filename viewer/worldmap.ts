@@ -163,7 +163,8 @@ export const EXPANSION_MAPS: readonly number[] = [530, 571];
  * Anything not listed keeps its number: an id is still the server's answer,
  * and a guessed name would not be.
  *
- * The four continents and the Deeprun Tram, then every dungeon and raid in
+ * The four continents and the Deeprun Tram, the five arenas (instance type 4),
+ * and every dungeon and raid in
  * Map.dbc (instance type 1 or 2) that the client has a minimap for, named as
  * Map.dbc names it (the Deadmines keeps the "The" it was first given). Left
  * out: the two maps Map.dbc itself marks unused (44, the old Monastery, and
@@ -250,7 +251,31 @@ export const TILED_MAPS: Readonly<Record<number, string>> = {
   616: "The Eye of Eternity",
   631: "Icecrown Citadel",
   724: "The Ruby Sanctum",
+  // Arenas.
+  559: "Nagrand Arena",
+  562: "Blade's Edge Arena",
+  572: "Ruins of Lordaeron",
+  617: "Dalaran Sewers",
+  618: "The Ring of Valor",
 };
+
+/**
+ * The ground an arena is fought on, in world yards: the floor and both starting
+ * rooms, as AzerothCore's arena scripts place their doors. A tile is five times
+ * as wide, so this is what the map frames where it would otherwise fit whoever
+ * stands there.
+ */
+export const ARENA_BOUNDS: Readonly<Record<number, { x: readonly [number, number]; y: readonly [number, number] }>> = {
+  559: { x: [3995, 4115], y: [2835, 3005] },
+  562: { x: [6155, 6322], y: [200, 326] },
+  572: { x: [1235, 1336], y: [1575, 1760] },
+  617: { x: [1208, 1375], y: [745, 837] },
+  618: { x: [698, 829], y: [-325, -243] },
+};
+
+export function isArenaMap(map: number): boolean {
+  return ARENA_BOUNDS[map] !== undefined;
+}
 
 /** The maps `TILED_MAPS` lists, in id order. */
 export function tiledMapIds(): number[] {

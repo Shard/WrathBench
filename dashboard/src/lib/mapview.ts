@@ -14,7 +14,7 @@
 
 import type { AgentPosition } from "@viewer/api-types";
 import { type TileIndex, indexCovers, indexHas } from "@viewer/tileindex";
-import { GRID, LOD_MAX, type LodLayer, TILED_MAPS, TILE_PX, TILE_SIZE, lodGrid, tileToWorld, worldToPixel } from "@viewer/worldmap";
+import { ARENA_BOUNDS, GRID, LOD_MAX, type LodLayer, TILED_MAPS, TILE_PX, TILE_SIZE, lodGrid, tileToWorld, worldToPixel } from "@viewer/worldmap";
 import { effortLabel, modelDisplay } from "./format";
 
 export const MIN_SCALE = 0.01;
@@ -38,8 +38,8 @@ export const STALE_MS = 120_000;
  *
  * A map is named exactly when it has tiles to draw (`TILED_MAPS`, the table
  * the extractor's default list is read from): every continent, the tram and
- * every dungeon and raid the client has a minimap for. A battleground, an
- * arena or a map with no minimap keeps its number.
+ * every dungeon, raid and arena the client has a minimap for. A battleground
+ * or a map with no minimap keeps its number.
  */
 export function mapName(map: number): string {
   return TILED_MAPS[map] ?? `map ${map}`;
@@ -117,6 +117,24 @@ export function fitTo(screen: Screen, list: readonly Placeable[], pad = 240): Vi
   const bh = y1 - y0 + pad * 2;
   const scale = clampScale(Math.min(screen.w / bw, screen.h / bh));
   return centreOn(screen, (x0 + x1) / 2, (y0 + y1) / 2, Math.min(scale, 1.5));
+}
+
+/** What the strips over the stage's top and foot cover, which an arena's frame keeps clear of. */
+const ARENA_INSET = { top: 48, foot: 76, side: 12 };
+/** On a phone the chips over the top wrap onto a line each. */
+const ARENA_TOP_NARROW = 104;
+
+/** An arena's whole ground in the clear part of the stage; null on any other map. */
+export function arenaView(screen: Screen, map: number): View | null {
+  const b = ARENA_BOUNDS[map];
+  if (b === undefined) return null;
+  const p = worldToPixel(b.x[1], b.y[1]);
+  const q = worldToPixel(b.x[0], b.y[0]);
+  const top = screen.w < 720 ? ARENA_TOP_NARROW : ARENA_INSET.top;
+  const w = Math.max(1, screen.w - ARENA_INSET.side * 2);
+  const h = Math.max(1, screen.h - top - ARENA_INSET.foot);
+  const v = centreOn(screen, (p.px + q.px) / 2, (p.py + q.py) / 2, Math.min(w / (q.px - p.px), h / (q.py - p.py)));
+  return { ...v, oy: v.oy + (top - ARENA_INSET.foot) / 2 };
 }
 
 /**

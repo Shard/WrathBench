@@ -72,7 +72,8 @@ bun minimap/src/transcode.ts --root data/minimap --force
 Idempotent: a tile that already exists is skipped unless `--force`. A full
 extraction of the four continents takes about 17 s and produces 3636 tiles /
 ~104 MiB; map 369 adds 12 tiles / 214 KiB on top, map 36 36 tiles / 0.4 MiB,
-and the other 70 dungeons and raids 1394 tiles / 40 MiB. A fresh extraction
+the other 70 dungeons and raids 1394 tiles / 40 MiB, and the five arenas 45
+tiles / 1.1 MiB. A fresh extraction
 of the whole default set takes about 45 s.
 
 The default set is `TILED_MAPS` in `viewer/worldmap.ts`, the same table
@@ -100,6 +101,7 @@ Tests: `bun run test minimap/` from the repository root. Typecheck:
   names. See "Maps that are one building" below.
 - For a dungeon or raid, its ADTs (`World\Maps\<Dir>\<Dir>_<col>_<row>.adt`)
   and the WMO roots they place. See "Instances: rooms over terrain" below.
+- For an arena with no terrain minimap, which ADTs its WDT lists, and the same of those.
 
 The art bake reads more:
 
@@ -119,7 +121,8 @@ The art bake reads more:
 ## Output and the tile convention
 
 `data/minimap/<mapId>/<tileRow>_<tileCol>.png`, 256×256 RGBA — one tile per
-ADT, the native minimap resolution.
+ADT, the native minimap resolution. The Dalaran and Ring of Valor arenas are
+1024×1024 ("Arenas", below); a reader scales a tile to its cell whatever its size.
 
 The two naming conventions in play are different from each other, so state both:
 
@@ -244,7 +247,7 @@ box; "Which way up a group's picture is" below says why they passed regardless.
 A group's image has model y running *up* it. Read the other way, each group
 stands in its right box with its picture mirrored: rooms next to each other
 stop joining, and an asymmetric one is drawn where it is not. The tiles
-published up to December 2026 are drawn that way, and stay so until every
+published before this was corrected are drawn that way, and stay so until every
 instance is extracted again.
 
 - **The groups' own geometry.** Overlap of a group's painted pixels with its
@@ -347,6 +350,28 @@ What still looks wrong:
   Ruins of Ahn'Qiraj, a tunnel in Naxxramas, and huts and towers elsewhere.
 - **Ahn'kahet** has cave-shell groups with minimaps of their own, which paint
   broad blue sheets around and partly over its rooms.
+
+## Arenas
+
+The five arenas are Map.dbc's instance type 4 with a minimap. Nagrand, Blade's
+Edge and the Ruins of Lordaeron (559, 562, 572) are ordinary ADT tiles, and
+0.48 px to the yard is all the client has of them.
+
+The Dalaran Sewers and the Ring of Valor (617, 618) have ADTs and no trs
+section: their terrain has no minimap, and the building it places
+(`DALARAN_SEWER_ARENA.WMO`, `ORGRIMMARARENA.WMO`) carries its own. The extractor
+takes the ADT list from the WDT and draws those models alone, two ways apart
+from an instance:
+
+- **At four times the density** (`PLACED_ONLY_DENSITY`), the models' own 2 px to
+  the yard. An arena is about 100 yards across, 50 px of a tile at the ADT
+  density, and there is no terrain tile under it to match. The bake shrinks such
+  a native before building levels from it.
+- **The lowest floor wins** a pixel instead of the storeys being averaged:
+  the fight is on the floor, and the Dalaran one has a hall above it.
+
+Checked against AzerothCore's arena scripts: the pipes, doors and the middle of
+Dalaran's land on what the tile draws there.
 
 ## The LOD pyramid
 

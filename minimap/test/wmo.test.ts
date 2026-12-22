@@ -5,6 +5,7 @@ import {
   groupPixelToModel,
   isUprightPlacement,
   parseAdtWmoPlacements,
+  parseWdtAdts,
   parseWdtGlobalWmo,
   parseWmoGroupBoxes,
   placementToWorld,
@@ -169,6 +170,20 @@ describe("groupPixelToModel", () => {
   test("a short image sits flush at min.y too", () => {
     expect(groupPixelToModel(box, { a: 0, b: 0 }, 64, 0, 63).y).toBeCloseTo(-260.4 + 0.25, 6);
     expect(groupPixelToModel(box, { a: 0, b: 0 }, 64, 0, 0).y).toBeCloseTo(-260.4 + 31.75, 6);
+  });
+});
+
+describe("parseWdtAdts", () => {
+  test("lists the grid's flagged tiles, row by row", () => {
+    const main = new Uint8Array(64 * 64 * 8);
+    main[(29 * 64 + 30) * 8] = 1;
+    main[(30 * 64 + 32) * 8] = 1;
+    main[(31 * 64 + 1) * 8] = 2;
+    expect(parseWdtAdts(chunk("MAIN", main))).toEqual([
+      { row: 29, col: 30 },
+      { row: 30, col: 32 },
+    ]);
+    expect(parseWdtAdts(chunk("MAIN", new Uint8Array(8)))).toEqual([]);
   });
 });
 

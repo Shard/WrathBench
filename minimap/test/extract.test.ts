@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { MpqArchive, MpqChain, bufferSource } from "../src/mpq";
+import { decodePng } from "../src/png";
 import { parseTrs, parseWmoTrs } from "../src/trs";
-import { DEFAULT_MAPS, type PlacedWmo, type WmoPaint, compositeWmoMap, extractMap, paintWmos } from "../src/extract";
+import { DEFAULT_MAPS, PLACED_ONLY_DENSITY, type PlacedWmo, type WmoPaint, compositeWmoMap, extractMap, paintWmos } from "../src/extract";
 import { TILED_MAPS } from "../../viewer/worldmap";
 import { ADT_FRAME_ORIGIN, type WmoGroupBox, type WmoPlacement, placementToWorld } from "../src/wmo";
 import { buildDxtBlp, buildMpq, dxt1Block, rgb565of } from "./fixtures";
@@ -219,6 +220,56 @@ describe("an instance's placed models over its terrain", () => {
     const outside = pixelAt(join(outDir, "32_32.png"), 10, 10);
     expect(outside[0]).toBeGreaterThan(240);
     expect(outside[1]).toBeLessThan(16);
+  });
+});
+
+describe("a map drawn only from its placed models", () => {
+  /*
+   * An arena's shape: a floor, and a hall above that covers part of it. Both
+   * are flat-coloured 64x64 group tiles, 32 yards square, at the origin.
+   */
+  const flat = (r: number, g: number, b: number): Uint8Array => {
+    const blocks = new Uint8Array(16 * 16 * 8);
+    const block = dxt1Block(rgb565of(r, g, b), 0);
+    for (let i = 0; i < 16 * 16; i++) blocks.set(block, i * 8);
+    return buildDxtBlp(64, 64, 1, blocks);
+  };
+  const text = ["dir: WMO\\PVP\\Fixture", "WMO\\PVP\\Fixture\\Ring_000_00_00.blp\thall.blp", "WMO\\PVP\\Fixture\\Ring_001_00_00.blp\tfloor.blp", ""].join("\n");
+  const c = new MpqChain([
+    MpqArchive.fromSource("fixture", bufferSource(buildMpq([{ name: "textures\\Minimap\\hall.blp", data: flat(255, 0, 0) }, { name: "textures\\Minimap\\floor.blp", data: flat(0, 255, 0) }]))),
+  ]);
+  const placed: PlacedWmo[] = [
+    {
+      tiles: parseWmoTrs(text).get("wmo\\pvp\\fixture")!,
+      boxes: [
+        { min: [-48, -32, 20], max: [-16, 0, 30] },
+        { min: [-32, -32, 0], max: [0, 0, 10] },
+      ],
+      toWorld: placementToWorld(placement([0, 0, 0], 0), "wdt"),
+    },
+  ];
+  // World (x, y) of a point under both groups: 24 yards north of the origin, 16 west; the floor alone is at 8.
+  const rgbaAt = (dir: string, x: number, y: number, size: number): number[] => {
+    const at = (v: number): number => Math.floor((1 - v / 533.33325) * size);
+    return pixelAt(join(dir, "31_31.png"), at(y), at(x), size);
+  };
+
+  test("is written at the models' own density, and the floor shows where a hall is over it", () => {
+    const dir = join(scratch, "617");
+    expect(compositeWmoMap(c, placed, dir, { force: false, limit: Infinity, density: PLACED_ONLY_DENSITY, lowestFloor: true })).toMatchObject({ written: 1, failed: 0 });
+    const size = 256 * PLACED_ONLY_DENSITY;
+    expect(decodePng(new Uint8Array(readFileSync(join(dir, "31_31.png")))).width).toBe(size);
+    expect(rgbaAt(dir, 24, 16, size)[1]).toBeGreaterThan(240);
+    expect(rgbaAt(dir, 24, 16, size)[0]).toBeLessThan(16);
+    expect(rgbaAt(dir, 40, 16, size)[0]).toBeGreaterThan(240);
+  });
+
+  test("the instances keep their density and their averaged storeys", () => {
+    const dir = join(scratch, "stacked");
+    compositeWmoMap(c, placed, dir, { force: false, limit: Infinity });
+    const both = rgbaAt(dir, 24, 16, 256);
+    expect(both[0]).toBeGreaterThan(100);
+    expect(both[1]).toBeGreaterThan(100);
   });
 });
 
