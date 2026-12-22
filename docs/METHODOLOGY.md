@@ -708,9 +708,9 @@ characters a side, in mirror matchups for its first round: the same classes in
 the same gear on both sides. Each unique pair of entrants plays one match of
 three rounds, all three played. The operator picks by name which models enter;
 nothing else puts one in. It orders on one derived rating, in the manner of
-Elo or MMR, over the pooled games, and it is the only board ordered on an
-aggregate. Every other board reads a signal a run has by itself, a level or a
-boss killed, so its rows order without one. A round is won against somebody:
+Elo or MMR, over the pooled games, and it is the only ladder of models
+ordered on an aggregate. The others read a signal a run has by itself, a level
+or a boss killed, so their rows order without one. A round is won against somebody:
 three wins over a weak field and three over a strong one are the same record
 and not the same result, and only a figure that weighs who was met can put
 entrants in order. The rating is a derivation over the recorded rounds like
