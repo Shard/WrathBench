@@ -364,6 +364,10 @@ export function buildStatements(guid: number, scenario: Scenario): Statement[] {
     });
   }
 
+  if (scenario.mailDue) {
+    statements.push({ sql: `UPDATE mail SET deliver_time = UNIX_TIMESTAMP() WHERE receiver = ? AND deliver_time > UNIX_TIMESTAMP()`, params: [guid] });
+  }
+
   return statements;
 }
 
