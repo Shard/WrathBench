@@ -9,7 +9,8 @@
  * - **A table never pools** across a harness series, an episode id, or the
  *   conditions that share no chart (the loop, the wiki, an external agent). A
  *   match whose sides fall in two tables, or are one entrant, or whose run
- *   overrode its episode, is listed with why and counts nowhere.
+ *   overrode its episode, or one the operator set aside (`countFrom`), is
+ *   listed with why and counts nowhere.
  * - **A match** is won by the side with more round points; its share of them
  *   is what the rating takes. A void match counts nowhere, its cost included,
  *   and is listed.
@@ -17,7 +18,7 @@
 
 import { canonicalModelId } from "../infra/model-catalogue";
 import { ARENA_SIDES, seriesOfSide, type ArenaMatch, type ArenaMatchSide, type ArenaRound, type ArenaSideRow } from "../runner/src/arena-match";
-import { arenaPairs, entrantPlayed, type ArenaPool } from "../runner/src/arena-pool";
+import { arenaPairs, entrantPlayed, setAside, type ArenaPool } from "../runner/src/arena-pool";
 import { DEFAULT_DRIVER, driverEntry } from "../runner/src/drivers";
 import type { HarnessView } from "./api-types";
 import type { ArenaAgainstView, ArenaLadderView, ArenaMatchView, ArenaRecordView, ArenaResponse, ArenaRoundView, ArenaRowView, ArenaSideView } from "./api-types-arena";
@@ -53,8 +54,9 @@ export function shareOf(m: Pick<ArenaMatch, "rounds">): number {
 }
 
 /** Why a match that is not void is not rated, or null when it is. */
-function exclusionOf(m: ArenaMatch): string | null {
+function exclusionOf(m: ArenaMatch, pool: ArenaPool): string | null {
   if (m.void !== null) return null;
+  if (setAside(pool, m)) return `set aside by the operator: played before ${new Date(pool.countFrom!).toISOString().slice(0, 16)}Z`;
   if (entrantKey(m, m.sides.a) === entrantKey(m, m.sides.b)) return "both sides are one entrant";
   if (tableOf(m, m.sides.a).id !== tableOf(m, m.sides.b).id) return "the sides' conditions share no ladder";
   if (ARENA_SIDES.some((s) => m.sides[s].tuple["episodeOverride"] === true)) return "a run overrode its episode";
@@ -98,8 +100,8 @@ function sideView(m: ArenaMatch, s: ArenaSideRow): ArenaSideView {
   return { key: entrantKey(m, s), runId: s.runId, characters: s.roster.map((c) => c.character) };
 }
 
-function matchView(m: ArenaMatch): ArenaMatchView {
-  const excluded = exclusionOf(m);
+function matchView(m: ArenaMatch, pool: ArenaPool): ArenaMatchView {
+  const excluded = exclusionOf(m, pool);
   const share = shareOf(m);
   return {
     id: m.id,
@@ -172,7 +174,7 @@ type Owed = readonly { a: string; b: string }[];
 const owes = (owed: Owed, name: string): number => owed.filter((p) => p.a === name || p.b === name).length;
 
 function ladderOf(table: Table, matches: readonly ArenaMatch[], o: ArenaInputs, owed: Owed): ArenaLadderView {
-  const views = matches.map(matchView);
+  const views = matches.map((m) => matchView(m, o.pool));
   const sides = new Map<string, ArenaSideRow>();
   for (const [i, m] of matches.entries()) {
     for (const s of ARENA_SIDES) if (tableOf(m, m.sides[s]).id === table.id) sides.set(views[i]![s].key, m.sides[s]);

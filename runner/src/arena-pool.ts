@@ -9,7 +9,9 @@
  * is owed and nothing launches until the operator changes this row, and a
  * release is no such change, so a match counts here whatever harness series
  * played it. The pool says what is owed, never what is rated: a match played
- * stays on the ladder whoever is in the pool now.
+ * stays on the ladder whoever is in the pool now. The one exception is
+ * `countFrom`: a match that began before it is set aside, still listed, rated
+ * nowhere and filling nothing, for a set played on a build later found faulty.
  *
  * Read by the viewer and the fleet's tick, and checked by the store on a
  * write. Reading never throws, so a bad row can never reject the fleet's config.
@@ -40,10 +42,12 @@ const poolSchema = z
     matchesPerPair: z.number().int().min(1).max(20).optional(),
     /** The maps the server may draw a round on, by id; every arena when absent. */
     maps: z.array(z.number().int().refine((id) => id in ARENA_MAPS)).min(1).optional(),
+    /** Matches that began before this moment are set aside; every match counts when absent. */
+    countFrom: z.string().datetime().optional(),
   })
   .strict();
 
-const SHAPE = `arena must be an object like { "entrants": ["<roster name>", …], "matchesPerPair": 1, "maps": [${ARENA_MAP_IDS.join(", ")}] }, the last two optional`;
+const SHAPE = `arena must be an object like { "entrants": ["<roster name>", …], "matchesPerPair": 1, "maps": [${ARENA_MAP_IDS.join(", ")}], "countFrom": "2026-01-01T00:00:00Z" }, all but the first optional`;
 
 /**
  * Why an `arena` row may not be written, or null. Judged only on a write of
@@ -64,17 +68,19 @@ export interface ArenaPool {
   entrants: RosterModel[];
   matchesPerPair: number;
   maps: readonly number[];
+  /** Epoch ms before which a match is set aside, or null. */
+  countFrom: number | null;
   /** What the row names and the pool leaves out, with why. */
   refused: { entrant: string; reason: string }[];
 }
 
 /** The pool as it reads now. Never throws: an entrant that does not read is refused by name, and the rest stand. */
 export function arenaPool(raw: unknown, roster: readonly RosterModel[]): ArenaPool {
-  const none = { entrants: [], matchesPerPair: 1, maps: ARENA_MAP_IDS };
+  const none = { entrants: [], matchesPerPair: 1, maps: ARENA_MAP_IDS, countFrom: null };
   if (raw === undefined || raw === null) return { ...none, refused: [] };
   const p = poolSchema.safeParse(raw);
   if (!p.success) return { ...none, refused: [{ entrant: ARENA_POOL_KEY, reason: SHAPE }] };
-  const out: ArenaPool = { entrants: [], refused: [], matchesPerPair: p.data.matchesPerPair ?? 1, maps: [...new Set(p.data.maps ?? ARENA_MAP_IDS)].sort((x, y) => x - y) };
+  const out: ArenaPool = { entrants: [], refused: [], matchesPerPair: p.data.matchesPerPair ?? 1, maps: [...new Set(p.data.maps ?? ARENA_MAP_IDS)].sort((x, y) => x - y), countFrom: p.data.countFrom === undefined ? null : Date.parse(p.data.countFrom) };
   const taken = new Map<string, string>();
   for (const name of new Set(p.data.entrants)) {
     const entry = roster.find((r) => r.name === name);
@@ -110,6 +116,11 @@ export function entrantPlayed(entry: RosterModel, side: ArenaSideRow): boolean {
   );
 }
 
+/** Whether the operator has set a match aside: it began before the pool's `countFrom`. */
+export function setAside(pool: Pick<ArenaPool, "countFrom">, m: Pick<ArenaMatch, "startedAt">): boolean {
+  return pool.countFrom !== null && m.startedAt < pool.countFrom;
+}
+
 /** One unique pair of the pool, in pool order, and what it has played. */
 export interface ArenaPair {
   a: string;
@@ -127,12 +138,13 @@ export interface ArenaPair {
 /**
  * Every unique pair of the pool with the matches of theirs, in either seat. A
  * void match and one that overrode its episode fill nothing, so the pair
- * owes it again.
+ * owes it again; one set aside is as if never played.
  */
-export function arenaPairs(pool: Pick<ArenaPool, "entrants" | "matchesPerPair">, matches: readonly ArenaMatch[]): ArenaPair[] {
+export function arenaPairs(pool: Pick<ArenaPool, "entrants" | "matchesPerPair" | "countFrom">, matches: readonly ArenaMatch[]): ArenaPair[] {
+  const standing = matches.filter((m) => !setAside(pool, m));
   return pool.entrants.flatMap((x, i) =>
     pool.entrants.slice(i + 1).map((y, k): ArenaPair => {
-      const theirs = matches.filter(({ sides: { a, b } }) => (entrantPlayed(x, a) && entrantPlayed(y, b)) || (entrantPlayed(x, b) && entrantPlayed(y, a)));
+      const theirs = standing.filter(({ sides: { a, b } }) => (entrantPlayed(x, a) && entrantPlayed(y, b)) || (entrantPlayed(x, b) && entrantPlayed(y, a)));
       const played = theirs.filter((m) => m.void === null && ARENA_SIDES.every((s) => m.sides[s].tuple["episodeOverride"] !== true)).map((m) => m.id);
       return {
         a: x.name,

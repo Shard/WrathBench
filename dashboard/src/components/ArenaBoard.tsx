@@ -280,7 +280,7 @@ function Pool(props: { body: ArenaResponse }) {
     <>
       <h2 class="section">
         pool
-        <InfoHint label="pool" text="The entrants the operator named in the config store's arena row. Every unique pair owes one match, or as many as the row's matchesPerPair says. A void match fills nothing, and nothing is played past what is owed." />
+        <InfoHint label="pool" text="The entrants the operator named in the config store's arena row. Every unique pair owes one match, or as many as the row's matchesPerPair says. A void match, or one played before the row's countFrom, fills nothing, and nothing is played past what is owed." />
       </h2>
       <dl class="tuple">
         <dt>entrants</dt>

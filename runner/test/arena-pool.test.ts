@@ -63,6 +63,13 @@ describe("the pairs", () => {
     expect(owed(["p", "q", "r"], all, 2)).toEqual(["p-q", "p-r", "q-r"]);
   });
 
+  test("a match that began before countFrom is as if never played", () => {
+    const at = (countFrom: string) => arenaPairs(arenaPool({ entrants: ["p", "q"], countFrom }, ROSTER), [match("old", "v/p", "v/q", [], { startedAt: Date.parse("2030-01-02T00:00:00Z") })])[0]!;
+    expect(at("2030-01-02T00:00:00Z")).toMatchObject({ owed: 0, played: ["old"] });
+    expect(at("2030-01-02T00:00:01Z")).toMatchObject({ owed: 1, played: [], first: arenaPairs(arenaPool({ entrants: ["p", "q"] }, ROSTER), [])[0]!.first });
+    expect(arenaPool({ entrants: ["p"], countFrom: "yesterday" }, ROSTER)).toMatchObject({ entrants: [], refused: [{ entrant: "arena" }] });
+  });
+
   test("the maps are every arena unless the row names some", () => {
     expect(arenaPool({ entrants: [] }, ROSTER).maps).toEqual([559, 562, 572, 617, 618]);
     expect(arenaPool({ entrants: [], maps: [572, 559] }, ROSTER).maps).toEqual([559, 572]);
