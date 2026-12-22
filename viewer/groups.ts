@@ -85,6 +85,12 @@ export function isModulesApiPath(path: string): boolean {
   return path === MODULES_API_PREFIX || path.startsWith(`${MODULES_API_PREFIX}/`);
 }
 
+/**
+ * The arena ladder's route (`api-arena.ts`): the evals group's, and private
+ * as the module ladder's are.
+ */
+export const ARENA_API_PATH = "/api/arena";
+
 /** Whether the admin switch is on: `WRATHBENCH_ADMIN=1` and nothing else. */
 export function adminFromEnv(env: Record<string, string | undefined>): boolean {
   return env[ADMIN_ENV] === "1";
@@ -99,7 +105,8 @@ export function adminFromEnv(env: Record<string, string | undefined>): boolean {
  *   gives a model (`/api/tools`).
  * - evals: the ladder, the dungeon board, the campaigns, the episodes and
  *   tiers the about page reads (`/api/episodes`), and the module ladder
- *   (`/api/modules`, `/api/modules/<ref>`), which is private as well.
+ *   (`/api/modules`, `/api/modules/<ref>`) and the arena ladder
+ *   (`/api/arena`), which are private as well.
  *
  * `/api/results` stays the viewer's: it is the runs index and the run,
  * character and party pages' listing, not the ladder (which is
@@ -116,6 +123,7 @@ export function groupOfApiPath(path: string): Group | null {
     case "/api/campaigns":
     case "/api/episodes":
     case "/api/dungeons":
+    case ARENA_API_PATH:
       return "evals";
     default:
       return isModulesApiPath(path) ? "evals" : null;

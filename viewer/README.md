@@ -81,8 +81,9 @@ is created empty, and every page serves its labelled empty state.
   (`groups.ts`: `runner`, `evals`, `viewer`, comma-separated); unset is all
   three. An off group's routes answer the 404 any unknown path gets: runner's
   `/api/fleet`, `/api/models` and `/api/tools`, evals' `/api/ladder`,
-  `/api/campaigns`, `/api/episodes`, `/api/dungeons` and the module ladder's
-  `/api/modules` (private whatever the groups say). `/api/results` is the
+  `/api/campaigns`, `/api/episodes`, `/api/dungeons`, the module ladder's
+  `/api/modules` and the arena ladder's `/api/arena` (both private whatever
+  the groups say). `/api/results` is the
   viewer's (the runs page reads it); with evals off it defaults to every
   episode and serves no ladder condition. `/api/info` names the groups when one is off, the public
   projection keeps them, and the dashboard drops those pages. A viewer told the
@@ -974,10 +975,12 @@ their response shapes are `api.ts`, the route modules it mounts
 (`api-results.ts` the results and ladder builder, `api-run.ts` a run's own,
 and, imported only with their group or switch on, `api-fleet.ts` the
 runner's, `api-evals.ts` the evals', `api-modules.ts` the module ladder's,
+`api-arena.ts` the arena ladder's,
 `config-api.ts` and `admin-api.ts` the admin switch's; over the tail cache
 `api-tails.ts` and the shared `api-context.ts`), and `api-types.ts` with a
 file of each group's own beside it (`api-types-runner.ts`,
-`api-types-evals.ts`, `api-types-modules.ts`, `api-types-admin.ts`, along
+`api-types-evals.ts`, `api-types-modules.ts`, `api-types-arena.ts`,
+`api-types-admin.ts`, along
 the same seams); anything that is not a route is the
 built SPA, or the not-built notice when there is none.
 
@@ -1002,6 +1005,54 @@ itself alone, with the runs behind them. A suite's reading reads every
 counted run, so it is held a minute per suite; the rows are read fresh. A
 module's file text is in neither: it is the config API's
 (`GET /api/config/module-defs/<ref>`), behind the admin switch.
+
+### The arena ladder (private)
+
+`/api/arena` (`api-arena.ts`, derived in `arena.ts`) is the evals group's and
+withheld from a public handle as the module ladder is, and the publisher renders
+nothing of it. A match's two runs are withheld by the rule for any fan-out run
+whose episode id has no dungeon board (`isWithheldFanoutRun`), so an arena id
+stays out of that list. It reads three things: the match rows beside the runs
+(`arena-match-<id>.json`, one file a match, written once;
+`runner/src/arena-match.ts`), the runs' own records for what each side cost,
+and the config store's `arena` row for the pool and what it owes
+(`runner/src/arena-pool.ts`). A row holds the signals, never a rating: each
+round's scoreboard as each side read it, the winner the server named, and the
+harness's own ruling beside it with its reason, keyed by entrant, because the
+server deals the gold and green rooms anew each round.
+
+A table is one series of one episode id under conditions that may share a
+chart (`condition.ts`). A void match is listed and counts nowhere. So is one
+whose two sides are one entrant, whose conditions share no table, or whose
+clock was overridden, with why.
+
+The rating (`arena-rating.ts`, versioned) is Bradley-Terry on Elo's scale, a
+200-point lead being 76% of the points, centred on 1500 within each set of
+entrants some chain of matches connects. Two sets do not compare, and an
+entrant with no counted match has no rating. Each match enters as one result,
+its share of the three rounds with a draw as half. The rounds of a match are
+the same two programs minutes apart, and how alike they come out cannot be
+measured at one match a pair. Counting them as three results claims a
+precision that fails when they are alike; counting one does not. The prior is
+normal, 600 points wide: it keeps an entrant that won everything finite.
+
+`infra/arena-rating-sim.ts` draws pools of known strengths, plays every pair
+once and counts how often the 95% interval holds the truth. Over 1000 pools a case, with
+strengths spread 200 points (one standard deviation) and rounds half dependent:
+
+| entrants | matches each | coverage | interval | pairs in the right order | pairs told apart |
+| --- | --- | --- | --- | --- | --- |
+| 4 | 3 | 99.8% | ± 379 | 79% | 0% |
+| 8 | 7 | 99.8% | ± 288 | 84% | 2% |
+| 12 | 11 | 99.7% | ± 239 | 87% | 8% |
+
+Over spreads of 100 to 400 points and rounds from independent to fully
+dependent, coverage is never under 97.3%, nor under 94.3% for a pool's best and
+worst entrants. So one match a pair orders a field far better than it separates
+two of its members. A rating is provisional under 7 matches, the first count at
+which a newcomer's interval comes within about 300 points either way (± 302 at
+seven; ± 448 at three): at one match a pair, a pool of 8 is the smallest that
+leaves it.
 
 ### The inspector's API
 

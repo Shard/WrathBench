@@ -76,6 +76,7 @@ import {
   publishedCampaignSchema,
   type PublishedCampaignDoc,
 } from "./campaign-def";
+import { ARENA_POOL_KEY, arenaPoolProblem } from "./arena-pool";
 import { campaignRowProblem } from "./campaigns";
 import { checkModuleDef, isModuleDefKey, MODULE_DEFS_PREFIX, MODULE_REF, moduleDefKey, SUITE_NAME, suiteRowProblem } from "./module-store";
 import { describeBudget, parseCredentials, rosterProviderRefusal, type Credential } from "./credential-slots";
@@ -178,6 +179,17 @@ function refuseUnreadableSuiteRows(block: unknown): void {
     const problem = suiteRowProblem(name, row);
     if (problem !== null) throw new ConfigRejected(`module-suites: ${problem}`);
   }
+}
+
+/**
+ * Refuse an `arena` pool that does not read, and on a write of the row itself
+ * one that names an entry the roster does not hold (`roster`; null on a seed,
+ * so an export with a name since dropped can still be restored).
+ */
+function refuseUnreadableArenaPool(block: unknown, roster: unknown): void {
+  if (block === undefined) return;
+  const problem = arenaPoolProblem(block, roster === null ? null : Object.keys((roster ?? {}) as Record<string, unknown>));
+  if (problem !== null) throw new ConfigRejected(problem);
 }
 
 function hashOf(doc: unknown): string | undefined {
@@ -580,6 +592,7 @@ export class ConfigStore {
     const doc = renderFleet(next);
     validateFleet(doc, this.env);
     refuseKeyPairing(key, value, this.env, doc);
+    if (key === ARENA_POOL_KEY) refuseUnreadableArenaPool(value, doc["roster"]);
     return { rows, before, at };
   }
 
@@ -736,6 +749,7 @@ export class ConfigStore {
     validateFleet(doc, this.env);
     refuseUnreadableCampaignRows((doc as { campaigns?: unknown }).campaigns);
     refuseUnreadableSuiteRows((doc as { "module-suites"?: unknown })["module-suites"]);
+    refuseUnreadableArenaPool((doc as { arena?: unknown }).arena, null);
     const rendered = renderFleet([...rows, ...kept]);
     validateFleet(rendered, this.env);
     for (const r of rows) refuseKeyPairing(r.key, r.value, this.env, rendered);

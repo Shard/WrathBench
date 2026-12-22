@@ -14,6 +14,7 @@ bun wb dashboard shots --out <dir> --groups viewer --sessions <store>   # a bare
 bun wb dashboard shots --serve                             # the stack only: URLs until Ctrl-C
 bun wb dashboard shots --out <dir> --seed --site private --path /admin/providers    # an admin page over a seeded store
 bun wb dashboard shots --out <dir> --path /modules         # the private module ladder over its invented fixture (--modules, implied)
+bun wb dashboard shots --out <dir> --path "/ladder?episode=arena"   # the private arena tab over its invented fixture (--arena, implied)
 ```
 
 The private viewer has the admin switch on (`--no-admin` drops it, as the
