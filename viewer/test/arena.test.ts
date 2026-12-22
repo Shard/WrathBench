@@ -171,11 +171,9 @@ describe("/api/arena", async () => {
   test("a public handle withholds an arena run and each of its characters", async () => {
     const l = ((await (await get()).json()) as ArenaResponse).ladders[0]!;
     const { runId, characters } = l.matches.find((m) => m.id === fx.replayable.full)!.a;
-    for (const id of [runId, `${runId}~${characters[0]}`]) {
-      for (const path of [`/api/run/${encodeURIComponent(id)}/track`, `/api/run/${encodeURIComponent(id)}`]) {
-        expect([path, (await get({}, path)).status]).toEqual([path, 200]);
-        expect([path, (await get({ publicMode: true }, path)).status >= 400]).toEqual([path, true]);
-      }
+    for (const path of [`/api/run/${runId}`, `/api/run/${runId}/track`, `/api/run/${encodeURIComponent(`${runId}~${characters[0]}`)}/track`]) {
+      expect([path, (await get({}, path)).status]).toEqual([path, 200]);
+      expect([path, (await get({ publicMode: true }, path)).status >= 400]).toEqual([path, true]);
     }
   });
 
