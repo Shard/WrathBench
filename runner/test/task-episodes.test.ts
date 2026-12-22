@@ -304,6 +304,8 @@ describe("the public projection of the task episodes", () => {
     expect(projected.schedulable.why).toBe(`schedulable on e90, e360${wait}`);
     // No page reads it, so it is not published.
     expect("earnedDeadmines" in projected).toBe(false);
+    expect(project("targets covered on e360, deadmines; 2 attempts in flight").schedulable.why).toBe("targets covered on e360; 2 attempts in flight");
+    expect(project("targets covered on deadmines; 1 attempt in flight").schedulable.why).toBe("targets covered; 1 attempt in flight");
     expect(project("targets met on e90, e360, deadmines-solo, deadmines — unlimited sessions while its account is idle").schedulable.why).toBe(
       "targets met on e90, e360, deadmines-solo — unlimited sessions while its account is idle",
     );
@@ -321,9 +323,9 @@ describe("the public projection of the task episodes", () => {
     const lines: string[] = [];
     for (const level of [7, 8]) {
       const s = projectModel(entry, [countedFact(entry, "e90", 6, { now, series: "1.0" }), countedFact(entry, "e360", level, { now, series: "1.0" })], policy, { now });
-      lines.push(schedulability(s, new Set(), policy).why);
+      lines.push(schedulability(s, policy).why);
       for (const ep of ["e90", "e360", "deadmines-solo"] as const) if (s.perEpisode[ep] !== undefined) s.perEpisode[ep]!.counted = s.perEpisode[ep]!.target;
-      lines.push(schedulability(s, new Set(), policy).why);
+      lines.push(schedulability(s, policy).why);
     }
     expect(lines.some((l) => /\bdeadmines\b(?!-)/.test(l))).toBe(true);
     for (const l of lines) expect({ l, named: /\bdeadmines\b(?!-)/.test(withoutUnpublishedEpisodes(l)) }).toEqual({ l, named: false });

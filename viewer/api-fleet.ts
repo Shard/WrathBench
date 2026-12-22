@@ -501,16 +501,7 @@ export function createFleetApi(ctx: ApiContext): (url: URL, path: string) => Pro
       const withheld: ReadonlySet<string> = publicMode ? new Set(await unpublishedRuns()) : new Set();
       const runs = (await runFacts(now)).filter((r) => !withheld.has(r.runId));
       const states = modelStates({ runsDir, roster: roster.models, policy: roster.policy, runs, now });
-      // The refs with a job in flight, off the supervisor's state: the verdict
-      // says "running (one character per model)" exactly where --status does.
-      // A private job (a seeding or fan-out campaign's) holds nothing a public page says.
-      const cold = coldRuns(await store.runListing(), now);
-      const fleet = readFleet(runsDir, now, cold);
-      const jobs = publicMode ? withoutRuns(fleet, withheld, privateCampaignIds(roster)).jobs : fleet.jobs;
-      const running = new Set(jobs.flatMap((j) => j.ref.split("+")));
-      // A probe in flight holds only its own entry, never the model's others.
-      const holding = new Set(jobs.filter((j) => j.episode !== "probing").flatMap((j) => j.ref.split("+")));
-      const body: ModelsResponse = modelsResponse({ states, runs, runsDir, roster, now, harness, running, holding, evals: groups.evals });
+      const body: ModelsResponse = modelsResponse({ states, runs, runsDir, roster, now, harness, evals: groups.evals });
       /*
        * Cost is attached here rather than in the projection: `runner/src/models.ts`
        * is what the supervisor schedules on and knows nothing about prices, and

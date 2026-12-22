@@ -39,16 +39,18 @@
  * - **A paused run is suspended, not judged.** A run with a
  *   `pause_reason` and no termination — the supervisor stopped under it, or
  *   its provider ran out of quota — is an attempt but is neither counted nor
- *   a ladder failure while it is paused, and it holds its model: the policy
- *   does not start a second run for a model whose run is waiting to be
- *   resumed. It is counted, or climbs the ladder, only when it finally ends.
+ *   a ladder failure while it is paused: it is in flight, so it is not owed
+ *   again. It is counted, or climbs the ladder, only when it finally ends.
+ * - **Limits are for resources, never per model** (operator, 2026-12-22): a
+ *   model launches every attempt it owes at once where accounts, credentials,
+ *   hosts and worlds have room; what is in flight counts against what is owed.
  * - **Billing buys no runs** (`model-cost.ts`): it decides where a run may
  *   execute, never how many a model gets; the tier does that.
  * - **The one extra is a freeplay session** (`idle: "unlimited"` on the
- *   entry): past its targets, a model so marked gets one unbounded freeplay
- *   run at a time, restarted when it ends, at lowest priority. A held
- *   (`campaignOnly`) entry has no targets, so it is past them at once: so
- *   marked, it plays freeplay and nothing scored (operator, 2026-11-15). An extra is an
+ *   entry): a model so marked gets one unbounded freeplay run at a time, beside
+ *   its scored ones, restarted when it ends, at lowest priority. A held
+ *   (`campaignOnly`) entry so marked plays freeplay and nothing scored
+ *   (operator, 2026-11-15). An extra is an
  *   attempt, stamped `extra: true` and reported apart, never counted toward a
  *   target. The scored-tier extras that rolled a race and class are probe
  *   campaigns now.
@@ -59,7 +61,7 @@ import { join } from "node:path";
 import { DEFAULT_DRIVER, driverEntry, eitherHas, entryOf, harnessDriver, isNotAModelRun, isProbeOnlyDriver, probeOnlyRefusal, squareNotAModel, DRIVERS, harnessOf, isDriver, type Driver, type Harness } from "./drivers";
 import { defaultLoopOf, isUnscoredDriverName } from "./config";
 import { EPISODE_IDS, EPISODES, FANOUT_EPISODE_IDS, isLevelEpisode, isScoredEpisode, isTaskEpisode, type EpisodeId, type ScoredEpisodeId } from "./episodes";
-import { campaignWork, partyAttempt, type Campaign, type ProbeIdentity, type ProbeRun } from "./campaigns";
+import { campaignWork, partyAttempt, type Campaign, type CampaignWork, type ProbeIdentity, type ProbeRun } from "./campaigns";
 import { countedRun, neverStale, SUBSCRIPTION_PAUSE, resumesOnPause, staleAfterMs } from "./lapse";
 import { billingOf, type Billing } from "./model-cost";
 import { credentialCarries, providerById, providerOfModel, type Credential } from "./credential-slots";
@@ -593,6 +595,12 @@ export type ModelStatus = "new" | "active" | "cooling" | "promoted" | "retired";
 export interface EpisodeStats {
   /** Runs that count toward the target: stamped, un-overridden, not stillborn. */
   counted: number;
+  /**
+   * Attempts under way that would count if they finish, under any entry of the
+   * model (`withAttempts` adds the ones not on disk yet): they are not owed a
+   * second time (operator, 2026-12-22). One that fails is owed again.
+   */
+  inFlight: number;
   /** Stamped runs that never produced a model response. */
   stillborn: number;
   /** Every stamped run, counted or not — what the next run id is numbered after. */
@@ -708,23 +716,18 @@ export interface ModelState {
   /** Consecutive no-progress attempts on the ladder (0 when the last attempt progressed). */
   ladder: number;
   /**
-   * The model's newest paused run in this series, under any entry of its
-   * identity. A paused run holds no session and plays nothing, so it holds
-   * only its own way back (`schedulability`): a freeplay one keeps a fresh
-   * freeplay session from starting over the character it will resume, a
-   * resumable probe keeps its entry's unscored work, and none holds a scored
-   * episode. It stands until the supervisor resumes the run or the run goes
-   * stale (`isStandingPause`).
+   * The entry's newest paused freeplay run in this series. It holds only the
+   * entry's own freeplay: the supervisor resumes it, and never starts a fresh
+   * session over the character. A paused scored run is `perEpisode`'s, in
+   * flight until the tick ends it; a paused probe is its square's.
    */
-  paused?: { runId: string; episode: EpisodeId; reason: string; at: number; episodeElapsedMs: number | null; episodeMs: number | null };
+  paused?: { runId: string; reason: string; at: number; episodeElapsedMs: number | null };
   /**
-   * The newest live freeplay or scored run of this model, under any entry of
-   * its identity, or a freeplay run the supervisor is resuming this tick
-   * (`resuming`, `withResumesPlaying`). One character per model: a freeplay
-   * character playing holds the model's scored episodes, and a scored run
-   * playing holds its freeplay. A probe is neither, as before.
+   * The entry's own freeplay session in flight, live or resuming this tick. A
+   * freeplay character is one durable character per roster entry, never two
+   * sessions of it at once; nothing else of the model holds it or is held by it.
    */
-  playing?: { runId: string; episode: EpisodeId; resuming?: true };
+  playing?: { runId: string | null; resuming?: true };
   /**
    * The other roster entries of this model (`modelSiblings`): the same model on
    * another provider, which fills the same target (operator, 2026-11-16).
@@ -732,15 +735,6 @@ export interface ModelState {
    * entry without its roster.
    */
   siblings?: readonly string[];
-  /**
-   * The newest live freeplay or scored run of this model under one of its
-   * other entries (`sameModel`, not owned by this one), or a sibling's
-   * freeplay run the supervisor is resuming this tick. It holds this entry's
-   * scored episodes, so two providers never launch toward one target at once,
-   * and a scored one holds its freeplay; a sibling's freeplay does not hold
-   * this entry's own freeplay character.
-   */
-  siblingPlaying?: { runId: string; episode: EpisodeId; resuming?: true };
 }
 
 export interface NextJob {
@@ -846,10 +840,9 @@ const WAITS_ON_RESET: ReadonlySet<string> = new Set(["quota-exhausted", SUBSCRIP
  * `STALE_FALLBACK_MS`). The host slept, or the fleet was down; either way the
  * run is cooked and is ended rather than resumed. A live process is excluded
  * by `f.live`, which the caller must have computed against the same clock.
- * A freeplay run is never stale (`neverStale`): a paused one holds its model,
- * stays in the status listing and is resumed or listed by `planResumes`
- * however long it has sat, so no reader drops a run another still means to
- * bring back.
+ * A freeplay run is never stale (`neverStale`): a paused one stays in the
+ * status listing and is resumed or listed by `planResumes` however long it has
+ * sat, so no reader drops a run another still means to bring back.
  */
 export function isStaleRun(f: Pick<RunFact, "pause" | "endedAt" | "startedAt" | "episodeMs" | "episode" | "live" | "terminationReason">, now: number): boolean {
   if (f.terminationReason !== null || f.live || neverStale(f.episode)) return false;
@@ -1013,8 +1006,7 @@ export function entryOwnsRun(entry: RosterIdentity, run: RosterIdentity): boolea
  * local build and the probe-only bit are compared as `entryOwnsRun` compares
  * them.
  *
- * What a target counts and what one character per model holds, never what
- * owns a run: a run is resumed, its credential read and its account and
+ * What a target counts, never what owns a run: a run is resumed, its credential read and its account and
  * character kept only under the entry whose model id it recorded
  * (`entryOwnsRun`), since another provider cannot serve that id.
  */
@@ -1177,6 +1169,7 @@ function tallyParties(stats: EpisodeStats, all: readonly RunFact[], mine: readon
         terminationReason: f.terminationReason,
       })),
     );
+    if (inFlight(members, entry)) stats.inFlight++;
     if (verdict.counted) {
       stats.counted++;
       for (const f of members) stats.countedLevel = maxLevelOf(stats.countedLevel, f.bestLevel);
@@ -1192,6 +1185,14 @@ function tallyParties(stats: EpisodeStats, all: readonly RunFact[], mine: readon
       }
     }
   }
+}
+
+/** Whether an attempt (a party's members, or one run) is under way and would count toward `entry`'s target if it finishes. */
+function inFlight(members: readonly RunFact[], entry: TargetEntry): boolean {
+  return (
+    members.some((f) => f.terminationReason === null && f.archived !== true && (f.live || f.pause !== null)) &&
+    members.every((f) => !f.extra && !f.episodeOverride && !isNotAModelRun({ driver: f.driver }) && countsTowardTarget(f, entry))
+  );
 }
 
 /** The higher of two level readings, where null is "none recorded". */
@@ -1249,6 +1250,7 @@ export function projectModel(
   for (const ep of STATS_EPISODES) {
     const stats: EpisodeStats = {
       counted: 0,
+      inFlight: 0,
       stillborn: 0,
       attempts: 0,
       extras: 0,
@@ -1282,6 +1284,8 @@ export function projectModel(
     }
     for (const f of ofModel) {
       if (f.episode !== ep) continue;
+      // A paused scored run is under way only until it goes stale, as its hold always was.
+      if (inFlight([f], r) && !isStaleRun(f, opts.now)) stats.inFlight++;
       if (isCounted(f) && countsTowardTarget(f, r)) {
         stats.counted++;
         stats.countedLevel = maxLevelOf(stats.countedLevel, f.bestLevel);
@@ -1314,7 +1318,6 @@ export function projectModel(
 
   // The ladder: trailing consecutive no-progress attempts, newest last, after the clear.
   let ladder = 0;
-  let lastFail: RunFact | undefined;
   // A paused run is neither rung nor reset: it is skipped on the walk. So is a
   // launch that never became a run (`launch-failed`): it says nothing about
   // the provider, so it neither cools the model nor forgives its streak. Nor
@@ -1341,11 +1344,20 @@ export function projectModel(
       (f.party == null || lastOfParty.get(f.party.id) === f) &&
       (opts.clearedAt === undefined || f.endedAt > opts.clearedAt),
   );
-  for (let i = finished.length - 1; i >= 0; i--) {
-    const f = finished[i]!;
-    if (!isNoProgress(f)) break;
+  // By when each ended, not started: attempts of one model run side by side,
+  // and what the provider last said is the last one to end.
+  finished.sort((a, b) => a.endedAt! - b.endedAt!);
+  const streak: RunFact[] = [];
+  for (let i = finished.length - 1; i >= 0 && isNoProgress(finished[i]!); i--) streak.unshift(finished[i]!);
+  const lastFail = streak.at(-1);
+  // One rung per attempt launched after the rung before it had failed: attempts
+  // already under way when the first of them was refused met the same outage,
+  // and climb no rung of their own (operator, 2026-12-22).
+  let rungEnd = Number.NEGATIVE_INFINITY;
+  for (const f of streak) {
+    if (f.startedAt < rungEnd) continue;
     ladder++;
-    if (lastFail === undefined) lastFail = f;
+    rungEnd = f.endedAt!;
   }
 
   const state: ModelState = {
@@ -1378,27 +1390,15 @@ export function projectModel(
     perEpisode,
     ladder,
   };
-  // The newest-started standing pause — a freeplay one for as long as it
-  // sits, since it is never stale and is resumed, never rescheduled. What it
-  // holds is `schedulability`'s to say.
-  const pausedRun = newestStarted(mine.filter((f) => isStandingPause(f, opts.now)));
+  // The newest-started paused freeplay run, for as long as it sits: it is never
+  // stale and is resumed, never started over (`idleHold`).
+  const pausedRun = newestStarted(mine.filter((f) => f.episode === "freeplay" && isStandingPause(f, opts.now)));
   if (pausedRun !== undefined && pausedRun.pause !== null) {
-    state.paused = {
-      runId: pausedRun.runId,
-      episode: pausedRun.episode,
-      reason: pausedRun.pause.reason,
-      at: pausedRun.pause.at,
-      episodeElapsedMs: pausedRun.pause.episodeElapsedMs,
-      episodeMs: pausedRun.episodeMs,
-    };
+    state.paused = { runId: pausedRun.runId, reason: pausedRun.pause.reason, at: pausedRun.pause.at, episodeElapsedMs: pausedRun.pause.episodeElapsedMs };
   }
-  // Any series: a live run is a character playing whatever harness it runs.
-  const playingRun = newestStarted(all.filter((f) => f.live && f.episode !== "probing"));
-  if (playingRun !== undefined) state.playing = { runId: playingRun.runId, episode: playingRun.episode };
-  // The model playing under another of its entries (`siblingPlaying`).
-  const own = new Set(all.map((f) => f.runId));
-  const elsewhere = newestStarted(ofModelAll.filter((f) => f.live && f.episode !== "probing" && !own.has(f.runId)));
-  if (elsewhere !== undefined) state.siblingPlaying = { runId: elsewhere.runId, episode: elsewhere.episode };
+  // Any series: a live session is the entry's character playing whatever harness it runs.
+  const playingRun = newestStarted(all.filter((f) => f.live && f.episode === "freeplay"));
+  if (playingRun !== undefined) state.playing = { runId: playingRun.runId };
   if (opts.gone !== undefined) {
     state.gone = opts.gone;
     state.retired = { at: opts.gone.since, reason: goneReason(opts.gone) };
@@ -1491,11 +1491,13 @@ export function modelStates(input: ModelStatesInput): ModelState[] {
  *
  * - `eval` — owes counted runs on a scored episode. The highest-priority work,
  *   and the only state the viewer's `ok` field has ever meant.
- * - `free` — nothing blocking it, and nothing owed. Probe campaigns and idle
- *   work both draw from here, in that order.
- * - `blocked` — retired, cooling, already running, a resumable probe paused
- *   (its unscored work only), or owing a scored run while a freeplay
- *   character of the model plays. No lane may have it.
+ * - `free` — nothing blocking it, and nothing owed beyond the attempts in
+ *   flight. Probe campaigns draw from here.
+ * - `blocked` — retired or cooling. No lane may have it.
+ *
+ * What the model is already playing is never a reason: how many of its runs go
+ * at once is the credentials', the accounts', the hosts' and the worlds' to
+ * limit (operator, 2026-12-22). Idle work asks its own question (`wantsIdle`).
  *
  * Lane priority lives at the pick, not here: a model is never "a probe model",
  * it is a model that happens to owe nothing.
@@ -1514,63 +1516,64 @@ export function verdictForGroups(v: Verdict, evals: boolean): Verdict {
 
 /**
  * Why a model is or is not schedulable right now — the `--status` line.
- * The policy argument is vestigial: nothing about how much a model runs is
- * read from the file any more.
  */
-export function schedulability(
-  s: ModelState,
-  running: ReadonlySet<string> = new Set(),
-  policy: SchedulingPolicy = DEFAULT_POLICY,
-  /**
-   * Those of `running` whose run in flight holds the model's other entries:
-   * a scored or freeplay one, never a probe. Absent, every one does.
-   */
-  holding: ReadonlySet<string> = running,
-): Verdict {
+export function schedulability(s: ModelState, policy: Pick<SchedulingPolicy, "promoteAtLevel" | "deadminesAtLevel"> = DEFAULT_POLICY): Verdict {
   const blocked = (why: string): Verdict => ({ verdict: "blocked", why });
   if (s.gone !== undefined) return blocked(`retired: ${s.retired?.reason ?? goneReason(s.gone)} — back by itself once it is listed again`);
   if (s.retired !== undefined) return blocked(`retired: ${s.retired.reason} — clear with bun wb fleet clear-model ${s.name}`);
   if (s.cooling !== undefined) {
     return blocked(`cooling rung ${s.cooling.rung}/${LADDER_MS.length} until ${new Date(s.cooling.until).toISOString()} (${s.cooling.reason})`);
   }
-  if (running.has(s.name)) return blocked("running (one character per model)");
-  const v = ownVerdict(s, policy);
-  // A paused run holds no session and plays nothing, so it holds only its own
-  // way back, never a scored episode of its model under any entry. A freeplay
-  // one holds the model's freeplay (`idleHold`, below). A resumable probe holds
-  // its entry's unscored work, so a campaign does not offer its square again
-  // over the paused run. A scored one is not coming back: it holds the model
-  // only until the next tick ends it as a failed attempt — the live tick ends
-  // it before it picks, so this is what `--status` and `--dry-run` say in the
-  // meantime — and the ladder then reads that attempt.
-  const scoredPause = s.paused !== undefined && EPISODES[s.paused.episode].scored;
-  if (s.paused !== undefined && s.paused.episode !== "freeplay" && (scoredPause || v.verdict !== "eval")) {
-    const spent = s.paused.episodeElapsedMs !== null ? `${Math.round(s.paused.episodeElapsedMs / 60_000)}m` : "?m";
-    const of = s.paused.episodeMs !== null ? ` of ${Math.round(s.paused.episodeMs / 60_000)}m` : "";
-    const fate = resumesOnPause(s.paused.episode)
-      ? "resumed by the supervisor, never rescheduled"
-      : "ended as a failed attempt on the next tick, then reattempted fresh";
-    return blocked(`paused run ${s.paused.runId} (${s.paused.reason}, ${spent}${of} elapsed) — ${fate}`);
-  }
-  // One character per model, across entries: a freeplay character playing (or
-  // resuming this tick) holds the model's scored episodes.
-  if (v.verdict === "eval" && s.playing?.episode === "freeplay") {
-    return blocked(`running (one character per model): ${s.playing.runId} ${s.playing.resuming === true ? "resumes" : "plays"} its freeplay character`);
-  }
-  // Its other entries are the same model on another provider, filling the
-  // same target (operator, 2026-11-16): while one plays, or was picked this
-  // tick, none launches a scored episode beside it.
-  if (v.verdict === "eval") {
-    const busy = s.siblings?.find((n) => holding.has(n));
-    if (busy !== undefined) return blocked(`running (one character per model): ${busy} runs it`);
-    if (s.siblingPlaying !== undefined) {
-      return blocked(`running (one character per model): ${s.siblingPlaying.runId} ${s.siblingPlaying.resuming === true ? "resumes" : "plays"} it under another entry`);
-    }
-  }
-  return v;
+  return ownVerdict(s, policy);
 }
 
-/** The verdict from the entry's own state, before anything another run holds. */
+/** Attempts an entry still owes on an episode: its target less what counted and what is in flight, under any entry of the model. */
+export function owedOn(s: Pick<ModelState, "perEpisode">, ep: EpisodeId): number {
+  const st = s.perEpisode[ep];
+  return st === undefined ? 0 : Math.max(0, st.target - st.counted - st.inFlight);
+}
+
+/** An attempt under way: a live job's, by the ids its process was given, or one this tick launches. */
+export interface Attempt {
+  /** The roster entry it runs as. */
+  ref: string;
+  episode: EpisodeId;
+  /** Its run id, or a party's members'; empty when the caller cannot say. */
+  runIds: readonly string[];
+  /** A paused run coming back this tick. */
+  resuming?: true;
+}
+
+/**
+ * The projection with attempts the disk does not show yet: each is in flight
+ * for every entry of its model that launches the same condition, and a
+ * freeplay one is its own entry's session. Pure.
+ */
+export function withAttempts(states: readonly ModelState[], attempts: readonly Attempt[]): ModelState[] {
+  if (attempts.length === 0) return [...states];
+  const keys = new Map(states.map((s) => [s.name, targetKeyOf(s)]));
+  return states.map((s) => {
+    let next = s;
+    for (const a of attempts) {
+      if (a.episode === "freeplay") {
+        if (a.ref === s.name && next.playing === undefined) next = { ...next, playing: { runId: a.runIds[0] ?? null, ...(a.resuming === true ? { resuming: true as const } : {}) } };
+        continue;
+      }
+      const st = next.perEpisode[a.episode];
+      if (st === undefined || !keys.has(a.ref) || keys.get(a.ref) !== keys.get(s.name)) continue;
+      next = { ...next, perEpisode: { ...next.perEpisode, [a.episode]: { ...st, inFlight: st.inFlight + 1 } } };
+    }
+    return next;
+  });
+}
+
+/** What entries that fill one target share: the model (`modelIdentityOf`) and the condition they launch (`countsTowardTarget`). */
+function targetKeyOf(s: ModelState): string {
+  const d = defaultLoopOf({ driver: s.driver ?? DEFAULT_DRIVER });
+  return `${modelIdentityOf(s)}|${d.loop}|${d.yield}|${s.wiki !== false}`;
+}
+
+/** The verdict once nothing stops the model: what it owes. */
 function ownVerdict(s: ModelState, policy: Pick<SchedulingPolicy, "promoteAtLevel" | "deadminesAtLevel">): Verdict {
   // Free, so a probe campaign may take it, and owing nothing, so nothing else does.
   if (s.campaignOnly === true) {
@@ -1579,20 +1582,19 @@ function ownVerdict(s: ModelState, policy: Pick<SchedulingPolicy, "promoteAtLeve
   if (s.probeOnly === true) return { verdict: "free", why: probeOnlyRefusal(s.driver ?? harnessDriver(s.harness)?.id ?? s.harness) };
   // A provider refusing a scored attempt is a cooling rung (above), not a stop of
   // its own: one ladder per model, cleared one way.
-  const open = s.eligible.filter((ep) => {
+  const unmet = s.eligible.filter((ep) => {
     const st = s.perEpisode[ep];
     return st !== undefined && st.counted < st.target;
   });
-  if (open.length === 0) {
-    // Idle work is the model's own axis now, not a consequence of its billing
-    // or where its account comes from: what it does with a spare account is what its entry
-    // says it does. A paid model defaults to `none` and so buys nothing extra.
-    // One idle mode past `none`, so one thing to say. (The retired third,
-    // `idle: "characters"`, is a probe campaign now — nothing here rolls a
-    // start state, and nothing anywhere names a character.)
-    return { verdict: "free", why: `targets met on ${s.eligible.join(", ")}${deadminesWait(s, policy)}${idleWords(s)}` };
-  }
-  return { verdict: "eval", why: `schedulable on ${open.join(", ")}${deadminesWait(s, policy)}` };
+  const open = unmet.filter((ep) => owedOn(s, ep) > 0);
+  // Counted, not named by episode: the public page drops unpublished ids from the lists only.
+  const flying = s.eligible.reduce((n, ep) => n + (s.perEpisode[ep]?.inFlight ?? 0), 0);
+  const tail = `${flying > 0 ? `; ${flying} attempt${flying === 1 ? "" : "s"} in flight` : ""}${deadminesWait(s, policy)}${idleWords(s)}`;
+  if (open.length > 0) return { verdict: "eval", why: `schedulable on ${open.join(", ")}${tail}` };
+  // Idle work is the model's own axis, not a consequence of its billing or
+  // where its account comes from: what it does with a spare account is what its
+  // entry says it does. A paid model defaults to `none` and so buys nothing extra.
+  return { verdict: "free", why: unmet.length > 0 ? `targets covered on ${unmet.join(", ")}${tail}` : `targets met on ${s.eligible.join(", ")}${tail}` };
 }
 
 /**
@@ -1612,28 +1614,23 @@ function deadminesWait(s: Pick<ModelState, "tier" | "declaredTier" | "earnedDead
   return `; not yet on ${waiting.join(", ")}: ${ineligibleWhy(waiting[0]!, policy, s.declaredTier, s.tier)}`;
 }
 
-/** What a model owing nothing does with a spare account, said after its verdict; empty for `idle: "none"`. */
+/** What a model's freeplay does beside its verdict; empty for `idle: "none"`. */
 function idleWords(s: ModelState): string {
   if (s.idle === "none") return "";
   const held = idleHold(s);
-  return held !== undefined ? ` — no freeplay session: ${held}` : " — unlimited sessions while its account is idle";
+  return held !== undefined ? ` — no new freeplay session: ${held}` : " — its freeplay session starts once there is room";
 }
 
 /**
- * Why the model may not start a fresh freeplay session now, or undefined. Its
- * paused freeplay run is resumed, never started over, and one character per
- * model keeps a session from starting beside a live scored or freeplay run of
- * it under another entry.
+ * Why the entry may not start a fresh freeplay session now, or undefined: its
+ * character is one, so a paused run of it is resumed, never started over, and
+ * a session in flight is never doubled. Nothing else the model plays holds it.
  */
 function idleHold(s: ModelState): string | undefined {
-  if (s.paused !== undefined && s.paused.episode === "freeplay") {
+  if (s.playing !== undefined) return `${s.playing.runId ?? "a session"} ${s.playing.resuming === true ? "resumes" : "plays"} its character`;
+  if (s.paused !== undefined) {
     const spent = s.paused.episodeElapsedMs !== null ? `${Math.round(s.paused.episodeElapsedMs / 60_000)}m` : "?m";
     return `paused run ${s.paused.runId} (${s.paused.reason}, ${spent} elapsed) is resumed, never started over`;
-  }
-  if (s.playing !== undefined) return `${s.playing.runId} ${s.playing.resuming === true ? "resumes" : "plays"} this model (one character per model)`;
-  // Another entry's scored run holds it; another entry's freeplay character does not, being its own.
-  if (s.siblingPlaying !== undefined && EPISODES[s.siblingPlaying.episode].scored) {
-    return `${s.siblingPlaying.runId} plays this model under another entry (one character per model)`;
   }
   return undefined;
 }
@@ -1641,12 +1638,12 @@ function idleHold(s: ModelState): string | undefined {
 /**
  * Whether this model's idle axis wants a spare account. Asked of a verdict
  * rather than folded into it: "does it owe anything" and "does it want extra
- * work" are two questions, and only the second is a property of the entry.
+ * work" are two questions, and a model may do both at once (operator, 2026-12-22).
  */
 export function wantsIdle(v: Verdict, s: ModelState): boolean {
   // A held (`campaignOnly`) entry may have freeplay work (operator,
   // 2026-11-15); a probe-only driver's entry never has (its idle is `none`).
-  return v.verdict === "free" && s.idle !== "none" && (s.probeOnly !== true || s.campaignOnly === true) && idleHold(s) === undefined;
+  return v.verdict !== "blocked" && s.idle !== "none" && (s.probeOnly !== true || s.campaignOnly === true) && idleHold(s) === undefined;
 }
 
 /**
@@ -1696,12 +1693,10 @@ export interface NextJobsOptions {
   probeRuns?: readonly ProbeRun[];
   /** The scheduling policy; only the parts `schedulability` reads. */
   policy?: SchedulingPolicy;
-  /**
-   * Those of `running` whose run in flight holds the model's other entries
-   * (`schedulability`): a scored or freeplay one, never a probe. Absent,
-   * every one does.
-   */
-  holding?: ReadonlySet<string>;
+  /** This tick's picks so far: attempts in flight no state shows yet. */
+  picked?: readonly NextJob[];
+  /** The (model, episode) pairs the caller could not place this tick (`pickKey`): passed over. */
+  passed?: ReadonlySet<string>;
   /**
    * Whether the deployment's evals group is on (`viewer/groups.ts`).
    * Off, the policy picks no scored episode and no campaign work, and a model
@@ -1712,34 +1707,42 @@ export interface NextJobsOptions {
   evals?: boolean;
 }
 
+/** A pick's (model, episode), as `NextJobsOptions.passed` names it. */
+export function pickKey(p: Pick<NextJob, "name" | "episode">): string {
+  return `${p.name}:${p.episode}`;
+}
+
 /**
  * The policy's picks for the free pool accounts, in priority order:
- * (1) models with zero counted runs on any eligible episode, (2) the shorter
- * episode first, (3) fewest counted runs toward target, ties by roster order.
- * One job per model. `running` holds roster names with a run in flight.
+ * (1) models with zero counted runs on any eligible episode, (2) fewest
+ * attempts of the model already under way, so none takes a second beside its
+ * first before another model has one, (3) the shorter episode first, (4) fewest
+ * runs toward target, ties by roster order; then probe campaigns, then freeplay
+ * sessions, so an account goes to scored work first. A model gets as many picks
+ * as it owes (operator, 2026-12-22).
  *
  * Every pick draws from the one pool of game accounts: which provider
  * credential it runs on, and whether that credential has a slot, is the
  * caller's (`planPolicyHeld` in infra/run-fleet-plan.ts), which passes over a
- * pick with no room and asks again. When every account still free has
- * nothing schedulable left, a model with `idle: "unlimited"` gets its
- * freeplay session.
+ * pick with no room and asks again.
  */
 export function planNextJobs(
   states: readonly ModelState[],
   freeAccounts: readonly string[],
-  running: ReadonlySet<string> = new Set(),
   opts: NextJobsOptions = {},
 ): { jobs: NextJob[]; held: HeldPick[] } {
   const policy = opts.policy ?? DEFAULT_POLICY;
   const evals = opts.evals !== false;
   const campaigns = evals ? (opts.campaigns ?? []) : [];
-  const probeRuns = opts.probeRuns ?? [];
+  const picked = opts.picked ?? [];
+  const passed = opts.passed ?? new Set<string>();
   interface Cand {
     s: ModelState;
     ep: EpisodeId;
     epOrder: number;
     fresh: number;
+    /** How many attempts the model has beside this one: in flight, picked, or ahead of it here. */
+    beside: number;
     counted: number;
     order: number;
   }
@@ -1750,16 +1753,27 @@ export function planNextJobs(
   const byName = new Map(states.map((s) => [s.name, s]));
   const gated: HeldPick[] = [];
   const rehearsalHeld: HeldPick[] = [];
+  /**
+   * What this tick already takes of each target, by the target's key and the
+   * episode: the picks made, then each entry's own as the walk reaches it. Two
+   * entries of one model on two providers fill one target, so the first in
+   * roster order takes what is owed; when its credential has no room the caller
+   * passes over it and asks again, and the next entry takes the rest.
+   */
+  const claimed = new Map<string, number>();
+  const claimKey = (s: ModelState, ep: EpisodeId): string => `${targetKeyOf(s)}|${ep}`;
+  const claimedOf = (s: ModelState): number => [...claimed].reduce((n, [k, v]) => n + (k.startsWith(`${targetKeyOf(s)}|`) ? v : 0), 0);
+  for (const p of picked) {
+    const s = byName.get(p.name);
+    if (s !== undefined) claimed.set(claimKey(s, p.episode), (claimed.get(claimKey(s, p.episode)) ?? 0) + 1);
+  }
   states.forEach((s, order) => {
-    const sched = schedulability(s, running, policy, opts.holding ?? running);
+    const sched = schedulability(s, policy);
     const open = verdictForGroups(sched, evals);
     // Owed episodes a rehearsal has not cleared (`rehearsalHold`) are said
     // and passed over; a model that owes nothing else does what a model
     // owing nothing does, as under a closed gate.
-    const owedEps = s.eligible.filter((ep) => {
-      const st = s.perEpisode[ep];
-      return st !== undefined && st.counted < st.target;
-    });
+    const owedEps = s.eligible.filter((ep) => owedOn(s, ep) > 0);
     const unheld = owedEps.filter((ep) => rehearsalHold(ep, s.harness, policy) === null);
     const onlyHeld = open.verdict === "eval" && owedEps.length > 0 && unheld.length === 0;
     // A closed gate holds a model that owes a counted run, with the reason,
@@ -1771,19 +1785,17 @@ export function planNextJobs(
       gated.push({ name: s.name, episode: owedEps[0], why: opts.scoredGate! });
     }
     verdicts.set(s.name, v);
-    if (wantsIdle(v, s)) {
+    if (wantsIdle(v, s) && !passed.has(pickKey({ name: s.name, episode: "freeplay" })) && !picked.some((p) => p.name === s.name && p.episode === "freeplay")) {
       // One candidate, not one per tier: `unlimited` is the only idle mode left
       // (the race/class cycle moved to a probe campaign, where an unscored
-      // question belongs), an unlimited session has no tier, and there is
-      // only ever one of them in flight.
-      extraCands.push({ s, ep: "freeplay", epOrder: episodeOrder("freeplay"), fresh: 1, counted: extrasSoFar(s), order });
-      return;
+      // question belongs), and an entry has one freeplay character.
+      extraCands.push({ s, ep: "freeplay", epOrder: episodeOrder("freeplay"), fresh: 1, beside: 0, counted: extrasSoFar(s), order });
     }
     if (v.verdict !== "eval") return;
-    const fresh = s.eligible.every((ep) => (s.perEpisode[ep]?.counted ?? 0) === 0) ? 0 : 1;
-    for (const ep of s.eligible) {
-      const st = s.perEpisode[ep];
-      if (st === undefined || st.counted >= st.target) continue;
+    const flying = s.eligible.reduce((n, ep) => n + (s.perEpisode[ep]?.inFlight ?? 0), 0);
+    const started = flying + claimedOf(s) > 0 || s.eligible.some((ep) => (s.perEpisode[ep]?.counted ?? 0) > 0);
+    for (const ep of owedEps) {
+      if (passed.has(pickKey({ name: s.name, episode: ep }))) continue;
       // Owed, and not yet cleared to score: said, and passed over, so the
       // model's other owed episodes still go.
       const hold = rehearsalHold(ep, s.harness, policy);
@@ -1791,31 +1803,31 @@ export function planNextJobs(
         rehearsalHeld.push({ name: s.name, episode: ep, why: hold });
         continue;
       }
-      cands.push({ s, ep, epOrder: episodeOrder(ep), fresh, counted: st.counted, order });
+      const key = claimKey(s, ep);
+      const st = s.perEpisode[ep]!;
+      const owed = owedOn(s, ep);
+      for (let n = claimed.get(key) ?? 0; n < owed; n++) {
+        // Only a model's first attempt is its first evidence; the rest queue by how much it has.
+        const first = !started && n === 0 && ep === unheld[0];
+        cands.push({ s, ep, epOrder: episodeOrder(ep), fresh: first ? 0 : 1, beside: flying + claimedOf(s), counted: st.counted + st.inFlight + n, order });
+        claimed.set(key, n + 1);
+      }
     }
   });
-  const byPriority = (a: Cand, b: Cand): number => a.fresh - b.fresh || a.epOrder - b.epOrder || a.counted - b.counted || a.order - b.order;
+  const byPriority = (a: Cand, b: Cand): number => a.fresh - b.fresh || a.beside - b.beside || a.epOrder - b.epOrder || a.counted - b.counted || a.order - b.order;
   cands.sort(byPriority);
   extraCands.sort(byPriority);
-
   const jobs: NextJob[] = [];
   const held: HeldPick[] = [...gated, ...rehearsalHeld];
-  const taken = new Set<string>();
-  // One scored pick per model, whichever of its entries (`modelIdentityOf`):
-  // two entries of one model on two providers fill one target, so the first
-  // in priority order, roster order breaking a tie, takes it. When its
-  // credential has no room the caller passes over it and asks again
-  // (`planPolicyHeld`), and the next entry of the model gets the pick.
-  const takenModels = new Set<string>();
   const accounts = [...freeAccounts];
+  /** The next attempt's number: past the ones on disk and the ones this tick picks. */
+  const attemptOf = (s: ModelState, ep: EpisodeId): number =>
+    (s.perEpisode[ep]?.attempts ?? 0) + 1 + [...picked, ...jobs].filter((p) => p.name === s.name && p.episode === ep).length;
   for (const c of cands) {
-    if (taken.has(c.s.name) || takenModels.has(modelIdentityOf(c.s))) continue;
-    taken.add(c.s.name);
-    takenModels.add(modelIdentityOf(c.s));
     if (accounts.length === 0) {
       // Only said when the caller knows why the pool is empty. An ordinarily
       // busy pool stays silent.
-      if (opts.poolHeld !== undefined) held.push({ name: c.s.name, episode: c.ep, why: opts.poolHeld });
+      if (opts.poolHeld !== undefined && !held.some((h) => pickKey(h) === pickKey({ name: c.s.name, episode: c.ep }))) held.push({ name: c.s.name, episode: c.ep, why: opts.poolHeld });
       continue;
     }
     const st = c.s.perEpisode[c.ep]!;
@@ -1823,8 +1835,8 @@ export function planNextJobs(
       name: c.s.name,
       episode: c.ep,
       account: accounts.shift()!,
-      attempt: st.attempts + 1,
-      why: `${c.fresh === 0 ? "no counted runs yet" : `${st.counted}/${st.target} on ${c.ep}`}${c.s.status === "promoted" ? ", promoted" : ""}`,
+      attempt: attemptOf(c.s, c.ep),
+      why: `${c.fresh === 0 ? "no counted runs yet" : `${st.counted}/${st.target} on ${c.ep}`}${c.counted > st.counted ? `, ${c.counted - st.counted} in flight` : ""}${c.s.status === "promoted" ? ", promoted" : ""}`,
     });
   }
   // Probe campaigns: commissioned work, above idle work and below
@@ -1836,49 +1848,65 @@ export function planNextJobs(
   // the supervisor from the same machinery a manual pinned job uses, because
   // that account is by definition not one the policy may draw from. This loop
   // is the pool case.
-  for (const w of campaignWork(campaigns, [...byName.keys()], probeRuns, (n) => verdicts.get(n)?.verdict !== "blocked")) {
-    if (accounts.length === 0) break;
-    if (taken.has(w.model)) continue;
-    const s = byName.get(w.model);
-    if (s === undefined) continue;
-    // The loop's own precondition, and deliberately redundant with `taken`
-    // above: a model that owed evidence was already taken by the eval loop, so
-    // this line only bites when a campaign set `excludeUnhealthy: false` and the
-    // fan-out therefore handed us a blocked model. Stating it here anyway is
-    // what makes the loop correct on its own terms rather than correct because
-    // of the order the loops happen to run in.
-    if (verdicts.get(w.model)?.verdict !== "free") continue;
-    taken.add(w.model);
-    // Attempt numbers come from the probing bucket, which exists precisely so a
-    // second probe in one day gets a real run id rather than colliding.
-    const st = s.perEpisode["probing"];
+  //
+  // The model with the fewest probes in flight first, so none takes a second
+  // beside its first before another model has one; within a model, the square
+  // with the fewest attempts in flight, in sweep order.
+  const work = campaignWork(campaigns, [...byName.keys()], opts.probeRuns ?? [], (n) => verdicts.get(n)?.verdict !== "blocked")
+    // The loop's own precondition: a model that owes a counted run is not
+    // offered a probe, and a campaign that set `excludeUnhealthy: false` hands
+    // us blocked models all the same.
+    .filter((w) => verdicts.get(w.model)?.verdict === "free" && !passed.has(pickKey({ name: w.model, episode: "probing" })))
+    .map((w) => {
+      const mine = picked.filter((p) => p.probe !== undefined && sameSquare(w, p)).length;
+      return { w, flying: w.live + mine, launched: w.attempts + mine };
+    });
+  const probing = new Map<string, number>();
+  const probes = (model: string): number => probing.get(model) ?? 0;
+  for (const r of opts.probeRuns ?? []) if (r.live && r.ref !== null) probing.set(r.ref, probes(r.ref) + 1);
+  for (const p of picked) if (p.probe !== undefined) probing.set(p.name, probes(p.name) + 1);
+  while (accounts.length > 0) {
+    const open = work.filter((x) => x.w.done + x.flying < x.w.want && (x.w.maxAttempts === undefined || x.launched < x.w.maxAttempts));
+    const next = open.reduce<(typeof work)[number] | undefined>((best, x) => {
+      if (best === undefined || probes(x.w.model) < probes(best.w.model)) return x;
+      return x.w.model === best.w.model && x.flying < best.flying ? x : best;
+    }, undefined);
+    if (next === undefined) break;
+    const w = next.w;
     jobs.push({
       name: w.model,
       episode: "probing",
       account: accounts.shift()!,
-      attempt: (st?.attempts ?? 0) + 1,
-      why: `campaign ${w.campaign}@${w.version} cell ${w.cell.id} arm ${w.arm.id}${w.module !== undefined ? ` module ${w.module}` : ""} (${w.done}/${w.want}${w.maxAttempts !== undefined ? `, attempt ${w.attempts + 1}/${w.maxAttempts}` : ""})`,
+      // Attempt numbers come from the probing bucket, which exists precisely so a
+      // second probe in one day gets a real run id rather than colliding.
+      attempt: attemptOf(byName.get(w.model)!, "probing"),
+      why: `campaign ${w.campaign}@${w.version} cell ${w.cell.id} arm ${w.arm.id}${w.module !== undefined ? ` module ${w.module}` : ""} (${w.done}/${w.want}${next.flying > 0 ? `, ${next.flying} in flight` : ""}${w.maxAttempts !== undefined ? `, attempt ${next.launched + 1}/${w.maxAttempts}` : ""})`,
       probe: { campaign: w.campaign, version: w.version, cell: w.cell.id, arm: w.arm.id, ...(w.module !== undefined ? { module: w.module } : {}) },
     });
+    next.flying++;
+    next.launched++;
+    probing.set(w.model, probes(w.model) + 1);
   }
   // Idle work: lowest priority, only for accounts nothing else wanted, so an
   // unlimited session never takes an account a counted run could have used.
   for (const c of extraCands) {
     if (accounts.length === 0) break;
-    // A scored pick of the model this tick holds its freeplay, as a scored run playing does.
-    if (taken.has(c.s.name) || takenModels.has(modelIdentityOf(c.s))) continue;
-    taken.add(c.s.name);
-    const st = c.s.perEpisode[c.ep]!;
     const n = extrasSoFar(c.s);
     jobs.push({
       name: c.s.name,
       episode: c.ep,
       account: accounts.shift()!,
-      attempt: st.attempts + 1,
-      why: `extra #${n + 1}: unlimited session (${c.s.campaignOnly === true ? "campaignOnly: no targets" : "targets met"}; one continuous session, idle watchdog only)`,
+      attempt: attemptOf(c.s, c.ep),
+      why: `extra #${n + 1}: unlimited session (one continuous session, idle watchdog only)`,
     });
   }
   return { jobs, held };
+}
+
+/** Whether a probe pick is of a work item's square. */
+function sameSquare(w: CampaignWork, p: NextJob): boolean {
+  const q = p.probe!;
+  return p.name === w.model && q.campaign === w.campaign && q.version === w.version && q.cell === w.cell.id && q.arm === w.arm.id && q.module === w.module;
 }
 
 /**
@@ -1888,10 +1916,9 @@ export function planNextJobs(
 export function nextJobs(
   states: readonly ModelState[],
   freeAccounts: readonly string[],
-  running: ReadonlySet<string> = new Set(),
   opts: NextJobsOptions = {},
 ): NextJob[] {
-  return planNextJobs(states, freeAccounts, running, opts).jobs;
+  return planNextJobs(states, freeAccounts, opts).jobs;
 }
 
 // ------------------------------------------------------------- outstanding

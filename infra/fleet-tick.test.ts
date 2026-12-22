@@ -465,7 +465,7 @@ const SCENARIOS: Record<string, () => Scenario> = {
   }),
 
   // ---- runs no job of this supervisor owns
-  "an unowned live run holds its account and its model": () => ({
+  "an unowned live run holds its account and counts as in flight": () => ({
     config: fleet(),
     facts: [live("fleet-son-e90-a1", { account: "RUNNER2", credential: "claude-1" })],
   }),

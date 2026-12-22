@@ -340,12 +340,12 @@ describe("never a model's run, yet its square's", () => {
     const entry = { name: "ml-module-alone", model: "module-alone", tier: "t1" as const, driver: "module" as const };
     const policy = { ...DEFAULT_POLICY, series: "0.9" };
     const one = [fact({ runId: "ml-module-alone-probing-a1" })];
-    const plan = planNextJobs([projectModel(entry, one, policy, { now: 10 })], ["R1"], new Set(), { campaigns: [campaign], probeRuns: probeRunsOf(one), policy });
+    const plan = planNextJobs([projectModel(entry, one, policy, { now: 10 })], ["R1"], { campaigns: [campaign], probeRuns: probeRunsOf(one), policy });
     expect(plan.jobs.map((j) => ({ name: j.name, episode: j.episode, attempt: j.attempt, arm: j.probe?.arm, why: j.why }))).toEqual([
       { name: "ml-module-alone", episode: "probing", attempt: 2, arm: "alone", why: "campaign ladder@1 cell a arm alone (1/2, attempt 2/8)" },
     ]);
     const two = [...one, fact({ runId: "ml-module-alone-probing-a2" })];
-    expect(planNextJobs([projectModel(entry, two, policy, { now: 10 })], ["R1"], new Set(), { campaigns: [campaign], probeRuns: probeRunsOf(two), policy }).jobs).toEqual([]);
+    expect(planNextJobs([projectModel(entry, two, policy, { now: 10 })], ["R1"], { campaigns: [campaign], probeRuns: probeRunsOf(two), policy }).jobs).toEqual([]);
   });
 
   test("the fleet places it on no credential", () => {

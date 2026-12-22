@@ -66,7 +66,7 @@ export function moduleResearchCaps(
   runs: readonly CapRun[],
   now: number,
   hostedSpend?: ResearchSpend,
-): { campaigns: Campaign[]; holds: ResearchCapHold[] } {
+): { campaigns: Campaign[]; holds: ResearchCapHold[]; left?: { model: string; campaigns: ReadonlySet<string>; runs: number } } {
   if (policy === undefined || policy.suite === null) return { campaigns: [...campaigns], holds: [] };
   const mine = campaigns.filter((c) => c.suite !== undefined && c.suite.startsWith(`${policy.suite}@`));
   if (mine.length === 0) return { campaigns: [...campaigns], holds: [] };
@@ -75,10 +75,13 @@ export function moduleResearchCaps(
   const today = utcDay(now);
   const onSuite = runs.filter((f) => f.campaign !== null && names.has(f.campaign));
   const holds: ResearchCapHold[] = [];
+  /** What the primary's cap leaves: a tick that starts several squares counts its own down (`planTick`). */
+  let left: { model: string; campaigns: ReadonlySet<string>; runs: number } | undefined;
   // A cap holds only once the operator sets it: a block appearing never starts holding a live suite's subjects.
   if (roles.primary !== null && policy.localRunsPerDay !== null) {
     const cap = policy.localRunsPerDay;
     const n = onSuite.filter((f) => f.ref === roles.primary).reduce((a, f) => a + (utcDay(f.startedAt) === today ? 1 : 0) + (f.resumesByDay?.[today] ?? 0), 0);
+    left = { model: roles.primary, campaigns: names, runs: Math.max(0, cap - n) };
     if (n >= cap) holds.push({ model: roles.primary, why: `module research: ${n} run(s) of ${roles.primary} on the suite today, at policy.moduleResearch.localRunsPerDay ${cap} — held until 00:00 UTC` });
   }
   if (roles.hosted !== null && policy.hostedUsdPerDay !== null) {
@@ -88,9 +91,10 @@ export function moduleResearchCaps(
     const usd = Math.max(charged, atList);
     if (usd >= cap) holds.push({ model: roles.hosted, why: `module research: $${usd.toFixed(2)} spent by ${roles.hosted} on the suite today, at list, at policy.moduleResearch.hostedUsdPerDay $${cap} — held until 00:00 UTC` });
   }
-  if (holds.length === 0) return { campaigns: [...campaigns], holds };
+  const rest = left !== undefined ? { left } : {};
+  if (holds.length === 0) return { campaigns: [...campaigns], holds, ...rest };
   const held = new Set(holds.map((h) => h.model));
-  return { campaigns: campaigns.map((c) => (names.has(c.name) ? { ...c, assignments: c.assignments.filter((a) => !held.has(a.model)) } : c)), holds };
+  return { campaigns: campaigns.map((c) => (names.has(c.name) ? { ...c, assignments: c.assignments.filter((a) => !held.has(a.model)) } : c)), holds, ...rest };
 }
 
 // ------------------------------------------------------------------ proposals on disk
