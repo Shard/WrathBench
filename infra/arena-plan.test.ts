@@ -78,6 +78,16 @@ describe("what is owed", () => {
     expect(tick(fleet({ arena: { entrants: SIX, matchesPerPair: 2 } }), all).launched).toHaveLength(15);
   });
 
+  test("countFrom brings a played pool back, and what ended before it is no failed attempt", () => {
+    const at = NOW - 60_000;
+    const cfg = fleet({ arena: { entrants: ["m1", "m2"], countFrom: new Date(at).toISOString() } });
+    const run = (n: number, endedAt: number) => ["a", "b"].map((s) => ({ runId: `fleet-${arenaJobName("m1", "m2")}-20300314-a${n}-side-${s}`, model: "v/m1:free", effort: null, episode: "arena", terminationReason: "launch-failed", startedAt: endedAt - 1, endedAt, live: false, pause: null, account: null, fanoutAccounts: null, credential: null, character: null }) as unknown as RunFact);
+    const old = [counted("m1", "m2"), voided("v", at - 1)];
+    expect(tick(cfg, old, { runs: [2, 3, 4].flatMap((n) => run(n, at - 1)) }).launched).toHaveLength(1);
+    expect(tick(cfg, old, { runs: run(2, at) }).held[0]!.why).toContain("played again after");
+    expect(tick(cfg, [...old, counted("m1", "m2", "new", { startedAt: at })]).launched).toEqual([]);
+  });
+
   test("no row, no rows read, the evals off or scored episodes closed: none", () => {
     expect(tick(fleet({ arena: null })).launched).toEqual([]);
     expect(planOf(fleet(), { now: NOW }).picks.filter((p) => p.job.episode === "arena")).toEqual([]);

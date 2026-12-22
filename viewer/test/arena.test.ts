@@ -22,13 +22,13 @@ import { FIGHT_DOWN } from "../encounters";
 import { createRenderer } from "../snapshot";
 
 const roster = (...names: string[]): RosterModel[] => names.map((n) => ({ name: n, model: `v/${n}`, tier: "t0" }));
-function view(matches: ArenaMatch[], o: { pool?: string[]; usd?: Record<string, number | null> } = {}): ArenaResponse {
+function view(matches: ArenaMatch[], o: { pool?: string[]; countFrom?: string; usd?: Record<string, number | null> } = {}): ArenaResponse {
   const names = o.pool ?? [];
   return arenaView({
     now: 0,
     matches,
     refused: [],
-    pool: arenaPool({ entrants: names }, roster(...names)),
+    pool: arenaPool({ entrants: names, ...(o.countFrom === undefined ? {} : { countFrom: o.countFrom }) }, roster(...names)),
     series: "1.0",
     costOf: (id) => {
       const usd = o.usd === undefined ? 1 : o.usd[id];
@@ -84,6 +84,13 @@ describe("a table", () => {
     expect(v.ladders[0]!.matches.map((m) => [m.id, m.result])).toEqual([["over", null], ["self", null], ["cross", null]]);
     for (const m of v.ladders[0]!.matches) expect(m.excluded).not.toBeNull();
     for (const l of v.ladders) for (const r of l.rows) expect(r).toMatchObject({ rating: null, matches: { w: 0, d: 0, l: 0 } });
+  });
+
+  test("a match set aside is listed with why, and neither it nor its cost counts", () => {
+    const v = view([match("old", "v/p", "v/q", ["b", "b", "b"]), match("new", "v/p", "v/q", ["a", "a", "a"], { startedAt: 60_000 })], { pool: ["p", "q"], countFrom: "1970-01-01T00:01:00Z" });
+    expect(v.ladders[0]!.matches.map((m) => [m.id, m.result, m.excluded])).toEqual([["new", "a", null], ["old", null, "set aside by the operator: played before 1970-01-01T00:01Z"]]);
+    expect(row(v, "p")).toMatchObject({ matches: { w: 1, d: 0, l: 0 }, rounds: { w: 3, l: 0 }, cost: { usd: 1 } });
+    expect(v.pool.owed).toEqual([]);
   });
 
   test("one unpriced run is no cost, never a partial sum", () => {

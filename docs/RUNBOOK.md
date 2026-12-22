@@ -686,14 +686,18 @@ module-suites  module suites, `<suite>` → { version, enabled (default false), 
             in module-defs, or a definition a `campaigns` row already sweeps. Both module keys
             are unknown to code older than the release that carries them, which reads a store
             holding them as if they were absent and refuses to write them.
-arena       the arena ladder's pool, { entrants: [<roster name>, …], matchesPerPair?, maps? }, set
-            as one row (`bun wb config set arena '{"entrants":[…]}'`). Absent or empty = nobody:
+arena       the arena ladder's pool, { entrants: [<roster name>, …], matchesPerPair?, maps?,
+            countFrom? }, set as one row (`bun wb config set arena '{"entrants":[…]}'`). Absent
+            or empty = nobody:
             no tier, promotion or default enters a model. Every unique pair owes `matchesPerPair`
             matches (absent = 1) over every harness series, so an entrant added owes only its own
             pairs, one taken out keeps the matches it played, and a pool played out launches
             nothing until `matchesPerPair` is raised. `maps` is the arenas the server may draw,
-            by map id (559, 562, 572, 617, 618; absent = all). A write naming an entry the roster
-            lacks, or one twice, is refused; an entrant whose roster entry goes later is refused
+            by map id (559, 562, 572, 617, 618; absent = all). `countFrom` (an ISO time in UTC)
+            sets aside every match that began before it: still listed, rated nowhere, and its
+            pair owes again; code older than the key refuses the whole row.
+            A write naming an entry the roster lacks, or one twice, is refused; an entrant whose
+            roster entry goes later is refused
             alone and shown on the private ladder's arena tab. A match takes six eval pool
             accounts, a world and a credential slot a side, so it needs `policy.worlds` on
             (docs/EPISODES.md, `arena`). Unknown to code older than the release that carries it,

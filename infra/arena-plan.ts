@@ -8,7 +8,7 @@
  * `REPLAY_WAIT_MS`, and at most `MAX_UNCOUNTED` times for each match a pair is
  * to have. Every attempt counts toward that, a launch that never got as far as
  * a row included, so a match that cannot be staged does not come back every
- * tick.
+ * tick. What ended before the pool's `countFrom` is no attempt.
  */
 
 import { ARENA_SIDES, type ArenaMatch, type ArenaMatchSide } from "../runner/src/arena-match";
@@ -80,7 +80,7 @@ export function planArena(o: {
       held.push({ ...pick, why: "a run of its last match has not ended" });
       continue;
     }
-    const uncounted = new Map([...tried].filter(([id]) => !p.played.includes(id)).map(([id, t]) => [id, t.endedAt]));
+    const uncounted = new Map([...tried].filter(([id, t]) => !p.played.includes(id) && t.endedAt >= (o.pool.countFrom ?? 0)).map(([id, t]) => [id, t.endedAt]));
     for (const v of p.voids) uncounted.set(v.id, Math.max(v.endedAt, uncounted.get(v.id) ?? 0));
     const allowed = MAX_UNCOUNTED * o.pool.matchesPerPair;
     if (uncounted.size >= allowed) {

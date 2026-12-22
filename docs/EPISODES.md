@@ -296,9 +296,9 @@ cost its side the round.
 The scheduler plays owed pairs after owed scored attempts and before new
 freeplay sessions, both sides launched or neither. A pair with its match
 counted owes nothing, on any later harness series too, so a pool played out
-launches nothing until `arena.matchesPerPair` is raised or an entrant is
-added. A void match is played again after half an hour, and after three that
-did not count the pair is held for the operator to look at.
+launches nothing until `arena.matchesPerPair` is raised, an entrant is
+added, or `arena.countFrom` sets earlier matches aside. A void match is
+played again after half an hour, and after three that did not count the pair is held for the operator to look at.
 
 ## Defining a dungeon
 
