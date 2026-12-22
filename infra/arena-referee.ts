@@ -85,7 +85,7 @@ const OPEN_SKEW_MS = 5_000;
 const READING_WAIT_MS = 10_000;
 /** How long the way out of a round may take before the next one is held up by it. */
 const OUT_MS = 90_000;
-/** A side's file this old, its run still up, is a run that carries nothing out. */
+/** A side's file this old, its run still up, is a run that does nothing: it is written whatever the side's sandbox does (`ArenaSide.beat`). */
 export const SIDE_STALE_MS = 60_000;
 
 export interface RefereeDeps {
@@ -139,7 +139,7 @@ export async function referee(d: RefereeDeps): Promise<Refereed> {
   };
   const seen = (s: ArenaMatchSide, n: number): ArenaSideRound | null => d.side(s)?.rounds.find((r) => r.round === n) ?? null;
 
-  /** What every wait looks at before anything else: a run that left, or that carries nothing out, and a stop. */
+  /** What every wait looks at before anything else: a run that left, or that says nothing, and a stop. */
   const check = (): void => {
     if (d.stopping()) throw new Void("harness-fault", null, "the supervisor stopped during the match");
     const out = ARENA_SIDES.map((s) => [s, d.exited(s)] as const).filter((x): x is readonly [ArenaMatchSide, SideExit] => x[1] !== null);
@@ -148,7 +148,7 @@ export async function referee(d: RefereeDeps): Promise<Refereed> {
     if (out.length > 0) throw new Stopped(out.length === 2 ? "both" : out[0]![0]);
     for (const s of ARENA_SIDES) {
       const st = d.side(s);
-      if (st !== null && d.now() - st.at > SIDE_STALE_MS) throw new Void("harness-fault", s, `side ${s}'s run has carried out nothing for ${Math.round((d.now() - st.at) / 1000)}s`);
+      if (st !== null && d.now() - st.at > SIDE_STALE_MS) throw new Void("harness-fault", s, `side ${s}'s run has said nothing for ${Math.round((d.now() - st.at) / 1000)}s`);
     }
   };
   /** Until `done`, or the deadline: which of the two. */
