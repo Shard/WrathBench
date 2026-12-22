@@ -607,6 +607,18 @@ const GRIND_20_SPOTS: readonly { zone: number; x: number; y: number; z: number; 
  */
 export const GREY_JUNK_ITEM = 1770;
 
+// The arena battlemaster in Gadgetzan (creature 19859, guid 23278 in
+// acore_world.creature), and five spots about him that the map's navmesh
+// stands on and routes to him from (infra/dungeons/route-guard.ts).
+const ARENA_BATTLEMASTER_19859 = { x: -7124.5, y: -3804.5, z: 8.8 };
+const ARENA_SIDE_SPOTS = [
+  { x: -7118.5, y: -3804.5, z: 9.3 },
+  { x: -7119.3, y: -3801.5, z: 9.2 },
+  { x: -7119.3, y: -3807.5, z: 9.3 },
+  { x: -7121.5, y: -3799.3, z: 9.2 },
+  { x: -7121.5, y: -3809.7, z: 9.2 },
+];
+
 export const SCENARIOS = {
   "mcbride-report": {
     description: "level 5, no money, in front of Marshal McBride with the Northshire chain up to Skirmish at Echo Ridge (21) rewarded (for the read-item smoke: Report to Goldshire hands out a readable letter)",
@@ -1041,6 +1053,17 @@ export const SCENARIOS = {
     position: { map: 530, zone: 3521, ...COILFANG_SHORE, o: facing(COILFANG_SHORE, COILFANG_HOLE) },
     spells: kitSpells(COILFANG_KIT),
     riding: COILFANG_KIT.skill,
+  },
+  "gadgetzan-arena": {
+    description:
+      "level 80, 1g, in Gadgetzan a few yards from an arena battlemaster (creature 19859) and facing him, homebind Theramore, empty quest log (one side of an arena match, staged as a normal party of up to five; a neutral town, so either faction's side can stand there)",
+    level: 80,
+    xp: 0,
+    money: 10000,
+    position: { map: 1, zone: 440, ...ARENA_SIDE_SPOTS[0]!, o: facing(ARENA_SIDE_SPOTS[0]!, ARENA_BATTLEMASTER_19859) },
+    partySpots: ARENA_SIDE_SPOTS.map((p) => ({ map: 1, zone: 440, ...p, o: facing(p, ARENA_BATTLEMASTER_19859) })),
+    homebind: THERAMORE_BIND,
+    clearQuests: true,
   },
   "edge-drop-skettis": {
     description:
