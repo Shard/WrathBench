@@ -113,7 +113,8 @@ both sites, and `--site-config FILE` puts a JSON `site` block (a name, theme,
 home or about) in its config store. `--modules`, implied by a `--path` under
 `/modules`, adds the module ladder's invented fixture (`infra/fixtures/module-ladder.ts`:
 a suite row with a module in every status, the research records, and runs of
-every arm). For states that need clicks, import `startRig` and drive
+every arm); `--arena`, implied by a `--path` naming `episode=arena`, the arena
+ladder's (`infra/fixtures/arena-ladder.ts`). For states that need clicks, import `startRig` and drive
 `rig.page(...)` from a script.
 
 **Groups and the admin switch** decide which pages exist (`@viewer/groups`):
@@ -196,6 +197,14 @@ Both builds show it. The five-agent
 `deadmines` has no tab while it runs only as a probe campaign (operator,
 2026-11-15); the old `/dungeons` page and `?episode=deadmines` land on the
 one tab.
+
+The arena ladder is the last tab (`?episode=arena`, `components/ArenaBoard.tsx`
+over `/api/arena`): the rating with its interval, the head-to-head grid, the
+matches and what the pool owes, worded by `lib/arena.ts` and derived in the
+viewer (viewer/README.md, "The arena ladder"). It is private as the module
+ladder is. The public build carries no chunk of it, and the private build
+shows the tab only once `/api/info` says the viewer is not public; elsewhere
+the address falls back to `e90` as any unknown one does.
 
 ## The map's player
 

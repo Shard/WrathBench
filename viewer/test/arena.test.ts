@@ -1,0 +1,159 @@
+/**
+ * The arena ladder's derivation (`arena.ts`) and its route (`api-arena.ts`)
+ * over the invented ladder (`infra/fixtures/arena-ladder.ts`): what a table
+ * pools and refuses to, what a void and a capped match do, and that a public
+ * handle and a publisher pass carry nothing of it.
+ */
+
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FX_ARENA_SENTINEL, writeArenaFixture } from "../../infra/fixtures/arena-ladder";
+import { arenaPool } from "../../runner/src/arena-pool";
+import type { ArenaMatch } from "../../runner/src/arena-match";
+import type { RosterModel } from "../../runner/src/roster-entry";
+import { match, reading } from "../../runner/test/fixtures/arena";
+import { createApi } from "../api";
+import type { ArenaResponse } from "../api-types-arena";
+import { arenaView, shareOf } from "../arena";
+import { createRenderer } from "../snapshot";
+
+const roster = (...names: string[]): RosterModel[] => names.map((n) => ({ name: n, model: `v/${n}`, tier: "t0" }));
+function view(matches: ArenaMatch[], o: { pool?: string[]; usd?: Record<string, number | null> } = {}): ArenaResponse {
+  const names = o.pool ?? [];
+  return arenaView({
+    now: 0,
+    matches,
+    refused: [],
+    pool: arenaPool({ entrants: names }, roster(...names)),
+    series: "1.0",
+    costOf: (id) => {
+      const usd = o.usd === undefined ? 1 : o.usd[id];
+      return usd == null ? null : { usd, basis: "reported", asIfMetered: false };
+    },
+  });
+}
+const row = (v: ArenaResponse, model: string, ladder = 0) => v.ladders[ladder]!.rows.find((r) => r.model === `v/${model}`)!;
+
+describe("a table", () => {
+  test("a match counts once for each side, its rounds beside it, and a cap is half a round", () => {
+    const m = match("m", "v/p", "v/q", ["a", "cap", "b"]);
+    expect(shareOf(m)).toBe(0.5);
+    expect(shareOf(match("m", "v/p", "v/q", ["a", "a", "b"]))).toBeCloseTo(2 / 3);
+    const v = view([m, match("n", "v/r", "v/p", ["b", "b", "a"])]);
+    expect(row(v, "p")).toMatchObject({ matches: { w: 1, d: 1, l: 0 }, rounds: { w: 3, d: 1, l: 2 }, met: 2, provisional: true });
+    expect(row(v, "r")).toMatchObject({ matches: { w: 0, d: 0, l: 1 }, rounds: { w: 1, d: 0, l: 2 }, met: 1 });
+    expect(row(v, "p").against[row(v, "r").key]).toEqual({ matches: { w: 1, d: 0, l: 0 }, rounds: { w: 2, d: 0, l: 1 }, void: 0 });
+    expect(v.ladders[0]!.rows.map((r) => r.model)).toEqual(["v/p", "v/q", "v/r"]);
+  });
+
+  test("a void match is listed and counts nowhere, its cost included", () => {
+    const v = view([match("m", "v/p", "v/q"), match("x", "v/p", "v/r", ["b"], { void: { reason: "provider-refusal", side: "b", detail: "429" } })]);
+    expect(row(v, "p")).toMatchObject({ matches: { w: 1, d: 0, l: 0 }, rounds: { w: 3, d: 0, l: 0 }, met: 1, cost: { usd: 1 } });
+    expect(row(v, "r")).toMatchObject({ rating: null, set: null, met: 0, cost: null });
+    expect(row(v, "p").against[row(v, "r").key]!.void).toBe(1);
+    expect(v.ladders[0]!.matches.find((m) => m.id === "x")).toMatchObject({ result: null, void: { reason: "provider-refusal", side: "b" } });
+  });
+
+  test("never pools two series, nor the program loop with the snippet loop, nor two efforts", () => {
+    const old = { version: "harness-0.5-9-gabcdef0" };
+    const v = view([
+      match("m", "v/p", "v/q"),
+      match("o", { model: "v/p", ...old }, { model: "v/q", ...old }, ["b", "b", "b"]),
+      match("s", { model: "v/p", tuple: { loop: undefined, yield: undefined } }, { model: "v/q", tuple: { loop: undefined, yield: undefined } }, ["b", "b", "b"]),
+      match("e", { model: "v/p", effort: "high" }, "v/q", ["b", "b", "b"]),
+    ]);
+    expect(v.ladders.map((l) => [l.series, l.group?.id])).toEqual([["1.0", "program"], ["1.0", "snippet"], ["0.5", "program"]]);
+    expect(v.ladders[0]!.rows.filter((r) => r.model === "v/p").map((r) => [r.effort, r.matches.w])).toEqual([[null, 1], ["high", 0]]);
+  });
+
+  test("one model on two providers is one entrant", () => {
+    const v = view([match("m", "deepseek/deepseek-v4.1-flash", "v/q"), match("n", "deepseek-v4.1-flash", "v/r")]);
+    expect(v.ladders[0]!.rows).toHaveLength(3);
+  });
+
+  test("a match across two tables, of one entrant, or on an overridden episode is listed with why and rates nobody", () => {
+    const v = view([
+      match("cross", "v/p", { model: "v/q", tuple: { wiki: false } }),
+      match("self", "v/p", "v/p"),
+      match("over", "v/p", { model: "v/q", tuple: { episodeOverride: true } }),
+    ]);
+    expect(v.ladders[0]!.matches.map((m) => [m.id, m.result])).toEqual([["over", null], ["self", null], ["cross", null]]);
+    for (const m of v.ladders[0]!.matches) expect(m.excluded).not.toBeNull();
+    for (const l of v.ladders) for (const r of l.rows) expect(r).toMatchObject({ rating: null, matches: { w: 0, d: 0, l: 0 } });
+  });
+
+  test("one unpriced run is no cost, never a partial sum", () => {
+    const ms = [match("m", "v/p", "v/q"), match("n", "v/p", "v/r")];
+    expect(row(view(ms, { usd: { "m-a": 2, "n-a": 4 } }), "p").cost).toEqual({ usd: 6, perMatch: 3, estimated: false });
+    expect(row(view(ms, { usd: { "m-a": 2 } }), "p").cost).toBeNull();
+  });
+
+  test("a round's totals are by side, whichever room it held, and a scoreboard some had left says so", () => {
+    const m = match("m", "v/p", "v/q");
+    const partial = reading("b", "b", "green");
+    m.rounds[1] = { ...m.rounds[1]!, readings: { a: null, b: { ...partial, scoreboard: partial.scoreboard.slice(2) } }, agreement: "one", server: "b", ruling: { reason: "server", result: "b" } };
+    const [first, second] = view([m]).ladders[0]!.matches[0]!.rounds;
+    expect(first).toMatchObject({ totals: { a: { damage: 300, healing: 50 }, b: { damage: 30, healing: 50 } }, scored: 6 });
+    expect(second).toMatchObject({ totals: { a: { damage: 100 }, b: { damage: 30 } }, scored: 4, agreement: "one" });
+  });
+});
+
+describe("the pool on the ladder", () => {
+  test("an entrant with no match is an unrated row that owes its pairs; one taken out keeps its result", () => {
+    const v = view([match("m", "v/p", "v/gone")], { pool: ["p", "q", "r"] });
+    expect(v.pool).toMatchObject({ entrants: ["p", "q", "r"], pairs: 3 });
+    expect(v.pool.owed).toHaveLength(3);
+    expect(row(v, "p")).toMatchObject({ entrant: "p", owed: 2 });
+    expect(row(v, "q")).toMatchObject({ entrant: "q", rating: null, owed: 2 });
+    expect(row(v, "gone")).toMatchObject({ entrant: null, owed: null, matches: { l: 1 } });
+  });
+
+  test("with a pool and no match there is a table of the unrated; with neither, none", () => {
+    expect(view([], { pool: ["p", "q"] }).ladders[0]!.rows.map((r) => r.owed)).toEqual([1, 1]);
+    expect(view([])).toMatchObject({ ladders: [], pool: { entrants: [], owed: [] }, format: null });
+  });
+});
+
+describe("/api/arena", async () => {
+  const data = mkdtempSync(join(tmpdir(), "wb-arena-api-"));
+  const runsDir = join(data, "runs");
+  mkdirSync(runsDir, { recursive: true });
+  const configDbPath = join(data, "config.sqlite");
+  const fx = await writeArenaFixture(runsDir, configDbPath, { now: Date.now() });
+  const base = { runsDir, tilesDir: join(data, "none"), configDbPath, moduleUrl: "http://127.0.0.1:1" };
+  const get = async (o: Partial<Parameters<typeof createApi>[0]> = {}, path = "/api/arena") => await createApi({ ...base, ...o })(new Request(`http://x${path}`));
+
+  test("serves the pool, the ladder over its runs' own costs, and the voids", async () => {
+    const body = (await (await get()).json()) as ArenaResponse;
+    expect(body.refused).toEqual([]);
+    expect(body.pool).toMatchObject({ series: "1.0", entrants: fx.pool, refused: [], pairs: 36 });
+    // The unplayed entrant's eight pairs, and the pair whose only match is void.
+    expect(body.pool.owed).toHaveLength(9);
+    const l = body.ladders[0]!;
+    expect(body.ladders).toHaveLength(1);
+    expect(l.matches).toHaveLength(fx.matchIds.length);
+    expect(l.matches.filter((m) => m.void !== null).map((m) => m.void!.reason).sort()).toEqual(["harness-fault", "provider-refusal"]);
+    expect(l.rows[0]).toMatchObject({ entrant: "fxarena-aurora-2", matches: { w: 7, d: 0, l: 0 }, provisional: false, owed: 1, effort: "high" });
+    expect(l.rows[0]!.cost!.perMatch).toBeGreaterThan(2);
+    expect(l.rows.find((r) => r.entrant === "fxarena-fjord-70b")).toMatchObject({ cost: null, provisional: true });
+    expect(l.rows.map((r) => r.set)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 1, 1, null]);
+    expect(l.matches.flatMap((m) => m.rounds).find((r) => r.reason === "cap" && r.server === "b")).toBeDefined();
+  });
+
+  test("a public handle withholds it, and with the evals group off there is no route", async () => {
+    expect((await get({ publicMode: true })).status).toBe(403);
+    expect((await get({ groups: { runner: true, evals: false, viewer: true } })).status).toBe(404);
+  });
+
+  test("a publisher pass carries nothing of a match, its runs, or its entrants", async () => {
+    const api = createApi({ ...base, publicMode: true });
+    const out = await createRenderer({ runsDir, api, configDbPath })();
+    expect(out.artifacts.length).toBeGreaterThan(5);
+    const leaks = out.artifacts.filter((f) => `${f.path} ${f.body}`.includes(FX_ARENA_SENTINEL)).map((f) => f.path);
+    expect(leaks).toEqual([]);
+    // What a pass deletes is told by id, and is not published.
+    expect(out.withdrawn).toEqual(expect.arrayContaining(fx.runIds));
+  });
+});
