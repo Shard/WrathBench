@@ -66,7 +66,7 @@ outside runs without losing it, that will be its own decision.
 From a clone with the stack's submodule checked out (`git clone
 --recurse-submodules`, or `git submodule update --init wrath-mcp` after a plain
 clone), with no `data/` directory and no game data of any kind:
-`bun install --frozen-lockfile` once at the root (Bun 1.4.x, pinned in
+`bun install --frozen-lockfile` once at the root (Bun 1.5.x, pinned in
 `.bun-version`), then `bun run test` for every workspace's suite and
 `bun run typecheck` for every project. Run both — Bun strips types without
 checking them, so a green test run says nothing about types. CI additionally
