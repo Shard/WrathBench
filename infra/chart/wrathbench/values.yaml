@@ -186,8 +186,9 @@ networkPolicy:
 #   - with `networkPolicy.enabled`, the fleet pod's egress rule to it (the
 #     roster stages a party before a fresh launch). Run pods get no rule;
 #   - `accounts` appended to the module's allowlist (`worldserver.accounts`):
-#     the party's own five. STAGER is never on it, so no bench session can
-#     be opened on the account SOAP trusts;
+#     the party's own five, and PARTY6, the sixth an arena smoke's two sides
+#     of three need (no party campaign takes it). STAGER is never on it,
+#     so no bench session can be opened on the account SOAP trusts;
 #   - the character archive's game half (`bun wb accounts export-character`,
 #     infra/character-archive.ts), which runs `.pdump` over the same SOAP: the
 #     data volume's `characters` subPath mounted in the worldserver too (the
@@ -210,6 +211,7 @@ staging:
     - PARTY3
     - PARTY4
     - PARTY5
+    - PARTY6
   soapPort: 7878
   stagerPasswordKey: WRATHBENCH_STAGER_PASSWORD
 
