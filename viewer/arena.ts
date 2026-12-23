@@ -14,14 +14,17 @@
  * - **A match** is won by the side with more round points; its share of them
  *   is what the rating takes. A void match counts nowhere, its cost included,
  *   and is listed.
+ * - **A match being played** is served beside the tables (`playing`) and is in
+ *   none of them: its state file reads as a void row until it ends.
  */
 
 import { canonicalModelId } from "../infra/model-catalogue";
-import { ARENA_SIDES, seriesOfSide, type ArenaMatch, type ArenaMatchSide, type ArenaRound, type ArenaSideRow } from "../runner/src/arena-match";
+import { ARENA_SIDES, roundOf, seriesOfSide, type ArenaMatch, type ArenaMatchSide, type ArenaRound, type ArenaSideRow } from "../runner/src/arena-match";
 import { arenaPairs, entrantPlayed, setAside, type ArenaPool } from "../runner/src/arena-pool";
+import type { ArenaSideState } from "../runner/src/arena-side";
 import { DEFAULT_DRIVER, driverEntry } from "../runner/src/drivers";
 import type { HarnessView } from "./api-types";
-import type { ArenaAgainstView, ArenaLadderView, ArenaMatchView, ArenaRecordView, ArenaResponse, ArenaRoundView, ArenaRowView, ArenaSideView } from "./api-types-arena";
+import type { ArenaAgainstView, ArenaLadderView, ArenaMatchView, ArenaPlayingSideView, ArenaPlayingView, ArenaRecordView, ArenaResponse, ArenaRoundView, ArenaRowView, ArenaSideView } from "./api-types-arena";
 import { ARENA_RATING_VERSION, PROVISIONAL_BELOW, rate } from "./arena-rating";
 import { chartGroupOf, conditionKey, conditionOf, type ChartGroup, type ConditionFacts, type ConditionTuple } from "./condition";
 import type { RunCostReading } from "./run-cost";
@@ -116,6 +119,37 @@ function matchView(m: ArenaMatch, pool: ArenaPool): ArenaMatchView {
   };
 }
 
+/** A match being played: its state row, and what each side's run last said of the rounds it has seen. */
+export interface ArenaPlaying {
+  row: ArenaMatch;
+  seen: Record<ArenaMatchSide, ArenaSideState | null>;
+}
+
+/** The round the sides are in: seen by either run, and not on the state row, which has only the ruled ones. */
+function roundUnderWay({ row, seen }: ArenaPlaying): ArenaRound | null {
+  const after = Math.max(0, ...row.rounds.map((r) => r.round));
+  const of = ARENA_SIDES.flatMap((s) => (seen[s]?.rounds ?? []).filter((r) => r.round > after && r.enteredAt !== null).map((r) => ({ s, r })));
+  if (of.length === 0) return null;
+  const n = Math.max(...of.map((x) => x.r.round));
+  const here = of.filter((x) => x.r.round === n);
+  const first = (key: "enteredAt" | "openedAt" | "endedAt"): number | null => {
+    const at = here.flatMap((x) => x.r[key] ?? []);
+    return at.length === 0 ? null : Math.min(...at);
+  };
+  const [startedAt, endedAt] = [first("openedAt"), first("endedAt")];
+  return roundOf(n, { a: null, b: null }, { enteredAt: first("enteredAt"), startedAt, endedAt: startedAt === null ? null : endedAt, map: here.find((x) => x.r.map !== null)?.r.map ?? null }, null);
+}
+
+export function playingView(p: ArenaPlaying): ArenaPlayingView {
+  const { row } = p;
+  const side = (s: ArenaMatchSide): ArenaPlayingSideView => {
+    const { runId, roster, model, tuple } = row.sides[s];
+    return { runId, characters: roster.map((c) => c.character), model, effort: (tuple as { effort?: string | null }).effort ?? null };
+  };
+  const now = roundUnderWay(p);
+  return { id: row.id, startedAt: row.startedAt, a: side("a"), b: side("b"), size: row.format.size, rounds: [...row.rounds, ...(now === null ? [] : [now])].map(roundView) };
+}
+
 const none = (): ArenaRecordView => ({ w: 0, d: 0, l: 0 });
 
 function tally(into: ArenaRecordView, side: ArenaMatchSide, result: "a" | "b" | "draw"): void {
@@ -136,6 +170,7 @@ export interface ArenaInputs {
   now: number;
   matches: readonly ArenaMatch[];
   refused: ArenaResponse["refused"];
+  playing?: readonly ArenaPlaying[];
   pool: ArenaPool;
   /** The newest series any run has: the table an owed match will land on. */
   series: string | null;
@@ -165,6 +200,7 @@ export function arenaView(o: ArenaInputs): ArenaResponse {
     provisionalBelow: PROVISIONAL_BELOW,
     format: newest === undefined ? null : { size: newest.format.size, rounds: newest.format.rounds },
     ladders,
+    playing: (o.playing ?? []).map(playingView).sort((x, y) => y.startedAt - x.startedAt),
     pool: { series: o.series, entrants: o.pool.entrants.map((e) => e.name), wanted: pairs.length * o.pool.matchesPerPair, owed: owed.map(({ a, b }) => ({ a, b })), refused: o.pool.refused },
     refused: [...o.refused],
   };

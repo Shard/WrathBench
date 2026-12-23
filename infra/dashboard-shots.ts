@@ -127,7 +127,7 @@ export interface Rig {
   /** The fixture's live Onyxia attempt, ten characters of one agent on both sites (`Fixture.liveRaid`); null over copied runs. */
   liveRaid: Fixture["liveRaid"];
   /** The arena fixture's matches with session records (`ArenaFixture.replayable`), private only; null without `arena`. */
-  arena: { full: string; voided: string } | null;
+  arena: { full: string; voided: string; playing: string } | null;
   /** The live run's character, as the map's sidebar names it. */
   liveCharacter: string | null;
   /** A page on one site, its third parties answered as the rig was told. */
@@ -298,7 +298,7 @@ export async function startRig(opts: RigOptions): Promise<Rig> {
   let arena: Rig["arena"] = null;
   if (opts.arena === true) {
     const a = await writeArenaFixture(runsDir, configDbPath, { now: Date.now() });
-    log(`arena fixture: ${a.pool.length} entrant(s), ${a.matchIds.length} match(es), replays ${a.replayable.full} and ${a.replayable.voided}`);
+    log(`arena fixture: ${a.pool.length} entrant(s), ${a.matchIds.length} match(es), replays ${a.replayable.full}, ${a.replayable.voided} and ${a.replayable.playing} (being played)`);
     arena = a.replayable;
   }
   const groups = opts.groups ?? ALL_GROUPS;

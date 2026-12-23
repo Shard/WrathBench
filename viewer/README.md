@@ -1026,6 +1026,14 @@ The match replay (`/map?match=<id>`, dashboard/README.md) has no route of its
 own: a round's map id and times and each side's run and characters are in this
 body, and the six tracks are the runs' own, so all of it is withheld where these are.
 
+`playing` is the matches being played, for that replay alone: they are on no
+table and in no count. Each comes off the state file its job keeps
+(`arena-state-<id>.json`, `infra/arena-record.ts`), which is written once both
+runs are up and holds only the rounds already ruled, so the round being fought
+is read from what the two runs say of it (`arena-side.json`). A state file that
+is stale, does not read, or whose match has its row is passed over in silence:
+the supervisor settles it, and this route only looks.
+
 A table is one series of one episode id under conditions that may share a
 chart (`condition.ts`). A void match is listed and counts nowhere. So is one
 whose two sides are one entrant, whose conditions share no table, or whose

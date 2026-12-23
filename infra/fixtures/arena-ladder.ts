@@ -13,19 +13,23 @@
  * Two of its matches carry their six characters' session records
  * (`arena-traces.ts`), for the match replay: between them the five arenas, a
  * capped round, one read from one side only, a void one, characters that die
- * and one whose record stops in the middle of a round.
+ * and one whose record stops in the middle of a round. A third is still being
+ * played, as its job and its two runs leave one on disk: a round ruled and the
+ * next being fought.
  *
  * For the arena route's tests and the screenshot rig's `?episode=arena`
  * (`dashboard-shots.ts`).
  */
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ARENA_MATCH_VERSION, roundOf, writeArenaMatch, type ArenaColour, type ArenaMatch, type ArenaMatchSide, type ArenaReading, type RoundEnd } from "../../runner/src/arena-match";
+import { ARENA_SIDE_FILE, type ArenaSideState } from "../../runner/src/arena-side";
 import { ARENA_POOL_KEY } from "../../runner/src/arena-pool";
 import { comparabilityOf } from "../../runner/src/comparability";
 import { loadRunConfig } from "../../runner/src/config";
 import { ConfigStore } from "../../runner/src/config-store";
+import { arenaStateFile, writeArenaState } from "../arena-record";
 import { TILED_MAPS } from "../../viewer/worldmap";
 import { writeArenaSessions, type TracedRound } from "./arena-traces";
 import { Trajectory } from "../../runner/src/trajectory";
@@ -90,7 +94,7 @@ export interface ArenaFixture {
   matchIds: string[];
   runIds: string[];
   /** The matches with session records. */
-  replayable: { full: string; voided: string };
+  replayable: { full: string; voided: string; playing: string };
 }
 
 export async function writeArenaFixture(runsDir: string, configDbPath: string, o: { now: number }): Promise<ArenaFixture> {
@@ -105,10 +109,10 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
   }
 
   const rand = generator(0xa7e4a);
-  const out: ArenaFixture = { pool: POOL.map((e) => e.name), matchIds: [], runIds: [], replayable: { full: "", voided: "" } };
+  const out: ArenaFixture = { pool: POOL.map((e) => e.name), matchIds: [], runIds: [], replayable: { full: "", voided: "", playing: "" } };
   let n = 0;
 
-  const writeRun = async (runId: string, e: Entrant, startedAt: number, minutes: number) => {
+  const writeRun = async (runId: string, e: Entrant, startedAt: number, minutes: number, playing = false) => {
     const dir = join(runsDir, runId);
     mkdirSync(dir, { recursive: true });
     let clock = startedAt;
@@ -128,7 +132,7 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
       traj.append({ t: "response", turn, message: { role: "assistant", content: `Turn ${turn}.` }, usage: { prompt_tokens: 9000, completion_tokens: 400, ...(e.usd !== null ? { cost: (e.usd * (0.8 + 0.4 * rand())) / 4 } : {}) } });
     }
     clock = startedAt + minutes * MIN;
-    await traj.setTermination(runId, "episode-limit" as never);
+    if (!playing) await traj.setTermination(runId, "episode-limit" as never);
     traj.close();
     out.runIds.push(runId);
     // As the row's reader would find it in meta.json.
@@ -137,10 +141,11 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
 
   /** What happens to a round beyond its two sides playing it out. */
   type Twist = { round: number; end?: RoundEnd; onlyRead?: ArenaMatchSide; disagree?: true; serverSays?: ArenaMatchSide };
-  const play = async (a: Entrant, b: Entrant, twist: { rounds?: Twist[]; void?: ArenaMatch["void"]; sweep?: true; traced?: { maps: number[]; leaves?: string } } = {}) => {
+  const play = async (a: Entrant, b: Entrant, twist: { rounds?: Twist[]; void?: ArenaMatch["void"]; sweep?: true; traced?: { maps: number[]; leaves?: string }; playing?: true } = {}) => {
     const k = n++;
     const id = `${FX_ARENA_SENTINEL}-m${String(k + 1).padStart(2, "0")}`;
-    const startedAt = o.now - (40 - k) * 55 * MIN;
+    // One being played is a minute and a half into its second round.
+    const startedAt = twist.playing === true ? o.now - 17.5 * MIN : o.now - (40 - k) * 55 * MIN;
     const names = (s: ArenaMatchSide) => ROSTER.map((m, i) => ({ ...m, character: `${s === "a" ? "Red" : "Blue"}${m.member}`, guid: String(1000 + k * 10 + (s === "a" ? 0 : 3) + i) }));
     const rosters = { a: names("a"), b: names("b") };
     const p = 1 / (1 + 10 ** ((b.strength - a.strength) / 400));
@@ -150,7 +155,8 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
     for (let r = 1; r <= 3; r++) {
       const t = twist.rounds?.find((x) => x.round === r);
       if (twist.void?.reason === "provider-refusal" && r > 1) break;
-      const minutes = t?.end === "cap" ? 5 : 0.6 + 2.5 * rand();
+      if (twist.playing === true && r > 2) break;
+      const minutes = t?.end === "cap" ? 5 : twist.playing === true ? 2 : 0.6 + 2.5 * rand();
       const colour: Record<ArenaMatchSide, ArenaColour> = rand() < 0.5 ? { a: "gold", b: "green" } : { a: "green", b: "gold" };
       const winner: ArenaMatchSide = t?.serverSays ?? (twist.sweep === true || rand() < p ? "a" : "b");
       const drawn = MAPS[Math.floor(rand() * MAPS.length)]!;
@@ -176,16 +182,17 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
       at = Math.round(at + (minutes + 3) * MIN);
       if (t?.disagree === true) break;
     }
+    if (twist.playing === true) at = o.now;
     const sides = {} as ArenaMatch["sides"];
     for (const [s, e] of [["a", a], ["b", b]] as const) {
       const runId = `${id}-${e.name.slice(FX_ARENA_SENTINEL.length + 1)}`;
-      sides[s] = { runId, entrant: e.name, model: e.model, platform: "openrouter", tuple: await writeRun(runId, e, startedAt, (at - startedAt) / MIN), roster: rosters[s] };
+      sides[s] = { runId, entrant: e.name, model: e.model, platform: "openrouter", tuple: await writeRun(runId, e, startedAt, (at - startedAt) / MIN, twist.playing), roster: rosters[s] };
     }
     if (twist.traced !== undefined) {
       const { leaves } = twist.traced;
       await writeArenaSessions(runsDir, { rosters, runIds: { a: sides.a.runId, b: sides.b.runId }, startedAt, endedAt: at, rounds: tracedRounds, ...(leaves !== undefined ? { leaves } : {}) });
     }
-    writeArenaMatch(runsDir, {
+    const row = {
       v: ARENA_MATCH_VERSION,
       id,
       episode: FX_ARENA_EPISODE,
@@ -196,7 +203,23 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
       sides,
       rounds,
       void: twist.void ?? null,
-    } satisfies ArenaMatch);
+    } satisfies ArenaMatch;
+    if (twist.playing === true) {
+      writeArenaState(runsDir, { ...row, rounds: rounds.slice(0, 1), void: { reason: "harness-fault", side: null, detail: "the match's job was gone before it ended" } });
+      // Its beat, for as long as anything reads the fixture.
+      utimesSync(join(runsDir, arenaStateFile(id)), new Date(o.now + 24 * 60 * MIN), new Date(o.now + 24 * 60 * MIN));
+      for (const s of ["a", "b"] as const) {
+        const side: ArenaSideState = {
+          seq: 3,
+          at: o.now,
+          members: rosters[s].map((c) => ({ character: c.character, online: true, phase: "in_progress", stuck: null })),
+          rounds: rounds.map((x, i) => ({ round: x.round, enteredAt: x.enteredAt, openedAt: x.startedAt, endedAt: i === 0 ? x.endedAt : null, colour: x.start![s], map: x.map, reading: i === 0 ? x.readings[s] : null })),
+        };
+        writeFileSync(join(runsDir, sides[s].runId, ARENA_SIDE_FILE), `${JSON.stringify(side)}\n`);
+      }
+      return id;
+    }
+    writeArenaMatch(runsDir, row);
     out.matchIds.push(id);
     return id;
   };
@@ -217,5 +240,6 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
       else await play(a, b);
     }
   }
+  out.replayable.playing = await play(aurora, glade, { traced: { maps: [572, 559] }, playing: true });
   return out;
 }
