@@ -7,7 +7,8 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { ARENA_SIDE_BEAT_MS, ArenaSide, LEAVE_BY_LOGOUT_MS, readArenaSide, writeArenaOrder } from "../src/arena-side";
-import { ARENA_QUEUE_REFUSAL, ArenaSeat, type ArenaSeatState } from "../src/sandbox/arena-seat";
+import { WrathClient } from "@wrathbench/sdk";
+import { ARENA_QUEUE_REFUSAL, ArenaSeat, WALK_BACK_YARDS, type ArenaSeatState } from "../src/sandbox/arena-seat";
 import { tempDirs } from "./fixtures/temp-dirs";
 
 const tempDir = tempDirs();
@@ -26,13 +27,20 @@ function fakeClient(o: { leader?: boolean; at?: number; inCombat?: boolean } = {
     inCombat: o.inCombat ?? false,
     inviteSecondsLeft: 80,
     masterInView: true,
+    map: 1,
+    /** What the module answers a walk with instead of walking it. */
+    refuse: undefined as string | undefined,
+    /** A walk that goes on until it is stopped. */
+    endless: false,
   };
+  const hints: string[] = [];
+  let halt: (() => void) | undefined;
   let onAny: ((e: unknown) => void) | undefined;
   const client = {
     state: {
       self: {
         get position() {
-          return { value: { map: 1, x: w.x, y: 0, z: 0 } };
+          return { value: { map: w.map, x: w.x, y: 0, z: 0 } };
         },
         get inCombat() {
           return { value: w.inCombat };
@@ -65,16 +73,31 @@ function fakeClient(o: { leader?: boolean; at?: number; inCombat?: boolean } = {
       w.phase = "none";
       return { ok: true };
     },
+    tallyActionHint: (_origin: unknown, action: string, status: string) => void hints.push(`${action}:${status}`),
+    stop: async () => {
+      await client.act({ kind: "stop" });
+      halt?.();
+      return { ok: true };
+    },
     moveTo: async (to: { x: number }) => {
       await client.act({ kind: "move" });
+      const no = Math.abs(to.x - w.x) > 250 ? "too_far" : w.refuse;
+      if (no !== undefined) {
+        client.tallyActionHint(undefined, "moveTo", no);
+        return { ok: false, status: no };
+      }
+      if (w.endless) {
+        await new Promise<void>((r) => (halt = r));
+        return { ok: false, status: "stopped" };
+      }
       w.x = to.x;
       return { ok: true };
     },
     attackStop: async () => void (await client.act({ kind: "attackStop" })),
   };
-  return { w, sent, client, emit: (e: unknown) => onAny?.(e) };
+  return { w, sent, hints, client, emit: (e: unknown) => onAny?.(e) };
 }
-const seatOf = (f: ReturnType<typeof fakeClient>, holdMaxMs?: number) => new ArenaSeat(f.client as never, { size: 3, sleep: () => tick(1), ...(holdMaxMs !== undefined ? { holdMaxMs } : {}) });
+const seatOf = (f: ReturnType<typeof fakeClient>, holdMaxMs?: number, now?: () => number) => new ArenaSeat(f.client as never, { size: 3, sleep: () => tick(1), ...(now !== undefined ? { now } : {}), ...(holdMaxMs !== undefined ? { holdMaxMs } : {}) });
 
 describe("a seat on its way in", () => {
   test("a leader in reach queues the group where it stands, and accepts; the program is never held", async () => {
@@ -89,7 +112,7 @@ describe("a seat on its way in", () => {
   });
 
   test("a leader the program walked away is walked back, with the program's own actions sent after", async () => {
-    const f = fakeClient({ at: 300 });
+    const f = fakeClient({ at: 200 });
     const seat = seatOf(f);
     seat.state();
     f.w.masterInView = false; // out of view: walked to where he was last seen
@@ -137,6 +160,127 @@ describe("a seat on its way in", () => {
     await until(() => f.sent.includes("attackStop"));
     await f.client.act({ kind: "program" });
     expect(f.sent).toContain("program");
+  });
+});
+
+describe("a leader that cannot be walked back", () => {
+  test("too far, or on another map: no walk is sent, it is said to be stuck, and its program is not held", async () => {
+    for (const away of [{ x: 3500, map: 1 }, { x: WALK_BACK_YARDS + 1, map: 1 }, { x: 5, map: 0 }]) {
+      const f = fakeClient({ at: 2 });
+      const seat = seatOf(f);
+      seat.state();
+      Object.assign(f.w, away, { masterInView: false });
+      seat.enter();
+      await tick(20);
+      await f.client.act({ kind: "program-move" });
+      expect(f.sent).toEqual(["program-move"]);
+      expect(f.hints).toEqual([]);
+      expect(seat.state()).toMatchObject({ task: "enter", stuck: expect.stringContaining("the battlemaster is") });
+      // Back near him by its own doing, it is queued.
+      Object.assign(f.w, { x: 2, map: 1 });
+      await until(() => f.w.phase === "waiting");
+    }
+  });
+
+  test("no route: asked once, then the program walks undisturbed, and it is asked again when the character stands elsewhere", async () => {
+    const f = fakeClient({ at: 100 });
+    f.w.refuse = "path_incomplete";
+    const seat = seatOf(f, undefined, () => 0);
+    seat.enter();
+    await until(() => seat.state().stuck !== null);
+    await f.client.act({ kind: "program-move" });
+    // Walking, a yard or more every look: never asked over.
+    for (let i = 0; i < 30; i++) {
+      f.w.x += 1;
+      await tick(1);
+    }
+    f.w.x = 60;
+    f.w.refuse = undefined;
+    await until(() => f.w.phase === "waiting");
+    expect(f.sent.filter((x) => x === "move").length).toBeLessThanOrEqual(3);
+    expect(f.sent.slice(0, 2)).toEqual(["move", "program-move"]);
+  });
+
+  test("no route from where it stands: asked again after a while, in case it was the moment's", async () => {
+    let now = 0;
+    const f = fakeClient({ at: 100 });
+    f.w.refuse = "start_off_mesh";
+    const seat = seatOf(f, undefined, () => now);
+    seat.enter();
+    await until(() => seat.state().stuck !== null);
+    await tick(20);
+    expect(f.sent).toEqual(["move"]);
+    f.w.refuse = undefined;
+    now = 15_000;
+    await until(() => f.w.phase === "waiting");
+  });
+});
+
+describe("a step that is over", () => {
+  test("a leave stops the walk back under way, for a character in no queue too, and nothing is queued after", async () => {
+    const f = fakeClient({ at: 200 });
+    f.w.endless = true;
+    const seat = seatOf(f);
+    seat.enter();
+    await until(() => f.sent.includes("move"));
+    await tick(2);
+    seat.leave();
+    await until(() => seat.state().task === null);
+    await f.client.act({ kind: "program" });
+    await tick(20);
+    expect(f.sent).toEqual(["move", "stop", "program"]);
+  });
+
+  test("a walk whose wait ran out is still walking, and is stopped too", async () => {
+    const f = fakeClient({ at: 200 });
+    f.client.moveTo = async () => {
+      await f.client.act({ kind: "move" });
+      throw new Error("timed out");
+    };
+    const seat = new ArenaSeat(f.client as never, { size: 3, sleep: () => tick(30) });
+    seat.enter();
+    await until(() => seat.state().stuck === "timed out");
+    seat.leave();
+    await until(() => seat.state().task === null);
+    expect(f.sent).toEqual(["move", "stop"]);
+  });
+
+  test("a round ordered right after one leaves a single step running", async () => {
+    const f = fakeClient({ at: 200 });
+    f.w.endless = true;
+    const seat = seatOf(f);
+    seat.enter();
+    await until(() => f.sent.includes("move"));
+    await tick(2);
+    f.w.endless = false;
+    seat.leave();
+    seat.enter();
+    await until(() => f.w.phase === "waiting");
+    await tick(10);
+    expect(f.sent.filter((x) => x === "join3group")).toHaveLength(1);
+  });
+});
+
+describe("what the harness's step is refused", () => {
+  test("is no hint of the model's, and the program's own refusals still are", async () => {
+    const f = fakeClient({ at: 100 });
+    f.w.refuse = "path_incomplete";
+    const seat = seatOf(f);
+    seat.enter();
+    await until(() => seat.state().stuck !== null);
+    expect(f.hints).toEqual([]);
+    await f.client.moveTo({ x: 0 });
+    expect(f.hints).toEqual(["moveTo:path_incomplete"]);
+  });
+
+  test("the SDK's client: its tally is the one the seat leaves its own steps out of", async () => {
+    const client = new WrathClient({ baseUrl: "http://127.0.0.1:1", token: "t", subscribeEvents: false });
+    const seat = new ArenaSeat(client, { size: 3 });
+    const refused = () => client.moveTo("nobody by this name");
+    await (seat as unknown as { ours: { run: (v: true, f: () => Promise<unknown>) => Promise<unknown> } }).ours.run(true, refused);
+    expect(client.drainActionHints()).toEqual([]);
+    await refused();
+    expect(client.drainActionHints()).toMatchObject([{ action: "moveTo", status: "unknown_target" }]);
   });
 });
 
@@ -259,6 +403,30 @@ describe("a side's orders", () => {
     writeArenaOrder(t.runDir, { seq: 2, at: 1, do: "enter", round: 2, notice: null });
     await t.s.tick();
     expect(t.said).toEqual(["enter M", "enter P", "enter R"]);
+  });
+
+  test("a finished round stops a way in that never got there, whatever its phase", async () => {
+    const t = side();
+    writeArenaOrder(t.runDir, { seq: 1, at: 1, do: "enter", round: 1, notice: null });
+    await t.s.tick();
+    t.set({ task: "enter" });
+    t.said.length = 0;
+    writeArenaOrder(t.runDir, { seq: 2, at: 1, do: "leave", round: 1, notice: null });
+    await t.s.tick();
+    expect(t.said).toEqual(["leave M", "leave P", "leave R"]);
+    t.set({ task: null });
+    await t.s.tick();
+    expect(t.said).toHaveLength(3);
+  });
+
+  test("so does the round's own scoreboard, before the order to leave", async () => {
+    const t = side();
+    writeArenaOrder(t.runDir, { seq: 1, at: 1, do: "enter", round: 1, notice: null });
+    await t.s.tick();
+    t.said.length = 0;
+    t.set({ task: "enter", log: { ts: 2000, map: { id: 572 }, packet: { ended: true, winner: 1, players: ["11", "21"].map((guid, i) => ({ guid, arenaFaction: i === 0 ? 1 : 0, killingBlows: 0, damage: 1, healing: 0 })) } } });
+    await t.s.tick();
+    expect(t.said).toEqual(["leave M", "leave P", "leave R"]);
   });
 
   test("a sandbox that does not answer leaves the side saying it lives, with what it last saw", async () => {

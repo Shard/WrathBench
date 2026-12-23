@@ -170,8 +170,12 @@ export class ArenaSide {
         const been = `${o.round} ${character}`;
         if (o.do === "enter" && (s.phase === "preparing" || s.phase === "in_progress")) this.inside.add(been);
         // Once in, out is its own doing (a model's `leaveArena`): queued again it would be bound for a match that is not this one.
-        const there = o.do === "enter" ? this.inside.has(been) || this.rounds.get(o.round)?.endedAt != null : s.phase === "none";
-        if (!there && s.task !== o.do) await this.d.step(o.do, character);
+        const over = this.rounds.get(o.round)?.endedAt != null;
+        const there = o.do === "enter" ? this.inside.has(been) || over : s.phase === "none";
+        // A round that is over is over for a character that never got in: its way in, a walk perhaps, is stopped whatever its phase.
+        const cut = s.task === "enter" && (o.do === "leave" || over);
+        const want = cut ? "leave" : o.do;
+        if ((cut || !there) && s.task !== want) await this.d.step(want, character);
         if (o.do === "leave" && s.phase === "in_progress" && this.now() - this.tookAt > LEAVE_BY_LOGOUT_MS) {
           this.d.log(`${character} is held in combat past the round's end: logged out of the arena and in again`);
           await this.d.logout(character);
