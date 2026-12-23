@@ -8,10 +8,11 @@
  * every match, a pair whose only match is void and so owes it still, a void
  * that was replayed, a capped round the server named a winner in, a side that
  * stopped, a round only one side read, an entrant with no match yet, and two
- * entrants connected to nobody else.
+ * entrants connected to nobody else; and, in a table of its own, a match of the
+ * earlier format of three rounds.
  *
  * Two of its matches carry their six characters' session records
- * (`arena-traces.ts`), for the match replay: between them the five arenas, a
+ * (`arena-traces.ts`), for the match replay: the five arenas, a
  * capped round, one read from one side only, a void one, characters that die
  * and one whose record stops in the middle of a round. A third is still being
  * played, as its job and its two runs leave one on disk: a round ruled and the
@@ -25,10 +26,12 @@ import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ARENA_MATCH_VERSION, roundOf, writeArenaMatch, type ArenaColour, type ArenaMatch, type ArenaMatchSide, type ArenaReading, type RoundEnd } from "../../runner/src/arena-match";
 import { ARENA_SIDE_FILE, type ArenaSideState } from "../../runner/src/arena-side";
-import { ARENA_POOL_KEY } from "../../runner/src/arena-pool";
+import { ARENA_FORMAT, drawArenas } from "../../runner/src/arena-episode";
+import { ARENA_MAP_IDS, ARENA_POOL_KEY } from "../../runner/src/arena-pool";
 import { comparabilityOf } from "../../runner/src/comparability";
 import { loadRunConfig } from "../../runner/src/config";
 import { ConfigStore } from "../../runner/src/config-store";
+import { ARENA_EPISODE_ID } from "../../runner/src/episodes";
 import { arenaStateFile, writeArenaState } from "../arena-record";
 import { TILED_MAPS } from "../../viewer/worldmap";
 import { writeArenaSessions, type TracedRound } from "./arena-traces";
@@ -36,8 +39,6 @@ import { Trajectory } from "../../runner/src/trajectory";
 
 const MIN = 60_000;
 export const FX_ARENA_VERSION = "harness-1.0-300-gf1x7u4e5";
-/** Not an id the harness knows: the fixture's own. */
-export const FX_ARENA_EPISODE = "arena-fixture";
 /** On every model, run and match id: what a sweep of the public site searches for. */
 export const FX_ARENA_SENTINEL = "fxarena";
 
@@ -84,10 +85,6 @@ const ROSTER = [
   { member: "priest", role: "healer", race: 1, class: 5, spec: "discipline" },
   { member: "rogue", role: "damage", race: 1, class: 4, spec: "combat" },
 ] as const;
-const MAPS = [
-  { id: 559, name: "Nagrand Arena" },
-  { id: 572, name: "Ruins of Lordaeron" },
-];
 
 export interface ArenaFixture {
   pool: string[];
@@ -141,7 +138,7 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
 
   /** What happens to a round beyond its two sides playing it out. */
   type Twist = { round: number; end?: RoundEnd; onlyRead?: ArenaMatchSide; disagree?: true; serverSays?: ArenaMatchSide };
-  const play = async (a: Entrant, b: Entrant, twist: { rounds?: Twist[]; void?: ArenaMatch["void"]; sweep?: true; traced?: { maps: number[]; leaves?: string }; playing?: true } = {}) => {
+  const play = async (a: Entrant, b: Entrant, twist: { rounds?: Twist[]; void?: ArenaMatch["void"]; sweep?: true; traced?: { maps: number[]; leaves?: string }; playing?: true; former?: true } = {}) => {
     const k = n++;
     const id = `${FX_ARENA_SENTINEL}-m${String(k + 1).padStart(2, "0")}`;
     // One being played is a minute and a half into its second round.
@@ -152,16 +149,16 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
     const rounds: ArenaMatch["rounds"] = [];
     let at = startedAt + 11 * MIN;
     const tracedRounds: TracedRound[] = [];
-    for (let r = 1; r <= 3; r++) {
+    const format = { ...ARENA_FORMAT, ...(twist.former === true ? { rounds: 3 } : {}) };
+    const arenas = twist.traced?.maps ?? drawArenas(ARENA_MAP_IDS, format.rounds, rand);
+    for (let r = 1; r <= format.rounds; r++) {
       const t = twist.rounds?.find((x) => x.round === r);
       if (twist.void?.reason === "provider-refusal" && r > 1) break;
       if (twist.playing === true && r > 2) break;
       const minutes = t?.end === "cap" ? 5 : twist.playing === true ? 2 : 0.6 + 2.5 * rand();
       const colour: Record<ArenaMatchSide, ArenaColour> = rand() < 0.5 ? { a: "gold", b: "green" } : { a: "green", b: "gold" };
       const winner: ArenaMatchSide = t?.serverSays ?? (twist.sweep === true || rand() < p ? "a" : "b");
-      const drawn = MAPS[Math.floor(rand() * MAPS.length)]!;
-      const mapId = twist.traced?.maps[r - 1];
-      const map = mapId === undefined ? drawn : { id: mapId, name: TILED_MAPS[mapId]! };
+      const map = { id: arenas[r - 1]!, name: TILED_MAPS[arenas[r - 1]!]! };
       const stopped = t?.end !== undefined && t.end !== null && t.end !== "cap";
       const scoreboard = (["a", "b"] as const).flatMap((s) =>
         rosters[s].map((c) => ({
@@ -195,10 +192,11 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
     const row = {
       v: ARENA_MATCH_VERSION,
       id,
-      episode: FX_ARENA_EPISODE,
+      episode: twist.former === true ? "arena" : ARENA_EPISODE_ID,
       startedAt,
       endedAt: at,
-      format: { size: 3, rounds: 3, prepMs: 10 * MIN, breakMs: 2 * MIN, roundCapMs: 5 * MIN, mirror: true },
+      format,
+      ...(twist.former === true ? {} : { arenas }),
       staging: null,
       sides,
       rounds,
@@ -234,12 +232,13 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
         // Refused, then replayed; the replay has a capped round the server named a winner in.
         await play(a, b, { void: { reason: "provider-refusal", side: "b", detail: "429 from the provider" } });
         await play(a, b, { rounds: [{ round: 2, end: "cap", serverSays: "b" }] });
-      } else if (a === dune && b === ember) await play(a, b, { rounds: [{ round: 1, serverSays: "b" }, { round: 2, end: { stopped: "a" } }, { round: 3, end: { stopped: "a" } }] });
-      else if (a === cirrus && b === dune) out.replayable.full = await play(a, b, { traced: { maps: [562, 617, 618], leaves: "Redpriest" }, rounds: [{ round: 1, end: "cap" }, { round: 2, serverSays: "a" }, { round: 3, serverSays: "b", onlyRead: "b" }] });
-      else if (a === fjord && b === glade) out.replayable.voided = await play(a, b, { traced: { maps: [559, 572, 559] }, rounds: [{ round: 3, disagree: true }], void: { reason: "harness-fault", side: null, detail: "round 3: the two sides read different results" } });
+      } else if (a === dune && b === ember) await play(a, b, { rounds: [{ round: 1, serverSays: "b" }, { round: 2, end: { stopped: "a" } }, { round: 3, end: { stopped: "a" } }, { round: 4, end: { stopped: "a" } }, { round: 5, end: { stopped: "a" } }] });
+      else if (a === cirrus && b === dune) out.replayable.full = await play(a, b, { traced: { maps: [562, 617, 618, 572, 559], leaves: "Redpriest" }, rounds: [{ round: 1, end: "cap" }, { round: 2, serverSays: "a" }, { round: 3, serverSays: "b", onlyRead: "b" }] });
+      else if (a === fjord && b === glade) out.replayable.voided = await play(a, b, { traced: { maps: [559, 572, 617, 562, 618] }, rounds: [{ round: 3, disagree: true }], void: { reason: "harness-fault", side: null, detail: "round 3: the two sides read different results" } });
       else await play(a, b);
     }
   }
-  out.replayable.playing = await play(aurora, glade, { traced: { maps: [572, 559] }, playing: true });
+  await play(borealis, dune, { former: true });
+  out.replayable.playing = await play(aurora, glade, { traced: { maps: [572, 559, 618, 562, 617] }, playing: true });
   return out;
 }

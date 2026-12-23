@@ -17,7 +17,7 @@
 
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { EPISODE_IDS, EPISODES, FANOUT_EPISODE_IDS, PARTY_EPISODE_IDS, TASK_EPISODE_IDS, episodeIdSchema, isFanoutEpisode, isScoredEpisode, isTaskEpisode, matchesTier, watchdogsFor, type EpisodeId } from "./episodes";
+import { EPISODE_IDS, EPISODES, FANOUT_EPISODE_IDS, PARTY_EPISODE_IDS, TASK_EPISODE_IDS, episodeIdSchema, isArenaEpisode, isFanoutEpisode, isScoredEpisode, isTaskEpisode, matchesTier, watchdogsFor, type EpisodeId } from "./episodes";
 import { PARTY_PAUSE, STALL_PAUSE, SUBSCRIPTION_PAUSE } from "./lapse";
 import { routingSchema } from "./routing";
 import { agentSchema, servingLabelsSchema, servingSchema } from "./serving";
@@ -1193,7 +1193,7 @@ export function taskEpisodeRefusal(config: Pick<RunConfig, "episode" | "directiv
   if (config.objective !== undefined) return `--episode ${ep} is scored: its directive is pinned by the id, and an operator objective would steer it`;
   if (config.directive === undefined) return `--episode ${ep} carries the directive its id pins, and this launch has none — it launches from the fleet's file for the id`;
   if (config.continuedFrom !== undefined) return `--episode ${ep} starts on a staged party; it continues no run`;
-  if ((config.arena !== undefined) !== (ep === "arena")) return ep === "arena" ? "--episode arena is one side of a match, and this launch names none" : `--episode ${ep} is no side of an arena match`;
+  if ((config.arena !== undefined) !== isArenaEpisode(ep)) return isArenaEpisode(ep) ? `--episode ${ep} is one side of a match, and this launch names none` : `--episode ${ep} is no side of an arena match`;
   const want = EPISODES[ep].task;
   if (want.agents === 1) {
     if (config.party !== undefined) return `--episode ${ep} is one agent driving the party${PARTY_EPISODE_IDS.length > 0 ? `; a party member is ${orList(PARTY_EPISODE_IDS.map((id) => `--episode ${id}`))}` : ""}`;

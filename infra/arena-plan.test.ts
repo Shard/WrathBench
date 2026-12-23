@@ -37,7 +37,7 @@ function fleet(o: { arena?: Record<string, unknown> | null; slots?: number; eval
 }
 const tick = (cfg: FleetConfig, matches: ArenaMatch[] = [], o: TickFixture = {}) => {
   const plan = planOf(cfg, { now: NOW, arena: { matches, refused: [] }, ...o });
-  return { plan, launched: plan.picks.filter((p) => p.job.episode === "arena"), held: plan.holds.filter((h) => h.episode === "arena") };
+  return { plan, launched: plan.picks.filter((p) => p.job.episode === "arena-five"), held: plan.holds.filter((h) => h.episode === "arena-five") };
 };
 const counted = (a: string, b: string, id = `${a}-${b}`, over: Partial<ArenaMatch> = {}) => match(id, `v/${a}:free`, `v/${b}:free`, ["a", "a", "a"], over);
 const pairs = (names: string[]) => names.flatMap((a, i) => names.slice(i + 1).map((b) => [a, b] as const));
@@ -81,16 +81,27 @@ describe("what is owed", () => {
   test("countFrom brings a played pool back, and what ended before it is no failed attempt", () => {
     const at = NOW - 60_000;
     const cfg = fleet({ arena: { entrants: ["m1", "m2"], countFrom: new Date(at).toISOString() } });
-    const run = (n: number, endedAt: number) => ["a", "b"].map((s) => ({ runId: `fleet-${arenaJobName("m1", "m2")}-20300314-a${n}-side-${s}`, model: "v/m1:free", effort: null, episode: "arena", terminationReason: "launch-failed", startedAt: endedAt - 1, endedAt, live: false, pause: null, account: null, fanoutAccounts: null, credential: null, character: null }) as unknown as RunFact);
+    const run = (n: number, endedAt: number) => ["a", "b"].map((s) => ({ runId: `fleet-${arenaJobName("m1", "m2")}-20300314-a${n}-side-${s}`, model: "v/m1:free", effort: null, episode: "arena-five", terminationReason: "launch-failed", startedAt: endedAt - 1, endedAt, live: false, pause: null, account: null, fanoutAccounts: null, credential: null, character: null }) as unknown as RunFact);
     const old = [counted("m1", "m2"), voided("v", at - 1)];
     expect(tick(cfg, old, { runs: [2, 3, 4].flatMap((n) => run(n, at - 1)) }).launched).toHaveLength(1);
     expect(tick(cfg, old, { runs: run(2, at) }).held[0]!.why).toContain("played again after");
     expect(tick(cfg, [...old, counted("m1", "m2", "new", { startedAt: at })]).launched).toEqual([]);
   });
 
+  test("a pool played out in an earlier format owes every match of this one, and that format's failures are no attempt", () => {
+    const old = pairs(SIX).map(([a, b]) => counted(a, b, `${a}-${b}`, { episode: "arena" }));
+    expect(tick(fleet(), old).launched).toHaveLength(15);
+    const cfg = fleet({ arena: { entrants: ["m1", "m2"] } });
+    const run = (n: number, episode: string, terminationReason: string | null = "launch-failed") => ["a", "b"].map((s) => ({ runId: `fleet-${arenaJobName("m1", "m2")}-20300314-a${n}-side-${s}`, model: "v/m1:free", effort: null, episode, terminationReason, startedAt: NOW - 2, endedAt: terminationReason === null ? null : NOW - 1, live: false, pause: null, account: null, fanoutAccounts: null, credential: null, character: null }) as unknown as RunFact);
+    expect(tick(cfg, [], { runs: [2, 3, 4].flatMap((n) => run(n, "arena")) }).launched).toHaveLength(1);
+    expect(tick(cfg, [], { runs: run(2, "arena-five") }).held[0]!.why).toContain("played again after");
+    // One still being played holds the pair, whatever its format.
+    expect(tick(cfg, [], { runs: run(2, "arena", null) }).held[0]!.why).toContain("has not ended");
+  });
+
   test("no row, no rows read, the evals off or scored episodes closed: none", () => {
     expect(tick(fleet({ arena: null })).launched).toEqual([]);
-    expect(planOf(fleet(), { now: NOW }).picks.filter((p) => p.job.episode === "arena")).toEqual([]);
+    expect(planOf(fleet(), { now: NOW }).picks.filter((p) => p.job.episode === "arena-five")).toEqual([]);
     expect(tick(fleet(), [], { evals: false }).launched).toEqual([]);
     expect(tick(fleet(), [], { scoredWait: "closed for a release" }).launched).toEqual([]);
   });
@@ -112,7 +123,7 @@ describe("what is owed", () => {
 
   test("a launch that never made a row counts toward that too", () => {
     const fact = (n: number, side: string) =>
-      ({ runId: `fleet-${arenaJobName("m1", "m2")}-20300314${n > 1 ? `-a${n}` : ""}-side-${side}`, model: "v/m1:free", effort: null, episode: "arena", terminationReason: "launch-failed", startedAt: 1, endedAt: 2, live: false, pause: null, account: null, fanoutAccounts: null, credential: null, character: null }) as unknown as RunFact;
+      ({ runId: `fleet-${arenaJobName("m1", "m2")}-20300314${n > 1 ? `-a${n}` : ""}-side-${side}`, model: "v/m1:free", effort: null, episode: "arena-five", terminationReason: "launch-failed", startedAt: 1, endedAt: 2, live: false, pause: null, account: null, fanoutAccounts: null, credential: null, character: null }) as unknown as RunFact;
     const cfg = fleet({ arena: { entrants: ["m1", "m2"] } });
     const again = tick(cfg, [], { runs: [fact(1, "a"), fact(1, "b")] });
     expect(again.launched).toHaveLength(1);
@@ -148,6 +159,7 @@ describe("the launch", () => {
     expect(() => matchOfRoster([b!, a!])).toThrow("side a, then side b");
     const other = { ...b!, campaignFile: { ...b!.campaignFile!, arena: { ...b!.campaignFile!.arena!, match: "another" } } };
     expect(() => matchOfRoster([a!, other])).toThrow("of one match");
+    expect(() => matchOfRoster([a!, b!].map((s) => ({ ...s, episode: "arena" })))).toThrow("is played as arena-five");
     expect(matchOfRoster([{ ...a!, campaignFile: undefined } as unknown as typeof a & object])).toBeNull();
   });
 
@@ -157,7 +169,7 @@ describe("the launch", () => {
     expect(one.held).toHaveLength(1);
     // Of five slots two go to the evals the entrants owe, and three are one match and nothing of a second.
     const five = tick(fleet({ slots: 5 }));
-    expect(five.plan.picks.map((p) => p.job.episode)).toEqual(["e90", "e90", "arena"]);
+    expect(five.plan.picks.map((p) => p.job.episode)).toEqual(["e90", "e90", "arena-five"]);
   });
 
   test("an entrant's freeplay session keeps its slot: a match beside it takes the credential's other two, or waits", () => {

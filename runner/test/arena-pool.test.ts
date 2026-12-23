@@ -51,6 +51,14 @@ describe("the pairs", () => {
     expect(owed(["p", "q"], [match("m", { model: "v/p", version: "harness-0.5-9-gabcdef0" }, { model: "v/q", version: "harness-0.5-9-gabcdef0" })])).toEqual([]);
   });
 
+  test("a match of an earlier format fills nothing: every pair owes one of the format played now, and first goes by those alone", () => {
+    const old = match("m", "v/p", "v/q", ["a", "a", "a"], { episode: "arena" });
+    expect(owed(["p", "q"], [old])).toEqual(["p-q"]);
+    const pool = arenaPool({ entrants: ["p", "q"] }, ROSTER);
+    expect(arenaPairs(pool, [old])).toEqual(arenaPairs(pool, []));
+    expect(owed(["p", "q"], [old, match("n", "v/p", "v/q")])).toEqual([]);
+  });
+
   test("a match that overrode its episode is unrated, and fills nothing either", () => {
     expect(owed(["p", "q"], [match("m", "v/p", { model: "v/q", tuple: { episodeOverride: true } })])).toEqual(["p-q"]);
   });

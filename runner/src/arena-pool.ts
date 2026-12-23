@@ -8,7 +8,8 @@
  * pairs, and one taken out owes none. **A pool played out is over**: nothing
  * is owed and nothing launches until the operator changes this row, and a
  * release is no such change, so a match counts here whatever harness series
- * played it. The pool says what is owed, never what is rated: a match played
+ * played it, but not whatever format: one played under an earlier arena id
+ * (`ARENA_EPISODE_ID`) has its own table and fills nothing here. The pool says what is owed, never what is rated: a match played
  * stays on the ladder whoever is in the pool now. The one exception is
  * `countFrom`: a match that began before it is set aside, still listed, rated
  * nowhere and filling nothing, for a set played on a build later found faulty.
@@ -19,6 +20,7 @@
 
 import { z } from "zod";
 import { ARENA_SIDES, type ArenaMatch, type ArenaMatchSide, type ArenaSideRow } from "./arena-match";
+import { ARENA_EPISODE_ID } from "./episodes";
 import { modelIdentityOf, sameModel } from "./models";
 import type { RosterIdentity, RosterModel } from "./roster-entry";
 
@@ -40,7 +42,7 @@ const poolSchema = z
     entrants: z.array(z.string().min(1)),
     /** Counted matches every pair is to have. Raising it is how more is asked for; one when absent. */
     matchesPerPair: z.number().int().min(1).max(20).optional(),
-    /** The maps the server may draw a round on, by id; every arena when absent. */
+    /** The maps a match's rounds are drawn from, by id; every arena when absent. */
     maps: z.array(z.number().int().refine((id) => id in ARENA_MAPS)).min(1).optional(),
     /** Matches that began before this moment are set aside; every match counts when absent. */
     countFrom: z.string().datetime().optional(),
@@ -131,17 +133,17 @@ export interface ArenaPair {
   voids: { id: string; endedAt: number }[];
   /** Matches it still owes. */
   owed: number;
-  /** The side sent in first in round one of its next match, which is gold in two of the three rounds. */
+  /** The side sent in first in round one of its next match, which is gold in three of the five rounds. */
   first: ArenaMatchSide;
 }
 
 /**
  * Every unique pair of the pool with the matches of theirs, in either seat. A
  * void match and one that overrode its episode fill nothing, so the pair
- * owes it again; one set aside is as if never played.
+ * owes it again; one set aside, or of another format, is as if never played.
  */
 export function arenaPairs(pool: Pick<ArenaPool, "entrants" | "matchesPerPair" | "countFrom">, matches: readonly ArenaMatch[]): ArenaPair[] {
-  const standing = matches.filter((m) => !setAside(pool, m));
+  const standing = matches.filter((m) => m.episode === ARENA_EPISODE_ID && !setAside(pool, m));
   return pool.entrants.flatMap((x, i) =>
     pool.entrants.slice(i + 1).map((y, k): ArenaPair => {
       const theirs = standing.filter(({ sides: { a, b } }) => (entrantPlayed(x, a) && entrantPlayed(y, b)) || (entrantPlayed(x, b) && entrantPlayed(y, a)));

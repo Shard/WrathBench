@@ -1016,7 +1016,8 @@ stays out of that list. It reads three things: the match rows beside the runs
 (`arena-match-<id>.json`, one file a match, written once;
 `runner/src/arena-match.ts`), the runs' own records for what each side cost,
 and the config store's `arena` row for the pool and what it owes
-(`runner/src/arena-pool.ts`): a match on any series fills its pair, so the
+(`runner/src/arena-pool.ts`): a match on any series fills its pair, one of an
+earlier format (another episode id, with a table of its own) does not, so the
 series a table shows and what the pool still owes are two questions. A row holds the signals, never a rating: each
 round's scoreboard as each side read it, the winner the server named, and the
 harness's own ruling beside it with its reason, keyed by entrant, because the
@@ -1043,9 +1044,9 @@ The rating (`arena-rating.ts`, versioned) is Bradley-Terry on Elo's scale, a
 200-point lead being 76% of the points, centred on 1500 within each set of
 entrants some chain of matches connects. Two sets do not compare, and an
 entrant with no counted match has no rating. Each match enters as one result,
-its share of the three rounds with a draw as half. The rounds of a match are
+its share of its rounds with a draw as half. The rounds of a match are
 the same two programs minutes apart, and how alike they come out cannot be
-measured at one match a pair. Counting them as three results claims a
+measured at one match a pair. Counting them as five results claims a
 precision that fails when they are alike; counting one does not. The prior is
 normal, 600 points wide: it keeps an entrant that won everything finite.
 
@@ -1055,16 +1056,16 @@ strengths spread 200 points (one standard deviation) and rounds half dependent:
 
 | entrants | matches each | coverage | interval | pairs in the right order | pairs told apart |
 | --- | --- | --- | --- | --- | --- |
-| 4 | 3 | 99.8% | ± 379 | 79% | 0% |
-| 8 | 7 | 99.8% | ± 288 | 84% | 2% |
-| 12 | 11 | 99.7% | ± 239 | 87% | 8% |
+| 4 | 3 | 99.9% | ± 368 | 81% | 0% |
+| 8 | 7 | 99.9% | ± 283 | 86% | 1% |
+| 12 | 11 | 99.9% | ± 235 | 89% | 7% |
 
 Over spreads of 100 to 400 points and rounds from independent to fully
-dependent, coverage is never under 97.3%, nor under 94.3% for a pool's best and
+dependent, coverage is never under 97.5%, nor under 95.1% for a pool's best and
 worst entrants. So one match a pair orders a field far better than it separates
 two of its members. A rating is provisional under 7 matches, the first count at
-which a newcomer's interval comes within about 300 points either way (± 302 at
-seven; ± 448 at three): at one match a pair, a pool of 8 is the smallest that
+which a newcomer's interval comes within about 300 points either way (± 296 at
+seven; ± 442 at three): at one match a pair, a pool of 8 is the smallest that
 leaves it.
 
 ### The inspector's API

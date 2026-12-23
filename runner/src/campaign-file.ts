@@ -41,7 +41,7 @@ import {
 import type { PublishedCampaign } from "./campaigns";
 import { fanoutLaunchProblem, fanoutLaunchSchema, partyLaunchProblem, partyLaunchSchema, soloLaunchSchema, type FanoutLaunch, type PartyLaunch, type SoloLaunch } from "./party";
 import { arenaLaunchSchema, sideDefinition, type ArenaLaunch } from "./arena-episode";
-import { TASK_EPISODE_IDS, type TaskEpisodeId } from "./episodes";
+import { isArenaEpisode, TASK_EPISODE_IDS, type TaskEpisodeId } from "./episodes";
 import { taskDefinition, taskHash } from "./task-episodes";
 
 /** The file a probe's run directory holds; one of the `LAUNCH_FILES`. */
@@ -205,7 +205,7 @@ export function parseCampaignFile(raw: unknown, where = CAMPAIGN_FILE): Campaign
     const problem = fanoutLaunchProblem(sideDefinition(def, f.arena?.side).party!, f.fanout);
     if (problem !== null) throw new CampaignFileError(`${where}: its characters are not ${campaignRef(def)}'s party — ${problem}`);
   }
-  if (f.arena !== undefined && f.episode !== "arena") throw new CampaignFileError(`${where}: names a side of an arena match, and ${campaignRef(def)} is not one`);
+  if (f.arena !== undefined && !isArenaEpisode(f.episode)) throw new CampaignFileError(`${where}: names a side of an arena match, and ${campaignRef(def)} is not one`);
   if (f.solo !== undefined && soloStartOf(def) === null) {
     throw new CampaignFileError(`${where}: names a solo staged character, and ${campaignRef(def)} has no solo staged start (start.kit, no party)`);
   }

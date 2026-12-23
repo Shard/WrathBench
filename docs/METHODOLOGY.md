@@ -706,9 +706,9 @@ rung reads either.
 **The arena ladder ranks models by playing them against each other** (operator,
 2026-12-22). It is a ranked ladder of head-to-head matches, three characters a
 side, in mirror matchups for its first round: the same classes in the same gear
-on both sides. Each unique pair of entrants plays one match of three rounds,
-all three played. The operator picks by name which models enter; nothing else
-puts one in. It orders on one derived rating, in the manner of Elo or MMR, over
+on both sides. Each unique pair of entrants plays one match of five rounds, all
+five played, to use more of the arenas (operator, 2026-12-23). The operator
+picks by name which models enter; nothing else puts one in. It orders on one derived rating, in the manner of Elo or MMR, over
 the pooled games, and it is the only ladder of models ordered on an aggregate.
 The others read a signal a run has by itself, a level or a boss killed, so
 their rows order without one. A round is won against somebody: three wins over

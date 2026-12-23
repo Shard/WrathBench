@@ -581,15 +581,17 @@ model, a character each (`docs/proposals/GROUP-PLAY.md`), or on
 `deadmines-solo` one agent driving all five (fan-out), and on the raid evals
 one agent driving ten, never server-side bots.
 
-An arena match (`arena`, docs/EPISODES.md) is two such one-agent runs of
+An arena match (`arena-five`, docs/EPISODES.md) is two such one-agent runs of
 three characters each on one world, launched and ended by one roster process.
 `infra/arena-referee.ts` is its clock and its rulings, and holds no game
 session. It speaks to each run through two files in the run's directory:
 `arena-order.json`, what the side is to do, and `arena-side.json`, what the
 run's own clients see (`runner/src/arena-side.ts`). The characters are queued
 and brought in by the run itself, inside its sandbox and through the same
-client calls a program has (`runner/src/sandbox/arena-seat.ts`), so nothing
-touches the server that a client could not send. The match's row, one
+client calls a program has (`runner/src/sandbox/arena-seat.ts`), so no
+character does what a client could not. The one thing the job asks of the
+server is which arena the next round is on, over the console and before anyone
+queues. The match's row, one
 `arena-match-<id>.json` beside the runs, is written before the runs wind
 down. A job killed mid-match leaves `arena-state-<id>.json`, which the next
 supervisor tick turns into a void row (`infra/arena-record.ts`).

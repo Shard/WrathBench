@@ -17,7 +17,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ARENA_FORMAT, sideDefinition } from "../src/arena-episode";
+import { ARENA_FORMAT, drawArenas, sideDefinition } from "../src/arena-episode";
 import { ARENA_QUEUE_SENTENCE } from "../src/arena-text";
 import { campaignDefinitionSchema, campaignHash, type CampaignDefinition } from "../src/campaign-def";
 import { launchedDefinition, parseCampaignFile, taskFileOf, writeCampaignFile, type CampaignFile } from "../src/campaign-file";
@@ -85,7 +85,7 @@ const directiveOf = (r: (typeof RAIDS)[number]): string => {
 
 describe("the pinned definitions", () => {
   test("each holds together with its row in the episode table", () => {
-    expect([...TASK_EPISODE_IDS].sort()).toEqual([...DEADMINES_IDS, ...RAIDS.map((r) => r.id), "arena" as const].sort());
+    expect([...TASK_EPISODE_IDS].sort()).toEqual([...DEADMINES_IDS, ...RAIDS.map((r) => r.id), "arena" as const, "arena-five" as const].sort());
     for (const id of TASK_EPISODE_IDS) {
       expect(taskDefinitionProblem(id)).toBeNull();
       expect(taskDefinition(id).id).toBe(id);
@@ -154,7 +154,7 @@ describe("the pinned definitions", () => {
 
 describe("the arena's two sides", () => {
   const file = (side: "a" | "b"): CampaignFile => {
-    const f = taskFileOf("arena");
+    const f = taskFileOf("arena-five");
     return { ...f, staging: "sha256:0123456789abcdef", fanout: fanoutLaunchOf(sideDefinition(f.definition, side).party!, ACCOUNTS.slice(0, 3)), arena: { match: "fleet-arena-p-vs-q-20261222", side } };
   };
 
@@ -172,20 +172,48 @@ describe("the arena's two sides", () => {
   });
 
   test("the directive says what the operator approved, and the format is the one it states", () => {
-    const text = taskDefinition("arena").objective!;
+    const text = taskDefinition("arena-five").objective!;
     expect(text.endsWith(` ${ARENA_QUEUE_SENTENCE}`)).toBe(true);
-    expect(text).toContain("three rounds and all three are played. The first starts ten minutes after the run does, and there are two minutes between rounds;");
+    expect(text).toContain("five rounds and all five are played. The first starts ten minutes after the run does, and there are two minutes between rounds;");
     expect(text).toContain("A round still going after five minutes is a draw. If you stop, you lose the rounds that are left.");
-    expect(ARENA_FORMAT).toEqual({ size: 3, rounds: 3, prepMs: 600_000, breakMs: 120_000, roundCapMs: 300_000, mirror: true });
+    expect(ARENA_FORMAT).toEqual({ size: 3, rounds: 5, prepMs: 600_000, breakMs: 120_000, roundCapMs: 300_000, mirror: true });
+  });
+
+  test("the match of three keeps its definition, and its successor's differs in the count of rounds", () => {
+    const [was, is] = [taskDefinition("arena"), taskDefinition("arena-five")];
+    // Its hash as its runs were stamped with it: an edit would split their table.
+    expect(taskHash("arena")).toBe("sha256:df140ca6f9815fb5");
+    expect(was.objective!.replace("three rounds and all three are played", "five rounds and all five are played")).toBe(is.objective!);
+    expect({ ...was, id: "", note: "", objective: "" }).toEqual({ ...is, id: "", note: "", objective: "" });
+  });
+
+  test("the arenas are drawn once each before any comes back, evenly over the rounds", () => {
+    const five = [559, 562, 572, 617, 618];
+    const seen = five.map(() => new Map<number, number>());
+    let seed = 1;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    for (let k = 0; k < 5000; k++) {
+      const order = drawArenas(five, 5, random);
+      expect([...order].sort()).toEqual(five);
+      for (const [i, m] of order.entries()) seen[i]!.set(m, (seen[i]!.get(m) ?? 0) + 1);
+    }
+    // Every arena on every round alike, so none leans to the rounds one side is gold in.
+    for (const s of seen) for (const m of five) expect(Math.abs(s.get(m)! - 1000)).toBeLessThan(120);
+    const few = drawArenas([559, 572], 5, random);
+    expect(few).toHaveLength(5);
+    expect(new Set(few.slice(0, 2)).size).toBe(2);
+    expect(new Set(few.slice(2, 4)).size).toBe(2);
+    expect(drawArenas([617], 5)).toEqual([617, 617, 617, 617, 617]);
+    expect(() => drawArenas([], 5)).toThrow("at least one arena");
   });
 
   test("a launch that names no side is refused: a match is never one run", () => {
     const dir = tempDir("wb-arena-launch-");
     const { arena: _none, ...alone } = file("a");
     writeCampaignFile(dir, alone);
-    expect(refused(["--episode", "arena", "--campaign-file", join(dir, "campaign.json")])).toContain("one side of a match");
+    expect(refused(["--episode", "arena-five", "--campaign-file", join(dir, "campaign.json")])).toContain("one side of a match");
     writeCampaignFile(dir, file("b"));
-    const config = configFromArgs([...MODEL, "--episode", "arena", "--campaign-file", join(dir, "campaign.json")], {});
+    const config = configFromArgs([...MODEL, "--episode", "arena-five", "--campaign-file", join(dir, "campaign.json")], {});
     expect(config.arena).toEqual({ match: "fleet-arena-p-vs-q-20261222", side: "b" });
     expect(steeringOf(config)).toContain("You play every member of a side of three: Magebryn (mage)");
   });
@@ -298,10 +326,10 @@ describe("what a task episode's config must be", () => {
       "--episode deadmines-solo is one agent driving the party; a party member is --episode deadmines",
     );
     expect(taskEpisodeRefusal({ episode: "deadmines", directive: "d", fanout })).toBe(
-      "--episode deadmines is 5 agents of one character each; fan-out is --episode deadmines-solo, --episode onyxia-solo, --episode naxxramas-solo or --episode arena",
+      "--episode deadmines is 5 agents of one character each; fan-out is --episode deadmines-solo, --episode onyxia-solo, --episode naxxramas-solo, --episode arena or --episode arena-five",
     );
     expect(() => loadRunConfig({ ...base, episode: "deadmines", directive: "d", fanout })).toThrow(
-      "fan-out (--max-characters above 1) is a probe's, a freeplay run's, --episode deadmines-solo's, --episode onyxia-solo's, --episode naxxramas-solo's or --episode arena's; --episode deadmines is five agents of one character each",
+      "fan-out (--max-characters above 1) is a probe's, a freeplay run's, --episode deadmines-solo's, --episode onyxia-solo's, --episode naxxramas-solo's, --episode arena's or --episode arena-five's; --episode deadmines is five agents of one character each",
     );
   });
 
@@ -326,7 +354,7 @@ describe("the public projection of the task episodes", () => {
   test("names deadmines-solo on the episode list and a model row, and neither the five-agent id nor the arena's", async () => {
     const { projectEpisodes, projectModels } = await import("../../viewer/public-projection");
     const tier = (id: string) => ({ id, minutes: 240, idleMinutes: 20, noXpMinutes: null, toolCalls: 8000, objectiveAllowed: true, scored: true, summary: id, members: 1, overrides: 0, lapsed: 0, derived: 0 });
-    const episodes = projectEpisodes({ episodes: ["e90", "deadmines-solo", "deadmines", "arena"].map(tier), untiered: 0, now: 1 } as unknown as Parameters<typeof projectEpisodes>[0]);
+    const episodes = projectEpisodes({ episodes: ["e90", "deadmines-solo", "deadmines", "arena", "arena-five"].map(tier), untiered: 0, now: 1 } as unknown as Parameters<typeof projectEpisodes>[0]);
     expect(episodes.episodes.map((e) => e.id)).toEqual(["e90", "deadmines-solo"]);
     // What a t3 model's Deadmines eval waits on is as public as the eval (operator, 2026-11-15).
     const wait = "; not yet on deadmines-solo: the group evals open on level 8 in a counted e360, on a tier that buys them";

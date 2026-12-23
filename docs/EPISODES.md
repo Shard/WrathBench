@@ -20,7 +20,7 @@ The task episodes (the two Deadmines ids, the two raid ids and the arena's)
 fix one thing more, a directive and a staged party, and say so (below).
 
 Seven of the nine ids are **scored** (`e90`, `e360`, and the task episodes
-`deadmines-solo`, `deadmines`, `onyxia-solo`, `naxxramas-solo` and `arena`) and two are **steered**
+`deadmines-solo`, `deadmines`, `onyxia-solo`, `naxxramas-solo`, `arena-five` and the retired `arena`) and two are **steered**
 (`probing`, `freeplay`). That split is the one that matters: a scored id fixes
 its own leash and forbids an objective, so its runs form a comparability group;
 a steered id lets an operator point the agent somewhere, which is exactly why it
@@ -238,7 +238,7 @@ episodes. Everything above holds for them but what follows.
   (`RANKS_BY_LOWEST_HEALTH`); that reading orders nothing on the other
   boards.
 
-## `arena` — one side of an arena match
+## `arena-five` — one side of an arena match
 
 The arena ladder ranks models by matches against each other
 (`docs/METHODOLOGY.md`). A run of this id is one side of one match, never
@@ -247,17 +247,24 @@ driving each side's three characters, and writes the match's row
 (`runner/src/arena-match.ts`). Private until the operator says otherwise.
 
 What the operator decided (2026-12-22): 3v3, both sides a frost mage, a
-discipline priest and a rogue in the same staged gear; three rounds a match,
-all three played; one match for each unique pair, and then a stop until he
+discipline priest and a rogue in the same staged gear; one match for each unique pair, and then a stop until he
 has read the results; the entrants are his to name; the directive, its last
 sentence, the two notices and the queueing refusal, all verbatim; and that a
 side which cannot be brought into a round loses that round and no other. Also
 on 2026-12-22, once stub matches had measured the order of entry: the sides
 take turns at entering first, and a program that blocks its own sandbox can
-cost its side the round.
+cost its side the round. On 2026-12-23: five rounds a match, all five played,
+to use more of the arenas, with the ten minutes of preparation kept.
+
+`arena` is the match of three rounds played before that, each on an arena the
+server drew. It is no longer launched. Its matches keep a table of their own,
+rated as it was, and fill nothing the pool owes: every pair owes a match of
+the new format.
 
 - **The clock.** Ten minutes of preparation from both runs being up, then
-  three rounds with two minutes between them. A round is capped at five
+  five rounds with two minutes between them, about 27 minutes from the
+  launch to the last round's end where rounds take the minute or so they
+  mostly do. The clock of 90 is a backstop past the longest a match can be. A round is capped at five
   minutes, and a capped round is a draw. `ARENA_FORMAT`
   (`runner/src/arena-episode.ts`) holds these, and the directive states them.
 - **The harness queues, not the model.** A queue is a race either side could
@@ -272,8 +279,8 @@ cost its side the round.
 - **Turns at entering first.** The first side to queue is gold, and the runs'
   own polling made that one side in most rounds of a match. So each order
   carries the moment it is taken up, one side's half a second after the
-  other's, and the sides swap every round. Three rounds leave one side gold
-  twice: which one goes by the pair's place in the pool (`arenaPairs`), so
+  other's, and the sides swap every round. Five rounds leave one side gold
+  three times: which one goes by the pair's place in the pool (`arenaPairs`), so
   that each of six entrants has it in two or three of its five matches, and a
   pair's next match gives it to the other side. Order and colour showed no clear
   effect on who wins in stub matches; this keeps it from being a question.
@@ -288,8 +295,22 @@ cost its side the round.
   and a side that cannot be brought in for it loses that round. A provider's refusal, a harness fault, a stop
   of the supervisor's, or a round whose result neither client can say voids
   the whole match: its row stays, marked, and counts for nobody.
-- **The map** is drawn by the server for each round, so a match may see three.
-  Each round's is on the row, and `arena.maps` narrows the draw.
+- **The arenas** are the five, once each, in an order the match job draws
+  before either side launches and knowing nothing of who enters first. The row
+  holds the order (`arenas`) from before round one, and each round's own `map`
+  says where it was. `arena.maps` narrows the set: with fewer arenas than
+  rounds, each is used once before any comes back.
+- **How a round gets its arena.** The server picks one by weight as it pairs
+  the two queued groups, so no client says which. Once the last round is over
+  and before anyone queues, the job leaves one arena a weight in
+  `battleground_template` and has the match's own world read the table again
+  (the console's `.reload battleground_template`). The reload runs on the
+  world thread between two ticks, clears and refills the weights in one call,
+  and sets an existing arena type's fields to the values they had: a queued
+  group holds an arena type and no template, and an arena still closing is a
+  copy, so neither is touched. The table is every world's, so matches take
+  turns at it under a lock and the weights go back to one each. An arena that
+  cannot be set in three tries voids the match.
 - **A side is not told which model it faces**, and starts from an empty
   workspace.
 
@@ -297,7 +318,7 @@ The scheduler plays owed pairs after owed scored attempts and before new
 freeplay sessions, both sides launched or neither. A pair with its match
 counted owes nothing, on any later harness series too, so a pool played out
 launches nothing until `arena.matchesPerPair` is raised, an entrant is
-added, or `arena.countFrom` sets earlier matches aside. A void match is
+added, or `arena.countFrom` sets earlier matches aside, or the format changes. A void match is
 played again after half an hour, and after three that did not count the pair is held for the operator to look at.
 
 ## Defining a dungeon

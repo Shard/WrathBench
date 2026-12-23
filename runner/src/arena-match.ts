@@ -199,6 +199,8 @@ const matchShape = z
     startedAt: msSchema,
     endedAt: msSchema,
     format: arenaFormatSchema,
+    /** The map each round was to be on, in order, drawn before round one; absent where the server drew them. A round's own `map` is where it was. */
+    arenas: z.array(z.number().int().positive()).optional(),
     /** The hash of the staging fixtures both sides were staged from, or null where the launch named none. */
     staging: z.string().min(1).nullable(),
     sides: pair(sideSchema),
@@ -315,6 +317,7 @@ function matchIssues(m: ArenaMatch): string[] {
   }
   if (m.rounds.length > m.format.rounds) out.push(`${m.rounds.length} rounds of ${m.format.rounds}`);
   if (m.void === null && m.rounds.length !== m.format.rounds) out.push(`${m.rounds.length} of ${m.format.rounds} rounds, and not void`);
+  if (m.arenas !== undefined && m.arenas.length !== m.format.rounds) out.push(`${m.arenas.length} arenas for ${m.format.rounds} rounds`);
   const stopped = new Set<ArenaMatchSide>();
   for (const [i, r] of m.rounds.entries()) {
     const at = `round ${r.round}`;

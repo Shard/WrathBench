@@ -692,7 +692,8 @@ arena       the arena ladder's pool, { entrants: [<roster name>, …], matchesPe
             no tier, promotion or default enters a model. Every unique pair owes `matchesPerPair`
             matches (absent = 1) over every harness series, so an entrant added owes only its own
             pairs, one taken out keeps the matches it played, and a pool played out launches
-            nothing until `matchesPerPair` is raised. `maps` is the arenas the server may draw,
+            nothing until `matchesPerPair` is raised. A match of an earlier format (another
+            episode id) fills nothing. `maps` is the arenas a match's rounds are drawn from,
             by map id (559, 562, 572, 617, 618; absent = all). `countFrom` (an ISO time in UTC)
             sets aside every match that began before it: still listed, rated nowhere, and its
             pair owes again; code older than the key refuses the whole row.
@@ -700,7 +701,7 @@ arena       the arena ladder's pool, { entrants: [<roster name>, …], matchesPe
             roster entry goes later is refused
             alone and shown on the private ladder's arena tab. A match takes six eval pool
             accounts, a world and a credential slot a side, so it needs `policy.worlds` on
-            (docs/EPISODES.md, `arena`). Unknown to code older than the release that carries it,
+            (docs/EPISODES.md, `arena-five`). Unknown to code older than the release that carries it,
             as the module keys are.
 queue       jobs, in priority order (never `probing`, never a Deadmines id, which only a tier
             buys): { ref | [refs], episode e90|e360|freeplay,
