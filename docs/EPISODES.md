@@ -289,7 +289,10 @@ the new format.
   when it is in the way (the leader has walked off, a character is in combat
   as its invitation runs out, or a capped round has to be left) are its
   actions held, for 45 seconds at most, and then sent: delayed, never
-  refused. A character left logged out is logged in.
+  refused. A character left logged out is logged in. A leader that cannot be
+  walked back (more than one move away, on another map, or with no route) is
+  left alone, because each walk the harness asks for ends the program's own: it
+  counts as stuck until the program brings it near.
 - **Who loses what.** A side whose model stops loses the rounds that are left;
   if both stop, those are draws. A program that blocks its own sandbox is its
   side's own doing: the run goes on saying it lives, so the match is not void,

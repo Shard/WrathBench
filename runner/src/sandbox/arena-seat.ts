@@ -21,6 +21,12 @@
  *   the program's actions on that character are held and sent once the step is
  *   over (`HOLD_MAX_MS` at most). A walk of the program's that the harness's
  *   replaced ends `superseded`, as one of its own would have.
+ * - **A leader that cannot be walked back is left alone.** Farther off than one
+ *   move reaches, on another map, or where the server finds no route, it is
+ *   reported as stuck and the program goes on: every walk asked for ends the
+ *   one the program has under way, refused or not.
+ * - **What the harness's own steps are refused is not the program's.** None of
+ *   it is tallied in the hints the model reads.
  * - **Queueing is the harness's.** `joinArena` answers that and sends nothing,
  *   and so does a `leaveArena` that would give up a place in the queue or an
  *   invitation, or the raw opcode behind either: one side queueing by itself
@@ -46,6 +52,13 @@ const REACH_YARDS = 4;
 const TICK_MS = 150;
 /** Between two tries at a step the server or the client refused. */
 const RETRY_MS = 1_500;
+/** Farther than this in a straight line is no walk back: the module refuses a move past 250 yards, and the position it is measured from here can be a step old. */
+export const WALK_BACK_YARDS = 240;
+/** What a walk is refused with where asking again from the same place would be refused again. */
+const NO_ROUTE: ReadonlySet<string> = new Set(["too_far", "no_mesh", "start_off_mesh", "target_off_mesh", "path_incomplete", "drop"]);
+/** A character with no route back is asked for one again once it stands this far from where it was refused, or this much later. */
+const NO_ROUTE_MOVED_YARDS = 5;
+const NO_ROUTE_RETRY_MS = 15_000;
 
 export type ArenaSeatTask = "enter" | "leave";
 
@@ -66,7 +79,7 @@ export interface ArenaSeatState {
   log: { ts: number; packet: unknown; map: { id: number; name?: string } | null } | null;
 }
 
-type Client = Pick<WrathClient, "state" | "events" | "joinArena" | "acceptArena" | "leaveArena" | "moveTo" | "attackStop">;
+type Client = Pick<WrathClient, "state" | "events" | "joinArena" | "acceptArena" | "leaveArena" | "moveTo" | "stop" | "attackStop">;
 type Request = (method: string, path: string, body: unknown, schema: unknown) => Promise<unknown>;
 
 const QUEUE_OPCODES: ReadonlySet<string> = new Set(["CMSG_BATTLEMASTER_JOIN_ARENA", "CMSG_BATTLEMASTER_JOIN"]);
@@ -80,10 +93,18 @@ export class ArenaSeat {
   private master: { guid: string; map: number; x: number; y: number; z: number } | null = null;
   private hold: { until: Promise<void>; release: () => void } | null = null;
   private readonly ours = new AsyncLocalStorage<true>();
+  /** Counts the steps started: one that is no longer the newest does nothing more. */
+  private run = 0;
+  /** The harness's own walk that may still be under way, one whose wait ran out included. */
+  private walk: object | null = null;
+  /** Where and when the walk back was last found to have no route, and why. */
+  private noRoute: { x: number; y: number; at: number; why: string } | null = null;
+  /** Where the character stood at the last look while it has no route: standing still, no walk of the program's is lost by asking. */
+  private stood: { x: number; y: number } | null = null;
 
   constructor(
     private readonly client: Client,
-    private readonly o: { size: number; sleep?: (ms: number) => Promise<void>; holdMaxMs?: number } = { size: 3 },
+    private readonly o: { size: number; sleep?: (ms: number) => Promise<void>; holdMaxMs?: number; now?: () => number } = { size: 3 },
   ) {
     this.guard();
     client.events.onAny((e) => {
@@ -94,6 +115,10 @@ export class ArenaSeat {
 
   private sleep(ms: number): Promise<void> {
     return this.o.sleep?.(ms) ?? new Promise((r) => setTimeout(r, ms));
+  }
+
+  private now(): number {
+    return (this.o.now ?? Date.now)();
   }
 
   private phase(): ArenaSeatState["phase"] {
@@ -125,7 +150,7 @@ export class ArenaSeat {
 
   /** Start bringing the character into the round. A step already running is left to run; one the other way is replaced. */
   enter(): void {
-    this.start("enter", () => this.enterOnce());
+    this.start("enter", (live) => this.enterOnce(live));
   }
 
   /** Start taking the character out: of the queue, an invitation, or the match. */
@@ -133,36 +158,45 @@ export class ArenaSeat {
     this.start("leave", () => this.leaveOnce());
   }
 
-  private start(task: ArenaSeatTask, step: () => Promise<"done" | string>): void {
+  private start(task: ArenaSeatTask, step: (live: () => boolean) => Promise<"done" | string>): void {
     if (this.task === task) return;
+    const run = ++this.run;
+    const live = (): boolean => this.run === run;
     this.task = task;
     this.stuck = null;
+    this.noRoute = this.stood = null;
+    // On its way in it holds its program only for what it does itself.
+    if (task === "enter") this.release();
     void this.ours.run(true, async () => {
-      while (this.task === task) {
+      // The step before this one may still be walking the character: that walk ends with it.
+      if (this.walk !== null) {
+        this.walk = null;
+        await this.client.stop().catch(() => {});
+      }
+      while (live()) {
         let r: string;
         try {
-          r = await step();
+          r = await step(live);
         } catch (e) {
           r = e instanceof Error ? e.message : String(e);
         }
-        if (this.task !== task) break;
+        if (!live()) return;
         if (r === "done") {
           this.task = null;
           this.stuck = null;
-          break;
+          this.release();
+          return;
         }
         if (r !== "") {
           this.stuck = r;
           await this.sleep(RETRY_MS);
         } else await this.sleep(TICK_MS);
       }
-      // The step that replaced this one makes its own hold.
-      if (this.task !== "leave" || task === "leave") this.release();
     });
   }
 
   /** One look at a character on its way in: "done" once inside, "" to look again soon, else what is in the way. */
-  private async enterOnce(): Promise<"done" | string> {
+  private async enterOnce(live: () => boolean): Promise<"done" | string> {
     const s = this.state();
     if (s.phase === "preparing" || s.phase === "in_progress") return "done";
     if (s.phase === "ended") return this.said(await this.client.leaveArena());
@@ -182,14 +216,48 @@ export class ArenaSeat {
     }
     // Not queued. Only the leader can queue the party; the others wait for it.
     if (!s.leader) return "";
-    if (s.distance === null || this.master === null) return "the battlemaster is not on this map";
-    // Walked first when it is out of his reach: a join refused for range would reach the model as a hint of its own.
+    if (s.distance === null || this.master === null) return this.leaveBe("the battlemaster is not on this map");
+    if (s.distance > WALK_BACK_YARDS) return this.leaveBe(`the battlemaster is ${Math.round(s.distance)} yards away, too far to walk back`);
+    // Walked first when it is out of his reach: a join is refused for range.
     if (s.distance > REACH_YARDS) {
+      const none = this.stillNoRoute();
+      if (none !== null) return none;
       this.keep();
+      const walk = (this.walk = {});
       const walked = await this.client.moveTo({ x: this.master.x, y: this.master.y, z: this.master.z }, { timeout: 20_000 });
-      if (!walked.ok) return this.said(walked);
+      if (this.walk === walk) this.walk = null;
+      // The round may have ended while it walked: queued now, it would be bound for no round.
+      if (!live()) return "";
+      if (!walked.ok) {
+        const why = this.said(walked);
+        const at = this.client.state.self.position?.value;
+        if (!NO_ROUTE.has(walked.status) || at === undefined) return why;
+        this.noRoute = { x: at.x, y: at.y, at: this.now(), why };
+        this.stood = null;
+        return this.leaveBe(why);
+      }
     }
     return this.said(await this.client.joinArena(this.master.guid, { size: this.o.size as 3, group: true }));
+  }
+
+  /** Nothing to be done for this character from here: its program goes on, and the runner reads why. */
+  private leaveBe(why: string): string {
+    this.release();
+    return why;
+  }
+
+  /** Why the walk back is not asked for again yet, or null when it may be: standing still, and somewhere else or some time later. */
+  private stillNoRoute(): string | null {
+    const no = this.noRoute;
+    const at = this.client.state.self.position?.value;
+    if (no === null || at === undefined) return null;
+    const still = this.stood !== null && this.stood.x === at.x && this.stood.y === at.y;
+    this.stood = { x: at.x, y: at.y };
+    if (still && (Math.hypot(at.x - no.x, at.y - no.y) > NO_ROUTE_MOVED_YARDS || this.now() - no.at >= NO_ROUTE_RETRY_MS)) {
+      this.noRoute = null;
+      return null;
+    }
+    return no.why;
   }
 
   /** One look at a character on its way out, its program held so combat can end. */
@@ -236,7 +304,7 @@ export class ArenaSeat {
   }
 
   private guard(): void {
-    const c = this.client as Client & { request: Request };
+    const c = this.client as Client & { request: Request; tallyActionHint: (...a: unknown[]) => void };
     const put = (name: string, value: unknown): void => {
       Object.defineProperty(c, name, { value, writable: true, configurable: true, enumerable: false });
     };
@@ -248,6 +316,9 @@ export class ArenaSeat {
       if (this.hold !== null) await this.hold.until;
       return request(method, path, body, schema);
     });
+    // The SDK tallies each refusal for the model's next result, whoever made the call.
+    const tally = c.tallyActionHint.bind(c);
+    put("tallyActionHint", (...a: unknown[]) => (this.ours.getStore() === true ? undefined : tally(...a)));
     const refused = { ok: false, status: "harness_queues", hint: ARENA_QUEUE_REFUSAL } as const;
     const join = c.joinArena.bind(c);
     put("joinArena", async (...a: Parameters<Client["joinArena"]>) => (this.ours.getStore() === true ? join(...a) : refused));
