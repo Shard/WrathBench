@@ -104,6 +104,29 @@ export interface ArenaMatchView {
   excluded: string | null;
 }
 
+/**
+ * A match being played, for its replay and nothing else: no ruling of it is a
+ * result yet, so it is on no ladder and counts nowhere.
+ */
+export interface ArenaPlayingView {
+  id: string;
+  startedAt: number;
+  a: ArenaPlayingSideView;
+  b: ArenaPlayingSideView;
+  /** Characters a side. */
+  size: number;
+  /**
+   * The rounds ruled so far, then the one the sides are in: `startedAt` null
+   * until its gates open, `endedAt` null until it is over.
+   */
+  rounds: ArenaRoundView[];
+}
+
+export interface ArenaPlayingSideView extends Omit<ArenaSideView, "key"> {
+  model: string;
+  effort: string | null;
+}
+
 /** One table: a series of one episode id, under conditions that may share a chart. */
 export interface ArenaLadderView {
   episode: string | null;
@@ -124,6 +147,8 @@ export interface ArenaResponse {
   format: { size: number; rounds: number } | null;
   /** Newest series first. */
   ladders: ArenaLadderView[];
+  /** Matches being played now, newest first. */
+  playing: ArenaPlayingView[];
   pool: {
     /** The newest series any run has, whose table an owed match will land on. */
     series: string | null;

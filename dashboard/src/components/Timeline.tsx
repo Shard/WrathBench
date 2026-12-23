@@ -74,6 +74,10 @@ export interface TimelineProps {
   playing?: boolean | undefined;
   /** The page's own steps; the marks otherwise. */
   steps?: TimelineSteps | undefined;
+  /** The bar's time as the wall clock's, where the store's is not it: a match's, with everything but its rounds cut (`lib/cutaxis.ts`). */
+  wall?: ((at: number) => number) | undefined;
+  /** Where such a bar's stretches meet, in the store's time. */
+  seams?: readonly number[] | undefined;
   /** The page's own controls, at the bar's right end. */
   children?: JSX.Element;
 }
@@ -87,6 +91,7 @@ export function Timeline(props: TimelineProps) {
   let track: HTMLDivElement | undefined;
 
   const span = tl.span;
+  const wall = (at: number): string => stamp(props.wall?.(at) ?? at);
   const shown = tl.shown;
   const usable = (): boolean => {
     const sp = span();
@@ -300,7 +305,7 @@ export function Timeline(props: TimelineProps) {
     if (ts === null || sp === null || v === null) return null;
     const m = markNear(ts);
     const at = m?.ts ?? ts;
-    return { f: fractionOf(v, at), text: `${fmtRunClock(at - zero())} · ${stamp(at)}`, mark: m };
+    return { f: fractionOf(v, at), text: `${fmtRunClock(at - zero())} · ${wall(at)}`, mark: m };
   });
 
   return (
@@ -333,7 +338,7 @@ export function Timeline(props: TimelineProps) {
         <button class="tbtn speed mono" title="playback speed, against the run's own clock; idle gaps are skipped" disabled={!usable()} onClick={() => tl.cycleSpeed()}>
           {tl.speed()}×
         </button>
-        <span class="tclock mono timeline-clock" title={span() === null ? undefined : `${stamp(tl.at())} · the focused time, of the run's length`}>
+        <span class="tclock mono timeline-clock" title={span() === null ? undefined : `${wall(tl.at())} · the focused time, of ${props.wall === undefined ? "the run's length" : "the rounds' length together"}`}>
           {clock()}
         </span>
       </div>
@@ -375,6 +380,7 @@ export function Timeline(props: TimelineProps) {
           <For each={gaps()}>{(g) => <div class="timeline-gap" style={g} />}</For>
           <For each={attempts()}>{(a) => <div class={`timeline-attempt ${a.outcome}`} style={a.at} />}</For>
           <div class="timeline-played" style={{ width: pct(played()) }} />
+          <For each={props.seams ?? []}>{(at) => <div class="timeline-gap" style={{ left: `calc(${pct(fractionOf(shown()!, at))} - 3px)`, width: "6px" }} />}</For>
           <For each={inView(marks())}>{(m) => <div class={`timeline-mark ${m.kind}`} style={{ left: pct(fractionOf(shown()!, m.ts)) }} />}</For>
         </div>
         <Show when={props.feed ? place(props.feed.from, Math.max(props.feed.to, props.feed.from + 1)) : null}>{(at) => <div class="timeline-feed" style={at()} />}</Show>

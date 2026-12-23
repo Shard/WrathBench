@@ -1,7 +1,8 @@
 /**
  * The arena ladder's private route, `GET /api/arena` (`api-types-arena.ts`):
  * every match row in the runs directory rated (`arena.ts`), each side's cost
- * off its own run, and the pairs the config store's pool still owes.
+ * off its own run, the pairs the config store's pool still owes, and the
+ * matches being played.
  *
  * Private until the operator says otherwise: a public handle answers
  * `withheld()` before anything is read and never imports this module
@@ -9,13 +10,47 @@
  * nothing of it.
  */
 
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { ARENA_BEAT_STALE_MS, arenaStateFile } from "../infra/arena-record";
 import { arenaPool, ARENA_POOL_KEY } from "../runner/src/arena-pool";
-import { readArenaMatches } from "../runner/src/arena-match";
+import { arenaMatchSchema, readArenaMatches, type ArenaMatch } from "../runner/src/arena-match";
+import { readArenaSide } from "../runner/src/arena-side";
 import type { ApiContext } from "./api-context";
 import type { ArenaResponse } from "./api-types-arena";
-import { arenaView, newerSeries } from "./arena";
+import { arenaView, newerSeries, type ArenaPlaying } from "./arena";
 import { fullRosterOf } from "./models";
 import { runCostReading } from "./run-cost";
+
+const STATE_ID = /^arena-state-(.+)\.json$/;
+
+/**
+ * The matches being played, off the state file each one's job keeps
+ * (`infra/arena-record.ts`) and what its two runs say of the round they are in.
+ * A file that is stale, does not read, or whose match has its row already is
+ * no match being played; none of them is this route's to report.
+ */
+export function readArenaPlaying(runsDir: string, matches: readonly ArenaMatch[], now: number): ArenaPlaying[] {
+  let names: string[];
+  try {
+    names = readdirSync(runsDir);
+  } catch {
+    return [];
+  }
+  return names.flatMap((file): ArenaPlaying[] => {
+    const id = STATE_ID.exec(file)?.[1];
+    if (id === undefined || file !== arenaStateFile(id) || matches.some((m) => m.id === id)) return [];
+    try {
+      if (now - statSync(join(runsDir, file)).mtimeMs >= ARENA_BEAT_STALE_MS) return [];
+      const row = arenaMatchSchema.parse(JSON.parse(readFileSync(join(runsDir, file), "utf8")));
+      if (row.id !== id) return [];
+      const seen = (s: "a" | "b") => readArenaSide(join(runsDir, row.sides[s].runId));
+      return [{ row, seen: { a: seen("a"), b: seen("b") } }];
+    } catch {
+      return [];
+    }
+  });
+}
 
 export function createArenaApi(ctx: ApiContext) {
   return async function arenaResponse(): Promise<Response> {
@@ -24,8 +59,10 @@ export function createArenaApi(ctx: ApiContext) {
     const runs = await ctx.resultRuns();
     const byId = new Map(runs.map((r) => [r.runId, r]));
     const { matches, refused } = readArenaMatches(ctx.runsDir);
+    const now = Date.now();
     const body: ArenaResponse = arenaView({
-      now: Date.now(),
+      now,
+      playing: readArenaPlaying(ctx.runsDir, matches, now),
       matches,
       refused,
       pool: arenaPool(doc?.[ARENA_POOL_KEY], fullRosterOf(base).models),

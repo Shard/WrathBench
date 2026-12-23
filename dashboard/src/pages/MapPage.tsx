@@ -50,13 +50,13 @@
  */
 
 import { A, useSearchParams } from "@solidjs/router";
-import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
+import { For, Show, batch, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
 import { api, SNAPSHOT_MODE, type AgentPosition, type TrackResponse } from "../api/client";
 import { LiveFrame, RunVideo } from "../components/Replay";
 import { ModelIcon, logoImageOf, onLogoLoaded } from "../components/ModelIcon";
 import { PlayBar } from "../components/PlayBar";
 import { Timeline, type TimelineSteps } from "../components/Timeline";
-import { createTimeline } from "../lib/timelinestore";
+import { createTimeline, type TimelineStore } from "../lib/timelinestore";
 import { createUrlSync, parseT, withT, type Origin } from "../lib/timeline";
 import { runMarks, startLevelOf, withEncounters } from "@viewer/timeline-marks";
 import { attemptStartAt, encountersOf, partyFallsOf, partyWipesOf } from "@viewer/encounters";
@@ -173,9 +173,10 @@ import {
   worldPerPixel,
   zoomAt,
 } from "../lib/mapview";
+import type { CutAxis } from "../lib/cutaxis";
 import type { MatchReplay } from "../lib/match";
 import { poll } from "../lib/poll";
-import { liveGroups, runIdOf, type LiveGroup } from "../lib/livegroups";
+import { isSeatId, liveGroups, runIdOf, type LiveGroup } from "../lib/livegroups";
 import { useClock } from "../lib/clock";
 import { visibleInterval } from "../lib/visibleinterval";
 import {
@@ -336,6 +337,12 @@ function tileKey(map: number, layer: LodLayer, z: number, row: number, col: numb
 const loadMatchReplay = import.meta.env.VITE_WRATHBENCH_SNAPSHOT_BASE ? null : () => import("../lib/match");
 /** How much of its path a character trails in a match: a round's whole path is a scribble over an arena. */
 const MATCH_TRAIL_MS = 8_000;
+/** How often a match being played is asked after: a round lasts minutes. */
+const MATCH_POLL_MS = 10_000;
+/** Joining a match live starts this far behind its newest moment, which is what a poll's wait and the record's own delay take. */
+const LIVE_LAG_MS = 12_000;
+/** Playing this close to the newest moment is watching it live. */
+const LIVE_NEAR_MS = 30_000;
 
 export default function MapPage() {
   /*
@@ -376,6 +383,8 @@ export default function MapPage() {
   const [fanout, setFanout] = createSignal<string | undefined>(undefined);
   /** The arena match on screen, with what its rounds say; undefined in any other replay. */
   const [match, setMatch] = createSignal<MatchReplay | undefined>(undefined);
+  /** The match's own bar over the page's timeline, with everything but the rounds cut (`lib/cutaxis.ts`). */
+  const [matchBar, setMatchBar] = createSignal<TimelineStore | undefined>(undefined);
   const [replayError, setReplayError] = createSignal<string | undefined>(undefined);
   const [feedList, setFeedList] = createSignal<readonly AgentPosition[]>([]);
   const [pinnedMap, setPinnedMap] = createSignal<number | null>(null);
@@ -558,18 +567,32 @@ export default function MapPage() {
     selectedId,
   });
 
-  /** What the replay scrubs over: the points and the trace together (`replaySpan`), every member's in a party. */
-  const span = createMemo(() => {
+  /** What was recorded: the points and the trace together (`replaySpan`), every member's in a party. */
+  const recorded = createMemo(() => {
     traceRev();
     const ts = replayed();
     if (ts.length === 0) return null;
     return ts.length === 1 ? replaySpan(ts[0]!.points, ts[0]!.runId, store) : replaySpans(ts, store, (t) => t.runId);
   });
-  /** The replay's idle stretches, compressed in playback (`advanceCursor`): where no member moved. Once per load. */
+  /** A match's rounds laid end to end; null before its first gates, and in any other replay. */
+  const axis = createMemo<CutAxis | null>(() => match()?.axis(recorded()?.to ?? 0) ?? null, null, {
+    // The same stretches are the same axis: a poll that moved nothing redraws nothing.
+    equals: (a, b) => a === b || (a !== null && b !== null && a.kept.length === b.kept.length && a.kept.every((k, i) => k.from === b.kept[i]!.from && k.to === b.kept[i]!.to)),
+  });
+  /** A match with nothing to play: no gates have opened yet, or none did. */
+  const unfought = (): boolean => match() !== undefined && axis() === null;
+  /**
+   * What the replay scrubs over: what was recorded, and in a match its first
+   * round to its last. One with no fight stands at its newest moment.
+   */
+  const span = createMemo(() => {
+    const r = recorded();
+    if (r === null || match() === undefined) return r;
+    const kept = axis()?.kept;
+    return kept === undefined ? { from: r.to, to: r.to } : { from: kept[0]!.from, to: kept.at(-1)!.to };
+  });
+  /** The replay's idle stretches, compressed in playback (`advanceCursor`): where no member moved. Once per load. A match's are cut instead (`axis`). */
   const idle = createMemo((): readonly { from: number; to: number }[] => {
-    // A match's are its preparation and its breaks.
-    const m = match();
-    if (m !== undefined) return m.idle;
     const t = playTrack();
     return t === undefined ? [] : idleSpans(t.points);
   });
@@ -587,8 +610,8 @@ export default function MapPage() {
   const playing = tl.playing;
   const speed = tl.speed;
   const setPlaying = (on: boolean): void => tl.setPlaying(on);
-  /** Move the cursor: playback's own tick unless the caller says whose move it is. */
-  const setCursor = (ts: number, by: Origin = "clock"): void => tl.seek(ts, by);
+  /** Move the cursor: playback's own tick unless the caller says whose move it is. In a match, never into what is cut. */
+  const setCursor = (ts: number, by: Origin = "clock"): void => tl.seek(untrack(axis)?.land(ts) ?? ts, by);
   /** A replay is scrubbable only where its samples span some time. */
   const scrubbable = (): boolean => {
     const sp = span();
@@ -846,6 +869,8 @@ export default function MapPage() {
   function replayCursor(p: number): number {
     const sp = span();
     if (replayAnchor === null || sp === null) return cursor();
+    const a = axis();
+    if (a !== null) return a.real(a.cut(replayAnchor.cursor) + Math.max(0, p - replayAnchor.at) * replayAnchor.speed);
     return replayCursorAt(replayAnchor, p, idle(), sp.to);
   }
 
@@ -1943,7 +1968,9 @@ export default function MapPage() {
       if (replayAnchor === null) return;
       const sp = span();
       if (sp !== null && t >= sp.to) {
-        setPlaying(false);
+        // A match still being played waits at its newest moment and carries on from there.
+        if (match()?.playing === true) replayAnchor = { cursor: sp.to, at: p, speed: speed() };
+        else setPlaying(false);
         setCursor(sp.to);
         return;
       }
@@ -2095,6 +2122,7 @@ export default function MapPage() {
         setParty(undefined);
         setFanout(undefined);
         setMatch(undefined);
+        setMatchBar(undefined);
       },
       setCursor,
       setPlaying,
@@ -2148,15 +2176,15 @@ export default function MapPage() {
      */
     const stops: (() => void)[] = [];
     onCleanup(() => stops.forEach((stop) => stop()));
-    /** Keep one replayed run's open tail current, for as long as it has one. */
-    const followTail = (runId: string): void => {
+    /** Keep one replayed run's open tail current, for as long as it has one or is said to be playing. */
+    const followTail = (runId: string, playing: () => boolean = () => false): void => {
       let stop: (() => void) | undefined;
       const refresh = (): void => {
         api.traceIndex(runId).then(
           (index) => {
             if (mine !== trackToken) return;
             ingestIndex(store, runId, index);
-            if (index.tail === null) stop?.();
+            if (index.tail === null && !playing()) stop?.();
           },
           (e: unknown) => {
             logError("map replay trace", e);
@@ -2223,31 +2251,86 @@ export default function MapPage() {
           const m = await lib.loadMatch(api, mid);
           if (mine !== trackToken) return;
           if (m === null) throw new Error(`no such match: ${mid}`);
-          ingestTracks(store, m.tracks, (t) => t.runId);
-          for (const t of m.tracks) followTail(t.runId);
-          setMatch(m);
-          setGroup(m.tracks);
+          let held = m;
+          const followed = new Set<string>();
+          const show = (next: MatchReplay): void => {
+            held = next;
+            ingestTracks(store, next.tracks, (t) => t.runId);
+            for (const t of next.tracks) {
+              if (followed.has(t.runId)) continue;
+              followed.add(t.runId);
+              followTail(t.runId, () => held.playing);
+            }
+            batch(() => {
+              setMatch(next);
+              setGroup(next.tracks);
+            });
+          };
+          const bar = lib.cutTimeline(tl, axis, { live: () => match()?.playing === true, following: liveNow, join: joinLive });
+          setMatchBar(() => bar);
+          show(m);
           open(m.play);
-          // With no time linked or remembered, at the first gates rather than in the preparation.
-          if (m.start !== null && followStart) {
-            followStart = false;
-            setCursor(m.start, "url");
-          }
+          // A round being fought is watched as it goes, unless a link or the reader's last visit names a time.
+          if (followStart && m.playing && m.rounds.some((r) => r.from !== null && r.to === null)) joinLive();
+          if (!m.playing) return;
+          let asking = false;
+          const stop = visibleInterval(() => {
+            if (asking) return;
+            asking = true;
+            lib
+              .reloadMatch(api, held)
+              .then((next) => {
+                if (mine !== trackToken || next === null) return;
+                const waited = axis() === null;
+                show(next);
+                if (waited && next.playing && axis() !== null) joinLive();
+                if (!next.playing) stop();
+              })
+              .catch((e: unknown) => logError("map match", e))
+              .finally(() => (asking = false));
+          }, MATCH_POLL_MS);
+          stops.push(stop);
         })
         .catch(failed);
       return;
     }
+    /*
+     * One side of an arena match has no replay of its own: it is the match's,
+     * both sides on one clock. Only a fan-out run or one of its characters can
+     * be one, and only those ask, beside their characters' tracks.
+     */
+    const matchOfRun = async (): Promise<string | null> => {
+      if (loadMatchReplay === null) return null;
+      try {
+        return await (await loadMatchReplay()).findMatchOfRun(api, runIdOf(id));
+      } catch (e) {
+        logError("map match", e);
+        return null;
+      }
+    };
+    const seatMatch = isSeatId(id) ? matchOfRun() : null;
     void api
       .track(id)
       .then(async (t) => {
         if (mine !== trackToken) return;
+        const side = t.fanout !== undefined && t.fanout.length > 0 ? matchOfRun() : seatMatch;
+        /** Whether the run was a match's, which the page now goes to with the place the link named. */
+        const wentToMatch = async (): Promise<boolean> => {
+          const of = side === null ? null : await side;
+          if (mine !== trackToken) return true;
+          if (of === null) return false;
+          setParams({ run: undefined, match: of }, { replace: true });
+          return true;
+        };
         /*
          * A fan-out run's own track has no points: each character's track is
          * its own, under its session id, all of them on one clock as a
          * party's members are. A character whose track fails is left out.
          */
         if (t.fanout !== undefined && t.fanout.length > 0) {
-          const got = await Promise.all(t.fanout.map((c) => api.track(c.id).catch(() => null)));
+          const all = Promise.all(t.fanout.map((c) => api.track(c.id).catch(() => null)));
+          if (await wentToMatch()) return;
+          const got = await all;
           if (mine !== trackToken) return;
           const tracks = got.filter((x): x is TrackResponse => x !== null);
           if (tracks.length === 0) throw new Error(`no character of ${id} has a track`);
@@ -2258,6 +2341,7 @@ export default function MapPage() {
           open(fanoutTrack(id, tracks));
           return;
         }
+        if (side !== null && (await wentToMatch())) return;
         // The run's closed windows, the only ones its replay will ask for.
         // A track from before the recorder lists none and plays coarse.
         ingestTracks(store, [t], (t) => t.runId);
@@ -2441,6 +2525,20 @@ export default function MapPage() {
     setCursor(ts, "timeline");
     cursorMemory.remember(t.runId, ts);
   };
+  /** Watching a match as it is played: playing, and near its newest moment. */
+  const liveNow = (): boolean => {
+    const a = axis();
+    return a !== null && match()?.playing === true && playing() && a.total - a.cut(cursor()) <= LIVE_NEAR_MS;
+  };
+  /** Go to a match's newest moment, short of what is still on its way here, and play on with it. */
+  const joinLive = (): void => {
+    const a = axis();
+    if (a === null) return;
+    followStart = false;
+    setPlaying(false);
+    setCursor(a.real(a.total - LIVE_LAG_MS), "timeline");
+    setPlaying(true);
+  };
   /** Stop where the playhead is now, not where the throttled cursor last said. */
   const halt = (): void => {
     if (replayAnchor !== null) setCursor(replayCursor(performance.now()));
@@ -2534,7 +2632,12 @@ export default function MapPage() {
    * included, whose bar had no marks): a pull, a wipe and a kill each a mark,
    * each attempt a stretch of the bar.
    */
-  const marks = createMemo(() => match() !== undefined ? { marks: match()!.marks, attempts: match()!.bands } : withEncounters(runOwnMarks(), encounters(), partyWipes(), creatureName, ENCOUNTER_SETS, partyFalls()));
+  const marks = createMemo(() => {
+    const m = match();
+    // A match's are on its own bar's clock.
+    if (m !== undefined) return { marks: axis()?.marks(m.marks) ?? [], attempts: axis()?.bands(m.bands) ?? [] };
+    return withEncounters(runOwnMarks(), encounters(), partyWipes(), creatureName, ENCOUNTER_SETS, partyFalls());
+  });
   const startLevel = (): number | null => {
     const t = single();
     const d = replayDetail();
@@ -2582,7 +2685,7 @@ export default function MapPage() {
         if (playing() || playTrack() === undefined) return;
         urlTimer = setTimeout(() => {
           // A time the URL gave is already there, and where a replay opens by itself is not worth writing.
-          if (untrack(playTrack) === undefined || untrack(playing) || untrack(tl.origin) === "url") return;
+          if (untrack(playTrack) === undefined || untrack(playing) || untrack(tl.origin) === "url" || untrack(unfought)) return;
           const t = urlSync.toUrl(tl.focus());
           if (t !== undefined) setParams({ t: t ?? undefined }, { replace: true });
         }, URL_SETTLE_MS);
@@ -2616,7 +2719,7 @@ export default function MapPage() {
       seek(cursor());
       return;
     }
-    if (cursor() >= span()!.to) seek(span()!.from);
+    if (cursor() >= span()!.to && match()?.playing !== true) seek(span()!.from);
     followStart = false;
     setPlaying(true);
   };
@@ -2989,6 +3092,15 @@ export default function MapPage() {
             </For>
           </Show>
         </div>
+        <Show when={unfought() ? match() : undefined}>
+          {(m) => (
+            <div class="card map-boss" title="a match's replay is its rounds; the preparation is on each side's run page">
+              <div class="map-boss-head">
+                <span class="map-boss-name">{m().playing ? "preparing: no round has begun" : "no round was fought"}</span>
+              </div>
+            </div>
+          )}
+        </Show>
         <Show when={bossBar()}>
           {(b) => (
             <div
@@ -3260,8 +3372,8 @@ export default function MapPage() {
                 <A class="btn" href={withT(runPageHref(p().runId), track() === undefined ? null : tl.focus())}>
                   open run →
                 </A>
-                {/* In a party's replay the run's own replay is the way to one member alone. */}
-                <Show when={replayHrefFor(group() === undefined ? track() : undefined, p())}>
+                {/* In a party's replay the run's own replay is the way to one member alone; a match's side has none. */}
+                <Show when={match() === undefined ? replayHrefFor(group() === undefined ? track() : undefined, p()) : null}>
                   {(href) => (
                     <A class="btn" href={href()}>
                       replay →
@@ -3278,22 +3390,26 @@ export default function MapPage() {
         viewport, on the page's cursor. Live there is nothing to scrub, and
         the strip in the stage is all there is.
       */}
-      <Show when={replayId() !== undefined}>
+      <Show when={replayId() === undefined || unfought() ? undefined : (matchBar() ?? tl)} keyed>
+        {(bar) => (
         <Timeline
-          store={tl}
+          store={bar}
           marks={marks().marks}
           attempts={marks().attempts}
           startLevel={startLevel()}
           sessions={pauses()}
           zero={runStart()}
+          wall={match() === undefined ? undefined : (at) => axis()?.real(at) ?? 0}
+          seams={axis()?.seams}
           playing={playing() || videoOn()}
           onSeek={(ts) => {
             setPlaying(false);
-            seek(ts);
+            seek(axis()?.real(ts) ?? ts);
           }}
           onToggle={() => (videoOn() ? video?.pause() : togglePlay())}
           steps={match() === undefined ? steps : undefined}
         />
+        )}
       </Show>
     </div>
   );

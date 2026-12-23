@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FX_ARENA_SENTINEL, writeArenaFixture } from "../../infra/fixtures/arena-ladder";
@@ -17,7 +17,8 @@ import { match, reading } from "../../runner/test/fixtures/arena";
 import { createApi } from "../api";
 import type { TrackResponse } from "../api-types";
 import type { ArenaResponse } from "../api-types-arena";
-import { arenaView, shareOf } from "../arena";
+import { readArenaPlaying } from "../api-arena";
+import { arenaView, playingView, shareOf } from "../arena";
 import { FIGHT_DOWN } from "../encounters";
 import { createRenderer } from "../snapshot";
 
@@ -173,6 +174,53 @@ describe("/api/arena", async () => {
     expect(down.length).toBeGreaterThan(2);
     const last = (t: TrackResponse): number => t.points.at(-1)!.ts;
     expect(tracks.filter((t) => last(t) < full.rounds[1]!.endedAt!).map((t) => t.characterName)).toEqual(["Redpriest"]);
+  });
+
+  test("a match being played is its own list, with the round being fought, and is on no ladder", async () => {
+    const body = (await (await get()).json()) as ArenaResponse;
+    expect(body.playing).toHaveLength(1);
+    const m = body.playing[0]!;
+    expect(m).toMatchObject({ id: fx.replayable.playing, size: 3, a: { effort: "high" } });
+    expect(m.b.characters).toHaveLength(3);
+    expect(m.rounds.map((r) => [r.round, r.result !== null, r.mapId, r.startedAt !== null, r.endedAt !== null])).toEqual([[1, true, 572, true, true], [2, false, 559, true, false]]);
+    // Not a match, a void or a refusal; not in a rating, a cost or what the pool owes.
+    expect(JSON.stringify([body.ladders, body.pool, body.refused])).not.toContain(m.id);
+    expect(fx.matchIds).not.toContain(m.id);
+  });
+
+  test("a state file that is stale, half-written, another match's, or outlived by its row is no match being played", async () => {
+    const now = Date.now();
+    const good = readFileSync(join(runsDir, `arena-state-${fx.replayable.playing}.json`), "utf8");
+    const read = async (id: string, text: string, ageMs = 0) => {
+      const path = join(runsDir, `arena-state-${id}.json`);
+      writeFileSync(path, text);
+      utimesSync(path, (now - ageMs) / 1000, (now - ageMs) / 1000);
+      const res = await get();
+      rmSync(path);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as ArenaResponse;
+      expect(body.refused).toEqual([]);
+      return body.playing.map((m) => m.id);
+    };
+    const named = (id: string): string => JSON.stringify({ ...(JSON.parse(good) as object), id });
+    expect(await read("fxarena-x", named("fxarena-x"))).toEqual(expect.arrayContaining(["fxarena-x", fx.replayable.playing]));
+    for (const [id, text, age] of [
+      ["fxarena-x", named("fxarena-x"), 121_000],
+      ["fxarena-x", good.slice(0, 400), 0],
+      ["fxarena-x", "", 0],
+      ["fxarena-x", good, 0],
+      [fx.replayable.full, named(fx.replayable.full), 0],
+    ] as const) expect(await read(id, text, age)).toEqual([fx.replayable.playing]);
+  });
+
+  test("before its first round a match has none, and one entered shows before its gates open", async () => {
+    const at = readArenaPlaying(runsDir, [], Date.now())[0]!;
+    const row = { ...at.row, rounds: [] };
+    expect(playingView({ row, seen: { a: null, b: null } }).rounds).toEqual([]);
+    const entered = { ...at.seen.a!, rounds: [{ ...at.seen.a!.rounds[0]!, openedAt: null, endedAt: null, reading: null }] };
+    const [r] = playingView({ row, seen: { a: null, b: entered } }).rounds;
+    expect(r).toMatchObject({ round: 1, startedAt: null, endedAt: null, result: null, mapId: 572 });
+    expect(r!.enteredAt).toBeGreaterThan(0);
   });
 
   test("a public handle withholds an arena run and each of its characters", async () => {
