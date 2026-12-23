@@ -143,21 +143,22 @@ describe("nothing a public reader clicks needs the live viewer", () => {
   });
 
   /*
-   * Nor a match's replay or a run's link to it: the map page is the public
-   * site's too, so `?match=` there names nothing, and `lib/match.ts` is in
-   * neither page's static imports, which would put it in the public bundle.
+   * Nor a match's replay or a run's way to it: the map page is the public
+   * site's too, so `?match=` there names nothing, a run there is asked no match,
+   * and `lib/match.ts` is in no page's static imports, which would put it in
+   * the public bundle.
    */
   test("the public build has no match replay: no chunk of it, no link to it, and the parameter reads as nothing", () => {
     const map = read("pages/MapPage.tsx");
     expect(map).toContain('const loadMatchReplay = import.meta.env.VITE_WRATHBENCH_SNAPSHOT_BASE ? null : () => import("../lib/match");');
     expect(map).toMatch(/const matchId = [^\n]*loadMatchReplay !== null && /);
-    const run = read("pages/RunDetail.tsx");
-    expect(run).toContain('const ArenaMatchLink = import.meta.env.VITE_WRATHBENCH_SNAPSHOT_BASE ? null : lazy(() => import("../components/ArenaMatchLink"));');
-    expect(run).toMatch(/<Show when=\{ArenaMatchLink !== null && [^\n]*privateSite\(SNAPSHOT_MODE, feeds\.info\.latest\)\}>/);
+    expect(map).toMatch(/const matchOfRun = [^\n]*\n\s*if \(loadMatchReplay === null\) return null;/);
+    // A run page has the one way onto the map, which an arena side's follows to its match.
+    expect(read("pages/RunDetail.tsx").match(/replay on map/g)?.length).toBe(1);
     const statics = (what: RegExp): string[] => sources().filter((p) => what.test(readFileSync(p, "utf8"))).map((p) => p.slice(SRC.length + 1));
-    expect(statics(/^import (?!type )[^;]*lib\/match"|^import (?!type )[^;]*"\.\/match"/m)).toEqual(["components/ArenaMatchLink.tsx"]);
-    expect(statics(/^import (?!type )[^;]*ArenaMatchLink"/m)).toEqual([]);
-    expect(statics(/matchReplayHref\(/).sort()).toEqual(["components/ArenaBoard.tsx", "components/ArenaMatchLink.tsx", "lib/party.ts"]);
+    expect(statics(/^import (?!type )[^;]*lib\/match"|^import (?!type )[^;]*"\.\/match"/m)).toEqual([]);
+    expect(statics(/^import (?!type )[^;]*cutaxis"/m)).toEqual(["lib/match.ts"]);
+    expect(statics(/matchReplayHref\(/).sort()).toEqual(["components/ArenaBoard.tsx", "lib/party.ts"]);
   });
 
   test("no page links at the API, opens a window, or offers a download", () => {

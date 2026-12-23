@@ -279,12 +279,26 @@ table and one timeline across the members; both are assembled by
 
 **An arena match's replay** (`/map?match=<id>`, private) is the same thing over
 two runs, three characters each, put together by `src/lib/match.ts` from the
-match's row in `/api/arena` and the six tracks. What differs is that a fight
-lasts one to four minutes and stands in a tenth of a tile:
+match's row in `/api/arena` and the six tracks. It is the only replay a side
+has: `/map?run=<side>` asks the arena API whose match the run is and becomes the
+match's, in place, with its `?t=`. Only a fan-out run or one of its characters
+asks, beside its characters' tracks, so no other replay waits on it. What
+differs from a party's is that a fight lasts one to four minutes and stands in a
+tenth of a tile:
 
-- It opens at the first round's gates and plays at 1×; the reader's own speed
-  comes back with the next replay. The preparation and the breaks are its idle
-  stretches, which playback passes over as it does any run's.
+- Its bar is the fights. `src/lib/cutaxis.ts` lays the rounds end to end, each
+  with its lead and tail, and hands the timeline a store in that time, so the
+  clock, the marks and a seek are fight time and the bar itself knows nothing of
+  the cut but its seams. The page's cursor, `?t=` and the remembered place stay
+  real time; one that falls in a cut is the next round's start. The preparation
+  is read on a side's run page.
+- It plays at 1×; the reader's own speed comes back with the next replay.
+- A match still being played (`playing` in `/api/arena`) is asked after every
+  ten seconds, and its rounds arrive on the bar as they begin. It opens on the
+  round being fought, twelve seconds behind, and playback waits at the newest
+  moment rather than stopping. Before the first gates the stage says so and there
+  is no bar. A death's mark arrives with its round's ruling, when the tracks are
+  read again; the pips and the health do not wait for it.
 - The map is the round's from the first character in its start room (`enteredAt`), whoever is followed, framed to the arena's ground
   (`ARENA_BOUNDS`, `viewer/worldmap.ts`) and framed again on a resize until the
   reader moves it. The chips over it are the rounds, and a click goes to that
@@ -296,9 +310,9 @@ lasts one to four minutes and stands in a tenth of a tile:
 - A character whose record stops well before the match does is listed as having
   left, and its pip dims where it was last seen.
 
-The arena tab links each match to it and a run's page links to its match
-(`components/ArenaMatchLink.tsx`). All three load lazily behind the same build
-flag as the arena tab, so the public bundle has no chunk of any.
+The arena tab links each match to it, and a run's page has its one replay link,
+which lands there. It loads lazily behind the same build flag as the arena tab,
+so the public bundle has no chunk of it.
 
 **The unit frame** reads the trace state at the playhead: health, power,
 level and experience (a gauge the trace did not observe stays unobserved
