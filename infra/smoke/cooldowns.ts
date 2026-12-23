@@ -193,7 +193,8 @@ async function savedTimes(cs: readonly { c: WrathClient; name: string }[], atLog
       }
       const off = (r.readyAt ?? 0) - Number(s.time) * 1000;
       worst = Math.max(worst, Math.abs(off));
-      if (Math.abs(off) > 1500) problems.push(`${name}: ${c.state.spell(Number(s.spell))?.name ?? s.spell} ends ${off}ms from where the server saved it`);
+      // The save drops the fraction of the time left and of the clock: up to two seconds early, never late.
+      if (off < -100 || off > 2100) problems.push(`${name}: ${c.state.spell(Number(s.spell))?.name ?? s.spell} ends ${off}ms from where the server saved it`);
       else same++;
     }
     const savedIds = new Set(saved.map((s) => Number(s.spell)));
@@ -241,6 +242,43 @@ try {
     if (t.went !== 1) problems.push(`${m.name}: a lower Frost Nova was not cast after Cold Snap`);
     if (before <= 0 || after > 0) problems.push(`${m.name}: Cold Snap did not clear Frost Nova (${before}, ${after})`);
   }
+
+  log("0b. a stealth's end just behind a refused one, and Preparation");
+  const own = (c: WrathClient, id: number) => c.state.cooldowns().find((r) => r.spellId === id && r.gcd !== true);
+  const span = (c: WrathClient, id: number) => { const r = own(c, id); return r === undefined ? 0 : (r.readyAt ?? Number.POSITIVE_INFINITY) - Date.now(); };
+  await Promise.all([f[2]!, f[SIZE + 2]!].map(async ({ c, name }) => {
+    const [STEALTH, SPRINT, LOWER_SPRINT, EVASION, PREPARATION] = [1784, 11305, 8696, 26669, 14185];
+    const go = async (id: number) => { await Bun.sleep(1200); const t = tally(); await probe(c, name, id, undefined, t); return t; };
+    await go(STEALTH);
+    const held = span(c, STEALTH);
+    await Promise.all([(c as unknown as Raw).action({ action: "cast_spell", spellId: STEALTH }), c.raw("CMSG_CANCEL_AURA", [{ u32: STEALTH }])]);
+    await Bun.sleep(600);
+    const after = span(c, STEALTH);
+    log(`  ${name}: Stealth had ${held} left while stealthed, ${Math.round(after)}ms once it ended behind a refusal`);
+    if (held !== Number.POSITIVE_INFINITY) problems.push(`${name}: Stealth was not held while stealthed (${held})`);
+    if (!(after > 0 && after < 11_000)) problems.push(`${name}: Stealth's cooldown did not start as it ended (${after})`);
+    problems.push(...(await go(STEALTH)).wrong);
+    await Bun.sleep(Math.max(0, Math.min(11_000, span(c, STEALTH))) + 200);
+    const free = await go(STEALTH);
+    problems.push(...free.wrong);
+    if (free.went !== 1) problems.push(`${name}: Stealth did not go once its time was up (${JSON.stringify(free)})`);
+    await c.raw("CMSG_CANCEL_AURA", [{ u32: STEALTH }]);
+
+    // Not a Combat rogue's: taught for the test.
+    await soapFromEnv().execute(`player learn ${name} ${PREPARATION}`);
+    await until(`${name} knows Preparation`, 10_000, () => c.state.spell(PREPARATION) !== undefined);
+    await go(SPRINT);
+    await go(EVASION);
+    const before = [span(c, SPRINT), span(c, EVASION)];
+    await go(PREPARATION);
+    await until(`${name}'s Preparation`, 5000, () => span(c, PREPARATION) > 0);
+    await Bun.sleep(300);
+    const freed = [span(c, SPRINT), span(c, LOWER_SPRINT), span(c, EVASION)];
+    const again = await go(EVASION);
+    problems.push(...again.wrong);
+    log(`  ${name}: Sprint and Evasion had ${before.map((ms) => Math.round(ms / 1000)).join(" and ")}s left, ${freed.map((ms) => Math.round(ms / 1000)).join(", ")} (the lower Sprint between them) after Preparation, itself ${Math.round(span(c, PREPARATION) / 1000)}s; Evasion then ${again.went === 1 ? "went again" : JSON.stringify(again)}`);
+    if (before.some((ms) => ms <= 0) || freed.some((ms) => ms > 0) || again.went !== 1) problems.push(`${name}: Preparation: ${before} before, ${freed} after, ${JSON.stringify(again)}`);
+  }));
 
   log(`1. ${PROBE_MS / 1000}s of casts in the square`);
   for (const t of await Promise.all(f.map((x) => probing(x.c, `${x.role} ${x.name}`, PROBE_MS, () => undefined)))) problems.push(...t.wrong);
@@ -324,6 +362,34 @@ try {
   for (const x of f) void x.c.moveTo({ x: 0, y: 0, z: 0 }).catch(() => undefined);
   const foe = (c: WrathClient) => c.state.units({ type: "player", alive: true }).filter((u) => u.reaction === "hostile").sort((a, b) => (a.distance ?? 99) - (b.distance ?? 99))[0];
   const chase = setInterval(() => { for (const c of clients) { const u = foe(c); if (u && (u.distance ?? 0) > 4) void c.moveTo(u.guid, { timeout: 1500 }).catch(() => undefined); } }, 1600);
+  log("  a pet's own: the priests' Shadowfiends and their Shadowcrawl");
+  await Promise.all([f[1]!, f[SIZE + 1]!].map(async ({ c, name }) => {
+    const [FIEND, CRAWL] = [34433, 63619];
+    const span = () => { const r = c.state.pet()?.cooldowns.find((x) => x.spellId === CRAWL); return r === undefined ? 0 : (r.readyAt ?? Number.POSITIVE_INFINITY) - Date.now(); };
+    for (let n = 0; n < 30 && c.state.pet() === undefined; n++) { const u = foe(c); if (u) await probe(c, name, FIEND, u.guid, tally()); await Bun.sleep(1000); }
+    const pet = c.state.pet()?.guid;
+    if (pet === undefined) { log(`  ${name}: no Shadowfiend`); return; }
+    const said: string[] = [];
+    let wentAt = 0;
+    for (const end = Date.now() + 14_000; Date.now() < end && c.state.pet() !== undefined; await Bun.sleep(900)) {
+      const u = foe(c);
+      if (!u) continue;
+      const left = span();
+      const seen = c.state.lastSeq;
+      const sent = await c.petCast(CRAWL, u.guid);
+      let word = sent.ok ? "silence" : (sent as { status: string }).status;
+      for (const end = Date.now() + 500; word === "silence" && Date.now() < end; await Bun.sleep(20)) for (const e of c.events.recent(100)) {
+        const d = e.data as { spellId?: number; result?: number; casterGuid?: string };
+        if (e.seq <= seen || d?.spellId !== CRAWL) continue;
+        if (e.opcode === "SMSG_PET_CAST_FAILED") word = d.result === NOT_READY ? "not_ready" : `refused ${d.result}`;
+        if (e.opcode === "SMSG_SPELL_GO" && d.casterGuid === pet) { word = "went"; wentAt = Date.now(); }
+      }
+      said.push(`${Math.round(left)}ms left: ${word}`);
+      if ((left > EDGE_MS && word === "went") || (left === 0 && word === "not_ready")) problems.push(`${name}'s Shadowfiend: the state had ${Math.round(left)}ms left, and the server said ${word}`);
+      if (word === "went" && span() <= 0) problems.push(`${name}'s Shadowfiend: Shadowcrawl went and the state lists no cooldown`);
+    }
+    log(`  ${name}'s Shadowfiend: ${said.join("; ") || "no enemy in sight"}${wentAt === 0 ? " (never seen to go)" : ""}`);
+  }));
   for (const t of await Promise.all(f.map((x) => probing(x.c, `${x.role} ${x.name}`, 60_000, () => (Math.random() < 0.7 ? foe(x.c)?.guid : undefined))))) problems.push(...t.wrong);
   clearInterval(chase);
   log("5. what the logout saves");
