@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CAPACITY_BACKOFF_MS, CODEX_EFFORTS, CODEX_ITEM_BODY_CHARS, DISABLED_FEATURES, capacityBackoffMs, childEnv, codexArgs, codexStatedReset, codexEffortRefusal, detectCodexFailure, isCapacityRefusal, PROGRAM_TOOL_TIMEOUT_SEC, parseCodexEvent, retriesAtCapacity, runCodexEpisode, tomlString } from "../src/adapter-codex";
+import { CAPACITY_BACKOFF_MS, CODEX_EFFORTS, CODEX_ITEM_BODY_CHARS, DISABLED_FEATURES, ORPHANED_YIELD_TEXT, capacityBackoffMs, childEnv, codexArgs, codexStatedReset, codexEffortRefusal, detectCodexFailure, isCapacityRefusal, PROGRAM_TOOL_TIMEOUT_SEC, parseCodexEvent, retriesAtCapacity, runCodexEpisode, tomlString } from "../src/adapter-codex";
 import { normalizeCodexUsage } from "../src/codex-usage";
 import { COMPACTED_NOTICE, COMPACTION_PENDING_NOTICE } from "../src/cli-compaction";
 import { readCodexThread } from "../src/codex-rollout";
@@ -18,12 +18,12 @@ import { isUnscoredDriver, loadRunConfig, unscoredStamp } from "../src/config";
 import { HARNESSES, harnessOf } from "../src/drivers";
 import { CLAUDE_CODE_SYSTEM_PROMPT, CODEX_SYSTEM_PROMPT, SNIPPET_DELTA_SENTENCE, SYSTEM_PROMPT, buildSystemPrompt, contextSentence } from "../src/prompt";
 import { EpisodicLog } from "../src/episodic";
-import { Scratchpad } from "@wrathbench/mcp";
+import { Scratchpad, type ActionHintNote, type ProgramFact, type ProgramFacts } from "@wrathbench/mcp";
 import { TOOLS } from "../src/tools";
 import { Trajectory, readMeta, readTrajectory } from "../src/trajectory";
-import { ProgramWake } from "../src/wake";
+import { ProgramWake, type WakeProgram } from "../src/wake";
 import { Watchdogs } from "../src/watchdogs";
-import type { SandboxHost, SnippetResult } from "../src/sandbox/host";
+import type { HarnessNotice, SandboxHost, SnippetResult } from "../src/sandbox/host";
 import { LEAKED_SECRET, LEAKY_PAD, LEAKY_RESULT_AS_READ, leakyCrashNotice, leakySnippetResult } from "./fixtures/leaky-snippet";
 import { tempDirs } from "./fixtures/temp-dirs";
 
@@ -1458,6 +1458,167 @@ describe("codex driver: a model at capacity", () => {
     // Two steps of the first wait, the stop, and nothing after it.
     expect(calls).toBe(3);
     trajectory.close();
+  }, 30_000);
+});
+
+describe("codex driver: a yield that outlives its turn", () => {
+  const NOTE = "a note only the model's next message carries";
+  const HINT = "Smite on Dark Rune Worker: 41y away, its range is 30y";
+  const YIELD = { name: "yield", arguments: { seconds: 60 }, background: true };
+
+  interface Orphan {
+    /** Turn 1's calls; turn 2 makes none, and is the run's last. */
+    calls?: unknown[];
+    /** When the notice, the death and the refusal land: as the yield starts, or once its turn has ended. */
+    raise: "asleep" | "after";
+    coalesceMs: number;
+    /** What holds until the turn has ended: the yield's beat, before it takes anything, or the hint drain, after it has. */
+    hold?: "beat" | "hints";
+    /** Two unless said. */
+    maxTurns?: number;
+  }
+
+  /** Turn 1 leaves a `yield` running, as code mode does; a notice, a death and a refusal with a hint land around the turn's end. */
+  async function orphaned(o: Orphan) {
+    const { runDir, recordPath, trajectory, options } = setupEpisode("tools", { maxTurns: o.maxTurns ?? 2, loop: "program", yield: true }, { WB_FAKE_CALLS: JSON.stringify([o.calls ?? [YIELD], []]) });
+    const wake = new ProgramWake({ trajectory, tickMs: 20, coalesceMs: o.coalesceMs });
+    const empty = (): ProgramFacts => ({ deploy: 7, routines: [], facts: [], factsDropped: 0, repeats: [], console: { lines: [], total: 0 } });
+    let facts = empty();
+    const notices: HarnessNotice[] = [];
+    const hints: ActionHintNote[] = [];
+    let turnEnded = (): void => {};
+    const ended = new Promise<void>((res) => (turnEnded = res));
+    let held = false;
+    const hold = async (at: Orphan["hold"]): Promise<void> => {
+      if (o.hold !== at || held) return;
+      held = true;
+      await ended;
+    };
+    const raise = (): void => {
+      const ts = Date.now();
+      const note = { ts, kind: "session_note" as const, text: NOTE };
+      notices.push(note);
+      wake.onNotice(note);
+      wake.onDeath(ts);
+      const fact = { kind: "refusal", ts, routine: "grind", deploy: 7, action: "castSpell", status: "out_of_range", hint: HINT, signature: "grind||castSpell|out_of_range", fresh: true } as ProgramFact;
+      facts = { ...facts, facts: [...facts.facts, fact] };
+      hints.push({ action: "castSpell", status: "out_of_range", hint: HINT, count: 1, ts, routine: "grind" } as unknown as ActionHintNote);
+      wake.onFact(fact);
+    };
+    const program = {
+      routines: () => [],
+      drainFacts: () => {
+        const out = facts;
+        facts = empty();
+        return out;
+      },
+      beat: () => hold("beat"),
+      shownDetails: () => new Set<string>(),
+      markShown: () => undefined,
+      forgetShown: () => undefined,
+    } satisfies WakeProgram & { routines: unknown; forgetShown: unknown };
+    const sandbox = Object.assign(fakeSandbox(), {
+      program,
+      drainNotices: () => notices.splice(0),
+      drainActionHints: async () => {
+        const out = hints.splice(0);
+        await hold("hints");
+        return out;
+      },
+    }) as unknown as SandboxHost;
+    const append = trajectory.append.bind(trajectory);
+    trajectory.append = (r) => {
+      append(r);
+      if (r.t !== "codex_result" || r["turn"] !== 1) return;
+      setTimeout(turnEnded, 50);
+      if (o.raise === "after") setTimeout(raise, 600);
+    };
+    // The yield is the first sleep: its start holds the idle clock.
+    const watchdogs = new Watchdogs(options.config.watchdogs);
+    const asleep = watchdogs.noteAsleep.bind(watchdogs);
+    let sleeps = 0;
+    watchdogs.noteAsleep = () => {
+      asleep();
+      if (++sleeps === 1 && o.raise === "asleep") raise();
+    };
+    const ac = new AbortController();
+    const giveUp = setTimeout(() => ac.abort(), 15_000);
+    const outcome = await runCodexEpisode({ ...options, sandbox, watchdogs, programWake: wake, signal: ac.signal, sleep: (ms) => Bun.sleep(ms) });
+    clearTimeout(giveUp);
+    trajectory.close();
+    const records = readTrajectory(runDir);
+    return {
+      outcome,
+      messages: readRecord(recordPath)["userMessages"] as string[],
+      hints,
+      wakes: records.filter((r) => r.t === "wake").map((r) => [r["via"], r["turn"], r["fired"]]),
+      orphans: records.filter((r) => r.t === "harness" && r["kind"] === "yield_orphaned"),
+      results: records.filter((r) => r.t === "tool_result" && r["name"] === "yield").map((r) => [r["turn"], r["text"]]),
+    };
+  }
+
+  /** The next message says all three, once each. */
+  function expectAll(message: string | undefined): void {
+    expect(message).toContain(`[harness notices]\n- session_note: ${NOTE}`);
+    expect(message).toContain("your character died");
+    expect(message).toContain(`grind castSpell out_of_range — ${HINT}`);
+    expect(message!.split(NOTE)).toHaveLength(2);
+  }
+  const DONE = { kind: "terminated", reason: "turn-limit", detail: "2 turns" } as const;
+
+  test("what lands after the turn ended wakes the turn-end sleep, and the yield takes none of it", async () => {
+    const r = await orphaned({ raise: "after", coalesceMs: 100 });
+    expect(r.outcome).toEqual(DONE);
+    expectAll(r.messages[1]);
+    expect(r.wakes).toEqual([["turn-end", 1, "notice"]]);
+    expect(r.orphans).toHaveLength(1);
+    expect(r.orphans[0]).toMatchObject({ turn: 1, handedOver: false });
+    expect(r.orphans[0]!["sleptMs"] as number).toBeGreaterThan(0);
+    expect(r.results).toEqual([[1, ORPHANED_YIELD_TEXT]]);
+    // Its hint waits for a result the model reads.
+    expect(r.hints).toHaveLength(1);
+  }, 30_000);
+
+  test("what was already pending as the turn ended waits for the turn-end sleep too", async () => {
+    const r = await orphaned({ raise: "asleep", coalesceMs: 3_000 });
+    expect(r.outcome).toEqual(DONE);
+    expectAll(r.messages[1]);
+    expect(r.wakes).toEqual([["turn-end", 1, "notice"]]);
+    expect(r.orphans).toMatchObject([{ turn: 1, handedOver: false }]);
+    expect(r.hints).toHaveLength(1);
+  }, 30_000);
+
+  test("a turn that ends between the yield's waking and its taking leaves everything in place", async () => {
+    const r = await orphaned({ raise: "asleep", coalesceMs: 0, hold: "beat" });
+    expect(r.outcome).toEqual(DONE);
+    expectAll(r.messages[1]);
+    expect(r.wakes).toEqual([["turn-end", 1, "notice"]]);
+    expect(r.orphans).toMatchObject([{ turn: 1, handedOver: false }]);
+  }, 30_000);
+
+  test("a wake taken in the instant the turn ended is the next message's, block and notice, with no sleep between", async () => {
+    const r = await orphaned({ raise: "asleep", coalesceMs: 0, hold: "hints" });
+    expect(r.outcome).toEqual(DONE);
+    expectAll(r.messages[1]);
+    expect(r.messages[1]).toContain("[wake 1 · ");
+    expect(r.wakes).toEqual([["yield", 1, "notice"]]);
+    expect(r.orphans).toMatchObject([{ turn: 1, handedOver: true }]);
+  }, 30_000);
+
+  test("a second yield queued behind the first is not run once their turn is over", async () => {
+    const r = await orphaned({ raise: "after", coalesceMs: 100, calls: [YIELD, YIELD] });
+    expect(r.outcome).toEqual(DONE);
+    expectAll(r.messages[1]);
+    expect(r.wakes).toEqual([["turn-end", 1, "notice"]]);
+    expect(r.orphans).toMatchObject([{ turn: 1 }, { turn: 1, sleptMs: 0 }]);
+  }, 30_000);
+
+  test("a yield the turn waits for is answered as ever", async () => {
+    const r = await orphaned({ raise: "asleep", coalesceMs: 0, maxTurns: 1, calls: [{ ...YIELD, background: false }] });
+    expect(r.wakes).toEqual([["yield", 1, "notice"]]);
+    expect(r.orphans).toEqual([]);
+    expect(String(r.results[0]?.[1])).toContain(`[harness notices]\n- session_note: ${NOTE}`);
+    expect(r.hints).toEqual([]);
   }, 30_000);
 });
 

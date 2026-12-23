@@ -1032,6 +1032,8 @@ export async function runClaudeEpisode(o: ClaudeEpisodeOptions): Promise<LoopOut
           ...(programPrompt?.yield === true
             ? {
                 // The block is this call's result, in the session: the next turn's message does not repeat it.
+                // No orphan to end here, as codex has (`adapter-codex.ts`): the CLI waits for every call before its
+                // `result`, the driver never interrupts a turn, and a CLI that exits mid-turn ends or pauses the episode.
                 yieldWake: async (seconds: number): Promise<string> => {
                   const woke = await sleepFor("yield", Math.min(WAKE_CAP_MS, Math.round(seconds * 1000)));
                   currentWake = undefined;

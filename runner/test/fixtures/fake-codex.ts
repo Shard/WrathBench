@@ -53,6 +53,8 @@
  * $WB_FAKE_CALLS replaces the default turn's one `run_snippet` with a script:
  * a JSON array indexed by turn, each entry the `{name, arguments}` calls that
  * turn makes in order (none past the array's end). A fan-out run's script.
+ * A call with `background: true` is sent and never waited for, as code mode
+ * leaves one running when the turn ends; the turn goes on 300 ms later.
  *
  * $WB_FAKE_STALL_MS makes the default turn go quiet before its first item, as
  * a retried dead stream, and stamps that on the rollout (`stall`).
@@ -585,7 +587,14 @@ if (mcp !== null) {
   // $WB_FAKE_CALLS: a JSON array indexed by turn, each entry the `{name, arguments}` calls that turn makes.
   const spec = Bun.env["WB_FAKE_CALLS"];
   if (spec === undefined) await callTool(1);
-  else for (const [i, c] of ((JSON.parse(spec) as { name: string; arguments: Record<string, unknown> }[][])[turn - 1] ?? []).entries()) await callTool(i + 1, c);
+  else
+    for (const [i, c] of ((JSON.parse(spec) as { name: string; arguments: Record<string, unknown>; background?: boolean }[][])[turn - 1] ?? []).entries()) {
+      if (c.background !== true) await callTool(i + 1, c);
+      else {
+        void callTool(i + 1, c);
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    }
 }
 emit({ type: "item.completed", item: { id: "item_2", type: "agent_message", text: `turn ${turn} done` } });
 writeRollout();

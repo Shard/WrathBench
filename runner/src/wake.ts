@@ -954,6 +954,13 @@ export interface WakeCounts {
   quests: number;
 }
 
+/** What a sleep answers: the wake block, what ended it and how long it lasted. */
+export interface Woke {
+  block: string;
+  fired: WakeFired;
+  sleptMs: number;
+}
+
 /** What `ProgramWake.sleep` is asked. */
 export interface WakeSleepOptions {
   via: "turn-end" | "yield";
@@ -1404,7 +1411,29 @@ export class ProgramWake {
    * the repeats; returns the block, scrubbed of the run's secrets, which the
    * program's facts and console have not passed through.
    */
-  async sleep(program: WakeProgram, o: WakeSleepOptions): Promise<{ block: string; fired: WakeFired; sleptMs: number }> {
+  async sleep(program: WakeProgram, o: WakeSleepOptions): Promise<Woke> {
+    return this.build(program, ...(await this.asleep(program, o)), o);
+  }
+
+  /**
+   * A `yield`'s sleep on a driver whose CLI can end its turn while the call
+   * is still open (codex, whose code mode runs tool calls in the background):
+   * as `sleep`, until `orphaned` says the turn that called has ended. Nobody
+   * reads the answer then, so nothing is taken for it: the facts, reasons,
+   * deaths and counts stay for the turn-end sleep, no `wake` is recorded, and
+   * how long it slept comes back alone. A run that is ending still answers
+   * `stopped`. A turn that ends once the wake is being built gets the wake
+   * all the same: the caller then hands it to the next message.
+   */
+  async sleepUnlessOrphaned(program: WakeProgram, o: WakeSleepOptions, orphaned: () => boolean): Promise<Woke | { orphaned: true; sleptMs: number }> {
+    const [woke, before] = await this.asleep(program, { ...o, stopped: () => o.stopped() || orphaned() });
+    // Read after the beat, with nothing awaited between here and the taking.
+    if (orphaned() && !o.stopped()) return { orphaned: true, sleptMs: woke.sleptMs };
+    return this.build(program, woke, before, o);
+  }
+
+  /** The sleep itself, and the beat after it: how it ended, and the reading as it began. Takes nothing but the program's facts, held for the wake. */
+  private async asleep(program: WakeProgram, o: WakeSleepOptions): Promise<[SleepResult, ReturnType<ProgramWake["reading"]>]> {
     this.held = mergeFacts(this.held, program.drainFacts());
     const before = this.reading();
     // While asleep, the program is drained at its beat's pace and each routine's refusals and errors measured (`HotMeter`); what is drained is held for the wake as the first drain is.
@@ -1434,7 +1463,16 @@ export class ProgramWake {
     } finally {
       o.idle?.noteAwake();
     }
-    return this.build(program, woke, before, o);
+    await this.beat(program);
+    return [woke, before];
+  }
+
+  private async beat(program: WakeProgram): Promise<void> {
+    try {
+      await program.beat();
+    } catch {
+      // A beat that failed leaves the registry as the last one left it.
+    }
   }
 
   /**
@@ -1456,6 +1494,7 @@ export class ProgramWake {
     // No HUD follows a tool result, and the result stays in the conversation, as a `yield`'s does.
     const reading = this.reading();
     const before = { ...reading, counts: this.countsFirst ?? reading.counts };
+    await this.beat(program);
     const woke = await this.build(program, { fired: first.key, sleptMs: 0 }, before, { via: "tool-result", turn: o.turn, capMs: 0, hud: false, kept: true, tool: o.tool });
     return woke.block;
   }
@@ -1473,18 +1512,13 @@ export class ProgramWake {
     };
   }
 
-  /** The wake of a sleep that ended as `woke` says: everything since the previous wake, rendered, recorded and taken. */
+  /** The wake of a sleep that ended as `woke` says, after its beat: everything since the previous wake, rendered, recorded and taken. */
   private async build(
     program: WakeProgram,
     woke: SleepResult,
     before: ReturnType<ProgramWake["reading"]>,
     o: Pick<WakeSleepOptions, "turn" | "capMs" | "hud" | "kept"> & { via: WakeSleepOptions["via"] | "tool-result"; tool?: string | undefined },
-  ): Promise<{ block: string; fired: WakeFired; sleptMs: number }> {
-    try {
-      await program.beat();
-    } catch {
-      // A beat that failed leaves the registry as the last one left it.
-    }
+  ): Promise<Woke> {
     const facts = mergeFacts(this.held, program.drainFacts());
     this.held = null;
     // A repeat names its signature as its newest occurrence said it.

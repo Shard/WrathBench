@@ -954,6 +954,18 @@ and differs only where the CLI does:
   only the second to the fifth say `Reconnecting... n/5`. A stream retried
   once leaves only a gap, which the `model_silence` record keeps ("The driver
   contract", above).
+- A `yield` can outlive its turn: in code mode the CLI runs tool calls in the
+  background, and a turn it ends does not wait for them. The orphan then took
+  the next notice, death or refusal into a reply nobody read, and the model
+  slept on. So it ends with its turn (from the turn's `turn.completed` or
+  `turn.failed`), takes nothing and is sent no reply, and the turn-end sleep
+  starts only once it has ended. A wake it had already taken in that instant
+  is the next turn's, block and notices, with no sleep between. Either way a
+  `harness` record of kind `yield_orphaned` says so, with the calling `turn`,
+  `sleptMs` and `handedOver` (whether it had taken a wake); no `wake` record
+  is written for one that took nothing. claude-code needs none of this: its
+  CLI waits for every call before it ends a turn, and the driver never
+  interrupts one.
 
 ### Billing: the credential's CODEX_HOME or nothing
 
