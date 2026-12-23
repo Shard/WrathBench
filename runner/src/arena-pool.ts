@@ -131,29 +131,39 @@ export interface ArenaPair {
   voids: { id: string; endedAt: number }[];
   /** Matches it still owes. */
   owed: number;
-  /** The side sent in first in round one of its next match, which is gold in three of the five rounds. */
-  first: ArenaMatchSide;
+  /** Its next match: who is side a, who is side b, and the side sent in first in round one, which is gold in three of the five rounds. */
+  next: { a: string; b: string; first: ArenaMatchSide };
 }
 
 /**
  * Every unique pair of the pool with the matches of theirs, in either seat. A
  * void match and one that overrode its episode fill nothing, so the pair
  * owes it again; one set aside, or of another format, is as if never played.
+ *
+ * A pair's matches alternate which entrant is side a, so what the side is
+ * worth and what the entrant is can be told apart: the next match is its last
+ * one turned round. One that filled nothing is played again as it was.
  */
 export function arenaPairs(pool: Pick<ArenaPool, "entrants" | "matchesPerPair" | "countFrom">, matches: readonly ArenaMatch[]): ArenaPair[] {
   const standing = matches.filter((m) => m.episode === ARENA_EPISODE_ID && !setAside(pool, m));
   return pool.entrants.flatMap((x, i) =>
     pool.entrants.slice(i + 1).map((y, k): ArenaPair => {
       const theirs = standing.filter(({ sides: { a, b } }) => (entrantPlayed(x, a) && entrantPlayed(y, b)) || (entrantPlayed(x, b) && entrantPlayed(y, a)));
-      const played = theirs.filter((m) => m.void === null && ARENA_SIDES.every((s) => m.sides[s].tuple["episodeOverride"] !== true)).map((m) => m.id);
+      const counts = (m: ArenaMatch): boolean => m.void === null && ARENA_SIDES.every((s) => m.sides[s].tuple["episodeOverride"] !== true);
+      const played = theirs.filter(counts).map((m) => m.id);
+      // Oldest first (`readArenaMatches`). Turned from the match itself, not counted off, so the pool's own order may change.
+      const last = theirs.at(-1);
+      const lastHadX = last !== undefined && entrantPlayed(x, last.sides.a);
+      const xIsA = last === undefined || (counts(last) ? !lastHadX : lastHadX);
+      const [a, b] = xIsA ? [x, y] : [y, x];
       return {
         a: x.name,
         b: y.name,
         played,
         voids: theirs.filter((m) => m.void !== null).map((m) => ({ id: m.id, endedAt: m.endedAt })),
         owed: Math.max(0, pool.matchesPerPair - played.length),
-        // By the pair's place in the pool, which shares the extra gold out; a pair's next match gives it to the other.
-        first: (i + (i + 1 + k) + played.length) % 2 === 0 ? "a" : "b",
+        // The side by the pair's place in the pool, which shares the extra gold out; it stays, so the entrant who has it turns with the sides.
+        next: { a: a.name, b: b.name, first: (i + (i + 1 + k)) % 2 === 0 ? "a" : "b" },
       };
     }),
   );

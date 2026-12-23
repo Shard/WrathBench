@@ -51,6 +51,19 @@ describe("a table", () => {
     expect(v.ladders[0]!.rows.map((r) => r.model)).toEqual(["v/p", "v/q", "v/r"]);
   });
 
+  test("a pair met both ways round is one square of the grid and one pair of the rating", () => {
+    const one = match("one", "v/p", "v/q", ["a", "a", "b"]);
+    const turned = view([one, match("two", "v/q", "v/p", ["b", "b", "a"])], { pool: ["p", "q"] });
+    const same = view([one, match("two", "v/p", "v/q", ["a", "a", "b"])], { pool: ["p", "q"] });
+    expect(row(turned, "p").against[row(turned, "q").key]).toEqual({ matches: { w: 2, d: 0, l: 0 }, rounds: { w: 4, d: 0, l: 2 }, void: 0 });
+    for (const m of ["p", "q"]) {
+      const [t, s] = [row(turned, m), row(same, m)];
+      expect(t.rating!.rating).toBeCloseTo(s.rating!.rating, 6);
+      expect(t.rating!.lo).toBeCloseTo(s.rating!.lo, 6);
+    }
+    expect(turned.pool.owed).toEqual([]);
+  });
+
   test("a void match is listed and counts nowhere, its cost included", () => {
     const v = view([match("m", "v/p", "v/q"), match("x", "v/p", "v/r", ["b"], { void: { reason: "provider-refusal", side: "b", detail: "429" } })]);
     expect(row(v, "p")).toMatchObject({ matches: { w: 1, d: 0, l: 0 }, rounds: { w: 3, d: 0, l: 0 }, met: 1, cost: { usd: 1 } });

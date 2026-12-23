@@ -7,14 +7,15 @@ import { join } from "node:path";
 import { readArenaMatches, type ArenaMatch } from "../runner/src/arena-match";
 import { parseCampaignFile } from "../runner/src/campaign-file";
 import { match } from "../runner/test/fixtures/arena";
-import { arenaPairs, arenaPool } from "../runner/src/arena-pool";
 import { countedFact } from "../runner/test/fixtures/counted-fact";
 import { arenaJobName, MAX_UNCOUNTED, REPLAY_WAIT_MS } from "./arena-plan";
 import { ARENA_BEAT_MS, ARENA_BEAT_STALE_MS, arenaStateFile, beatArenaState, settleInterrupted, writeArenaState } from "./arena-record";
-import { fillEntries } from "./run-fleet-plan";
+import { fillEntries, planTick } from "./run-fleet-plan";
+import { stateJobFacts, type StateJob } from "./run-fleet-state";
+import { supervisorFromState } from "./run-fleet-status";
 import { matchOfRoster } from "./run-roster";
-import { parseFleet, rosterModels, type FleetConfig, type FleetJob } from "./run-fleet-config";
-import { planOf, type TickFixture } from "./fixtures/tick";
+import { parseFleet, type FleetConfig, type FleetJob } from "./run-fleet-config";
+import { planOf, snapshotOf, type TickFixture } from "./fixtures/tick";
 import type { RunFact } from "../runner/src/run-fact";
 
 const SIX = ["m1", "m2", "m3", "m4", "m5", "m6"];
@@ -65,11 +66,46 @@ describe("what is owed", () => {
       extra[s.entries[firsts[0] === "a" ? 0 : 1]!.ref!]! += 1;
     }
     expect(Object.values(extra).toSorted()).toEqual([2, 2, 2, 3, 3, 3]);
-    // A pair's second match gives it to the other side; a void one, played again, to the same.
-    const [one] = pairs(["m1", "m2"]);
-    const pool = arenaPool({ entrants: SIX, matchesPerPair: 2 }, rosterModels(fleet().roster));
-    const first = (m: ArenaMatch[]) => arenaPairs(pool, m)[0]!.first;
-    expect([first([]), first([voided("v", 1)]), first([counted(...one!)])]).toEqual(["b", "b", "a"]);
+    // The second set is the first turned round, sides and entry both, so every pair's extra gold goes to the other.
+    const again = tick(fleet({ arena: { entrants: SIX, matchesPerPair: 2 } }), pairs(SIX).map(([a, b]) => counted(a, b))).plan.spawns.filter((s) => s.name.startsWith("arena-"));
+    const goldOf = (spawns: typeof launched) => spawns.map((s) => [s.entries.map((e) => e.ref!).toSorted().join(), s.entries[s.entries[0]!.campaignFile!.arena!.first === "a" ? 0 : 1]!.ref!] as const).toSorted();
+    const [one, two] = [goldOf(launched), goldOf(again)];
+    expect(two.map(([pair]) => pair)).toEqual(one.map(([pair]) => pair));
+    for (const [i, [pair, gold]] of one.entries()) expect([gold, two[i]![1]].toSorted().join()).toBe(pair);
+  });
+
+  test("a pair's matches alternate which entrant is side a, and a replay keeps its void one's sides", () => {
+    const cfg = fleet({ arena: { entrants: ["m1", "m2"], matchesPerPair: 3 } });
+    const next = (matches: ArenaMatch[]) => {
+      const t = tick(cfg, matches);
+      expect(t.launched).toHaveLength(1);
+      const { name } = t.launched[0]!.job;
+      const entries = fillEntries(t.plan.spawns.find((s) => s.name === name)!, "20300314");
+      expect(entries.map((e) => e.campaignFile!.arena!.first)).toEqual(["b", "b"]);
+      return [name, entries.map((e) => e.ref), entries.map((e) => e.runId)];
+    };
+    const AB = ["arena-m1-vs-m2", ["m1", "m2"], ["fleet-arena-m1-vs-m2-20300314-side-a", "fleet-arena-m1-vs-m2-20300314-side-b"]];
+    const BA = ["arena-m2-vs-m1", ["m2", "m1"], ["fleet-arena-m2-vs-m1-20300314-side-a", "fleet-arena-m2-vs-m1-20300314-side-b"]];
+    const [one, two] = [counted("m1", "m2", "one"), counted("m2", "m1", "two")];
+    const lost = (m: ArenaMatch) => ({ ...m, id: `${m.id}-lost`, void: { reason: "provider-refusal" as const, side: null, detail: null } });
+    expect(next([])).toEqual(AB);
+    expect(next([lost(one)])).toEqual(AB);
+    expect(next([one])).toEqual(BA);
+    expect(next([one, lost(two)])).toEqual(BA);
+    expect(next([one, two])).toEqual(AB);
+    // Whichever way round a recorded match was, it counts, and the next turns it.
+    expect(next([two])).toEqual(AB);
+    expect(tick(cfg, [two, one, { ...two, id: "three" }]).launched).toEqual([]);
+  });
+
+  test("a match turned round holds its pair while it plays, and its failures count against the pair", () => {
+    const cfg = fleet({ arena: { entrants: ["m1", "m2"], matchesPerPair: 2 } });
+    const one = counted("m1", "m2", "one");
+    const run = (n: number, terminationReason: string | null) => ["a", "b"].map((s) => ({ runId: `fleet-${arenaJobName("m2", "m1")}-20300314${n > 1 ? `-a${n}` : ""}-side-${s}`, model: "v/m1:free", effort: null, episode: "arena-five", terminationReason, startedAt: 1, endedAt: terminationReason === null ? null : 2, live: false, pause: null, account: null, fanoutAccounts: null, credential: null, character: null }) as unknown as RunFact);
+    expect(tick(cfg, [one], { runs: run(1, null) }).held[0]).toMatchObject({ name: "arena-m2-vs-m1", refs: ["m2", "m1"] });
+    const again = tick(cfg, [one], { runs: run(1, "launch-failed") });
+    expect(again.launched.map((p) => [p.job.name, p.why])).toEqual([["arena-m2-vs-m1", "owed 1 of 2, 1 did not count"]]);
+    expect(again.plan.spawns.find((s) => s.name === "arena-m2-vs-m1")!.entries[0]!.runId).toEndWith("-a2-side-a");
   });
 
   test("raising matchesPerPair is one setting, 1 when absent, and what brings a played pool back", () => {
@@ -213,6 +249,20 @@ describe("the launch", () => {
     expect(next.launched).toEqual([]);
     expect(next.plan.spawns.find((s) => s.name === job.name)!.enabled).toBe(true);
     expect(next.plan.drainReasons.size).toBe(0);
+  });
+
+  test("a report reads a match being staged off the state file alone: planned round, its accounts held, before either run is on disk", () => {
+    const cfg = fleet({ arena: { entrants: ["m1", "m2", "m3"] }, evalPool: 12 });
+    const { job, account } = tick(cfg).launched[0]!;
+    const row: StateJob = { ...stateJobFacts(job.name, job), account, runIds: ["a", "b"].map((s) => `fleet-${job.name}-20300314-side-${s}`), models: [], pid: 1, rosterPath: "r", jsonl: "j", log: "l", spawnedAt: NOW, exitCode: null, draining: false, alive: true };
+    const read = JSON.parse(JSON.stringify(row)) as StateJob;
+    const supervisor = supervisorFromState({ jobs: new Map([[job.name, read]]), config: cfg });
+    const plan = planTick({ ...snapshotOf(cfg, { now: NOW, arena: { matches: [], refused: [] } }), supervisor });
+    expect(plan.drainReasons.size).toBe(0);
+    expect(plan.spawns.find((s) => s.name === job.name)!.accounts).toEqual(job.accounts!);
+    const others = plan.picks.filter((p) => p.job.episode === "arena-five");
+    expect(others.length).toBeGreaterThan(0);
+    expect(others.flatMap((p) => p.job.accounts!).filter((a) => job.accounts!.includes(a))).toEqual([]);
   });
 
   test("owed scored attempts take their slots first, and freeplay gets what matches leave", () => {
