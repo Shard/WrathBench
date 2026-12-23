@@ -6,12 +6,13 @@
  *
  * Ring of Valor: everyone falls onto its deck, stays on it whatever it asks
  * for, rises with it with no teleport, reads the enemy at the arena's height
- * once up, and then walks and jumps as on any floor. One client disconnects
- * on the way up.
+ * once up, and then walks and jumps as on any floor. Boarding and leaving the
+ * lift break no cast, channel or stealth. One leaves the arena on the way up
+ * and stands on its own ground again.
  *
- * Dalaran Sewers: from inside the pipe a forced walk to the arena's floor
- * drops off the pipe's end, an unforced one is a `drop`, and one to an enemy
- * still in the other pipe ends at the lip.
+ * Dalaran Sewers: from inside the pipe a walk to the arena's floor drops off
+ * the end of the pipe, forced or not, unless the arena knocks it out first,
+ * and one to an enemy still in the other pipe ends at the lip.
  *
  * On demand, as arena-match: six stageable accounts and the staging switch.
  *
@@ -39,6 +40,7 @@ const DECK_YARDS = 7.8;
 const DECK_LOW = 2.78;
 const DECK_HIGH = 28.16;
 const RISE_MS = 22_000;
+const [FLASH_HEAL, EVOCATION, STEALTH] = [48071, 12051, 1784] as const;
 
 const log = stampedLog(SMOKE, Date.now(), 6);
 const problems: string[] = [];
@@ -84,8 +86,12 @@ const verdict = (r: unknown) => {
   return { status: v.status, ok: v.ok, reached: v.reachedPos, hint: v.hint };
 };
 
+const stealthed = (c: WrathClient) => c.state.aurasOf(guidOf(c)).some((a) => a.spellId === STEALTH);
+
 async function ring(): Promise<void> {
-  const [mageA, healA, rogueA, mageB, , rogueB] = clients as [WrathClient, WrathClient, WrathClient, WrathClient, WrathClient, WrathClient];
+  const [mageA, healA, rogueA, mageB, healB, rogueB] = clients as [WrathClient, WrathClient, WrathClient, WrathClient, WrathClient, WrathClient];
+  const entered = clients.map((c) => at(c).z);
+  log(`  put in at ${entered.map((z) => z.toFixed(2)).join(", ")}`);
   await Bun.sleep(4000);
   for (const c of clients) check(Math.abs(at(c).z - DECK_LOW) < 0.3, `${name(c)} fell onto its deck: ${show(at(c))}`);
   const lift = LIFTS.reduce((a, b) => (Math.abs(at(rogueA).y - a.y) < Math.abs(at(rogueA).y - b.y) ? a : b));
@@ -96,6 +102,11 @@ async function ring(): Promise<void> {
   check(across.status === "path_incomplete" && across.reached !== undefined, `the still deck to the enemy's: ${across.status}, reached ${show(across.reached)}; ${across.hint}`);
   log(`  jump on the deck: ${JSON.stringify(await mageA.jump().catch(String)).slice(0, 200)}`);
 
+  await rogueA.castSpell(STEALTH);
+  await Bun.sleep(500);
+  check(stealthed(rogueA), `${name(rogueA)} stealths on the deck`);
+  const home = { ...at(healB) };
+
   await inPhase("in_progress", 90_000);
   const opened = Date.now();
   const mark = new Map(clients.map((c) => [c, c.events.recent().at(-1)?.seq ?? 0]));
@@ -103,11 +114,11 @@ async function ring(): Promise<void> {
   const first = new Map(last);
   const worst = new Map(clients.map((c) => [c, 0]));
   const far = new Map(clients.map((c) => [c, 0]));
-  let gone = false;
+  const out = new Set<WrathClient>();
   const track: string[] = [];
   const watch = setInterval(() => {
     for (const c of clients) {
-      if (gone && c === rogueB) continue;
+      if (out.has(c)) continue;
       const z = at(c).z;
       const by = z - last.get(c)!;
       if (Math.abs(by) > Math.abs(worst.get(c)!)) worst.set(c, by);
@@ -118,18 +129,40 @@ async function ring(): Promise<void> {
   }, 250);
   const verdicts = new Map<string, number>();
   const pace = (async () => { for (let n = 1; Date.now() - opened < RISE_MS - 3000; n++) { const v = verdict(await rogueA.moveTo(corner(n), { timeout: 4000 })); verdicts.set(`walk ${v.status}`, (verdicts.get(`walk ${v.status}`) ?? 0) + 1); await Bun.sleep(300); } })();
-  const reach = (async () => { while (Date.now() - opened < RISE_MS - 3000) { const v = verdict(await healA.moveTo(guidOf(mageB), { timeout: 3000, force: true })); verdicts.set(`to the enemy ${v.status}`, (verdicts.get(`to the enemy ${v.status}`) ?? 0) + 1); await Bun.sleep(400); } })();
-  const floor = (async () => { while (Date.now() - opened < RISE_MS - 3000) { const v = verdict(await mageB.moveTo({ x: 763.5, y: -284, z: 28.28 }, { timeout: 3000, force: true })); verdicts.set(`to the arena ${v.status}`, (verdicts.get(`to the arena ${v.status}`) ?? 0) + 1); await Bun.sleep(400); } })();
-  await Bun.sleep(10_000);
-  log(`  ${name(rogueB)} disconnects at ${show(at(rogueB))}`);
-  gone = true;
-  await rogueB.logout().catch((e) => log(`  logout: ${String(e)}`));
-  await Promise.all([pace, reach, floor]);
+  const reach = (async () => {
+    for (let n = 0; Date.now() - opened < RISE_MS - 3000; n++) {
+      const [what, to] = n % 2 ? (["to the enemy", at(mageA)] as const) : (["to the arena", { x: 763.5, y: -284, z: 28.28 }] as const);
+      const v = verdict(await mageB.moveTo(to, { timeout: 3000, force: true }));
+      verdicts.set(`${what} ${v.status}`, (verdicts.get(`${what} ${v.status}`) ?? 0) + 1);
+      await Bun.sleep(400);
+    }
+  })();
+  // Heals one after the other, all the way up and past the moment the lift stops being one.
+  const heals = (async () => { let n = 0; for (; Date.now() - opened < RISE_MS + 1000; n++) { await healA.castSpell(FLASH_HEAL, guidOf(healA)).catch(() => undefined); await Bun.sleep(1650); } return n; })();
+  // A channel across that moment (20.5 s), which any step would end.
+  const channel = Bun.sleep(16_000).then(() => mageA.castSpell(EVOCATION));
+  await Bun.sleep(8000);
+  out.add(healB);
+  const from = at(healB).z;
+  const left = await healB.leaveArena();
+  log(`  ${name(healB)} leaves the arena at ${from.toFixed(2)}: ${JSON.stringify(left).slice(0, 120)}`);
+  await Promise.all([pace, reach]);
   await until("the rise's end", 10_000, () => Date.now() - opened > RISE_MS);
   clearInterval(watch);
   log(`  own height, an idle one / a walking one: ${track.join(", ")}`);
   log(`  moves on the way up: ${[...verdicts].map(([k, n]) => `${k} x${n}`).join(", ")}`);
-  const here = clients.filter((c) => c !== rogueB);
+  const here = clients.filter((c) => !out.has(c));
+  const casts = await heals;
+  await channel;
+  const broken = (c: WrathClient) => c.events.recent().filter((e) => e.seq > mark.get(c)! && e.opcode === "SMSG_SPELL_FAILURE" && (e.data as { casterGuid?: string }).casterGuid === guidOf(c));
+  const done = (c: WrathClient, id: number) => c.events.recent().filter((e) => e.seq > mark.get(c)! && e.opcode === "SMSG_SPELL_GO" && (e.data as { casterGuid?: string; spellId?: number }).casterGuid === guidOf(c) && (e.data as { spellId?: number }).spellId === id);
+  check(broken(healA).length === 0 && done(healA, FLASH_HEAL).length >= casts - 2, `${name(healA)}'s heals: ${casts} begun, ${done(healA, FLASH_HEAL).length} went off, ${broken(healA).length} broken, the last ${((done(healA, FLASH_HEAL).at(-1)!.ts - opened) / 1000).toFixed(1)}s in`);
+  const began = done(mageA, EVOCATION)[0]?.ts;
+  const ended = () => mageA.events.recent().find((e) => e.seq > mark.get(mageA)! && e.opcode === "MSG_CHANNEL_UPDATE" && (e.data as { casterGuid?: string; timeMs?: number }).casterGuid === guidOf(mageA) && (e.data as { timeMs?: number }).timeMs === 0)?.ts;
+  await until("the channel's end", 10_000, () => ended() !== undefined).catch((e) => log(`  ${String(e)}`));
+  const ends = ended();
+  check(began !== undefined && ends !== undefined && broken(mageA).length === 0 && ends - began > 7000, `${name(mageA)}'s channel ran ${began === undefined || ends === undefined ? "unseen" : `from ${((began - opened) / 1000).toFixed(1)}s to ${((ends - opened) / 1000).toFixed(1)}s`}, broken ${broken(mageA).length} times`);
+  check(stealthed(rogueA), `${name(rogueA)} is still in stealth`);
   for (const c of here) {
     check(Math.abs(at(c).z - DECK_HIGH) < 0.4, `${name(c)} is up: ${first.get(c)!.toFixed(2)} to ${show(at(c))}, the largest step ${worst.get(c)!.toFixed(2)}y`);
     check(Math.abs(worst.get(c)!) < 2.5, `${name(c)} rose without a leap`);
@@ -143,6 +176,12 @@ async function ring(): Promise<void> {
     if (u && Math.abs((u.z ?? 0) - DECK_HIGH) > 0.6) check(false, `${name(by)} has ${name(who)} at ${u.x?.toFixed(1)}, ${u.y?.toFixed(1)}, ${u.z?.toFixed(2)}`);
   }
   check(true, "everyone's height as the others read it was looked at");
+  // Whoever left on the way up stands on its own ground again, aboard nothing.
+  const back = healB.state.self.position?.value;
+  const hop = await healB.jump();
+  const stroll = await healB.moveTo({ x: at(healB).x + 4, y: at(healB).y, z: at(healB).z }, { timeout: 8000 });
+  check(back?.map !== RING && (hop as { ok: boolean }).ok && stroll.ok && (stroll as { onTransport?: unknown }).onTransport === undefined,
+    `${name(healB)}, who left from ${home.z.toFixed(2)} and up, is on map ${back?.map} at ${show(back)}: jump ${(hop as { status?: string }).status}, walk ${(stroll as { status?: string }).status}, aboard ${JSON.stringify((stroll as { onTransport?: unknown }).onTransport ?? null)}`);
   const jump = await mageA.jump();
   check((jump as { ok: boolean }).ok, `a jump once up: ${JSON.stringify(jump).slice(0, 160)}`);
   await Bun.sleep(1500);
@@ -158,7 +197,14 @@ async function sewers(): Promise<void> {
   const floor = { x: 1291.6, y: 790.6, z: 7.11 };
   await inPhase("in_progress", 90_000);
   const opened = Date.now();
-  await Bun.sleep(700); // the gate swings in the same breath as the word that it does
+  // The phase turns on the match's clock and the gate on the server's next look at it, so the walk is asked for again until no shut door answers.
+  let gate = "";
+  for (; Date.now() - opened < 6000; await Bun.sleep(200)) {
+    // One still walking after a second has been let through.
+    gate = await rogueA.moveTo(floor, { timeout: 1000 }).then((r) => verdict(r).hint ?? "", () => "");
+    if (!gate.includes("door")) break;
+  }
+  log(`  the gate no longer stands in the way ${Date.now() - opened}ms after the phase turned`);
   const since = () => `${((Date.now() - opened) / 1000).toFixed(1)}s`;
   const started = clients.map((c) => at(c));
   const [forced, plain, enemy] = await Promise.all([
@@ -171,7 +217,7 @@ async function sewers(): Promise<void> {
   log(`  unforced to the floor: ${plain.v.status} after ${plain.t} at ${show(plain.p)}, reached ${show(plain.v.reached)}; ${plain.v.hint ?? ""}`);
   log(`  forced to the enemy in the other pipe: ${enemy.v.status} after ${enemy.t}, reached ${show(enemy.v.reached)}; ${enemy.v.hint ?? ""}`);
   check(forced.v.ok || forced.v.status === "knocked_back", "a forced walk leaves the pipe");
-  check(plain.v.status === "drop", "an unforced one says it is a drop");
+  check(plain.v.ok || plain.v.status === "knocked_back", "so does an unforced one: the fall off the lip is harmless");
   check(enemy.v.status === "path_incomplete", "the other pipe is no walk away");
 }
 
