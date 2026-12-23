@@ -27,7 +27,7 @@ export interface ArenaRowView {
   effort: string | null;
   compactWindow: string | null;
   harness: HarnessView | null;
-  /** The roster name it is entered in the pool under now, or null. */
+  /** The roster name it is entered in the pool under now, or null; null too in a table of an earlier format, which the pool adds nothing to. */
   entrant: string | null;
   /** Null with no counted match. */
   rating: { rating: number; lo: number; hi: number } | null;
@@ -39,7 +39,7 @@ export interface ArenaRowView {
   rounds: ArenaRecordView;
   /** Opponents met in a counted match. */
   met: number;
-  /** Pairs it still owes in the pool, or null when it is not entered. */
+  /** Pairs it still owes in the pool, or null where `entrant` is. */
   owed: number | null;
   /**
    * Its own runs' cost over its counted matches, read as the ladder reads a

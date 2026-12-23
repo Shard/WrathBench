@@ -71,6 +71,20 @@ describe("a table", () => {
     expect(v.ladders[0]!.rows.filter((r) => r.model === "v/p").map((r) => [r.effort, r.matches.w])).toEqual([[null, 1], ["high", 0]]);
   });
 
+  test("a format has a table of its own: the earlier one stays rated, below, and says nothing of the pool", () => {
+    const old = (id: string, a: string, b: string) => match(id, a, b, ["b", "b", "b"], { episode: "arena" });
+    const v = view([old("o1", "v/p", "v/q"), old("o2", "v/p", "v/r"), match("n", "v/p", "v/q")], { pool: ["p", "q", "r"] });
+    expect(v.ladders.map((l) => [l.episode, l.matches.length])).toEqual([["arena-five", 1], ["arena", 2]]);
+    expect(row(v, "p")).toMatchObject({ entrant: "p", owed: 1, matches: { w: 1, d: 0, l: 0 } });
+    expect(row(v, "r")).toMatchObject({ entrant: "r", owed: 2, rating: null });
+    expect(row(v, "p", 1)).toMatchObject({ entrant: null, owed: null, matches: { w: 0, d: 0, l: 2 } });
+    expect(row(v, "p", 1).rating).not.toBeNull();
+    // With none of the new format played, its table is the pool's unrated and comes first.
+    const none = view([old("o1", "v/p", "v/q")], { pool: ["p", "q"] });
+    expect(none.ladders.map((l) => [l.episode, l.rows.map((r) => r.owed)])).toEqual([["arena-five", [1, 1]], ["arena", [null, null]]]);
+    expect(none.pool).toMatchObject({ wanted: 1, owed: [{ a: "p", b: "q" }] });
+  });
+
   test("one model on two providers is one entrant", () => {
     const v = view([match("m", "deepseek/deepseek-v4.1-flash", "v/q"), match("n", "deepseek-v4.1-flash", "v/r")]);
     expect(v.ladders[0]!.rows).toHaveLength(3);
@@ -142,8 +156,8 @@ describe("/api/arena", async () => {
     // The unplayed entrant's eight pairs, and the pair whose only match is void.
     expect(body.pool.owed).toHaveLength(9);
     const l = body.ladders[0]!;
-    expect(body.ladders).toHaveLength(1);
-    expect(l.matches).toHaveLength(fx.matchIds.length);
+    // The match of three rounds is a table by itself, below, and fills no pair.
+    expect(body.ladders.map((x) => [x.episode, x.matches.length, x.matches[0]!.rounds.length])).toEqual([["arena-five", fx.matchIds.length - 1, 5], ["arena", 1, 3]]);
     expect(l.matches.filter((m) => m.void !== null).map((m) => m.void!.reason).sort()).toEqual(["harness-fault", "provider-refusal"]);
     expect(l.rows[0]).toMatchObject({ entrant: "fxarena-aurora-2", matches: { w: 7, d: 0, l: 0 }, provisional: false, owed: 1, effort: "high" });
     expect(l.rows[0]!.cost!.perMatch).toBeGreaterThan(2);
@@ -155,7 +169,7 @@ describe("/api/arena", async () => {
   test("a round names its arena's map and when it was fought, and a side its run and roster", async () => {
     const l = ((await (await get()).json()) as ArenaResponse).ladders[0]!;
     const full = l.matches.find((m) => m.id === fx.replayable.full)!;
-    expect(full.rounds.map((r) => r.mapId)).toEqual([562, 617, 618]);
+    expect(full.rounds.map((r) => r.mapId)).toEqual([562, 617, 618, 572, 559]);
     for (const r of full.rounds) expect(r.endedAt! - r.startedAt!).toBe(r.durationMs!);
     expect(full.a.characters).toHaveLength(3);
     expect(fx.runIds).toContain(full.b.runId);

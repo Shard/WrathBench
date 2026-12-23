@@ -72,6 +72,9 @@ export interface SideExit {
   detail: string;
 }
 
+/** Tries at setting a round's arena before the match is void, and the wait between them: the break has the time. */
+const ARENA_TRIES = 3;
+const ARENA_RETRY_MS = 5_000;
 export const REFEREE_TICK_MS = 500;
 /** From an order written to the first side taking it up: past `ARENA_POLL_MS` and a slow tick. */
 export const ORDER_LEAD_MS = 1_000;
@@ -96,6 +99,10 @@ export interface RefereeDeps {
   format: ArenaFormat;
   /** Who is sent in first in round one; the sides take turns after it. */
   firstSide: ArenaMatchSide;
+  /** The map of each round, in order (`drawArenas`). */
+  arenas: readonly number[];
+  /** Leave the match's world only this arena to put the next round on. */
+  setArena(map: number): Promise<void>;
   side(s: ArenaMatchSide): ArenaSideState | null;
   order(s: ArenaMatchSide, o: ArenaOrder): void;
   /** How the side's run left, or null while it plays. */
@@ -185,8 +192,27 @@ export async function referee(d: RefereeDeps): Promise<Refereed> {
     );
   };
 
+  /** The round's arena, set once the last round is over and before anyone queues: the server picks as it pairs the two groups. */
+  const setArena = async (n: number): Promise<void> => {
+    const map = d.arenas[n - 1]!;
+    for (let k = 1; ; k++) {
+      try {
+        await d.setArena(map);
+        d.log(`round ${n}: on map ${map}`);
+        return;
+      } catch (e) {
+        const why = e instanceof Error ? e.message : String(e);
+        d.log(`round ${n}: map ${map} could not be set — ${why}`);
+        check();
+        if (k === ARENA_TRIES) throw new Void("harness-fault", null, `round ${n}'s arena could not be set: ${why}`);
+        await d.sleep(ARENA_RETRY_MS);
+      }
+    }
+  };
+
   /** One round, from the order to enter until both sides are told how it went; when it was over. */
   const play = async (n: number, due: number): Promise<number> => {
+    await setArena(n);
     await until(due - ENTER_LEAD_MS, () => false);
     current = n;
     d.log(`round ${n}: both sides are taken in`);
@@ -215,6 +241,8 @@ export async function referee(d: RefereeDeps): Promise<Refereed> {
     }
     const row = roundRow(n, end);
     const over = d.now();
+    // Both sides were told each round is in a different arena: one anywhere else is not the match they were told of.
+    if (row.map !== null && row.map.id !== d.arenas[n - 1]) throw new Void("harness-fault", null, `the server put round ${n} on map ${row.map.id}, not ${d.arenas[n - 1]}`);
     if (row.ruling === null) {
       rounds.push(row);
       throw new Void("harness-fault", null, `round ${n} has no ruling: its two readings are ${row.agreement}`);

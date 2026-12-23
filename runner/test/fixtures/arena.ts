@@ -1,6 +1,7 @@
 /** Match rows for the arena tests: two mirrored sides, and rounds decided by a word each. */
 
 import { ARENA_MATCH_VERSION, roundOf, type ArenaColour, type ArenaMatch, type ArenaMatchSide, type ArenaReading } from "../../src/arena-match";
+import { ARENA_EPISODE_ID } from "../../src/episodes";
 
 export type Outcome = "a" | "b" | "draw" | "cap" | "a-stopped" | "b-stopped";
 
@@ -53,7 +54,7 @@ export function match(id: string, a: SideSpec | string, b: SideSpec | string, ou
   return {
     v: ARENA_MATCH_VERSION,
     id,
-    episode: "arena-test",
+    episode: ARENA_EPISODE_ID,
     startedAt: 1000,
     endedAt: 9000,
     format: { size: 3, rounds: 3, prepMs: 600_000, breakMs: 120_000, roundCapMs: 300_000, mirror: true },

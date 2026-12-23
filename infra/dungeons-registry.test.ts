@@ -128,7 +128,7 @@ describe("the raid evals' entries", () => {
       expect({ id, size: def.party!.size }).toEqual({ id, size: d.size });
     }
     // Every task id is one of the two pairs above, or the arena's, which is no dungeon.
-    expect([...TASK_EPISODE_IDS].sort()).toEqual(["arena", "deadmines", "deadmines-solo", "naxxramas-solo", "onyxia-solo"]);
+    expect([...TASK_EPISODE_IDS].sort()).toEqual(["arena", "arena-five", "deadmines", "deadmines-solo", "naxxramas-solo", "onyxia-solo"]);
   });
 
   test("each one-agent eval's directive states the point the entry check judges: the registry's portal, else the centre rounded", () => {

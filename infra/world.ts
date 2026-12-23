@@ -394,8 +394,13 @@ export interface WorldDb {
   putRealm(realmId: number, id: string): Promise<void>;
   deleteRealm(realmId: number): Promise<void>;
   dropSchema(schema: string): Promise<void>;
-  /** Leave the server only these arenas to draw a round on, by map id; read by a world as it boots. */
-  setArenaMaps?(maps: readonly number[]): Promise<void>;
+  /**
+   * Have `reload` read a table in which `map` is the only arena with any
+   * weight, so the world it reloads draws that one and no other. The table is
+   * every world's and a world keeps what it last read, so matches take turns
+   * here and the weights are put back before the next.
+   */
+  onlyArena?(map: number, reload: () => Promise<unknown>): Promise<void>;
   /** The characters a world's schema holds on these accounts (`infra/server-check.ts`); absent, no check is made. */
   characterRows?(schema: string, accounts: readonly string[]): Promise<ServerCharacterRow[]>;
   close(): Promise<void>;
@@ -454,13 +459,21 @@ export async function mysqlWorldDb(env: Record<string, string | undefined> = pro
       checkWorldSchema(schema);
       await sql.unsafe(`DROP DATABASE IF EXISTS \`${schema}\``);
     },
-    async setArenaMaps(maps) {
-      const kept = maps.flatMap((m) => ARENA_MAPS[m]?.template ?? []);
-      if (kept.length === 0) throw new Error("an arena world needs at least one map");
-      // The world database is every world's, and the draw is over the templates' weights: only the arenas', and only what differs.
-      for (const { template } of Object.values(ARENA_MAPS)) {
-        const weight = kept.includes(template) ? 1 : 0;
-        await sql`UPDATE acore_world.battleground_template SET Weight = ${weight} WHERE ID = ${template} AND Weight <> ${weight}`;
+    async onlyArena(map, reload) {
+      const only = ARENA_MAPS[map]?.template;
+      if (only === undefined) throw new Error(`map ${map} is no arena`);
+      // Never in a transaction: the server reads on a connection of its own, and would not see it.
+      const weigh = async (of: (template: number) => 0 | 1): Promise<void> => {
+        for (const { template } of Object.values(ARENA_MAPS)) await sql`UPDATE acore_world.battleground_template SET Weight = ${of(template)} WHERE ID = ${template} AND Weight <> ${of(template)}`;
+      };
+      const [lock] = (await sql`SELECT GET_LOCK('wrathbench.arena', 60) AS got`) as { got: unknown }[];
+      if (Number(lock?.got) !== 1) throw new Error("another match held the arena table for a minute");
+      try {
+        await weigh((t) => (t === only ? 1 : 0));
+        await reload();
+      } finally {
+        // One, the core's own weight, and never what was read: a match killed in between must not leave its arena behind.
+        await weigh(() => 1).finally(() => sql`SELECT RELEASE_LOCK('wrathbench.arena')`);
       }
     },
     async characterRows(schema, accounts) {

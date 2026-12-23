@@ -15,7 +15,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { ARENA_EPISODE_ID, EPISODE_IDS, EPISODES, matchesTier, type EpisodeId } from "../src/episodes";
+import { ARENA_EPISODE_IDS, EPISODE_IDS, EPISODES, isArenaEpisode, matchesTier, type EpisodeId } from "../src/episodes";
 import { POLICY_EPISODES, projectModel, DEFAULT_POLICY } from "../src/models";
 import { TIERS, type RosterModel } from "../src/roster-entry";
 import { countedFact } from "./fixtures/counted-fact";
@@ -45,8 +45,8 @@ describe("an unscored episode is never evidence", () => {
     const witness = [countedFact(m, "e360", 8, { now: NOW })];
     const s = projectModel(m, witness, DEFAULT_POLICY, { now: NOW });
     // The arena's matches are owed by its pool (`arena-pool.ts`), never by a tier.
-    expect(s.perEpisode[ARENA_EPISODE_ID]?.target).toBe(0);
-    for (const id of scored.filter((x) => x !== ARENA_EPISODE_ID)) expect(s.perEpisode[id]?.target).toBeGreaterThan(0);
+    for (const id of ARENA_EPISODE_IDS) expect(s.perEpisode[id]?.target).toBe(0);
+    for (const id of scored.filter((x) => !isArenaEpisode(x))) expect(s.perEpisode[id]?.target).toBeGreaterThan(0);
     const plain = projectModel({ name: "m", model: "m", tier: "t3" }, witness, DEFAULT_POLICY, { now: NOW });
     expect(plain.perEpisode.deadmines?.target).toBe(0);
     expect(plain.perEpisode["deadmines-solo"]?.target).toBe(3);

@@ -6,7 +6,7 @@
  * (`sandbox/arena-seat.ts`), where the child that says it can import it.
  */
 
-/** The directive's last sentence; `runner/episodes/arena.json` ends on it (`task-episodes.test.ts`). */
+/** The directive's last sentence; `runner/episodes/arena-five.json` ends on it (`task-episodes.test.ts`). */
 export const ARENA_QUEUE_SENTENCE =
   "For each round the harness queues your group at the battlemaster, takes all three characters into the arena and brings them back afterwards, " +
   "so between rounds keep them logged in, grouped and near the battlemaster; a side that cannot be brought in loses that round.";

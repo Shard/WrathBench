@@ -423,6 +423,7 @@ export function episodeSection(episode: EpisodeId | undefined): string | undefin
       // be a false fact rather than a missing one.
       return undefined;
     case "arena":
+    case "arena-five":
       // The directive states the match's own clocks; the tier's is a backstop past them.
       return undefined;
     case "deadmines":
