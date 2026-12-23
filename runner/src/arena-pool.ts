@@ -9,10 +9,11 @@
  * is owed and nothing launches until the operator changes this row, and a
  * release is no such change, so a match counts here whatever harness series
  * played it, but not whatever format: one played under an earlier arena id
- * (`ARENA_EPISODE_ID`) has its own table and fills nothing here. The pool says what is owed, never what is rated: a match played
- * stays on the ladder whoever is in the pool now. The one exception is
- * `countFrom`: a match that began before it is set aside, still listed, rated
- * nowhere and filling nothing, for a set played on a build later found faulty.
+ * (`ARENA_EPISODE_ID`) has its own table and fills nothing here. The pool says
+ * what is owed, never what is rated: a match played stays on the ladder
+ * whoever is in the pool now. The one exception is `countFrom`: a match that
+ * began before it is set aside, still listed, rated nowhere and filling
+ * nothing, for a set played on a build later found faulty.
  *
  * Read by the viewer and the fleet's tick, and checked by the store on a
  * write. Reading never throws, so a bad row can never reject the fleet's config.
