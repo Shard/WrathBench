@@ -158,12 +158,13 @@ async function sewers(): Promise<void> {
   const floor = { x: 1291.6, y: 790.6, z: 7.11 };
   await inPhase("in_progress", 90_000);
   const opened = Date.now();
+  await Bun.sleep(700); // the gate swings in the same breath as the word that it does
   const since = () => `${((Date.now() - opened) / 1000).toFixed(1)}s`;
   const started = clients.map((c) => at(c));
   const [forced, plain, enemy] = await Promise.all([
     mageA.moveTo(floor, { timeout: 20_000, force: true }).then((r) => ({ v: verdict(r), t: since(), p: at(mageA) })),
     rogueA.moveTo(floor, { timeout: 20_000 }).then((r) => ({ v: verdict(r), t: since(), p: at(rogueA) })),
-    healA.moveTo(guidOf(mageB), { timeout: 20_000, force: true }).then((r) => ({ v: verdict(r), t: since(), p: at(healA) })),
+    healA.moveTo(at(mageB), { timeout: 20_000, force: true }).then((r) => ({ v: verdict(r), t: since(), p: at(healA) })),
   ]);
   for (const [i, c] of clients.entries()) log(`  ${name(c)} began at ${show(started[i])}`);
   log(`  forced to the floor: ${forced.v.status} after ${forced.t} at ${show(forced.p)}; ${forced.v.hint ?? ""}`);
