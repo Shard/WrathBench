@@ -55,6 +55,8 @@ async function writeRuns(runsDir: string): Promise<void> {
 /** Every row of the tables a reader reads, in key order, without the pass's own clock. */
 function contents(path: string): unknown {
   const db = new Database(path, { readonly: true });
+  // The tee's worker may still be closing the file, which locks it for a moment.
+  db.exec("PRAGMA busy_timeout = 5000");
   try {
     const all = (sql: string) => (db.query(sql).all() as Record<string, unknown>[]).map(({ ingested_at: _i, ...r }) => r);
     return {
