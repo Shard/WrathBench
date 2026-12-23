@@ -196,7 +196,7 @@ import type { EpisodicLog } from "./episodic";
 import type { HarnessNotice, SandboxHost } from "./sandbox/host";
 import type { Scratchpad } from "@wrathbench/mcp";
 import type { Trajectory } from "./trajectory";
-import { PROGRAM_TOOL_TIMEOUT_MS, WAKE_CAP_MS, type ProgramWake } from "./wake";
+import { PROGRAM_TOOL_TIMEOUT_MS, WAKE_CAP_MS, type ProgramWake, type WakeSleepOptions } from "./wake";
 import type { Watchdogs } from "./watchdogs";
 
 // ------------------------------------------------------------------ effort
@@ -677,6 +677,38 @@ export interface CodexEpisodeOptions {
   silenceSettleMs?: number;
 }
 
+/** One turn of the CLI, as the calls made in it know it. */
+interface CliTurn {
+  turn: number;
+  over: boolean;
+}
+
+/** The recorded result of a `yield` whose turn ended first. Never sent: there is nobody to send it to. */
+export const ORPHANED_YIELD_TEXT = "the turn that called this yield ended before it did: nothing was taken, and no reply was sent";
+
+/**
+ * `sandbox`, whose pending action hints are kept back while `over`: a result
+ * nobody reads takes none, and hints already on their way to one lead the
+ * next drain. Everything else is the sandbox's own, called on itself.
+ */
+function holdingHints(sandbox: SandboxHost, over: () => boolean): SandboxHost {
+  const kept: Awaited<ReturnType<SandboxHost["drainActionHints"]>> = [];
+  const drainActionHints: SandboxHost["drainActionHints"] = async () => {
+    if (over()) return [];
+    const drained = await sandbox.drainActionHints();
+    if (!over()) return [...kept.splice(0), ...drained];
+    kept.push(...drained);
+    return [];
+  };
+  return new Proxy(sandbox, {
+    get(target, key) {
+      if (key === "drainActionHints") return drainActionHints;
+      const value: unknown = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 /** The program loop's MCP tool timeout, in the seconds the CLI takes: above the longest `yield` hold (`PROGRAM_TOOL_TIMEOUT_MS`). */
 export const PROGRAM_TOOL_TIMEOUT_SEC = PROGRAM_TOOL_TIMEOUT_MS / 1000;
 
@@ -815,26 +847,41 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
    */
   const thread = threadContextOf(config) ? new ThreadContext() : undefined;
   /** `floorMs`: a capacity retry's backoff, which no wake cuts short; else the step interval. */
-  const sleepFor = (via: "turn-end" | "yield", capMs: number, floorMs?: number) => {
-    watchdogs.noteWakeAnswered();
-    return programWake!.sleep(program!, {
-      via,
-      turn,
-      capMs,
-      floorMs: floorMs ?? config.stepIntervalMs,
-      stopped: () => done() || watchdogs.check() !== null,
-      queuedNotices: () => pendingNotices.length,
-      idle: watchdogs,
-      // A turn's message carries the HUD; a yield's result is the block alone.
-      hud: via === "turn-end",
-      // A yield result and a turn's message alike stay in the thread.
-      kept: true,
-    });
-  };
+  const sleepOptions = (via: "turn-end" | "yield", capMs: number, floorMs?: number): WakeSleepOptions => ({
+    via,
+    turn,
+    capMs,
+    floorMs: floorMs ?? config.stepIntervalMs,
+    stopped: () => done() || watchdogs.check() !== null,
+    queuedNotices: () => pendingNotices.length,
+    idle: watchdogs,
+    // A turn's message carries the HUD; a yield's result is the block alone.
+    hud: via === "turn-end",
+    // A yield result and a turn's message alike stay in the thread.
+    kept: true,
+  });
+
+  /*
+   * A `yield` can outlive its turn: the CLI runs tool calls in the background
+   * (code mode), and a turn it ends does not wait for them. The reply then
+   * reaches nobody, so an orphaned `yield` ends with its turn and takes
+   * nothing, and the turn-end sleep starts only once it has: two sleeps on
+   * one waker would take each other's wakes. One process and one connection
+   * per turn, so a connection carries the turn its calls belong to.
+   */
+  /** The CLI turn under way: `over` from the moment it reports its end, after which nothing it is sent is read. */
+  let cliTurn: CliTurn = { turn: 0, over: false };
+  /** The `yield` under way: the turn that called it, and its handling, reply included (it never rejects). */
+  let openYield: { of: CliTurn; settled: Promise<unknown> } | undefined;
+  /** What a `yield`'s answer took, until its reply is written to a turn that can read it. */
+  let undelivered: { block: string; notices: HarnessNotice[] } | undefined;
+  /** How long the last orphaned `yield` slept. */
+  let orphanSleptMs = 0;
 
   // ---- MCP over loopback TCP, dispatching into the one live sandbox
   const toolCtx: ToolContext = {
-    sandbox: o.sandbox,
+    // A hint a dead turn's result would carry reaches nobody, and marks its refusal told: it waits for a result that is read.
+    sandbox: programPrompt?.yield === true ? holdingHints(o.sandbox, () => cliTurn.over) : o.sandbox,
     // The session record's side of every tool call; absent on a sandbox that keeps none.
     ...(o.sandbox.callRecord !== undefined ? { record: o.sandbox.callRecord } : {}),
     scratchpad: o.scratchpad,
@@ -862,10 +909,30 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
             ? {
                 // The block is this call's result, in the thread: the next turn's message does not repeat it.
                 yieldWake: async (seconds: number): Promise<string> => {
-                  const woke = await sleepFor("yield", Math.min(WAKE_CAP_MS, Math.round(seconds * 1000)));
-                  currentWake = undefined;
+                  const of = openYield?.of ?? cliTurn;
+                  watchdogs.noteWakeAnswered();
+                  const woke = await programWake.sleepUnlessOrphaned(
+                    program,
+                    {
+                      ...sleepOptions("yield", Math.min(WAKE_CAP_MS, Math.round(seconds * 1000))),
+                      // Read as the block is rendered: one handed to the next message has its HUD beside it.
+                      get hud() {
+                        return of.over;
+                      },
+                    },
+                    () => of.over,
+                  );
+                  orphanSleptMs = woke.sleptMs;
+                  if ("orphaned" in woke) return ORPHANED_YIELD_TEXT;
                   // The notices queued for the next message go with it, and that message does not repeat them.
-                  return programWake.yieldAnswer(woke.block, pendingNotices, () => o.sandbox.drainNotices());
+                  const notices = [...pendingNotices];
+                  const answer = programWake.yieldAnswer(woke.block, pendingNotices, () => {
+                    const drained = o.sandbox.drainNotices();
+                    notices.push(...drained);
+                    return drained;
+                  });
+                  undelivered = { block: woke.block, notices };
+                  return answer;
                 },
               }
             : {}),
@@ -966,7 +1033,7 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
     socket: {
       data(socket, data) {
         const text = new TextDecoder().decode(data);
-        const conn = socket.data as { buf: string; chain: Promise<void> };
+        const conn = socket.data as { buf: string; chain: Promise<void>; of: CliTurn };
         conn.buf += text;
         let idx: number;
         while ((idx = conn.buf.indexOf("\n")) >= 0) {
@@ -984,6 +1051,12 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
               if (typeof m.params?.name === "string") tool = m.params.name.replace(`mcp__${MCP_SERVER_NAME}__`, "").replace(`mcp__${MCP_SERVER_NAME}.`, "");
             } catch {
               // handleLine answers with a parse error
+            }
+            const yields = method === "tools/call" && tool === "yield";
+            // Sent before its turn ended and only now reached: there is no sleep left to give it.
+            if (yields && conn.of.over && !done()) {
+              trajectory.append({ t: "harness", kind: "yield_orphaned", turn: conn.of.turn, sleptMs: 0, handedOver: false });
+              return;
             }
             if (method === "tools/call") {
               if (!enforceLimits()) {
@@ -1013,21 +1086,35 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
               silence.toolStarted(tool, toolCalls);
             }
             restartsBefore = o.sandbox.totalRestarts;
+            let settle = (): void => {};
+            if (yields) {
+              openYield = { of: conn.of, settled: new Promise<void>((res) => (settle = res)) };
+              undelivered = undefined;
+              orphanSleptMs = 0;
+            }
             try {
               const response = await server.handleLine(line);
-              if (response !== null) socket.write(`${response}\n`);
+              if (yields && conn.of.over) {
+                // No reply: nobody is there to read it. A wake it had already taken is the next message's (the turn end, below).
+                if (!done()) trajectory.append({ t: "harness", kind: "yield_orphaned", turn: conn.of.turn, sleptMs: orphanSleptMs, handedOver: undelivered !== undefined });
+              } else {
+                if (response !== null) socket.write(`${response}\n`);
+                if (yields) undelivered = undefined;
+              }
             } finally {
               if (method === "tools/call") silence.toolEnded(tool);
+              if (yields) openYield = undefined;
+              settle();
             }
             if (method === "tools/call") enforceLimits();
           });
         }
       },
       open(socket) {
-        socket.data = { buf: "", chain: Promise.resolve() };
+        socket.data = { buf: "", chain: Promise.resolve(), of: cliTurn };
       },
     },
-    data: { buf: "", chain: Promise.resolve() },
+    data: { buf: "", chain: Promise.resolve(), of: cliTurn },
   });
 
   // ---- files the CLI needs, all inside the run directory (absolute paths:
@@ -1390,6 +1477,7 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
        * reaches the MCP bridge it spawned as well. Observed under claude-code:
        * an orphaned CLI outliving its runner by a day.
        */
+      cliTurn = { turn, over: false };
       const proc = spawnCodex(argsFor(threadId));
       current = proc;
       const startedAt = Date.now();
@@ -1451,6 +1539,8 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
           finishWindDown("exit");
           break;
         }
+        // The CLI is only exiting from here: a `yield` still open has lost its reader.
+        if (msg["type"] === "turn.completed" || msg["type"] === "turn.failed") cliTurn.over = true;
         const heard = codexSilenceEvent(msg);
         if (heard === "retry") silence.retry();
         else if (heard?.kind === "turn_end") silence.turnEnded(heard);
@@ -1615,6 +1705,7 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
       // A turn that ended without its own end said so: the CLI exited, failed, or the harness stopped it.
       silence.turnEnded({ kind: "stopped", name: done() ? "harness" : failure !== null ? "failure" : "exit" });
       turnInFlight = false;
+      cliTurn.over = true;
       finishWindDown("exit");
       // The turn's process is done with either way: let it leave (or make it),
       // then drain what it wrote, then decide.
@@ -1622,6 +1713,8 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
       current = null;
       await stdoutTask.catch(() => undefined);
       await stderrTask.catch(() => undefined);
+      // An orphaned `yield` ends within a tick; the turn-end sleep below must not run beside it.
+      await openYield?.settled;
       const exitCode = await proc.exited.catch(() => null);
       // The process has exited, so the rollout holds every line of this turn.
       const followed = rollout.read(threadId);
@@ -1759,8 +1852,18 @@ export async function runCodexEpisode(o: CodexEpisodeOptions): Promise<LoopOutco
       // the step interval. A capacity retry waits out its backoff first: on
       // the program loop as the sleep's floor, which the failed turn's queued
       // notice wakes at, so the wake block says how long it slept.
-      if (programWake !== undefined) currentWake = (await sleepFor("turn-end", WAKE_CAP_MS, backoffMs)).block;
-      else if (backoffMs !== undefined) await backOff(backoffMs);
+      // A wake an orphaned `yield` had taken as the turn ended is this one: the
+      // next message carries its block and notices, after the same floor.
+      const handedOver = undelivered as { block: string; notices: HarnessNotice[] } | undefined;
+      undelivered = undefined;
+      if (handedOver !== undefined) {
+        currentWake = handedOver.block;
+        pendingNotices.unshift(...handedOver.notices);
+      }
+      if (programWake !== undefined && handedOver === undefined) {
+        watchdogs.noteWakeAnswered();
+        currentWake = (await programWake.sleep(program!, sleepOptions("turn-end", WAKE_CAP_MS, backoffMs))).block;
+      } else if (backoffMs !== undefined) await backOff(backoffMs);
       else await sleep(config.stepIntervalMs);
     }
   } catch (err) {
