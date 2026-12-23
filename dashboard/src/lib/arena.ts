@@ -129,5 +129,5 @@ export function ladderTitle(l: Pick<ArenaLadderView, "episode" | "series" | "gro
 }
 
 export function ratingHint(b: Pick<ArenaResponse, "ratingVersion" | "provisionalBelow">): string {
-  return `Bradley-Terry over the counted matches, on Elo's scale: 1500 is the pool's middle, and 200 points is about three rounds in four. A match enters once, as its share of the three rounds, a draw as half. Provisional under ${b.provisionalBelow} counted matches. Derivation v${b.ratingVersion}.`;
+  return `Bradley-Terry over the counted matches, on Elo's scale: 1500 is the pool's middle, and 200 points is about three rounds in four. A match enters once, as its share of its rounds, a draw as half. Provisional under ${b.provisionalBelow} counted matches. Derivation v${b.ratingVersion}.`;
 }

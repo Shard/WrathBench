@@ -8,11 +8,13 @@
  * `REPLAY_WAIT_MS`, and at most `MAX_UNCOUNTED` times for each match a pair is
  * to have. Every attempt counts toward that, a launch that never got as far as
  * a row included, so a match that cannot be staged does not come back every
- * tick. What ended before the pool's `countFrom` is no attempt.
+ * tick. What ended before the pool's `countFrom`, or was of another format, is no
+ * attempt.
  */
 
 import { ARENA_SIDES, type ArenaMatch, type ArenaMatchSide } from "../runner/src/arena-match";
 import { arenaPairs, type ArenaPool } from "../runner/src/arena-pool";
+import { ARENA_EPISODE_ID, isArenaEpisode } from "../runner/src/episodes";
 import type { RunFact } from "../runner/src/run-fact";
 
 /** Attempts of one owed match that may fail to count before the pair is held for the operator. */
@@ -49,20 +51,20 @@ export function arenaRunOf(runId: string): { job: string; matchId: string } | nu
 export function planArena(o: {
   pool: ArenaPool;
   record: ArenaRecord;
-  facts: readonly Pick<RunFact, "runId" | "terminationReason" | "endedAt" | "startedAt">[];
+  facts: readonly Pick<RunFact, "runId" | "episode" | "terminationReason" | "endedAt" | "startedAt">[];
   /** The jobs with a live process or handed out. */
   playing: ReadonlySet<string>;
   now: number;
 }): { picks: ArenaPick[]; held: ArenaPick[] } {
   const picks: ArenaPick[] = [];
   const held: ArenaPick[] = [];
-  const attempts = new Map<string, Map<string, { over: boolean; endedAt: number }>>();
+  const attempts = new Map<string, Map<string, { over: boolean; endedAt: number; former: boolean }>>();
   for (const f of o.facts) {
     const run = arenaRunOf(f.runId);
     if (run === null) continue;
-    const of = attempts.get(run.job) ?? new Map<string, { over: boolean; endedAt: number }>();
-    const m = of.get(run.matchId) ?? { over: true, endedAt: 0 };
-    of.set(run.matchId, { over: m.over && f.terminationReason !== null, endedAt: Math.max(m.endedAt, f.endedAt ?? f.startedAt ?? 0) });
+    const of = attempts.get(run.job) ?? new Map<string, { over: boolean; endedAt: number; former: boolean }>();
+    const m = of.get(run.matchId) ?? { over: true, endedAt: 0, former: false };
+    of.set(run.matchId, { over: m.over && f.terminationReason !== null, endedAt: Math.max(m.endedAt, f.endedAt ?? f.startedAt ?? 0), former: m.former || (isArenaEpisode(f.episode) && f.episode !== ARENA_EPISODE_ID) });
     attempts.set(run.job, of);
   }
   for (const p of arenaPairs(o.pool, o.record.matches)) {
@@ -80,7 +82,7 @@ export function planArena(o: {
       held.push({ ...pick, why: "a run of its last match has not ended" });
       continue;
     }
-    const uncounted = new Map([...tried].filter(([id, t]) => !p.played.includes(id) && t.endedAt >= (o.pool.countFrom ?? 0)).map(([id, t]) => [id, t.endedAt]));
+    const uncounted = new Map([...tried].filter(([id, t]) => !p.played.includes(id) && !t.former && t.endedAt >= (o.pool.countFrom ?? 0)).map(([id, t]) => [id, t.endedAt]));
     for (const v of p.voids) uncounted.set(v.id, Math.max(v.endedAt, uncounted.get(v.id) ?? 0));
     const allowed = MAX_UNCOUNTED * o.pool.matchesPerPair;
     if (uncounted.size >= allowed) {

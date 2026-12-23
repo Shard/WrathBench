@@ -74,7 +74,7 @@ import { resolveSmoke } from "./preflight-smoke";
 import { readMeta } from "../runner/src/trajectory";
 import { maskCredentialShapes } from "../runner/src/secret-scan";
 import { accountHeldBy, accountHolders } from "./run-roster";
-import { ARENA_EPISODE_ID, EPISODE_LIST, EPISODES, FANOUT_EPISODE_IDS, type EpisodeId, type ScoredEpisodeId } from "../runner/src/episodes";
+import { EPISODE_LIST, EPISODES, FANOUT_EPISODE_IDS, isArenaEpisode, type EpisodeId, type ScoredEpisodeId } from "../runner/src/episodes";
 import { className as classNameOf, raceName as raceNameOf } from "../runner/src/characters";
 import { readImageRecord, runPodsHere } from "./run-pod";
 import { runCampaignFile } from "../runner/src/campaign-file";
@@ -542,7 +542,7 @@ export interface JobRow {
  * left out, as its runs also wait on the roster entry's opt-in, and so is the
  * arena's, which no tier buys.
  */
-const TIER_COLUMNS: readonly ScoredEpisodeId[] = ["e90", "e360", ...FANOUT_EPISODE_IDS.filter((id) => id !== ARENA_EPISODE_ID)];
+const TIER_COLUMNS: readonly ScoredEpisodeId[] = ["e90", "e360", ...FANOUT_EPISODE_IDS.filter((id) => !isArenaEpisode(id))];
 
 const STUCK_MARK = "!! STUCK:";
 

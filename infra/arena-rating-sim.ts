@@ -6,17 +6,18 @@
  * is, and how often the order of two entrants comes out right.
  *
  * A pool's strengths are normal draws, centred as the rating centres them.
- * Every pair plays one match of three rounds. A round's expected points are
+ * Every pair plays one match, of `ARENA_FORMAT`'s rounds. A round's expected points are
  * what the strengths say whatever the draw rate, and with probability `rho` a
  * later round repeats the first one's result, which makes a match's rounds
- * dependent without moving that expectation: `rho` 0 is three independent
- * rounds, 1 is one result told three times.
+ * dependent without moving that expectation: `rho` 0 is independent
+ * rounds, 1 is one result told every time.
  *
  *   bun infra/arena-rating-sim.ts [--pools N] [--weight W] [--prior POINTS]
  *
  * No model, no server and no recorded match: arithmetic only.
  */
 
+import { ARENA_FORMAT } from "../runner/src/arena-episode";
 import { expectedShare, rate, type RatedMatch, type RatingOptions } from "../viewer/arena-rating";
 
 export interface SimCase extends RatingOptions {
@@ -69,7 +70,9 @@ function playMatch(lead: number, rho: number, draws: number, random: () => numbe
     return u < p - d / 2 ? 1 : u < p + d / 2 ? 0.5 : 0;
   };
   const first = round();
-  return (first + (random() < rho ? first : round()) + (random() < rho ? first : round())) / 3;
+  let points = first;
+  for (let n = 1; n < ARENA_FORMAT.rounds; n++) points += random() < rho ? first : round();
+  return points / ARENA_FORMAT.rounds;
 }
 
 export function simulate(c: SimCase): SimResult {

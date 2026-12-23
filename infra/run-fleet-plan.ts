@@ -48,7 +48,7 @@ import { fanoutLaunchOf, memberRunId } from "../runner/src/party";
 import { isEvalPoolAccountName } from "../runner/src/account-pool";
 import { scoredWaitFor, stampedCompactWindow, type TerminationReason } from "../runner/src/config";
 import { driverEntry, isProbeOnlyDriver } from "../runner/src/drivers";
-import { EPISODES, isScoredEpisode, isTaskEpisode, type EpisodeId } from "../runner/src/episodes";
+import { ARENA_EPISODE_ID, EPISODES, isArenaEpisode, isScoredEpisode, isTaskEpisode, type EpisodeId } from "../runner/src/episodes";
 import { canonicalModelId } from "./model-catalogue";
 import { asProvider, optionOf } from "../runner/src/provider-options";
 import { taskDefinition } from "../runner/src/task-episodes";
@@ -1060,7 +1060,7 @@ export function jobSpawn(
   }
   if (entries.length === 0 && owesNothing(job.owed?.copies)) fail(`job ${job.name}: its repeat is already met by counted runs — nothing to spawn`);
   if (entries.length === 0) fail(`job ${job.name}: no ref of ${job.ref} is eligible for ${job.episode}`);
-  if (job.episode === "arena") return arenaSpawn(job, entries, probeFile, stamp);
+  if (isArenaEpisode(job.episode)) return arenaSpawn(job, entries, probeFile, stamp);
   if (job.accounts !== undefined && job.fanout === true) return fanoutSpawn(job, entries, probeFile);
   if (job.accounts !== undefined && probeFile !== undefined && soloStartOf(probeFile.definition) !== null) return soloSpawn(job, entries, probeFile, stamp);
   if (job.accounts !== undefined) return partySpawn(job, entries, probeFile, stamp);
@@ -1238,7 +1238,7 @@ function arenaSpawn(job: FleetJob, entries: RosterSpec[], file: CampaignFile | u
       runId: arenaRunId(match, side),
       account: own[0]!,
       ...(def.objective !== null ? { objective: def.objective } : {}),
-      campaignFile: { ...file, fanout: fanoutLaunchOf(def.party!, own), arena: { match, side, ...(job.arenaMaps !== undefined ? { maps: [...job.arenaMaps] } : {}), ...(job.arenaFirst !== undefined ? { first: job.arenaFirst } : {}) } },
+      campaignFile: { ...file, fanout: fanoutLaunchOf(def.party!, own), arena: { match, side, ...(job.arenaFirst !== undefined ? { first: job.arenaFirst } : {}) } },
     };
   });
   return { name: job.name, enabled: job.enabled, account: accounts[0]!, accounts: [...accounts], loop: false, entries: sides };
@@ -3432,7 +3432,7 @@ export interface TickPlan {
  * count says how many. Pure.
  */
 export function attemptsOf(job: FleetJob, runIds: readonly string[] | undefined): Attempt[] {
-  if (job.episode === "arena") return job.refs.map((ref, i) => ({ ref, episode: job.episode, runIds: runIds?.[i] !== undefined ? [runIds[i]!] : [] }));
+  if (isArenaEpisode(job.episode)) return job.refs.map((ref, i) => ({ ref, episode: job.episode, runIds: runIds?.[i] !== undefined ? [runIds[i]!] : [] }));
   if (job.accounts !== undefined) return [{ ref: job.ref, episode: job.episode, runIds: runIds ?? [] }];
   const copies = (r: string): number => (job.owed !== undefined ? (job.owed.copies[r] ?? 0) : job.repeat === "loop" ? 1 : job.repeat);
   const refs = job.refs.flatMap((r) => Array.from({ length: copies(r) }, () => r));
@@ -4050,13 +4050,13 @@ export function planTick(snap: TickSnapshot): TickPlan {
         const pool = cfg.arena;
         if (!snap.evals || snap.arena === undefined || pool === undefined) return [];
         const plan = planArena({ pool, record: snap.arena, facts: runs, playing: new Set([...sup.running, ...pending.keys()]), now });
-        const hold = (p: ArenaPick, why: string): void => void holds.push({ name: p.name, refs: [p.a, p.b], episode: "arena", why, by: "policy" });
+        const hold = (p: ArenaPick, why: string): void => void holds.push({ name: p.name, refs: [p.a, p.b], episode: ARENA_EPISODE_ID, why, by: "policy" });
         for (const p of plan.held) hold(p, p.why);
-        const size = taskDefinition("arena").party!.size * 2;
+        const size = taskDefinition(ARENA_EPISODE_ID).party!.size * 2;
         return plan.picks.flatMap((p): PolicyPick[] => {
           if (scoredGate !== undefined) return hold(p, scoredGate), [];
           if (evalsWait) return hold(p, "a scored attempt waits on a world or its accounts, and goes first"), [];
-          const job: FleetJob = { refs: [p.a, p.b], ref: `${p.a}+${p.b}`, episode: "arena", repeat: 1, name: p.name, enabled: true, source: "policy", attempt: 1, arenaMaps: pool.maps, arenaFirst: p.first };
+          const job: FleetJob = { refs: [p.a, p.b], ref: `${p.a}+${p.b}`, episode: ARENA_EPISODE_ID, repeat: 1, name: p.name, enabled: true, source: "policy", attempt: 1, arenaFirst: p.first };
           const runnable = runnableRefs(job, cfg.roster);
           for (const ref of job.refs) {
             if (!runnable.includes(ref)) return hold(p, `${ref} is not to be launched: its roster entry is refused, or kept for campaigns`), [];

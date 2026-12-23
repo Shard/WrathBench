@@ -1,7 +1,7 @@
 /**
- * What the `arena` episode is beyond its pinned definition
- * (`runner/episodes/arena.json`): the match's format, and the two sides'
- * names.
+ * What an arena match is beyond its pinned definition
+ * (`runner/episodes/arena-five.json`): its format, the arenas its rounds are
+ * on, and the two sides' names.
  *
  * Both sides are one definition, so one hash and one staging hash, and yet
  * two characters of one name cannot stand on one world. The definition names
@@ -13,10 +13,14 @@ import { z } from "zod";
 import type { ArenaFormat, ArenaMatchSide } from "./arena-match";
 import type { CampaignDefinition } from "./campaign-def";
 
-/** Defaults the operator may change; a change is a new episode id once a match has counted. */
+/**
+ * What `ARENA_EPISODE_ID` is played in. A change is a new episode id once a
+ * match has counted, so matches of two formats never share a table: `arena`
+ * was three rounds, on arenas the server drew.
+ */
 export const ARENA_FORMAT: ArenaFormat = {
   size: 3,
-  rounds: 3,
+  rounds: 5,
   prepMs: 10 * 60_000,
   breakMs: 2 * 60_000,
   roundCapMs: 5 * 60_000,
@@ -32,7 +36,7 @@ export const arenaLaunchSchema = z
   .object({
     match: z.string().min(1).max(160),
     side: z.enum(["a", "b"]),
-    /** The maps the match's world may draw a round on (`arena.maps`). */
+    /** On a file from before every match was on all five arenas: what the server was left to draw from. Read, never written. */
     maps: z.array(z.number().int().positive()).min(1).optional(),
     /** The side sent in first, and so gold, in round one (`ArenaPair.first`); side a when unsaid. */
     first: z.enum(["a", "b"]).optional(),
@@ -40,6 +44,21 @@ export const arenaLaunchSchema = z
   })
   .strict();
 export type ArenaLaunch = z.infer<typeof arenaLaunchSchema>;
+
+/**
+ * The arena of each round, in order: every one of `maps`, shuffled. The
+ * directive says each round is in a different one of the five, so a match is
+ * on all of them and nothing narrows the set. Drawn by the match job knowing
+ * nothing of who enters first, so no arena leans to the side that is gold.
+ */
+export function drawArenas(maps: readonly number[], random: () => number = Math.random): number[] {
+  const deck = [...maps];
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [deck[i], deck[j]] = [deck[j]!, deck[i]!];
+  }
+  return deck;
+}
 
 /** Side B's name for each of side A's. */
 export const ARENA_SIDE_NAMES: Readonly<Record<string, string>> = { Magealda: "Magebryn", Priestalda: "Priestbryn", Roguealda: "Roguebryn" };

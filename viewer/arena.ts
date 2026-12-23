@@ -6,7 +6,8 @@
  * - **An entrant** is a model, whichever provider served it, under one ladder
  *   condition (`condition.ts`): two efforts are two entrants. The roster name
  *   the operator entered is a label.
- * - **A table never pools** across a harness series, an episode id, or the
+ * - **A table never pools** across a harness series, an episode id (which is a
+ *   match's format: rounds and how their arenas are drawn), or the
  *   conditions that share no chart (the loop, the wiki, an external agent). A
  *   match whose sides fall in two tables, or are one entrant, or whose run
  *   overrode its episode, or one the operator set aside (`countFrom`), is
@@ -22,6 +23,7 @@ import { canonicalModelId } from "../infra/model-catalogue";
 import { ARENA_SIDES, roundOf, seriesOfSide, type ArenaMatch, type ArenaMatchSide, type ArenaRound, type ArenaSideRow } from "../runner/src/arena-match";
 import { arenaPairs, entrantPlayed, setAside, type ArenaPool } from "../runner/src/arena-pool";
 import type { ArenaSideState } from "../runner/src/arena-side";
+import { ARENA_EPISODE_ID } from "../runner/src/episodes";
 import { DEFAULT_DRIVER, driverEntry } from "../runner/src/drivers";
 import type { HarnessView } from "./api-types";
 import type { ArenaAgainstView, ArenaLadderView, ArenaMatchView, ArenaPlayingSideView, ArenaPlayingView, ArenaRecordView, ArenaResponse, ArenaRoundView, ArenaRowView, ArenaSideView } from "./api-types-arena";
@@ -191,7 +193,9 @@ export function arenaView(o: ArenaInputs): ArenaResponse {
     else held.matches.push(m);
   }
   const ladders = [...tables.values()].map(({ table, matches }) => ladderOf(table, matches, o, owed));
-  ladders.sort((x, y) => newerSeries(x.series, y.series) || y.matches.length - x.matches.length);
+  // Within a series the format played now, then any before it.
+  const former = (l: ArenaLadderView): number => (l.episode === ARENA_EPISODE_ID ? 0 : 1);
+  ladders.sort((x, y) => newerSeries(x.series, y.series) || former(x) - former(y) || y.matches.length - x.matches.length);
   addUnplayed(ladders, o, owed);
   const newest = o.matches[o.matches.length - 1];
   return {
@@ -240,7 +244,7 @@ function ladderOf(table: Table, matches: readonly ArenaMatch[], o: ArenaInputs, 
       }
     }
     const { rating, set, matches: n } = rated.get(key)!;
-    const entry = table.series === o.series ? o.pool.entrants.find((e) => entrantPlayed(e, side)) : undefined;
+    const entry = table.series === o.series && table.episode === ARENA_EPISODE_ID ? o.pool.entrants.find((e) => entrantPlayed(e, side)) : undefined;
     const usd = costs.reduce<number | null>((s, c) => (s === null || c === null ? null : s + c.usd), 0);
     const tuple = side.tuple as { effort: string | null; compactWindow?: string | null };
     return {
@@ -264,13 +268,13 @@ function ladderOf(table: Table, matches: readonly ArenaMatch[], o: ArenaInputs, 
   return { episode: table.episode, series: table.series, group: table.group, rows, matches: views.reverse() };
 }
 
-/** The pool's entrants with no match in its series yet, as unrated rows of that series' first table. */
+/** The pool's entrants with no match in its series yet, as unrated rows of that series' first table of the format played now. */
 function addUnplayed(ladders: ArenaLadderView[], o: ArenaInputs, owed: Owed): void {
-  const here = ladders.filter((l) => l.series === o.series);
+  const here = ladders.filter((l) => l.series === o.series && l.episode === ARENA_EPISODE_ID);
   const missing = o.pool.entrants.filter((e) => !here.some((l) => l.rows.some((r) => r.entrant === e.name)));
   if (missing.length === 0) return;
   let at = here[0];
-  if (at === undefined) ladders.unshift((at = { episode: null, series: o.series, group: null, rows: [], matches: [] }));
+  if (at === undefined) ladders.unshift((at = { episode: ARENA_EPISODE_ID, series: o.series, group: null, rows: [], matches: [] }));
   for (const e of missing) {
     at.rows.push({
       key: `pool:${e.name}`,

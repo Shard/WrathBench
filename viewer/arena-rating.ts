@@ -11,10 +11,10 @@
  *   points is the same claim it is there: an expected 0.76 of the points.
  * - **How a match enters.** Once, as its share of the round points (a round
  *   won 1, drawn a half) with the weight of one result. One match's rounds are
- *   played by the same two programs minutes apart, so they are not three
+ *   played by the same two programs minutes apart, so they are not five
  *   independent results, and how far from it cannot be measured at one match a
  *   pair. One result a match is the bound that holds however dependent they
- *   are, and the share still tells 3-0 from 2-1.
+ *   are, and the share still tells 5-0 from 3-2.
  * - **The prior** is normal on each strength, `PRIOR_SD` points wide. It is
  *   what keeps an entrant that won or lost everything finite, and weak enough
  *   that a pool wider than itself still keeps its coverage.

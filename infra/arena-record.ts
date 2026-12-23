@@ -17,6 +17,7 @@ import { ARENA_MATCH_VERSION, ARENA_SIDES, arenaMatchFile, arenaMatchSchema, wri
 import type { CampaignFile } from "../runner/src/campaign-file";
 import { launchedDefinition } from "../runner/src/campaign-file";
 import { writeEndRequest, END_REQUEST_FILE } from "../runner/src/end-request";
+import { ARENA_EPISODE_ID } from "../runner/src/episodes";
 import { platformOf } from "../runner/src/platform";
 
 const STATE = /^arena-state-(.+)\.json$/;
@@ -49,12 +50,13 @@ export function matchRowOf(o: {
   startedAt: number;
   endedAt: number;
   format: ArenaFormat;
+  arenas: readonly number[];
   staging: string | null;
   sides: Record<ArenaMatchSide, ArenaSideRow>;
   rounds: readonly ArenaRound[];
   void: ArenaMatch["void"];
 }): ArenaMatch {
-  return { v: ARENA_MATCH_VERSION, id: o.id, episode: "arena", startedAt: o.startedAt, endedAt: o.endedAt, format: o.format, staging: o.staging, sides: o.sides, rounds: [...o.rounds], void: o.void };
+  return { v: ARENA_MATCH_VERSION, id: o.id, episode: ARENA_EPISODE_ID, startedAt: o.startedAt, endedAt: o.endedAt, format: o.format, arenas: [...o.arenas], staging: o.staging, sides: o.sides, rounds: [...o.rounds], void: o.void };
 }
 
 /** How often a match's job says it lives, and the silence after which it does not: by the file's time, since a pid says nothing of another pod or of a container that came back. */

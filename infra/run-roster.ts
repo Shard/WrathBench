@@ -67,7 +67,7 @@ import { parseServing, parseServingLabels, type ServingLabels, type ServingSpec 
 import { servingRefusal } from "../runner/src/roster-refusal";
 import { DEFAULT_API_BASE, DEFAULT_API_KEY_ENV } from "../runner/src/providers";
 import { classifyLapse, PARTY_PAUSE, resumesOnPause, SUBSCRIPTION_PAUSE } from "../runner/src/lapse";
-import { episodeStart } from "../runner/src/episodes";
+import { ARENA_EPISODE_ID, episodeStart } from "../runner/src/episodes";
 import type { PlacedCredential } from "./run-fleet-credentials";
 import { EXHAUSTED_PCT, gateClassOf, newestByCredential, readCredentialUsage, thresholdOf, thresholdsOf, usageHold } from "../runner/src/subscription-usage";
 import { Trajectory, writeMetaFile } from "../runner/src/trajectory";
@@ -96,11 +96,12 @@ import { soloStartOf } from "../runner/src/campaign-def";
 import { PARTY_END_GRACE_MS, writeEndRequest } from "../runner/src/end-request";
 import { runParty, type MemberVerdict, type PartyMemberRun } from "./party-fate";
 import { ARENA_SIDES, writeArenaMatch, type ArenaMatch, type ArenaMatchSide, type ArenaRound } from "../runner/src/arena-match";
-import { ARENA_FORMAT } from "../runner/src/arena-episode";
+import { ARENA_FORMAT, drawArenas } from "../runner/src/arena-episode";
 import { ARENA_MAP_IDS } from "../runner/src/arena-pool";
 import { readArenaSide, writeArenaOrder } from "../runner/src/arena-side";
 import { exitKindOf, referee, type SideExit } from "./arena-referee";
 import { dropArenaState, matchRowOf, sideRowOf, writeArenaState, ARENA_BEAT_MS, beatArenaState } from "./arena-record";
+import { soapFromEnv } from "./fixtures/soap";
 import { commandStager, STAGER_SCRIPT, type PartyStager, type StagedGuid, type StageRequest } from "./party-stager";
 import { DEFAULT_SOAP_PORT, loadWorldLauncher, moduleUrlOfRun, mysqlWorldDb, readWorldPointer, removeWorldPointer, stagingEnvOf, worldAuthHeaders, worldFateOf, worldUsedBy, type WorldLauncher } from "./world";
 
@@ -2911,6 +2912,8 @@ export function matchOfRoster(specs: readonly Resolved[]): { id: string } | null
   const sides = specs.flatMap((s) => s.campaignFile?.arena ?? []);
   if (sides.length === 0) return null;
   if (specs.length !== 2 || sides.length !== 2) throw new Error("a match roster holds its two sides and nothing else");
+  const former = specs.find((s) => s.episode !== ARENA_EPISODE_ID);
+  if (former !== undefined) throw new Error(`a match is played as ${ARENA_EPISODE_ID}, and this roster's is ${former.episode ?? "no episode"}`);
   if (sides[0]!.match !== sides[1]!.match || sides[0]!.side !== "a" || sides[1]!.side !== "b") throw new Error("a match roster holds side a, then side b, of one match");
   return { id: sides[0]!.match };
 }
@@ -2924,19 +2927,6 @@ export function matchOfRoster(specs: readonly Resolved[]): { id: string } | null
 async function attemptMatch(id: string, specs: readonly Resolved[], opts: { deadline: number | undefined }): Promise<void> {
   const runs = join(REPO_ROOT, RUNS_DIR);
   for (const spec of specs) if (!(await awaitAccount(spec, opts.deadline, false))) return;
-  if (worldUsedBy(worldsMode, "arena")) {
-    try {
-      const db = await mysqlWorldDb();
-      try {
-        await db.setArenaMaps!(specs[0]!.campaignFile!.arena!.maps ?? ARENA_MAP_IDS);
-      } finally {
-        await db.close();
-      }
-    } catch (e) {
-      for (const s of specs) noWorld(s, `the match's maps could not be set: ${e instanceof Error ? e.message : String(e)}`);
-      return;
-    }
-  }
   const w = await openWorld(specs, false, { mode: worldsMode, launcher: worldLauncherHere, runDir });
   if ("refused" in w) {
     for (const s of specs) noWorld(s, w.refused);
@@ -2946,6 +2936,22 @@ async function attemptMatch(id: string, specs: readonly Resolved[], opts: { dead
     await playMatch(id, specs, w.world, runs);
   } finally {
     await settleWorld(w.world, specs.map((s) => s.runId), `match ${id} is over`);
+  }
+}
+
+/**
+ * Leave a match's world one arena to draw. Only the reload touches the
+ * running server, on its world thread between two ticks: it reads the
+ * templates' rows again, and neither a queue nor an arena still closing holds
+ * one (docs/EPISODES.md, `arena-five`).
+ */
+async function setArena(map: number, world: ActiveWorld | undefined): Promise<void> {
+  const soap = soapFromEnv(world !== undefined ? { ...process.env, ...stagingEnvOf(world.id, soapPort()) } : process.env);
+  const db = await mysqlWorldDb();
+  try {
+    await db.onlyArena!(map, () => soap.execute(".reload battleground_template"));
+  } finally {
+    await db.close();
   }
 }
 
@@ -2982,6 +2988,9 @@ async function playMatch(id: string, specs: readonly Resolved[], world: ActiveWo
     if (s.detail !== undefined) say(`staged ${spec.runId}: ${s.detail}`);
     files.push(stagedFanoutFile(spec.campaignFile!, s.members));
   }
+  // Before anyone launches, so nothing a side does can bear on it.
+  const arenas = drawArenas(ARENA_MAP_IDS);
+  say(`match ${id}: rounds on maps ${arenas.join(", ")}`);
   const guids = files.map((f) => f.fanout!.members.flatMap((m) => m.guid ?? []));
   const exits: Partial<Record<ArenaMatchSide, SideExit>> = {};
   const raw = new Map<string, EpisodeExit>();
@@ -3013,7 +3022,7 @@ async function playMatch(id: string, specs: readonly Resolved[], world: ActiveWo
   const rowNow = (rounds: readonly ArenaRound[], voided: ArenaMatch["void"]): ArenaMatch | null => {
     const [a, b] = specs.map((spec, i) => sideRowOf(runDir(spec.runId), { runId: spec.runId, entrant: spec.ref ?? spec.model, file: files[i]! }));
     if (a == null || b == null) return null;
-    return matchRowOf({ id, startedAt, endedAt: Date.now(), format: ARENA_FORMAT, staging: files[0]!.staging ?? null, sides: { a, b }, rounds, void: voided });
+    return matchRowOf({ id, startedAt, endedAt: Date.now(), format: ARENA_FORMAT, arenas, staging: files[0]!.staging ?? null, sides: { a, b }, rounds, void: voided });
   };
   let stated = false;
   const state = (rounds: readonly ArenaRound[]): void => {
@@ -3030,6 +3039,8 @@ async function playMatch(id: string, specs: readonly Resolved[], world: ActiveWo
   const result = await referee({
     format: ARENA_FORMAT,
     firstSide: specs[0]!.campaignFile!.arena!.first ?? "a",
+    arenas,
+    setArena: (map) => setArena(map, world),
     side: (s) => {
       const st = readArenaSide(runDir(specs[at(s)]!.runId));
       if (!stated && st !== null) state([]);

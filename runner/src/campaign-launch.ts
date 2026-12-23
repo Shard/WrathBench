@@ -33,7 +33,7 @@
 import { launchedDefinition, readCampaignFile, CampaignFileError, type CampaignFile } from "./campaign-file";
 import { armTakesModule, campaignRef, cellDimensions, isOneAgentArm, soloStartOf } from "./campaign-def";
 import { fanoutConfigOf, partyConfigOf, startLabelOf, type PartyMember } from "./party";
-import { isTaskEpisode } from "./episodes";
+import { isArenaEpisode, isTaskEpisode } from "./episodes";
 import { PROBE_SHAPE_FLAGS } from "./run-flags";
 
 /** A launch the rule refuses. The message is the operator's whole notice. */
@@ -135,8 +135,8 @@ export function campaignLaunch(
     if (file.fanout === undefined) {
       throw new CampaignLaunchError(`arm ${file.arm.id} of ${campaignRef(def)} drives a party's staged characters, and this campaign file names none — it launches through the fleet's roster`);
     }
-    if (file.episode === "arena" && file.arena === undefined) {
-      throw new CampaignLaunchError("--episode arena is one side of a match, and this campaign file names none — two sides launch together through the fleet's roster");
+    if (isArenaEpisode(file.episode) && file.arena === undefined) {
+      throw new CampaignLaunchError(`--episode ${file.episode} is one side of a match, and this campaign file names none — two sides launch together through the fleet's roster`);
     }
     const dims = cellDimensions(launchedDefinition(file), file.cell);
     return {

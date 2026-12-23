@@ -133,7 +133,7 @@ function Table(props: { ladder: ArenaLadderView; body: ArenaResponse; titled: bo
                     <td class="right mono">{recordText(row.matches)}</td>
                     <td class="right mono">{recordText(row.rounds)}</td>
                     <td class="right mono dim">{row.met}</td>
-                    <td class="right mono dim" title={row.owed === null ? "not in the pool" : undefined}>
+                    <td class="right mono dim" title={row.owed === null ? "not in the pool, or a table of an earlier format" : undefined}>
                       {row.owed ?? "—"}
                     </td>
                     <td class="right mono" title={costTitle(row)}>
@@ -280,7 +280,7 @@ function Pool(props: { body: ArenaResponse }) {
     <>
       <h2 class="section">
         pool
-        <InfoHint label="pool" text="The entrants the operator named in the config store's arena row. Every unique pair owes one match, or as many as the row's matchesPerPair says. A void match, or one played before the row's countFrom, fills nothing, and nothing is played past what is owed." />
+        <InfoHint label="pool" text="The entrants the operator named in the config store's arena row. Every unique pair owes one match, or as many as the row's matchesPerPair says. A void match, one played before the row's countFrom, or one of an earlier format, fills nothing, and nothing is played past what is owed." />
       </h2>
       <dl class="tuple">
         <dt>entrants</dt>
