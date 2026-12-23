@@ -47,6 +47,11 @@
  * `self.worldStates`); the list's removal and clear and the zone's initial
  * states stay ordinary events.
  *
+ * A spell modifier's total (SMSG_SET_FLAT_SPELL_MODIFIER, _PCT_) is what the
+ * client works its cooldowns out from, one packet per family bit: tens at a
+ * login or a talent change, with nothing in them to read. `state.cooldowns()`
+ * is what they come to.
+ *
  * One kind of event is ambient by what it carries, not by its opcode: an
  * update that says only that a ship or zeppelin came into view or left it
  * (`transportSighting` in `context.ts`; operator, 2026-11-12). `isAmbientEvent`
@@ -54,4 +59,4 @@
  * reader of the window asks.
  */
 export const EVENT_WINDOW_EXCLUDE =
-  /^(SMSG_MONSTER_MOVE|MSG_MOVE|WB_TRANSPORT_PROGRESS|SMSG_PARTY_MEMBER_STATS|(SMSG_THREAT_UPDATE|SMSG_HIGHEST_THREAT_UPDATE|SMSG_UPDATE_WORLD_STATE)$)/;
+  /^(SMSG_MONSTER_MOVE|MSG_MOVE|WB_TRANSPORT_PROGRESS|SMSG_PARTY_MEMBER_STATS|(SMSG_THREAT_UPDATE|SMSG_HIGHEST_THREAT_UPDATE|SMSG_UPDATE_WORLD_STATE|SMSG_SET_FLAT_SPELL_MODIFIER|SMSG_SET_PCT_SPELL_MODIFIER)$)/;

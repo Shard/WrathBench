@@ -265,4 +265,9 @@ describe("a map transport's create and out-of-range are ambient; everything else
       "[events: last 6, newest last; 40 ambient movement and party-frame events folded into state only]",
     );
   });
+
+  test("a spell modifier's total is ambient; what the server says of a cooldown is not", () => {
+    for (const op of ["SMSG_SET_FLAT_SPELL_MODIFIER", "SMSG_SET_PCT_SPELL_MODIFIER"]) expect(CONTEXT_POLICY.EVENT_WINDOW_EXCLUDE.test(op)).toBe(true);
+    for (const op of ["SMSG_COOLDOWN_EVENT", "SMSG_CLEAR_COOLDOWN", "SMSG_MODIFY_COOLDOWN", "SMSG_ITEM_COOLDOWN"]) expect(CONTEXT_POLICY.EVENT_WINDOW_EXCLUDE.test(op)).toBe(false);
+  });
 });
