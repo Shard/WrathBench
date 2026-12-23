@@ -2989,7 +2989,7 @@ async function playMatch(id: string, specs: readonly Resolved[], world: ActiveWo
     files.push(stagedFanoutFile(spec.campaignFile!, s.members));
   }
   // Before anyone launches, so nothing a side does can bear on it.
-  const arenas = drawArenas(specs[0]!.campaignFile!.arena!.maps ?? ARENA_MAP_IDS, ARENA_FORMAT.rounds);
+  const arenas = drawArenas(ARENA_MAP_IDS);
   say(`match ${id}: rounds on maps ${arenas.join(", ")}`);
   const guids = files.map((f) => f.fanout!.members.flatMap((m) => m.guid ?? []));
   const exits: Partial<Record<ArenaMatchSide, SideExit>> = {};

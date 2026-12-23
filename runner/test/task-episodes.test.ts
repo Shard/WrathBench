@@ -174,37 +174,31 @@ describe("the arena's two sides", () => {
   test("the directive says what the operator approved, and the format is the one it states", () => {
     const text = taskDefinition("arena-five").objective!;
     expect(text.endsWith(` ${ARENA_QUEUE_SENTENCE}`)).toBe(true);
-    expect(text).toContain("five rounds and all five are played. The first starts ten minutes after the run does, and there are two minutes between rounds;");
+    expect(text).toContain("five rounds and all five are played. Each round is in a different one of the five arenas. The first starts ten minutes after the run does, and there are two minutes between rounds;");
     expect(text).toContain("A round still going after five minutes is a draw. If you stop, you lose the rounds that are left.");
     expect(ARENA_FORMAT).toEqual({ size: 3, rounds: 5, prepMs: 600_000, breakMs: 120_000, roundCapMs: 300_000, mirror: true });
   });
 
-  test("the match of three keeps its definition, and its successor's differs in the count of rounds", () => {
+  test("the match of three keeps its definition, and its successor's differs in the rounds and their arenas", () => {
     const [was, is] = [taskDefinition("arena"), taskDefinition("arena-five")];
     // Its hash as its runs were stamped with it: an edit would split their table.
     expect(taskHash("arena")).toBe("sha256:df140ca6f9815fb5");
-    expect(was.objective!.replace("three rounds and all three are played", "five rounds and all five are played")).toBe(is.objective!);
+    expect(was.objective!.replace("three rounds and all three are played.", "five rounds and all five are played. Each round is in a different one of the five arenas.")).toBe(is.objective!);
     expect({ ...was, id: "", note: "", objective: "" }).toEqual({ ...is, id: "", note: "", objective: "" });
   });
 
-  test("the arenas are drawn once each before any comes back, evenly over the rounds", () => {
+  test("the arenas are drawn once each, evenly over the rounds", () => {
     const five = [559, 562, 572, 617, 618];
     const seen = five.map(() => new Map<number, number>());
     let seed = 1;
     const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
     for (let k = 0; k < 5000; k++) {
-      const order = drawArenas(five, 5, random);
+      const order = drawArenas(five, random);
       expect([...order].sort()).toEqual(five);
       for (const [i, m] of order.entries()) seen[i]!.set(m, (seen[i]!.get(m) ?? 0) + 1);
     }
     // Every arena on every round alike, so none leans to the rounds one side is gold in.
     for (const s of seen) for (const m of five) expect(Math.abs(s.get(m)! - 1000)).toBeLessThan(120);
-    const few = drawArenas([559, 572], 5, random);
-    expect(few).toHaveLength(5);
-    expect(new Set(few.slice(0, 2)).size).toBe(2);
-    expect(new Set(few.slice(2, 4)).size).toBe(2);
-    expect(drawArenas([617], 5)).toEqual([617, 617, 617, 617, 617]);
-    expect(() => drawArenas([], 5)).toThrow("at least one arena");
   });
 
   test("a launch that names no side is refused: a match is never one run", () => {

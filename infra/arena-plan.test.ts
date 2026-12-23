@@ -135,15 +135,15 @@ describe("what is owed", () => {
 
 describe("the launch", () => {
   test("one job, two runs: each its own three accounts, names and side, both on the one definition", () => {
-    const t = tick(fleet({ arena: { entrants: ["m1", "m2"], maps: [559, 572] } }));
+    const t = tick(fleet({ arena: { entrants: ["m1", "m2"] } }));
     const spawn = t.plan.spawns.find((s) => s.name === "arena-m1-vs-m2")!;
     const entries = fillEntries(spawn, "20300314");
     expect(entries.map((e) => e.runId)).toEqual(["fleet-arena-m1-vs-m2-20300314-side-a", "fleet-arena-m1-vs-m2-20300314-side-b"]);
     expect(new Set(spawn.accounts).size).toBe(6);
     const files = entries.map((e) => parseCampaignFile(JSON.parse(JSON.stringify(e.campaignFile))));
     expect(files.map((f) => f.arena)).toEqual([
-      { match: "fleet-arena-m1-vs-m2-20300314", side: "a", maps: [559, 572], first: "b" },
-      { match: "fleet-arena-m1-vs-m2-20300314", side: "b", maps: [559, 572], first: "b" },
+      { match: "fleet-arena-m1-vs-m2-20300314", side: "a", first: "b" },
+      { match: "fleet-arena-m1-vs-m2-20300314", side: "b", first: "b" },
     ]);
     expect(files.flatMap((f) => f.fanout!.members.map((m) => m.account))).toEqual(spawn.accounts!);
     expect(entries.map((e) => e.account)).toEqual([spawn.accounts![0]!, spawn.accounts![3]!]);

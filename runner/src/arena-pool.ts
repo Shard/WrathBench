@@ -43,14 +43,12 @@ const poolSchema = z
     entrants: z.array(z.string().min(1)),
     /** Counted matches every pair is to have. Raising it is how more is asked for; one when absent. */
     matchesPerPair: z.number().int().min(1).max(20).optional(),
-    /** The maps a match's rounds are drawn from, by id; every arena when absent. */
-    maps: z.array(z.number().int().refine((id) => id in ARENA_MAPS)).min(1).optional(),
     /** Matches that began before this moment are set aside; every match counts when absent. */
     countFrom: z.string().datetime().optional(),
   })
   .strict();
 
-const SHAPE = `arena must be an object like { "entrants": ["<roster name>", …], "matchesPerPair": 1, "maps": [${ARENA_MAP_IDS.join(", ")}], "countFrom": "2026-01-01T00:00:00Z" }, all but the first optional`;
+const SHAPE = `arena must be an object like { "entrants": ["<roster name>", …], "matchesPerPair": 1, "countFrom": "2026-01-01T00:00:00Z" }, all but the first optional`;
 
 /**
  * Why an `arena` row may not be written, or null. Judged only on a write of
@@ -70,7 +68,6 @@ export function arenaPoolProblem(raw: unknown, rosterNames: readonly string[] | 
 export interface ArenaPool {
   entrants: RosterModel[];
   matchesPerPair: number;
-  maps: readonly number[];
   /** Epoch ms before which a match is set aside, or null. */
   countFrom: number | null;
   /** What the row names and the pool leaves out, with why. */
@@ -79,11 +76,11 @@ export interface ArenaPool {
 
 /** The pool as it reads now. Never throws: an entrant that does not read is refused by name, and the rest stand. */
 export function arenaPool(raw: unknown, roster: readonly RosterModel[]): ArenaPool {
-  const none = { entrants: [], matchesPerPair: 1, maps: ARENA_MAP_IDS, countFrom: null };
+  const none = { entrants: [], matchesPerPair: 1, countFrom: null };
   if (raw === undefined || raw === null) return { ...none, refused: [] };
   const p = poolSchema.safeParse(raw);
   if (!p.success) return { ...none, refused: [{ entrant: ARENA_POOL_KEY, reason: SHAPE }] };
-  const out: ArenaPool = { entrants: [], refused: [], matchesPerPair: p.data.matchesPerPair ?? 1, maps: [...new Set(p.data.maps ?? ARENA_MAP_IDS)].sort((x, y) => x - y), countFrom: p.data.countFrom === undefined ? null : Date.parse(p.data.countFrom) };
+  const out: ArenaPool = { entrants: [], refused: [], matchesPerPair: p.data.matchesPerPair ?? 1, countFrom: p.data.countFrom === undefined ? null : Date.parse(p.data.countFrom) };
   const taken = new Map<string, string>();
   for (const name of new Set(p.data.entrants)) {
     const entry = roster.find((r) => r.name === name);

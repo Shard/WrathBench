@@ -241,6 +241,8 @@ export async function referee(d: RefereeDeps): Promise<Refereed> {
     }
     const row = roundRow(n, end);
     const over = d.now();
+    // Both sides were told each round is in a different arena: one anywhere else is not the match they were told of.
+    if (row.map !== null && row.map.id !== d.arenas[n - 1]) throw new Void("harness-fault", null, `the server put round ${n} on map ${row.map.id}, not ${d.arenas[n - 1]}`);
     if (row.ruling === null) {
       rounds.push(row);
       throw new Void("harness-fault", null, `round ${n} has no ruling: its two readings are ${row.agreement}`);
@@ -249,8 +251,6 @@ export async function referee(d: RefereeDeps): Promise<Refereed> {
     d.progress(rounds);
     const result: ArenaResult = row.ruling.result;
     d.log(`round ${n}: ${result === "draw" ? "a draw" : `side ${result}'s`} (${row.ruling.reason}, readings ${row.agreement}${row.map !== null ? `, map ${row.map.id}` : ""})`);
-    // The round was the same for both sides, so it stands, and the row says where it was.
-    if (row.map !== null && row.map.id !== d.arenas[n - 1]) d.log(`round ${n}: the server put it on map ${row.map.id}, not ${d.arenas[n - 1]}`);
     orderBoth({ do: "leave", round: n, notice: (s) => roundOverText(n, f.rounds, result === "draw" ? "drew" : result === s ? "won" : "lost") });
     if (n < f.rounds || end === "cap") await until(d.now() + OUT_MS, () => ARENA_SIDES.every((s) => d.side(s)?.seq === seq && d.side(s)!.members.every((m) => !INSIDE.has(m.phase))));
     return over;

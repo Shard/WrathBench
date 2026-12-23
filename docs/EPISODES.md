@@ -254,7 +254,8 @@ side which cannot be brought into a round loses that round and no other. Also
 on 2026-12-22, once stub matches had measured the order of entry: the sides
 take turns at entering first, and a program that blocks its own sandbox can
 cost its side the round. On 2026-12-23: five rounds a match, all five played,
-to use more of the arenas, with the ten minutes of preparation kept.
+to use more of the arenas, with the ten minutes of preparation kept, and the
+directive's two sentences that say so, verbatim.
 
 `arena` is the match of three rounds played before that, each on an arena the
 server drew. It is no longer launched. Its matches keep a table of their own,
@@ -298,8 +299,9 @@ the new format.
 - **The arenas** are the five, once each, in an order the match job draws
   before either side launches and knowing nothing of who enters first. The row
   holds the order (`arenas`) from before round one, and each round's own `map`
-  says where it was. `arena.maps` narrows the set: with fewer arenas than
-  rounds, each is used once before any comes back.
+  says where it was. Nothing narrows the set, because the directive tells both
+  sides that each round is in a different one of the five; a round the server
+  put anywhere else voids the match.
 - **How a round gets its arena.** The server picks one by weight as it pairs
   the two queued groups, so no client says which. Once the last round is over
   and before anyone queues, the job leaves one arena a weight in

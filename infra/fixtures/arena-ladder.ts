@@ -150,7 +150,7 @@ export async function writeArenaFixture(runsDir: string, configDbPath: string, o
     let at = startedAt + 11 * MIN;
     const tracedRounds: TracedRound[] = [];
     const format = { ...ARENA_FORMAT, ...(twist.former === true ? { rounds: 3 } : {}) };
-    const arenas = twist.traced?.maps ?? drawArenas(ARENA_MAP_IDS, format.rounds, rand);
+    const arenas = twist.traced?.maps ?? drawArenas(ARENA_MAP_IDS, rand);
     for (let r = 1; r <= format.rounds; r++) {
       const t = twist.rounds?.find((x) => x.round === r);
       if (twist.void?.reason === "provider-refusal" && r > 1) break;

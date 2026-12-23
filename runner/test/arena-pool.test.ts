@@ -4,7 +4,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { arenaPairs, arenaPool } from "../src/arena-pool";
+import { ARENA_FORMAT } from "../src/arena-episode";
+import { ARENA_MAP_IDS, arenaPairs, arenaPool } from "../src/arena-pool";
 import { ConfigStore } from "../src/config-store";
 import type { RosterModel } from "../src/roster-entry";
 import { match } from "./fixtures/arena";
@@ -78,10 +79,9 @@ describe("the pairs", () => {
     expect(arenaPool({ entrants: ["p"], countFrom: "yesterday" }, ROSTER)).toMatchObject({ entrants: [], refused: [{ entrant: "arena" }] });
   });
 
-  test("the maps are every arena unless the row names some", () => {
-    expect(arenaPool({ entrants: [] }, ROSTER).maps).toEqual([559, 562, 572, 617, 618]);
-    expect(arenaPool({ entrants: [], maps: [572, 559] }, ROSTER).maps).toEqual([559, 572]);
-    expect(arenaPool({ entrants: ["p"], maps: [1] }, ROSTER)).toMatchObject({ entrants: [], refused: [{ entrant: "arena" }] });
+  test("no row narrows the arenas: the directive says a match is on all five", () => {
+    expect(arenaPool({ entrants: ["p"], maps: [559, 562, 572] }, ROSTER)).toMatchObject({ entrants: [], refused: [{ entrant: "arena" }] });
+    expect(ARENA_MAP_IDS).toHaveLength(ARENA_FORMAT.rounds);
   });
 
   test("an effort is another entrant, so two of one model owe each other", () => {

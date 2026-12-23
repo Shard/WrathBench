@@ -686,15 +686,14 @@ module-suites  module suites, `<suite>` → { version, enabled (default false), 
             in module-defs, or a definition a `campaigns` row already sweeps. Both module keys
             are unknown to code older than the release that carries them, which reads a store
             holding them as if they were absent and refuses to write them.
-arena       the arena ladder's pool, { entrants: [<roster name>, …], matchesPerPair?, maps?,
+arena       the arena ladder's pool, { entrants: [<roster name>, …], matchesPerPair?,
             countFrom? }, set as one row (`bun wb config set arena '{"entrants":[…]}'`). Absent
             or empty = nobody:
             no tier, promotion or default enters a model. Every unique pair owes `matchesPerPair`
             matches (absent = 1) over every harness series, so an entrant added owes only its own
             pairs, one taken out keeps the matches it played, and a pool played out launches
             nothing until `matchesPerPair` is raised. A match of an earlier format (another
-            episode id) fills nothing. `maps` is the arenas a match's rounds are drawn from,
-            by map id (559, 562, 572, 617, 618; absent = all). `countFrom` (an ISO time in UTC)
+            episode id) fills nothing. `countFrom` (an ISO time in UTC)
             sets aside every match that began before it: still listed, rated nowhere, and its
             pair owes again; code older than the key refuses the whole row.
             A write naming an entry the roster lacks, or one twice, is refused; an entrant whose

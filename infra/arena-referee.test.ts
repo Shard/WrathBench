@@ -31,20 +31,21 @@ interface Script {
   unset?: Partial<Record<number, number>>;
   /** The server puts every round here, whatever was set. */
   stubborn?: number;
+  /** One round the server puts where the first was. */
+  astray?: number;
 }
 
 const ARENAS = [618, 559, 617, 572, 562];
 
-async function play(s: Script): Promise<{ r: Refereed; orders: Record<ArenaMatchSide, ArenaOrder[]>; at: (seq: number) => number; ended: number; set: { map: number; at: number; orders: number }[]; said: string[] }> {
+async function play(s: Script): Promise<{ r: Refereed; orders: Record<ArenaMatchSide, ArenaOrder[]>; at: (seq: number) => number; ended: number; set: { map: number; at: number; orders: number }[] }> {
   let now = 1_000_000;
   const t0 = now;
   const orders: Record<ArenaMatchSide, ArenaOrder[]> = { a: [], b: [] };
   const times = new Map<number, number>();
   const rounds: Record<ArenaMatchSide, ArenaSideRound[]> = { a: [], b: [] };
   const set: { map: number; at: number; orders: number }[] = [];
-  const said: string[] = [];
   const failed = new Map<number, number>();
-  const arena = () => ({ id: s.stubborn ?? set.at(-1)!.map });
+  const arena = () => ({ id: s.stubborn ?? (s.astray === set.length ? ARENAS[0]! : set.at(-1)!.map) });
   const side = (x: ArenaMatchSide): ArenaSideState | null => {
     if (now < t0 + 30_000) return null;
     const o = orders[x].at(-1);
@@ -100,7 +101,7 @@ async function play(s: Script): Promise<{ r: Refereed; orders: Record<ArenaMatch
     },
     stopping: () => s.stopAt !== undefined && now >= t0 + s.stopAt,
     progress: () => {},
-    log: (line) => void said.push(line),
+    log: () => {},
     now: () => now,
     sleep: async (ms) => void (now += ms),
   });
@@ -109,7 +110,7 @@ async function play(s: Script): Promise<{ r: Refereed; orders: Record<ArenaMatch
   const sides = Object.fromEntries((["a", "b"] as const).map((x) => [x, { ...base.sides[x], roster: base.sides[x].roster.map((m, i) => ({ ...m, guid: GUIDS[x][i]! })) }])) as typeof base.sides;
   const parsed = arenaMatchSchema.safeParse({ ...base, format: ARENA_FORMAT, arenas: ARENAS, sides, startedAt: 0, endedAt: now, rounds: r.rounds, void: r.void });
   expect(parsed.error?.issues ?? []).toEqual([]);
-  return { r, orders, at: (seq) => times.get(seq)! - t0, ended: now - t0, set, said };
+  return { r, orders, at: (seq) => times.get(seq)! - t0, ended: now - t0, set };
 }
 
 const won = (winner: ArenaMatchSide, afterMs = 90_000) => ({ winner, afterMs });
@@ -186,11 +187,14 @@ describe("the arenas", () => {
     expect(orders.a).toHaveLength(2);
   });
 
-  test("a round the server put elsewhere stands, says where it was, and is said", async () => {
-    const { r, said } = await play({ rounds: FIVE, stubborn: 559 });
-    expect(r.void).toBeNull();
-    expect(r.rounds.map((x) => x.map!.id)).toEqual([559, 559, 559, 559, 559]);
-    expect(said.filter((l) => l.includes("the server put it on map 559"))).toHaveLength(4);
+  test("a round the server put elsewhere voids the match: the sides were told otherwise", async () => {
+    const first = await play({ rounds: FIVE, stubborn: 559 });
+    expect(first.r.void).toEqual({ reason: "harness-fault", side: null, detail: "the server put round 1 on map 559, not 618" });
+    expect(first.r.rounds.map((x) => x.map!.id)).toEqual([559]);
+    // The last round's too, though every round before it is ruled.
+    const last = await play({ rounds: FIVE, astray: 5 });
+    expect(last.r.void).toMatchObject({ reason: "harness-fault", detail: "the server put round 5 on map 618, not 562" });
+    expect(last.r.rounds).toHaveLength(5);
   });
 
   test("the longest match ends inside the episode's clock, both runs' boot counted", async () => {
