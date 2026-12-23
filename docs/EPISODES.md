@@ -282,9 +282,14 @@ the new format.
   carries the moment it is taken up, one side's half a second after the
   other's, and the sides swap every round. Five rounds leave one side gold
   three times: which one goes by the pair's place in the pool (`arenaPairs`), so
-  that each of six entrants has it in two or three of its five matches, and a
-  pair's next match gives it to the other side. Order and colour showed no clear
-  effect on who wins in stub matches; this keeps it from being a question.
+  that each of six entrants has it in two or three of its five matches. Order
+  and colour showed no clear effect on who wins in stub matches; this keeps it
+  from being a question.
+- **A pair's matches alternate sides.** Each match a pair plays has the two
+  entrants the other way round from its last one, side a as side b, and who
+  goes in first in round one turns with them; a match that did not count is
+  played again as it was. With every pair played one way round, an advantage
+  of side a could not be told from the strength of the entrant that had it.
 - **The program and the harness.** A program is left running throughout. Only
   when it is in the way (the leader has walked off, a character is in combat
   as its invitation runs out, or a capped round has to be left) are its

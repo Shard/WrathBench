@@ -1423,11 +1423,11 @@ export function supervisorFromState(o: {
     if (ids.length > 0) runIds.set(name, ids);
     const configured = o.config.jobs.find((x) => x.name === name);
     const refs = j.ref.split("+");
-    // What the row does not carry, its runs do: the square a probe plays, and every account a party or fan-out holds.
+    // What the row does not carry, its runs do: the square a probe plays, and, from an older supervisor, every account a party or fan-out holds.
     const mine = (o.runs ?? []).filter((f) => ids.includes(f.runId));
     const lead = mine[0];
     const probe = lead?.campaign != null && lead.campaignVersion != null && lead.cell != null && lead.arm != null ? { campaign: lead.campaign, version: lead.campaignVersion, cell: lead.cell, arm: lead.arm } : undefined;
-    const accounts = lead?.fanoutAccounts != null ? mine.flatMap((f) => f.fanoutAccounts ?? []) : mine.length > 1 && lead?.party != null ? mine.flatMap((f) => (f.account !== null ? [f.account] : [])) : undefined;
+    const accounts = j.accounts !== undefined ? j.accounts : lead?.fanoutAccounts != null ? mine.flatMap((f) => f.fanoutAccounts ?? []) : mine.length > 1 && lead?.party != null ? mine.flatMap((f) => (f.account !== null ? [f.account] : [])) : undefined;
     const job: FleetJob = configured ?? {
       refs,
       ref: j.ref,
@@ -1442,7 +1442,7 @@ export function supervisorFromState(o: {
       ...(j.attempt !== undefined ? { attempt: j.attempt } : {}),
       ...(probe !== undefined ? { probe } : {}),
       ...(accounts !== undefined ? { accounts } : {}),
-      ...(lead?.fanoutAccounts != null ? { fanout: true as const } : {}),
+      ...(j.fanout === true || lead?.fanoutAccounts != null ? { fanout: true as const } : {}),
     };
     liveJobs.set(name, job);
     if (holdsAssignment(j)) assigned.set(name, j.account);

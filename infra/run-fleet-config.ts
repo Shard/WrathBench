@@ -251,7 +251,7 @@ export interface FleetJob {
    * entry (`sessionsOf`, `jobSpawn`).
    */
   accounts?: string[];
-  /** Set on an arena match's job, whose `refs` are its two sides' and `accounts` side a's then side b's: the side sent in first in round one (`ArenaPair.first`). */
+  /** Set on an arena match's job, whose `refs` are its two sides' and `accounts` side a's then side b's: the side sent in first in round one (`ArenaPair.next`). */
   arenaFirst?: "a" | "b";
   /** Set with `accounts` on a one-agent arm's job: one run on every account. Never from the file. */
   fanout?: true;

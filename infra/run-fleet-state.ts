@@ -578,6 +578,14 @@ export interface StateJob {
    * file written by an older supervisor.
    */
   runIds?: string[];
+  /**
+   * Every account a job of several holds (`FleetJob.accounts`), and whether
+   * one run plays them all. Its runs say so too, once they are on disk: a
+   * party or a match is minutes in staging before that. Absent on a job of one
+   * account, and on a state file from an older supervisor.
+   */
+  accounts?: string[];
+  fanout?: true;
   /** The credentials this job's runs took slots on, by id. Absent on a job placed on none (a scripted run). */
   credentials?: string[];
   models: string[];
@@ -655,13 +663,15 @@ export interface PoolView {
 export function stateJobFacts(
   name: string,
   job: FleetJob | undefined,
-): { ref: string; episode: EpisodeId | null; source: JobSource; attempt?: number; credentials?: string[] } {
+): Pick<StateJob, "ref" | "episode" | "source" | "attempt" | "accounts" | "fanout" | "credentials"> {
   if (job === undefined) return { ref: name, episode: null, source: "pinned" };
   return {
     ref: job.ref,
     episode: job.episode,
     source: job.source,
     ...(job.attempt !== undefined ? { attempt: job.attempt } : {}),
+    ...(job.accounts !== undefined ? { accounts: job.accounts } : {}),
+    ...(job.fanout === true ? { fanout: true as const } : {}),
     ...(credentialIdsOf(job).length > 0 ? { credentials: credentialIdsOf(job) } : {}),
   };
 }

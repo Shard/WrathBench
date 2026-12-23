@@ -72,10 +72,24 @@ describe("the pairs", () => {
     expect(owed(["p", "q", "r"], all, 2)).toEqual(["p-q", "p-r", "q-r"]);
   });
 
+  test("the next match is the last one turned round; one that did not count is played again as it was", () => {
+    const next = (matches: Parameters<typeof arenaPairs>[1], names = ["p", "q"]) => arenaPairs(arenaPool({ entrants: names, matchesPerPair: 4 }, ROSTER), matches)[0]!.next;
+    const lost = (a: string, b: string) => match("lost", a, b, [], { void: { reason: "harness-fault", side: null, detail: null } });
+    const [pq, qp] = [match("m1", "v/p", "v/q"), match("m2", "v/q", "v/p")];
+    // The letter stays, so the entrant sent in first turns with the sides.
+    expect(next([])).toEqual({ a: "p", b: "q", first: "b" });
+    expect(next([pq])).toEqual({ a: "q", b: "p", first: "b" });
+    expect(next([pq, qp])).toEqual({ a: "p", b: "q", first: "b" });
+    expect(next([pq, lost("v/q", "v/p")])).toEqual({ a: "q", b: "p", first: "b" });
+    expect(next([lost("v/p", "v/q")])).toEqual({ a: "p", b: "q", first: "b" });
+    // The pool named the other way round since: it is the match that is turned, not the pool's order.
+    expect(next([pq], ["q", "p"])).toEqual({ a: "q", b: "p", first: "b" });
+  });
+
   test("a match that began before countFrom is as if never played", () => {
     const at = (countFrom: string) => arenaPairs(arenaPool({ entrants: ["p", "q"], countFrom }, ROSTER), [match("old", "v/p", "v/q", [], { startedAt: Date.parse("2030-01-02T00:00:00Z") })])[0]!;
     expect(at("2030-01-02T00:00:00Z")).toMatchObject({ owed: 0, played: ["old"] });
-    expect(at("2030-01-02T00:00:01Z")).toMatchObject({ owed: 1, played: [], first: arenaPairs(arenaPool({ entrants: ["p", "q"] }, ROSTER), [])[0]!.first });
+    expect(at("2030-01-02T00:00:01Z")).toMatchObject({ owed: 1, played: [], next: { a: "p", b: "q" } });
     expect(arenaPool({ entrants: ["p"], countFrom: "yesterday" }, ROSTER)).toMatchObject({ entrants: [], refused: [{ entrant: "arena" }] });
   });
 
