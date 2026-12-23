@@ -95,6 +95,8 @@ async function probe(c: WrathClient, who: string, spellId: number, target: strin
   const now = Date.now();
   const held = c.state.cooldowns(now).find((r) => r.spellId === spellId);
   const left = held === undefined ? 0 : (held.readyAt ?? Number.POSITIVE_INFINITY) - now;
+  // Read before the cast, whose own cooldown would answer it afterwards.
+  const justEnded = held === undefined && recentlyEnded(c, spellId, now);
   await (c as unknown as Raw).action({ action: "cast_spell", spellId, ...(target === undefined ? {} : { targetGuid: target }) }).catch(() => undefined);
   const me = c.state.self.guid;
   let word: string | undefined;
@@ -119,7 +121,7 @@ async function probe(c: WrathClient, who: string, spellId: number, target: strin
     else if (left <= QUEUE_MS + EDGE_MS) t.queued++;
     else if (held?.gcd === true && left <= HASTED_MS && /^Power Word: Shield/.test(c.state.spell(lastStarted(c, now) ?? 0)?.name ?? "")) t.hasted++;
     else t.wrong.push(`${label}: the state had ${Math.round(left)}ms left, and the server said ${word} [${before()}]`);
-  } else if (left > 0 || recentlyEnded(c, spellId, now)) t.edge++;
+  } else if (left > 0 || justEnded) t.edge++;
   else if (word === "not_ready") t.wrong.push(`${label}: the state had it ready, and the server said not_ready [${before()}]`);
   else t.went++;
 }
