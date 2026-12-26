@@ -236,8 +236,7 @@ needs no Secret at all. values.yaml says what each key does.
 ## Services
 
 ```
-db  ──healthy──>  db-import  ──completed──>  bootstrap  ──completed──>  authserver
-                                                        └────────────>  worldserver  ──>  runner
+db  ──healthy──>  db-import  ──completed──>  bootstrap  ──completed──>  authserver  ──healthy──>  worldserver  ──>  runner
 ```
 
 - **db** — MySQL 8.4, the version AzerothCore's own compose pins. Data in the
