@@ -435,6 +435,19 @@ viewer deploys alone.
   run's characters into pulls, wipes and kills (`dashboard/README.md`, "A boss
   fight is marked"). Nothing is recorded for it, so a run from before it has
   its encounters too.
+- **An attempt's seats are one list, whatever drives them.** A group can be
+  split over runs in more ways than a party or a fan-out run: five agents of a
+  character each beside one that drives twenty is one attempt on six runs.
+  `runner/src/attempt.ts` reads every split as the same list, a character and
+  the run that drives it per seat: from the stamp a party's or a fan-out run
+  already carries, or else from `attempt-<id>.json` in the runs directory,
+  written by whatever launched it:
+  `{"v":1,"id":"raid","seats":[{"seat":"tank","character":"Aldra","run":"run-a"}]}`.
+  Nothing names the kind of split, so a new one needs no new format, and the
+  size, the controllers and the cost are read off the list, a shared run
+  counted once. A seat is filled only when the run it names recorded its
+  character. The fleet launches no such split, and the scheduler, the ladders
+  and the public site read none of this.
 - **The harness series is one shell-wide filter, not a per-page control.** The
   series — `major.minor` of a version stamp — is already the comparability
   group every page of runs is a view of, so the selector lives once, in the top
