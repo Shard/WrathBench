@@ -91,6 +91,9 @@ export function isModulesApiPath(path: string): boolean {
  */
 export const ARENA_API_PATH = "/api/arena";
 
+/** An attempt's seats (`api-attempt.ts`), by id: the viewer's own, of no group, and private. */
+export const ATTEMPT_API_PREFIX = "/api/attempt/";
+
 /** Whether the admin switch is on: `WRATHBENCH_ADMIN=1` and nothing else. */
 export function adminFromEnv(env: Record<string, string | undefined>): boolean {
   return env[ADMIN_ENV] === "1";

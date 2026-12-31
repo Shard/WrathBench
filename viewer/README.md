@@ -423,10 +423,26 @@ its lines, so five members' lists never repeat each other), and where it last
 was, off its session record's `live.json` (a 0.5 run's newest state sample). A kill is named by the run's own client
 cache (`client-cache.json`, the creature query the client was answered), and a
 zone or area by the `WB_AREA` event the run was served for that id
-(`areaNamesOf`); a run that was never told a name carries the id alone. There
-is no party route: the dashboard builds the attempt from the listing and the
+(`areaNamesOf`); a run that was never told a name carries the id alone. A
+party needs no route of its own: the dashboard builds the attempt from the listing and the
 five details (`dashboard/src/lib/party.ts`), on the private viewer and the
 public bucket alike.
+
+## A raid's seats
+
+`/api/attempt/<id>` (`api-attempt.ts`) is a group whose runs are not one a
+member, as its seats: a fan-out run by its run id, or an attempt a record in
+the runs directory names (`runner/src/attempt.ts`), so one agent's raid and a
+mix of agents read alike. A seat carries what `party` carries of a member, off
+its own character's session record, with the role its run's definition gives
+the character, the id its track is asked by (`trackId`), and `problem` where
+the run it names is not there, never played the character, or shares it with
+another. Null for an id that is neither, a party's included.
+
+It is private: kills, raid chat and places by character are more than the site
+publishes of a fan-out run, so a public handle answers null before it reads
+anything, the snapshot client asks the bucket for nothing, and a published
+raid keeps its replay (below).
 
 ## A fan-out run's characters
 

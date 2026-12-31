@@ -101,7 +101,7 @@ import {
 import { atBottom, chartClock, chartWindowMs, contextHint, hasModelSide, runChartInput, showsComparability, sourceHint, sourceLabel } from "../lib/runview";
 import { displayError, logError } from "../lib/errors";
 import { statusOf, statusText, statusTitle } from "../lib/runs";
-import { partyHref, partyReplayHref } from "../lib/party";
+import { groupWord, partyHref, partyReplayHref } from "../lib/party";
 
 const WINDOW = ENTRIES_WINDOW;
 
@@ -866,6 +866,17 @@ export default function RunDetail() {
                       {" · "}
                       <A href={partyHref(p().id)} title={`${p().id} · ${p().role ?? p().member}`}>
                         party
+                      </A>
+                    </>
+                  )}
+                </Show>
+                {/* The same page for a run that drives several; private, as its character list is. */}
+                <Show when={d().fanout}>
+                  {(f) => (
+                    <>
+                      {" · "}
+                      <A href={partyHref(run().runId)} title="this run's characters, as one group">
+                        {groupWord(f().length)}
                       </A>
                     </>
                   )}

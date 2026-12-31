@@ -277,6 +277,15 @@ party page (`/party/<id>`, `src/pages/Party.tsx`) is the same attempt as a
 table and one timeline across the members; both are assembled by
 `src/lib/party.ts` from the results listing and each member's run detail.
 
+**A raid's are the same two pages.** One agent driving ten, or a mix of agents
+(`runner/src/attempt.ts`), comes to the same list of seats, off the viewer's
+private `/api/attempt/<id>`, so `/party/<id>` and `/map?party=<id>` take a
+fan-out run's id or an attempt's as well as a party's. `/map?run=<id>` of a
+fan-out run is the same replay read off its own track, which is what the public
+site has: there its heading links to the run, since the page is private, and
+its members are in name order rather than the raid's. A run that drives several
+seats ends once on the timeline, and a seat its run never filled says so.
+
 **An arena match's replay** (`/map?match=<id>`, private) is the same thing over
 two runs, three characters each, put together by `src/lib/match.ts` from the
 match's row in `/api/arena` and the six tracks. It is the only replay a side

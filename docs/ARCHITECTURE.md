@@ -427,8 +427,8 @@ viewer deploys alone.
   clock, each in its own colour, the map following one member while the
   sidebar says where the others are. Like the character page, both are built in
   the browser from the listing and each member's run detail, which carries that
-  member's own records (`viewer/party-marks.ts`); there is no party
-  route, so the private viewer and the public bucket run one derivation.
+  member's own records (`viewer/party-marks.ts`); a party has no route of
+  its own, so the private viewer and the public bucket run one derivation.
   The boss fights are derived the same way (`viewer/encounters.ts`): each
   track carries its character's part, off the trace and events its record
   already holds, and the map merges a run's one, a party's five or a fan-out
@@ -446,7 +446,10 @@ viewer deploys alone.
   Nothing names the kind of split, so a new one needs no new format, and the
   size, the controllers and the cost are read off the list, a shared run
   counted once. A seat is filled only when the run it names recorded its
-  character. The fleet launches no such split, and the scheduler, the ladders
+  character. The party page and the group replay draw any split from it: a
+  party's off its members' own runs, as above, and a raid's or a mix's off the
+  private `/api/attempt/<id>` (`viewer/api-attempt.ts`), by the run's or the
+  attempt's id. The fleet launches no such mix, and the scheduler, the ladders
   and the public site read none of this.
 - **The harness series is one shell-wide filter, not a per-page control.** The
   series — `major.minor` of a version stamp — is already the comparability

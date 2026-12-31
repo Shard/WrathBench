@@ -1,7 +1,12 @@
 /**
- * A party attempt as one thing: the five member runs a Deadmines party is
- * launched, stopped and counted as (docs/proposals/GROUP-PLAY.md §1), read
- * together for the party page and the group replay.
+ * A group's attempt as one thing, read together for the party page and the
+ * group replay: a party of a run a member (docs/proposals/GROUP-PLAY.md §1), a
+ * raid one agent drives, or a mix of the two. Each comes to the same list of
+ * seats (`Seat`), a character and the run that drives it, and one view is
+ * built from that (`viewOfSeats`).
+ *
+ * A raid's or a mix's seats are the viewer's own route's
+ * (`/api/attempt/<id>`, private); what follows is a party's.
  *
  * Membership is the run's own stamp, `meta.config.party` (`runner/src/party.ts`),
  * as every row carries it (`ResultRun.party`): the party id is the attempt's
@@ -17,7 +22,7 @@
  */
 
 import type { Client, ResultRun, RunDetailResponse, TrackResponse } from "../api/client";
-import type { PartyDetailView, PartyInstanceMark, PartyMemberRefView, PartyWhereView } from "@viewer/api-types";
+import type { AttemptResponse, AttemptSeatView, PartyInstanceMark, PartyMemberRefView, PartyWhereView, SeatRecordView } from "@viewer/api-types";
 import { statusOf, type RunStatus } from "./runs";
 
 /**
@@ -90,6 +95,16 @@ export function partyHref(id: string): string {
   return `/party/${encodeURIComponent(id)}`;
 }
 
+/** What a group of `size` is called: the game's own two words. */
+export function groupWord(size: number): "party" | "raid" {
+  return size > 5 ? "raid" : "party";
+}
+
+/** A member's own page: its run's, opened on the character where the run drives several. */
+export function memberHref(m: Pick<PartyMember, "runId" | "trackId" | "character">): string {
+  return `/run/${encodeURIComponent(m.runId)}${m.trackId === m.runId ? "" : `?character=${encodeURIComponent(m.character)}`}`;
+}
+
 export function partyReplayHref(id: string): string {
   return `/map?party=${encodeURIComponent(id)}`;
 }
@@ -145,6 +160,10 @@ export interface PartyMember {
   member: string;
   role: string;
   runId: string;
+  /** What its track is asked by: the run's id, or `<run-id>~<Character>` where the run drives several. */
+  trackId: string;
+  /** Why its seat is not filled, on an attempt whose seats are checked (`AttemptSeatView.problem`). */
+  problem: AttemptSeatView["problem"] | null;
   character: string;
   /** Its place in the stamp's member order, the leader at 0; the colour slot. */
   index: number;
@@ -167,7 +186,8 @@ export type PartyEvent =
   | { kind: "level"; ts: number; member: string; level: number }
   | { kind: "chat"; ts: number; member: string; text: string }
   | { kind: "left"; ts: number; member: string }
-  | { kind: "end"; ts: number; member: string; reason: string };
+  /** A run ending: its member's, or no one's where it drives several. */
+  | { kind: "end"; ts: number; member: string | null; reason: string };
 
 export type PartyEventKind = PartyEvent["kind"];
 
@@ -176,7 +196,8 @@ export interface PartyView {
   id: string;
   size: number;
   members: PartyMember[];
-  model: string | null;
+  /** The models that drive it, each once, in member order. */
+  models: (string | null)[];
   harness: ResultRun["harness"];
   harnessVersion: string | null;
   campaign: string | null;
@@ -214,10 +235,10 @@ function refsOf(rows: readonly ResultRun[], details: readonly (RunDetailResponse
  * unit cache knew them; the killer is the member who landed the blow when one
  * of the five says it did.
  */
-function mergedKills(parts: readonly { member: string; party: PartyDetailView }[], bosses: ReadonlySet<number>): Extract<PartyEvent, { kind: "kill" }>[] {
+function mergedKills(parts: readonly { member: string; record: SeatRecordView }[], bosses: ReadonlySet<number>): Extract<PartyEvent, { kind: "kill" }>[] {
   const byVictim = new Map<string, Extract<PartyEvent, { kind: "kill" }>>();
-  for (const { member, party } of parts) {
-    for (const k of party.kills) {
+  for (const { member, record } of parts) {
+    for (const k of record.kills) {
       const have = byVictim.get(k.victimGuid);
       if (have === undefined) {
         byVictim.set(k.victimGuid, {
@@ -264,8 +285,42 @@ function mapAt(instances: readonly PartyInstanceMark[], ts: number): number | nu
 export function partyViewOf(id: string, rows: readonly ResultRun[], details: ReadonlyMap<string, RunDetailResponse | null>): PartyView | null {
   const mine = partyRowsOf(rows, id);
   if (mine.length === 0) return null;
-  const refs = refsOf(mine, [...details.values()]);
   const rowOf = new Map(mine.map((r) => [r.runId, r]));
+  const seats = refsOf(mine, [...details.values()]).map((ref): Seat => {
+    const row = rowOf.get(ref.runId) ?? null;
+    const d = details.get(ref.runId) ?? null;
+    return {
+      ...ref,
+      character: ref.character !== "" ? ref.character : (d?.run.character ?? ""),
+      trackId: ref.runId,
+      problem: null,
+      row,
+      level: d?.run.level ?? row?.maxLevel ?? null,
+      xp: d?.run.xp ?? row?.xp ?? null,
+      deaths: d?.deaths?.deaths ?? null,
+      terminationDetail: d?.run.terminationDetail ?? null,
+      levels: (d?.leveling?.marks ?? []).flatMap((l) => (l.from !== null && l.to > l.from ? [{ ts: l.ts, to: l.to }] : [])),
+      record: d?.party ?? null,
+    };
+  });
+  return viewOfSeats(id, mine[0]!.party!.size, seats, bossEntriesOf(details.values()));
+}
+
+/** A raid's or a mixed attempt's view: its seats as the viewer read them, each with its run's row. Null when the listing holds none of its runs. */
+export function attemptViewOf(a: AttemptResponse, rows: readonly ResultRun[]): PartyView | null {
+  const rowOf = new Map(rows.map((r) => [r.runId, r]));
+  const seats = a.seats.map((s): Seat => ({ ...s, problem: s.problem ?? null, row: rowOf.get(s.runId) ?? null, deaths: s.problem === undefined ? s.record.deaths.length : null }));
+  return seats.every((s) => s.row === null) ? null : viewOfSeats(a.id, seats.length, seats, new Set(a.bosses));
+}
+
+/** One seat, whichever way its attempt was read: the character, the run that drives it, and what the character recorded. */
+interface Seat extends PartyMemberRefView, Pick<PartyMember, "trackId" | "problem" | "row" | "level" | "xp" | "deaths" | "terminationDetail"> {
+  levels: readonly { ts: number; to: number }[];
+  /** Null where nothing of it was served. */
+  record: SeatRecordView | null;
+}
+
+function viewOfSeats(id: string, size: number, seats: readonly Seat[], bosses: ReadonlySet<number>): PartyView {
   /*
    * A place a member was never served a name for may be one another member
    * was: the zone and area names are the client's for an id, the same on all
@@ -273,8 +328,8 @@ export function partyViewOf(id: string, rows: readonly ResultRun[], details: Rea
    */
   const zoneNames = new Map<number, string>();
   const areaNames = new Map<number, string>();
-  for (const d of details.values()) {
-    const w = d?.party?.where;
+  for (const s of seats) {
+    const w = s.record?.where;
     if (w == null) continue;
     if (w.zone !== null && w.zoneName !== null) zoneNames.set(w.zone, w.zoneName);
     if (w.area !== null && w.areaName !== null) areaNames.set(w.area, w.areaName);
@@ -287,57 +342,42 @@ export function partyViewOf(id: string, rows: readonly ResultRun[], details: Rea
           zoneName: w.zoneName ?? (w.zone === null ? null : (zoneNames.get(w.zone) ?? null)),
           areaName: w.areaName ?? (w.area === null ? null : (areaNames.get(w.area) ?? null)),
         };
-  const members: PartyMember[] = refs.map((ref, index) => {
-    const row = rowOf.get(ref.runId) ?? null;
-    const d = details.get(ref.runId) ?? null;
-    return {
-      member: ref.member,
-      role: ref.role,
-      runId: ref.runId,
-      character: ref.character !== "" ? ref.character : (d?.run.character ?? ""),
-      index,
-      row,
-      status: row === null ? null : statusOf(row),
-      level: d?.run.level ?? row?.maxLevel ?? null,
-      xp: d?.run.xp ?? row?.xp ?? null,
-      deaths: d?.deaths?.deaths ?? null,
-      where: named(d?.party?.where),
-      terminationReason: row?.terminationReason ?? null,
-      terminationDetail: d?.run.terminationDetail ?? null,
-    };
-  });
+  const members = seats.map(({ levels: _levels, record, ...s }, index): PartyMember => ({
+    ...s,
+    index,
+    status: s.row === null ? null : statusOf(s.row),
+    where: named(record?.where),
+    terminationReason: s.row?.terminationReason ?? null,
+  }));
+  /** The attempt's runs, each once: a run that drives several seats ends once and is one model. */
+  const runs = [...new Map(seats.flatMap((s) => (s.row === null ? [] : [[s.runId, s.row] as const]))).values()];
 
   const events: PartyEvent[] = [];
-  const parts: { member: string; party: PartyDetailView }[] = [];
-  for (const m of members) {
-    const d = details.get(m.runId) ?? null;
-    if (d === null) continue;
-    // The member's death times off its party block, on the map its own transfers put it on then.
-    for (const ts of d.party?.deaths ?? []) {
-      events.push({ kind: "death", ts, member: m.member, map: mapAt(d.party?.instances ?? [], ts) });
+  const parts: { member: string; record: SeatRecordView }[] = [];
+  for (const { member, levels, record } of seats) {
+    for (const l of levels) events.push({ kind: "level", ts: l.ts, member, level: l.to });
+    if (record === null) continue;
+    parts.push({ member, record });
+    // Its death times, on the map its own transfers put it on then.
+    for (const ts of record.deaths) events.push({ kind: "death", ts, member, map: mapAt(record.instances, ts) });
+    for (const i of record.instances) {
+      events.push({ kind: i.event === "entered" ? "enter" : "leave", ts: i.ts, member, map: i.event === "entered" ? i.map : i.from, from: i.from });
     }
-    for (const l of d.leveling?.marks ?? []) {
-      if (l.from !== null && l.to > l.from) events.push({ kind: "level", ts: l.ts, member: m.member, level: l.to });
-    }
-    if (d.party !== undefined) {
-      parts.push({ member: m.member, party: d.party });
-      for (const i of d.party.instances) {
-        events.push({ kind: i.event === "entered" ? "enter" : "leave", ts: i.ts, member: m.member, map: i.event === "entered" ? i.map : i.from, from: i.from });
-      }
-      for (const c of d.party.chat) events.push({ kind: "chat", ts: c.ts, member: m.member, text: c.text });
-      for (const g of d.party.groups) if (g.event === "left") events.push({ kind: "left", ts: g.ts, member: m.member });
-    }
-    if (m.row?.endedAt != null && m.terminationReason !== null) {
-      events.push({ kind: "end", ts: m.row.endedAt, member: m.member, reason: m.terminationReason });
-    }
+    for (const c of record.chat) events.push({ kind: "chat", ts: c.ts, member, text: c.text });
+    for (const g of record.groups) if (g.event === "left") events.push({ kind: "left", ts: g.ts, member });
   }
-  const kills = mergedKills(parts, bossEntriesOf(details.values()));
+  for (const r of runs) {
+    if (r.endedAt == null || r.terminationReason === null) continue;
+    const drives = seats.filter((s) => s.runId === r.runId);
+    events.push({ kind: "end", ts: r.endedAt, member: drives.length === 1 ? drives[0]!.member : null, reason: r.terminationReason });
+  }
+  const kills = mergedKills(parts, bosses);
   events.push(...kills);
   // Oldest first; a tie keeps member order, so one instant reads leader first.
   const order = new Map(members.map((m) => [m.member, m.index]));
   events.sort((a, b) => a.ts - b.ts || (order.get(a.member ?? "") ?? 99) - (order.get(b.member ?? "") ?? 99));
 
-  const lead = mine[0]!;
+  const lead = runs[0]!;
   const statuses = members.map((m) => m.status);
   const status: RunStatus = statuses.includes("live")
     ? "live"
@@ -346,8 +386,8 @@ export function partyViewOf(id: string, rows: readonly ResultRun[], details: Rea
       : statuses.includes("paused")
         ? "paused"
         : "ended";
-  const starts = mine.map((r) => r.startedAt).filter((t): t is number => t !== null);
-  const ends = mine.map((r) => r.endedAt ?? null);
+  const starts = runs.map((r) => r.startedAt).filter((t): t is number => t !== null);
+  const ends = runs.map((r) => r.endedAt ?? null);
   /*
    * A member is named only where the record says one member's own verdict
    * ended the rest: exactly one terminated (or paused) on a reason that is
@@ -374,9 +414,9 @@ export function partyViewOf(id: string, rows: readonly ResultRun[], details: Rea
         verdictOf(pausedOwn, (m) => m.row!.pauseReason!, () => null));
   return {
     id,
-    size: lead.party!.size,
+    size,
     members,
-    model: lead.model,
+    models: [...new Set(runs.map((r) => r.model))],
     harness: lead.harness,
     harnessVersion: lead.harnessVersion,
     campaign: lead.campaign,
@@ -410,10 +450,13 @@ export function partyIsLive(view: PartyView | null): boolean {
  * each member's detail. A member's detail that fails leaves that member to its
  * row; a party the listing does not hold is a 404 from the caller's view.
  */
-export async function loadParty(client: Pick<Client, "results" | "run">, id: string): Promise<PartyView | null> {
+export async function loadParty(client: Pick<Client, "results" | "run" | "attempt">, id: string): Promise<PartyView | null> {
   const listing = await client.results("all", true, "all");
   const rows = partyRowsOf(listing.runs, id);
-  if (rows.length === 0) return null;
+  if (rows.length === 0) {
+    const attempt = await client.attempt(id);
+    return attempt === null ? null : attemptViewOf(attempt, listing.runs);
+  }
   const details = new Map<string, RunDetailResponse | null>();
   await Promise.all(
     rows.map(async (r) => {
@@ -447,13 +490,67 @@ export function groupTrack(id: string, tracks: readonly TrackResponse[]): TrackR
   };
 }
 
+/** A group's replay, a party's or a raid's: what the map draws, lists and links to. */
+export interface GroupReplay {
+  id: string;
+  word: "party" | "raid";
+  /** Its page: the party page, or its run's where the build has no more of it (`/api/attempt` is private). */
+  href: string;
+  /** In member order. A member whose track failed is left out. */
+  tracks: readonly TrackResponse[];
+  /** Each track's place in the group, which is its colour. */
+  index: ReadonlyMap<string, number>;
+  /** The class of each member whose own row says it, by track. */
+  classes: ReadonlyMap<string, number>;
+  /** What the transport steps over and the cursor is remembered under. */
+  play: TrackResponse;
+}
+
+type TrackClient = Pick<Client, "track" | "attempt">;
+
+async function tracksOf(client: TrackClient, id: string, ids: readonly string[]): Promise<TrackResponse[]> {
+  const got = await Promise.all(ids.map((t) => client.track(t).catch(() => null)));
+  const tracks = got.filter((t) => t !== null);
+  if (tracks.length === 0) throw new Error(`no member of ${id} has a track`);
+  return tracks;
+}
+
+/** `/map?party=<id>`: whatever `loadParty` names, each member's track at once. */
+export async function loadGroupReplay(client: TrackClient & Pick<Client, "results" | "run">, id: string): Promise<GroupReplay> {
+  const view = await loadParty(client, id);
+  if (view === null) throw new Error(`no such party: ${id}`);
+  const tracks = await tracksOf(client, id, view.members.map((m) => m.trackId));
+  return {
+    id,
+    word: groupWord(view.size),
+    href: partyHref(id),
+    tracks,
+    index: new Map(view.members.map((m) => [m.trackId, m.index])),
+    classes: new Map(view.members.flatMap((m) => (m.trackId === m.runId && typeof m.row?.class === "number" ? [[m.trackId, m.row.class] as const] : []))),
+    play: groupTrack(id, tracks),
+  };
+}
+
 /**
- * What a fan-out run's transport steps and scrubs over: its characters'
- * points on one clock, as a party's are (`groupTrack`), under the run's own
- * id, so the cursor is remembered as the run's.
+ * `/map?run=<id>` of a run that drives several characters, off the list its
+ * own track carries, so the public site has it too. The seats' order, and so
+ * the colours, are the party page's where the viewer serves them. The cursor
+ * is remembered as the run's.
  */
-export function fanoutTrack(runId: string, tracks: readonly TrackResponse[]): TrackResponse {
-  return { ...groupTrack(runId, tracks), runId };
+export async function groupReplayOfRun(client: TrackClient, id: string, characters: readonly { id: string }[]): Promise<GroupReplay> {
+  const [attempt, got] = await Promise.all([client.attempt(id).catch(() => null), tracksOf(client, id, characters.map((c) => c.id))]);
+  const order = attempt?.seats.map((s) => s.trackId) ?? characters.map((c) => c.id);
+  const place = (t: TrackResponse): number => (order.includes(t.runId) ? order.indexOf(t.runId) : order.length);
+  const tracks = [...got].sort((a, b) => place(a) - place(b));
+  return {
+    id,
+    word: groupWord(characters.length),
+    href: attempt === null ? `/run/${encodeURIComponent(id)}` : partyHref(id),
+    tracks,
+    index: new Map(order.map((t, i) => [t, i])),
+    classes: new Map(),
+    play: { ...groupTrack(id, tracks), runId: id },
+  };
 }
 
 /**

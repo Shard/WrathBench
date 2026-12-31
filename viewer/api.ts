@@ -67,7 +67,7 @@ import { compressResponse } from "./compress";
 import { hostAllowlist, hostGuard } from "./host-guard";
 import { writeGuard } from "./write-guard";
 import { heldWrite, type WriteHold } from "./write-hold";
-import { ADMIN_API_PREFIX, ALL_GROUPS, ARENA_API_PATH, allGroupsOn, CONFIG_API_PREFIX, groupOfApiPath, isModulesApiPath, MODULES_API_PREFIX, type Groups } from "./groups";
+import { ADMIN_API_PREFIX, ALL_GROUPS, ARENA_API_PATH, ATTEMPT_API_PREFIX, allGroupsOn, CONFIG_API_PREFIX, groupOfApiPath, isModulesApiPath, MODULES_API_PREFIX, type Groups } from "./groups";
 import {
   ART_TILE_CACHE_CONTROL,
   ART_TILE_PUBLIC_CACHE_CONTROL,
@@ -998,6 +998,7 @@ export function createApi(opts: ApiOptions): ApiHandle {
   const { resultsResponse } = createResultsApi(ctx);
   // A run's own routes, the viewer group's.
   const runRoute = createRunApi(ctx);
+  let attemptApi: Promise<(id: string) => Promise<Response>> | undefined;
 
   async function api(req: Request, url: URL, path: string): Promise<Response | null> {
     // A group that is off has no routes: its paths are unknown paths here.
@@ -1078,6 +1079,12 @@ export function createApi(opts: ApiOptions): ApiHandle {
     if (path === ARENA_API_PATH) {
       if (publicMode) return withheld();
       return arenaApi === null ? null : await (await arenaApi)();
+    }
+    // A raid or a mixed attempt as its seats (`api-attempt.ts`): private, so a public handle has none.
+    if (path.startsWith(ATTEMPT_API_PREFIX)) {
+      if (publicMode) return json(null);
+      attemptApi ??= import("./api-attempt").then((m) => m.createAttemptApi(ctx));
+      return await (await attemptApi)(path.slice(ATTEMPT_API_PREFIX.length));
     }
     /*
      * `/api/ladder` serves the same projection as `/api/results`. The ladder's own

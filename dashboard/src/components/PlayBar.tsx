@@ -43,7 +43,7 @@ import { replayHref, replayHrefFor } from "../lib/mapstate";
 import { isSeatId, runIdOf } from "../lib/livegroups";
 import { colorOf, pipName } from "../lib/mapview";
 import { InfoHint } from "./InfoHint";
-import { partyHref } from "../lib/party";
+import type { GroupReplay } from "../lib/party";
 
 /** What the replayed route's colours and gaps mean (`classifySegments`), the same on both builds. */
 export function routeNote(): string {
@@ -58,10 +58,8 @@ export interface PlayBarProps {
   replayId: string | undefined;
   /** The loaded track, once it has landed; a party's, its members' points merged (`groupTrack`). */
   track: TrackResponse | undefined;
-  /** A party's replay: the party's id and how many members' tracks it plays. */
-  party?: { id: string; members: number } | undefined;
-  /** A fan-out run's replay: the run's id and how many characters' tracks it plays. */
-  fanout?: { id: string; characters: number } | undefined;
+  /** A party's or a raid's replay (`lib/party.ts`): what it is, its page, and the tracks it plays. */
+  party?: Pick<GroupReplay, "id" | "word" | "href" | "tracks"> | undefined;
   /** An arena match's replay, private: its id and the two entrants. */
   match?: { id: string; sides: Record<"a" | "b", { name: string }> } | undefined;
   /** Why the track did not land, already rendered for display. */
@@ -128,36 +126,22 @@ export function PlayBar(props: PlayBarProps) {
                 <Show
                   when={props.party}
                   fallback={
-                    <Show
-                      when={props.fanout}
-                      fallback={
-                        <Show when={props.match === undefined} fallback={<span class="playbar-title" title={props.match?.id}>{`${props.match?.sides.a.name} v ${props.match?.sides.b.name}`}</span>}>
-                          <span class="swatch" style={{ background: colorOf(t().runId) }} />
-                          <span class="playbar-title" title={t().runId}>
-                            {t().characterName ?? shortRunId(t().runId)}
-                          </span>
-                          <span class="dim mono">{shortRunId(t().runId)}</span>
-                        </Show>
-                      }
-                    >
-                      {(f) => (
-                        <>
-                          <A class="playbar-title" href={`/run/${encodeURIComponent(f().id)}`} title={f().id}>
-                            {shortRunId(f().id)}
-                          </A>
-                          <span class="dim">· {f().characters} characters</span>
-                        </>
-                      )}
+                    <Show when={props.match === undefined} fallback={<span class="playbar-title" title={props.match?.id}>{`${props.match?.sides.a.name} v ${props.match?.sides.b.name}`}</span>}>
+                      <span class="swatch" style={{ background: colorOf(t().runId) }} />
+                      <span class="playbar-title" title={t().runId}>
+                        {t().characterName ?? shortRunId(t().runId)}
+                      </span>
+                      <span class="dim mono">{shortRunId(t().runId)}</span>
                     </Show>
                   }
                 >
                   {(pt) => (
                     <>
-                      <A class="playbar-title" href={partyHref(pt().id)} title={pt().id}>
-                        party
+                      <A class="playbar-title" href={pt().href} title={pt().id}>
+                        {pt().word}
                       </A>
                       <span class="dim mono">{shortRunId(pt().id)}</span>
-                      <span class="dim">· {pt().members} members</span>
+                      <span class="dim">· {pt().tracks.length} members</span>
                     </>
                   )}
                 </Show>

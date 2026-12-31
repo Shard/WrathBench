@@ -535,6 +535,8 @@ unfiltered `results.json` by their party stamp, then each member's
 `detail.json` for its own records and its `track.json` for the replay
 (`dashboard/src/lib/party.ts`). No party object is published and the
 publisher did not change; a member whose detail is missing reads from its row.
+A fan-out run has no party page here: its seats are a private route's
+(`/api/attempt/<id>`), and its replay's heading links to its run instead.
 
 ## The content boundary
 

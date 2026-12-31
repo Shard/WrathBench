@@ -101,8 +101,10 @@ const FORBIDDEN: readonly RegExp[] = [
  * dungeon registry (`dungeons.ts`, zod and its data alone), which the
  * timeline's boss marks and the publisher's board read. 42 with the arena's
  * launch half (`arena-episode.ts`, zod alone), which the run config parses.
+ * 43 with an attempt's seats (`attempt.ts`, over the run readers already
+ * here), which the party page of a raid or a mix is served from.
  */
-const RUNNER_SRC_CEILING = 42;
+const RUNNER_SRC_CEILING = 43;
 
 interface Edge {
   path: string;

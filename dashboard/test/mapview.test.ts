@@ -13,7 +13,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AgentPosition, TrackResponse } from "../../viewer/api-types";
+import type { AttemptResponse, AgentPosition, TrackResponse } from "../../viewer/api-types";
 import { LOD_MAX, TILE_PX, worldToPixel } from "../../viewer/worldmap";
 import {
   type Pip,
@@ -35,7 +35,7 @@ import {
    test; `test/preload-solid.ts` installs it and says why. */
 import { createComputed, createRoot, createSignal } from "solid-js";
 import { createMapState } from "../src/lib/mapstate";
-import { MEMBER_SLOTS, fanoutTrack, memberClass, memberToken } from "../src/lib/party";
+import { MEMBER_SLOTS, groupReplayOfRun, memberClass, memberToken } from "../src/lib/party";
 
 const SCREEN = { w: 800, h: 600 };
 
@@ -232,18 +232,35 @@ describe("createMapState", () => {
 });
 
 describe("a fan-out run's replay", () => {
-  test("its transport is its characters' points on one clock, under the run's id", () => {
-    const point = (ts: number) => ({ ts, map: 0, x: 0, y: 0, level: 1, xp: 0, money: null, questsCompleted: null, turn: null });
-    const track = (runId: string, ts: number[]): TrackResponse => ({ runId, characterName: null, model: "m", harnessVersion: null, points: ts.map(point) });
-    const t = fanoutTrack("fanout-probe", [track("fanout-probe~Alfa", [1, 3]), track("fanout-probe~Bravo", [2])]);
-    expect(t.runId).toBe("fanout-probe");
-    expect(t.points.map((p) => p.ts)).toEqual([1, 2, 3]);
+  /** A client that has these tracks, and the attempt's seats in this order where it serves them. */
+  const clientOf = (tracks: TrackResponse[], order: string[] | null) => ({
+    track: async (id: string) => tracks.find((t) => t.runId === id) ?? Promise.reject(new Error("no track")),
+    attempt: async (id: string) => (order === null ? null : ({ id, bosses: [], seats: order.map((trackId) => ({ trackId })) } as unknown as AttemptResponse)),
   });
 
-  test("ten characters, a raid's, merge onto one clock, and every one gets a member colour of its own (ten tokens, by index)", () => {
+  test("its transport is its characters' points on one clock, under the run's id", async () => {
+    const point = (ts: number) => ({ ts, map: 0, x: 0, y: 0, level: 1, xp: 0, money: null, questsCompleted: null, turn: null });
+    const track = (runId: string, ts: number[]): TrackResponse => ({ runId, characterName: null, model: "m", harnessVersion: null, points: ts.map(point) });
+    const tracks = [track("fanout-probe~Alfa", [1, 3]), track("fanout-probe~Bravo", [2])];
+    const listed = [...tracks.map((t) => ({ id: t.runId })), { id: "fanout-probe~Lost" }];
+    const g = await groupReplayOfRun(clientOf(tracks, null), "fanout-probe", listed);
+    expect(g.play.runId).toBe("fanout-probe");
+    expect(g.play.points.map((p) => p.ts)).toEqual([1, 2, 3]);
+    // No seats served, as on the public site: the track's own order, and the run's page.
+    expect(g).toMatchObject({ word: "party", href: "/run/fanout-probe" });
+    expect(g.tracks.map((t) => t.runId)).toEqual(["fanout-probe~Alfa", "fanout-probe~Bravo"]);
+    // Where they are, the party page's order and so its colours, and that page.
+    const seated = await groupReplayOfRun(clientOf(tracks, ["fanout-probe~Bravo", "fanout-probe~Alfa"]), "fanout-probe", listed);
+    expect(seated.href).toBe("/party/fanout-probe");
+    expect(seated.tracks.map((t) => [t.runId, seated.index.get(t.runId)])).toEqual([["fanout-probe~Bravo", 0], ["fanout-probe~Alfa", 1]]);
+    await expect(groupReplayOfRun(clientOf([], null), "fanout-probe", listed)).rejects.toThrow("no member of fanout-probe has a track");
+  });
+
+  test("ten characters, a raid's, merge onto one clock, and every one gets a member colour of its own (ten tokens, by index)", async () => {
     const point = (ts: number) => ({ ts, map: 1, x: 0, y: 0, level: 80, xp: 0, money: null, questsCompleted: null, turn: null });
     const tracks = Array.from({ length: 10 }, (_, i): TrackResponse => ({ runId: `raid~C${i}`, characterName: null, model: "m", harnessVersion: null, points: [point(10 - i), point(20 + i)] }));
-    const t = fanoutTrack("raid", tracks);
+    const { play: t, word } = await groupReplayOfRun(clientOf(tracks, null), "raid", tracks.map((x) => ({ id: x.runId })));
+    expect(word).toBe("raid");
     expect(t.points).toHaveLength(20);
     expect(t.points.map((p) => p.ts)).toEqual([...t.points.map((p) => p.ts)].sort((a, b) => a - b));
     const classes = Array.from({ length: 10 }, (_, i) => memberClass(i));
