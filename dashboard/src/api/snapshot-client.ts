@@ -35,7 +35,7 @@
  */
 
 import { PUBLIC_ATTRIBUTION } from "../lib/attribution";
-import type { ApiInfoResponse, ClipsResponse, HighlightResponse, CharacterResponse, CharacterStatePoint, EntriesResponse, EpisodeIdView, HarnessView, PositionsResponse, ResultsResponse, RunDetailResponse, ScratchpadResponse, SnapshotEnvelope, TraceIndexResponse, TraceSegment, LiveNearby, NearbyWindow, TrackResponse } from "@viewer/api-types";
+import type { ApiInfoResponse, AttemptResponse, ClipsResponse, HighlightResponse, CharacterResponse, CharacterStatePoint, EntriesResponse, EpisodeIdView, HarnessView, PositionsResponse, ResultsResponse, RunDetailResponse, ScratchpadResponse, SnapshotEnvelope, TraceIndexResponse, TraceSegment, LiveNearby, NearbyWindow, TrackResponse } from "@viewer/api-types";
 import type { CampaignsResponse, DungeonsResponse, EpisodesResponse } from "@viewer/api-types-evals";
 import type { ArenaResponse } from "@viewer/api-types-arena";
 import type { ModuleDetailResponse, ModulesResponse } from "@viewer/api-types-modules";
@@ -527,6 +527,8 @@ export function createSnapshotClient(base: string, opts: SnapshotClientOptions =
     arena: async (): Promise<ArenaResponse> => {
       throw new ApiError(403, `arena: ${WITHHELD}`);
     },
+    /* Private too (`viewer/api-attempt.ts`), and asked for any id that is no published party's, so it answers rather than throws. */
+    attempt: async (_id: string): Promise<AttemptResponse | null> => null,
     dungeons: (): Promise<DungeonsResponse> => snap<DungeonsResponse>("dungeons.json"),
     tools: (): Promise<ToolsResponse> => snap<ToolsResponse>("tools.json"),
     results: async (

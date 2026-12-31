@@ -191,7 +191,7 @@ import {
 } from "@wrathbench/inspector/views/replay";
 import { positionsAt, runParam } from "../lib/replay";
 import { displayError, logError } from "../lib/errors";
-import { MEMBER_SLOTS, fanoutTrack, groupTrack, loadParty, memberClass, memberClasses, partyHref, seatOf, partyParam, type PartyView } from "../lib/party";
+import { MEMBER_SLOTS, groupReplayOfRun, groupWord, loadGroupReplay, memberClass, memberClasses, seatOf, partyParam, type GroupReplay } from "../lib/party";
 import { CLASS_IDS, classToken, settings } from "../lib/settings";
 
 const POLL_MS = 5000;
@@ -376,11 +376,10 @@ export default function MapPage() {
 
   /* --- sources: the only writable state on the page --- */
   const [single, setSingle] = createSignal<TrackResponse | undefined>(undefined);
-  /** A party's tracks, in member order, and the party they are; undefined outside a party's replay. */
+  /** A party's, a raid's or a match's tracks, in member order; undefined in a single run's replay. */
   const [group, setGroup] = createSignal<readonly TrackResponse[] | undefined>(undefined);
-  const [party, setParty] = createSignal<PartyView | undefined>(undefined);
-  /** A fan-out run's replay (one agent, several characters): the run's id, once its characters' tracks are in. */
-  const [fanout, setFanout] = createSignal<string | undefined>(undefined);
+  /** The party or raid they are, a run of several characters included; undefined in any other replay. */
+  const [party, setParty] = createSignal<GroupReplay | undefined>(undefined);
   /** The arena match on screen, with what its rounds say; undefined in any other replay. */
   const [match, setMatch] = createSignal<MatchReplay | undefined>(undefined);
   /** The match's own bar over the page's timeline, with everything but the rounds cut (`lib/cutaxis.ts`). */
@@ -416,14 +415,7 @@ export default function MapPage() {
   });
   /** What the transport steps over and the cursor is remembered under: the run's track, or the party's merged one. */
   const playTrack = createMemo<TrackResponse | undefined>(() => {
-    const g = group();
-    const f = fanout();
-    // A fan-out run's transport is its characters' points on one clock, remembered under the run's own id.
-    if (g !== undefined && f !== undefined) return fanoutTrack(f, g);
-    const m = match();
-    if (g !== undefined && m !== undefined) return m.play;
-    const id = partyId();
-    return g === undefined || id === undefined ? single() : groupTrack(id, g);
+    return party()?.play ?? match()?.play ?? single();
   });
   /** The live feed by run (`liveGroups`): a fan-out run's characters together, its lead first. Empty in a replay. */
   const groups = createMemo(() => (replayId() === undefined ? liveGroups(feedList()) : []));
@@ -446,10 +438,16 @@ export default function MapPage() {
   const memberIndex = createMemo((): ReadonlyMap<string, number> => {
     const m = match();
     if (m !== undefined) return m.seats;
-    if (fanout() !== undefined) return new Map((group() ?? []).map((t, i) => [t.runId, i]));
     const live = liveFanout();
     if (live !== undefined) return new Map(live.seats.map((p, i) => [p.runId, i]));
-    return new Map((party()?.members ?? []).map((m) => [m.runId, m.index]));
+    return party()?.index ?? new Map();
+  });
+  /** The group the sidebar lists: the one replayed, or the live run whose character is picked. */
+  const legend = createMemo(() => {
+    const g = party();
+    if (g !== undefined) return { id: g.id, word: g.word, href: g.href, rows: feedList() };
+    const live = liveFanout();
+    return live === undefined ? undefined : { id: live.runId, word: groupWord(live.seats.length), href: runPageHref(live.runId), rows: live.seats };
   });
   /** A run's colour on the canvas: a party member's own, a live fan-out character its run's, any other run's hue. */
   const colorOf = (id: string): string => {
@@ -2120,7 +2118,6 @@ export default function MapPage() {
       setGroup: () => {
         setGroup(undefined);
         setParty(undefined);
-        setFanout(undefined);
         setMatch(undefined);
         setMatchBar(undefined);
       },
@@ -2216,28 +2213,19 @@ export default function MapPage() {
       logError("map replay", e);
       if (mine === trackToken) setReplayError(displayError(e));
     };
+    const showGroup = (g: GroupReplay): void => {
+      if (mine !== trackToken) return;
+      ingestTracks(store, g.tracks, (t) => t.runId);
+      for (const t of g.tracks) followTail(t.runId);
+      batch(() => {
+        setParty(g);
+        setGroup(g.tracks);
+      });
+      open(g.play);
+    };
     const pid = partyId();
     if (pid !== undefined) {
-      /*
-       * A party: its members off the listing (`loadParty`), then every
-       * member's track at once. A member whose track fails is left out
-       * rather than failing the four that loaded.
-       */
-      void loadParty(api, pid)
-        .then(async (view) => {
-          if (mine !== trackToken) return;
-          if (view === null) throw new Error(`no such party: ${pid}`);
-          const got = await Promise.all(view.members.map((m) => api.track(m.runId).catch(() => null)));
-          if (mine !== trackToken) return;
-          const tracks = got.filter((t): t is TrackResponse => t !== null);
-          if (tracks.length === 0) throw new Error(`no member of ${pid} has a track`);
-          ingestTracks(store, tracks, (t) => t.runId);
-          for (const t of tracks) followTail(t.runId);
-          setParty(view);
-          setGroup(tracks);
-          open(groupTrack(pid, tracks));
-        })
-        .catch(failed);
+      void loadGroupReplay(api, pid).then(showGroup).catch(failed);
       return;
     }
     const mid = matchId();
@@ -2322,23 +2310,13 @@ export default function MapPage() {
           setParams({ run: undefined, match: of }, { replace: true });
           return true;
         };
-        /*
-         * A fan-out run's own track has no points: each character's track is
-         * its own, under its session id, all of them on one clock as a
-         * party's members are. A character whose track fails is left out.
-         */
+        // A run of several characters has no points of its own: each character's track is, all on one clock.
         if (t.fanout !== undefined && t.fanout.length > 0) {
-          const all = Promise.all(t.fanout.map((c) => api.track(c.id).catch(() => null)));
+          const all = groupReplayOfRun(api, id, t.fanout);
+          // Its failure is the match's replay's to ignore, where the run turns out to be a match's.
+          all.catch(() => {});
           if (await wentToMatch()) return;
-          const got = await all;
-          if (mine !== trackToken) return;
-          const tracks = got.filter((x): x is TrackResponse => x !== null);
-          if (tracks.length === 0) throw new Error(`no character of ${id} has a track`);
-          ingestTracks(store, tracks, (x) => x.runId);
-          for (const x of tracks) followTail(x.runId);
-          setFanout(id);
-          setGroup(tracks);
-          open(fanoutTrack(id, tracks));
+          showGroup(await all);
           return;
         }
         if (side !== null && (await wentToMatch())) return;
@@ -2571,7 +2549,7 @@ export default function MapPage() {
     async (id) => await api.clips(id).catch(() => null),
   );
   const followVideo = (ms: number): void => {
-    if (playTrack() === undefined || fanout() !== undefined) return;
+    if (playTrack() === undefined || party() !== undefined) return;
     followStart = false;
     setCursor(ms, "video");
     needsDraw = true;
@@ -2602,7 +2580,7 @@ export default function MapPage() {
    */
   const replayClasses = createMemo(() => {
     const m = new Map<string, number>();
-    for (const mem of party()?.members ?? []) if (typeof mem.row?.class === "number") m.set(mem.runId, mem.row.class);
+    for (const [id, klass] of party()?.classes ?? []) m.set(id, klass);
     const d = replayDetail();
     if (d !== null && d !== undefined && typeof d.run.class === "number") m.set(d.run.runId, d.run.class);
     return m;
@@ -3130,8 +3108,7 @@ export default function MapPage() {
         <PlayBar
           replayId={replayId()}
           track={playTrack()}
-          party={party() === undefined ? undefined : { id: party()!.id, members: replayed().length }}
-          fanout={fanout() === undefined ? undefined : { id: fanout()!, characters: replayed().length }}
+          party={party()}
           match={match()}
           replayError={replayError()}
           feedError={feed.error === undefined ? undefined : displayError(feed.error)}
@@ -3154,19 +3131,20 @@ export default function MapPage() {
           {(p) => (
             <>
               {/*
-                A party's replay: the members as the legend, each where it is at
-                the cursor, and a click follows that member onto its map.
+                A party's or a raid's replay, or a live raid's character picked:
+                the members as the legend, each where it is at the cursor, and a
+                click follows that member onto its map.
               */}
-              <Show when={party()}>
-                {(pv) => (
+              <Show when={legend()}>
+                {(g) => (
                   <>
                     <h3>
-                      <A href={partyHref(pv().id)} title={pv().id}>
-                        party · {shortRunId(pv().id)}
+                      <A href={g().href} title={g().id}>
+                        {g().word} · {shortRunId(g().id)}
                       </A>
                     </h3>
                     <LiveList
-                      rows={feedList()}
+                      rows={g().rows}
                       onPick={focusOn}
                       member={(id) => memberIndex().get(id)}
                       place={memberPlace}
@@ -3196,25 +3174,6 @@ export default function MapPage() {
                       </>
                     )}
                   </For>
-                )}
-              </Show>
-              {/* A fan-out run's replay, or a live one's character picked: its characters as the legend, the same way. */}
-              <Show when={fanout() ?? liveFanout()?.runId}>
-                {(f) => (
-                  <>
-                    <h3>
-                      <A href={runPageHref(f())} title={f()}>
-                        {shortRunId(f())}
-                      </A>
-                    </h3>
-                    <LiveList
-                      rows={liveFanout()?.seats ?? feedList()}
-                      onPick={focusOn}
-                      member={(id) => memberIndex().get(id)}
-                      place={memberPlace}
-                      selectedId={p().runId}
-                    />
-                  </>
                 )}
               </Show>
               <h3>
@@ -3304,7 +3263,7 @@ export default function MapPage() {
                 {(id) => <LiveFrame runId={id} now={ageTick()} kv />}
               </Show>
               {/* The run's video in its replay, on the map's clock, on both builds. */}
-              <Show when={track() !== undefined && fanout() === undefined && replayClips()?.runId === p().runId ? replayClips() : undefined}>
+              <Show when={track() !== undefined && party() === undefined && replayClips()?.runId === p().runId ? replayClips() : undefined}>
                 {(c) => (
                   <>
                     <div class="k">camera</div>

@@ -898,16 +898,10 @@ export interface PartyWhereView {
 }
 
 /**
- * A party member's own records, beside the facts every run's detail carries
- * (deaths, the level timeline, achievements). Each list is this run's alone;
- * the party page merges the members' (`dashboard/src/lib/party.ts`).
+ * What one character of a group recorded that the party page merges
+ * (`dashboard/src/lib/party.ts`): each list is that character's alone.
  */
-export interface PartyDetailView {
-  id: string;
-  member: string;
-  role: string;
-  size: number;
-  members: PartyMemberRefView[];
+export interface SeatRecordView {
   instances: PartyInstanceMark[];
   kills: PartyKillMark[];
   chat: PartyChatMark[];
@@ -915,6 +909,44 @@ export interface PartyDetailView {
   /** When this member died, oldest first: `deaths.sites`' stamps, which the run page itself does not publish. */
   deaths: number[];
   where: PartyWhereView | null;
+}
+
+/**
+ * A party member's own records, beside the facts every run's detail carries
+ * (deaths, the level timeline, achievements).
+ */
+export interface PartyDetailView extends SeatRecordView {
+  id: string;
+  member: string;
+  role: string;
+  size: number;
+  members: PartyMemberRefView[];
+}
+
+/** One seat of an attempt whose runs are not one a character (`AttemptResponse`). */
+export interface AttemptSeatView extends PartyMemberRefView {
+  /** What the seat's track is asked by: its run's id, or `<run-id>~<Character>` on a run that drives several. */
+  trackId: string;
+  /** Why the seat is not filled (`seatProblems`, `runner/src/attempt.ts`); absent on one that is. */
+  problem?: "no-run" | "not-played" | "conflict";
+  level: number | null;
+  xp: number | null;
+  levels: { ts: number; to: number }[];
+  /** Its run's `terminationDetail`. */
+  terminationDetail: string | null;
+  record: SeatRecordView;
+}
+
+/**
+ * `GET /api/attempt/<id>`, private: a fan-out run by its run id, or an attempt
+ * a record in the runs directory names, as its seats. Null for an id that is
+ * neither; a party of a run a member is read off its members' own runs.
+ */
+export interface AttemptResponse {
+  id: string;
+  seats: AttemptSeatView[];
+  /** The entries of the bosses its characters killed, by the viewer's boss rule. */
+  bosses: number[];
 }
 
 /**

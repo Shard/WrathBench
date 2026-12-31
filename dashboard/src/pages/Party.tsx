@@ -1,9 +1,10 @@
 /**
- * One party attempt: the five member runs a Deadmines party is launched,
- * stopped and counted as, on one page (docs/proposals/GROUP-PLAY.md).
+ * One group's attempt on one page: a party of a run a member
+ * (docs/proposals/GROUP-PLAY.md), and on the private viewer a raid one agent
+ * drives or a mix of the two, by its run's or its attempt's id.
  *
- * The party is assembled in the browser from what both builds serve
- * (`lib/party.ts`), so this page is the same over the private viewer and the
+ * A party is assembled in the browser from what both builds serve
+ * (`lib/party.ts`), so its page is the same over the private viewer and the
  * public bucket. It is a heading, the members as a table, and one timeline
  * merged across them; each member's own page is a link away, and the group
  * replay is the map's (`/map?party=<id>`).
@@ -22,7 +23,9 @@ import { mapName } from "../lib/mapview";
 import {
   memberClass,
   memberOf,
+  groupWord,
   loadParty,
+  memberHref,
   partyIsLive,
   partyReplayHref,
   whereIds,
@@ -99,11 +102,17 @@ export default function Party() {
                   <A href="/runs">runs</A> / <span title={v().id}>{shortRunId(v().id)}</span>
                 </div>
                 <div class="characterhead">
-                  <h1>party · {shortRunId(v().id)}</h1>
+                  <h1>{groupWord(v().size)} · {shortRunId(v().id)}</h1>
                   <div class="dim">
-                    <ModelIcon model={v().model ?? ""} />
-                    <span title={v().model ?? ""}>{modelDisplay(v().model ?? "(unnamed)")}</span>
-                    {" · "}
+                    <For each={v().models}>
+                      {(model) => (
+                        <>
+                          <ModelIcon model={model ?? ""} />
+                          <span title={model ?? ""}>{modelDisplay(model ?? "(unnamed)")}</span>
+                          {" · "}
+                        </>
+                      )}
+                    </For>
                     <HarnessTag harness={v().harness} />
                     <Show when={v().harnessVersion}>
                       {(h) => (
@@ -120,7 +129,7 @@ export default function Party() {
                       {v().status}
                     </span>
                     {" · "}
-                    {v().members.length} of {v().size} members
+                    {v().members.filter((m) => m.problem === null).length} of {v().size} members
                   </div>
                 </div>
 
@@ -251,6 +260,13 @@ export default function Party() {
   );
 }
 
+/** What an unfilled seat's status says. */
+const PROBLEM_TEXT: Record<NonNullable<PartyMember["problem"]>, string> = {
+  "no-run": "no run",
+  "not-played": "never played",
+  conflict: "played by two runs",
+};
+
 function MemberRow(props: { m: PartyMember }) {
   const m = (): PartyMember => props.m;
   const where = (): PartyMember["where"] => m().where;
@@ -258,15 +274,17 @@ function MemberRow(props: { m: PartyMember }) {
     <tr>
       <td>
         <span class={`swatch ${memberClass(m().index)}`} />
-        <A href={`/run/${encodeURIComponent(m().runId)}`} title={m().runId}>
-          {m().character || m().member}
-        </A>
+        <Show when={m().problem !== "no-run"} fallback={<span title={m().runId}>{m().character || m().member}</span>}>
+          <A href={memberHref(m())} title={m().runId}>
+            {m().character || m().member}
+          </A>
+        </Show>
       </td>
       <td class="dim" title={m().member}>
-        {m().role}
+        {m().role || (m().member === m().character ? "" : m().member)}
       </td>
       <td>
-        <Show when={m().row} fallback={<span class="dim">—</span>}>
+        <Show when={m().problem === null ? m().row : null} fallback={<span class="dim">{m().problem === null ? "—" : PROBLEM_TEXT[m().problem!]}</span>}>
           {(r) => (
             <span class={statusTone(m().status!)} title={m().terminationDetail ?? statusTitle(m().status!) ?? ""}>
               {statusText(r())}
@@ -315,7 +333,7 @@ function EventRow(props: { e: PartyEvent; view: PartyView }) {
         {start() === null ? stamp(e().ts) : fmtElapsed(e().ts - start()!)}
       </td>
       <td>
-        <Show when={m()} fallback={<span class="dim">party</span>}>
+        <Show when={m()} fallback={<span class="dim">{groupWord(props.view.size)}</span>}>
           {(mm) => (
             <>
               <span class={`swatch ${memberClass(mm().index)}`} />

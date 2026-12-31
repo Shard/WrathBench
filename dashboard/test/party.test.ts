@@ -9,9 +9,9 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import type { ResultRun, RunDetailResponse } from "../../viewer/api-types";
+import type { AttemptResponse, AttemptSeatView, ResultRun, RunDetailResponse } from "../../viewer/api-types";
 import { END_REASONS as RUNNER_END_REASONS } from "../../runner/src/end-conditions";
-import { END_REASONS, groupParties, partyViewOf } from "../src/lib/party";
+import { END_REASONS, attemptViewOf, groupParties, loadParty, memberHref, partyViewOf } from "../src/lib/party";
 
 const STEM = "fixture-party-a1";
 const ROLES = ["tank", "healer", "mage", "rogue", "paladin"] as const;
@@ -171,5 +171,63 @@ describe("the party view", () => {
   test("five stopped the same way at once name nobody: the reason alone", () => {
     const v = partyViewOf(STEM, partyRows(STEM, { terminationReason: "manual", endedAt: 9000 }), new Map())!;
     expect(v.endedBy).toEqual({ member: null, reason: "manual", detail: null });
+  });
+});
+
+describe("a mixed attempt", () => {
+  /** Two runs of a character each beside one that drives three. */
+  const seat = (member: string, runId: string, over: Partial<AttemptSeatView> = {}): AttemptSeatView => {
+    const character = `${member}char`;
+    return {
+      member,
+      role: "",
+      runId,
+      character,
+      trackId: runId === "shared" ? `shared~${character}` : runId,
+      level: 80,
+      xp: 0,
+      levels: [],
+      terminationDetail: null,
+      record: { instances: [], kills: [], chat: [], groups: [], deaths: [], where: null },
+      ...over,
+    };
+  };
+  const kill = (self: boolean) => ({ ts: 500, victimGuid: "v", entry: 7, name: "The Boss", self });
+  const mixed: AttemptResponse = {
+    id: "mix",
+    bosses: [7],
+    seats: [
+      seat("tank", "solo-a", { record: { ...seat("tank", "solo-a").record, kills: [kill(false)], deaths: [600] } }),
+      seat("heal", "solo-b", { problem: "not-played", level: null }),
+      ...["x", "y", "z"].map((m) => seat(m, "shared", m === "y" ? { record: { ...seat(m, "shared").record, kills: [kill(true)], deaths: [610, 620] } } : {})),
+    ],
+  };
+  const rows = [row("solo-a", { model: "one" }), row("solo-b", { model: "one" }), row("shared", { model: "two", endedAt: 9500 }), row("other")];
+
+  test("is every seat on one page, a kill once, and the run that drives three ending once", () => {
+    const v = attemptViewOf(mixed, rows)!;
+    expect(v).toMatchObject({ id: "mix", size: 5, models: ["one", "two"], startedAt: 1000, endedAt: 9500, status: "ended" });
+    expect(v.members.map((m) => [m.member, m.index, m.deaths, m.problem])).toEqual([["tank", 0, 1, null], ["heal", 1, null, "not-played"], ["x", 2, 0, null], ["y", 3, 2, null], ["z", 4, 0, null]]);
+    expect(v.bosses).toEqual([{ entry: 7, name: "The Boss", ts: 500 }]);
+    expect(v.events.filter((e) => e.kind === "kill")).toEqual([{ kind: "kill", ts: 500, member: "y", entry: 7, name: "The Boss", boss: true, seenBy: ["tank", "y"] }]);
+    expect(v.events.filter((e) => e.kind === "end").map((e) => e.member)).toEqual(["tank", "heal", null]);
+    // Nobody to name: more than one member's run ended on its own reason.
+    expect(v.endedBy).toEqual({ member: null, reason: "episode-limit", detail: null });
+    expect(v.members.map(memberHref)).toEqual(["/run/solo-a", "/run/solo-b", "/run/shared?character=xchar", "/run/shared?character=ychar", "/run/shared?character=zchar"]);
+    expect(attemptViewOf(mixed, [row("other")])).toBeNull();
+  });
+
+  test("is asked for only when no party has the id", async () => {
+    const asked: string[] = [];
+    const client = {
+      results: async () => ({ runs: [...rows, ...partyRows(STEM)] }) as never,
+      run: async () => Promise.reject(new Error("no detail")),
+      attempt: async (id: string) => (asked.push(id), id === "mix" ? mixed : null),
+    };
+    expect((await loadParty(client, STEM))?.size).toBe(5);
+    expect(asked).toEqual([]);
+    expect((await loadParty(client, "mix"))?.members).toHaveLength(5);
+    expect(await loadParty(client, "nobody")).toBeNull();
+    expect(asked).toEqual(["mix", "nobody"]);
   });
 });

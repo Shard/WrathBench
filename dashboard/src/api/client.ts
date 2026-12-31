@@ -11,7 +11,7 @@
  * same-origin off the Bun viewer. That is why there is no CORS anywhere.
  */
 
-import type { ApiInfoResponse, CharacterResponse, ClipsResponse, HighlightResponse, LatestFrameResponse, EntriesResponse, EpisodeIdView, ResultsResponse, HarnessView, PositionsResponse, RunDetailResponse, NearbyWindow, ScratchpadResponse, TraceIndexResponse, TraceSegment, TrackResponse } from "@viewer/api-types";
+import type { ApiInfoResponse, AttemptResponse, CharacterResponse, ClipsResponse, HighlightResponse, LatestFrameResponse, EntriesResponse, EpisodeIdView, ResultsResponse, HarnessView, PositionsResponse, RunDetailResponse, NearbyWindow, ScratchpadResponse, TraceIndexResponse, TraceSegment, TrackResponse } from "@viewer/api-types";
 import type { EpisodesResponse, CampaignsResponse, DungeonsResponse } from "@viewer/api-types-evals";
 import type { ArenaResponse } from "@viewer/api-types-arena";
 import type { ModuleDetailResponse, ModulesResponse } from "@viewer/api-types-modules";
@@ -269,6 +269,8 @@ export function createClient(opts: ClientOptions = {}) {
     module: (ref: string): Promise<ModuleDetailResponse> => get<ModuleDetailResponse>(`/api/modules/${encodeURIComponent(ref)}`),
     /** The arena ladder: private, refused like the module ladder (`viewer/api-arena.ts`). */
     arena: (): Promise<ArenaResponse> => get<ArenaResponse>("/api/arena"),
+    /** A raid or a mixed attempt as its seats, or null; private, so the snapshot client has none (`viewer/api-attempt.ts`). */
+    attempt: (id: string): Promise<AttemptResponse | null> => get<AttemptResponse | null>(`/api/attempt/${encodeURIComponent(id)}`),
     /** The dungeon board: both Deadmines ids, a row per model condition. */
     dungeons: (): Promise<DungeonsResponse> => get<DungeonsResponse>("/api/dungeons"),
     /** The model-facing tool list, read off the runner at request time (the homepage inspector). */
