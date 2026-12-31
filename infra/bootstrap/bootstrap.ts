@@ -225,6 +225,11 @@ export function isWorldRealm(row: { id: number; name: string }): boolean {
 async function ensureRealm(sql: SQL): Promise<void> {
   // Keyed on id, not name: idx_name is UNIQUE, and the worldserver selects its
   // row by RealmID. Renaming the stock row in place avoids a duplicate.
+  // Flag 1 (REALM_FLAG_VERSION_MISMATCH) is what a worldserver holds while it
+  // loads. One that died there leaves it behind, the authserver adds 2 at its
+  // start, and with every realm at 3 it finds none and exits, so a worldserver
+  // waiting for a healthy authserver (compose) would never start. Only that
+  // bit is cleared: offline (2) stays the servers' own.
   await sql`
     INSERT INTO realmlist (id, name, address, localAddress, localSubnetMask, port, gamebuild)
     VALUES (${cfg.realmId}, ${cfg.realmName}, ${cfg.realmAddress}, ${cfg.realmAddress}, '255.255.255.0', ${cfg.realmPort}, ${GAMEBUILD})
@@ -234,7 +239,8 @@ async function ensureRealm(sql: SQL): Promise<void> {
       localAddress = VALUES(localAddress),
       localSubnetMask = VALUES(localSubnetMask),
       port = VALUES(port),
-      gamebuild = VALUES(gamebuild)
+      gamebuild = VALUES(gamebuild),
+      flag = flag & ~1
   `;
   // Anything left over from a previous realm layout would confuse the client's
   // realm list, so it goes; a world per eval's row stays (`isWorldRealm`).

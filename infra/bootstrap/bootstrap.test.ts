@@ -115,6 +115,17 @@ describe("no arguments: the chart's Job, unchanged", () => {
   });
 });
 
+describe("a worldserver that died while it loaded", () => {
+  test("the realm upsert clears the flag it left (1), and no other bit, so the authserver finds the realm", async () => {
+    const db = fakeDb({}, [{ id: 1, name: "WrathBench", flag: 1 }]);
+    expect(await run([], db)).toBe(0);
+    const upsert = db.statements.find((s) => s.text.startsWith("INSERT INTO realmlist"))!;
+    const [insert, update] = upsert.text.split(" ON DUPLICATE KEY UPDATE ");
+    expect(insert).not.toContain("flag");
+    expect(update!.split(", ").filter((c) => c.startsWith("flag"))).toEqual(["flag = flag & ~1"]);
+  });
+});
+
 describe("the generated pool", () => {
   test("the plain run creates POOL01 to the size, each with its name as its password, beside the runner account", async () => {
     const db = fakeDb();

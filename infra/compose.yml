@@ -207,6 +207,15 @@ services:
     networks: [wrathbench]
     tty: true
     restart: unless-stopped
+    # Port 3724 opens only after authserver runs `UPDATE realmlist SET flag = flag | REALM_FLAG_OFFLINE`
+    # and loads the realm list (`authserver/Main.cpp`). worldserver waits on this healthcheck so
+    # its startup online-flag clear is never clobbered by a later authserver boot (which would leave
+    # the realm offline for real 3.3.5a clients until the first WUPDATE_UPTIME tick, 10 min by default).
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/3724'"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
     depends_on:
       db:
         condition: service_healthy
@@ -214,12 +223,6 @@ services:
         condition: service_completed_successfully
       bootstrap:
         condition: service_completed_successfully
-      # Started, not healthy: authserver resolves the realm address (the
-      # `worldserver` service name) at boot and exits if DNS fails, so the
-      # worldserver container must exist first. restart:unless-stopped covers
-      # the remaining race while worldserver is still coming up.
-      worldserver:
-        condition: service_started
 
   worldserver:
     image: wrathbench/worldserver
@@ -317,6 +320,8 @@ services:
         condition: service_completed_successfully
       bootstrap:
         condition: service_completed_successfully
+      authserver:
+        condition: service_healthy
 
   # ------------------------------------------------------------------- runner
   # The agent loop (runner/). Bun plus the Claude Code CLI for the
