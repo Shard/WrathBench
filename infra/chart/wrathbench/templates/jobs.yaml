@@ -27,8 +27,9 @@ unconverged. They are kept on `image.tag`, never
 the viewer group's tag, so they run the fleet's code, which already converged
 this database, against the values it converged on. That makes each step a
 no-op: dbimport finds no update it has not applied, the realmlist upsert
-writes the values the row already holds and never touches the columns the
-worldserver keeps (flag, population), the prune finds no row it has not
+writes the values the row already holds, never touches the population the
+worldserver keeps and clears of its flag only the bit a loading worldserver
+sets (1), which a live realm does not hold, the prune finds no row it has not
 already removed and keeps every world's (`isWorldRealm`), the runner
 account's verifier matches so it is not rewritten, pool and tenant accounts
 are created only when missing, and the tenant `account_access` delete finds
